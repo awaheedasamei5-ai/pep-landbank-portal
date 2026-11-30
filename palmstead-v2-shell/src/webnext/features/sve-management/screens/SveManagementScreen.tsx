@@ -5,7 +5,6 @@ import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import {
   useConversionAnalytics,
-  useDeleteSveEntry,
   useDownloadSveDayReportPdf,
   useDownloadSveSubmissionPdf,
   useGenerateClientFeedback,
@@ -21,6 +20,7 @@ import {
 } from '../hooks/useSveManagement';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { reviewDigest, reviewIsAnswered } from '../lib/sveReviewDigest';
+import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { SVE_REVIEW_QUESTIONS } from '../../../types/domain';
 import type { SveDayReportEntry, SveDayReview } from '../../../types/domain';
 import { PeriodFilterBar } from '../../../shared/ui/PeriodFilterBar';
@@ -603,8 +603,6 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   const downloadSaved = useDownloadSveDayReportPdf();
   const genFeedback = useGenerateClientFeedback();
   const polish = usePolishManagerNarrative();
-  const deleteEntry = useDeleteSveEntry();
-  const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
 
   const [entries, setEntries] = useState<SveDayReportEntry[]>([]);
   const [siteSummary, setSiteSummary] = useState('');
@@ -727,14 +725,11 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   // must be reviewed" discipline this gate already enforces -- a report
   // can't go to Management until the site manager has marked who actually
   // showed up vs. who just booked.
-  const canSubmit =
-    entries.length > 0 &&
-    entries.every((e) => reviewIsAnswered(e.managerReview)) &&
-    entries.every((e) => attendedFor(e.siteVisitId) !== null) &&
-    siteSummary.trim() !== '' &&
-    !!dayReview.siteReadiness?.trim() &&
-    !!dayReview.operationalChallenges?.trim() &&
-    !!dayReview.nextActions?.trim();
+  const publishBlocker = svePublishReadiness(
+    { entries, siteSummary, dayReview },
+    Object.fromEntries(entries.map((entry) => [entry.siteVisitId, attendedFor(entry.siteVisitId) === true ? 'attended' : attendedFor(entry.siteVisitId) === false ? 'no-show' : 'unconfirmed'])),
+  );
+  const canSubmit = publishBlocker === null;
 
   return (
     <div className={styles.card}>
@@ -851,30 +846,21 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
 
             <p className={styles.reportHint}>Attendance: {attendedFor(entry.siteVisitId) === true ? 'Attended' : attendedFor(entry.siteVisitId) === false ? 'Did not attend' : 'Not confirmed'}. Change this in Client feedback.</p>
 
-            {deletingEntryId === entry.siteVisitId ? (
-              <div className={styles.reportActions} style={{ marginTop: 8 }}>
-                <span className={styles.meta}>Remove {entry.clientName} from this report? This deletes their logged feedback too.</span>
-                <button
-                  type="button"
-                  className={styles.reportCancelBtn}
-                  disabled={deleteEntry.isPending}
-                  onClick={() =>
-                    deleteEntry.mutateAsync({ reportId, entries, siteVisitId: entry.siteVisitId, submissionId: entry.submissionId }).then(() => setDeletingEntryId(null))
-                  }
-                >
-                  {deleteEntry.isPending ? 'Removing…' : 'Yes, remove'}
-                </button>
-                <button type="button" className={styles.reportCancelBtn} onClick={() => setDeletingEntryId(null)}>
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button type="button" className={styles.reportCancelBtn} style={{ marginTop: 8 }} onClick={() => setDeletingEntryId(entry.siteVisitId)}>
-                Remove from report
-              </button>
-            )}
+            <a className={styles.copyBtn} href={`/dashboard/site-visits/${encodeURIComponent(entry.siteVisitId)}`}>
+              Open booking to correct or cancel it
+            </a>
 
-            {entry.submissionId ? (
+            {attendedFor(entry.siteVisitId) === false ? (
+              <label className={styles.reviewFieldLabel}>Rescheduling follow-up
+                <textarea
+                  className={styles.reportTextarea}
+                  rows={2}
+                  placeholder="Record whether the client replied, who will contact them, and the next step. No visit assessment is needed."
+                  value={entry.noShowFollowUp ?? ''}
+                  onChange={(event) => updateEntry(i, { noShowFollowUp: event.target.value })}
+                />
+              </label>
+            ) : entry.submissionId ? (
               <>
                 <div className={styles.reportActions} style={{ marginTop: 8 }}>
                   <button type="button" className={styles.reportCancelBtn} disabled={genFeedback.isPending} onClick={() => generateFeedbackFor(i)}>
@@ -892,8 +878,8 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
               <p className={styles.reportHint}>No feedback survey submitted for this client.</p>
             )}
 
-            <div className={styles.clientNotesLabel}>Your debrief on this client</div>
-            {SVE_REVIEW_QUESTIONS.map((q) => (
+            {attendedFor(entry.siteVisitId) !== false && <div className={styles.clientNotesLabel}>Your debrief on this client</div>}
+            {attendedFor(entry.siteVisitId) !== false && SVE_REVIEW_QUESTIONS.map((q) => (
               <div key={q.key} className={styles.reviewField}>
                 <label className={styles.reviewFieldLabel}>{q.label}</label>
                 {q.type === 'rating' && (
@@ -932,12 +918,12 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
                 )}
               </div>
             ))}
-            <div className={styles.reportActions}>
+            {attendedFor(entry.siteVisitId) !== false && <div className={styles.reportActions}>
               <button type="button" className={styles.reportCancelBtn} disabled={polish.isPending || !reviewIsAnswered(entry.managerReview)} onClick={() => polishClientNotes(i)}>
                 {polish.isPending ? 'Composing…' : (<span className="inline-flex items-center gap-1"><Sparkles className="size-4" aria-hidden="true" /> Compose with AI</span>)}
               </button>
-            </div>
-            {entry.managerNotesAi && (
+            </div>}
+            {attendedFor(entry.siteVisitId) !== false && entry.managerNotesAi && (
               <div className={styles.aiResultBox}>
                 <div className={styles.aiResultLabel}>AI-composed narrative (this is what goes in the PDF)</div>
                 <p className={styles.aiResultText}>{entry.managerNotesAi}</p>
@@ -948,7 +934,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
         {entries.length === 0 && <p className={styles.emptyMsg}>No site visits were logged for this day.</p>}
 
         {!canSubmit && entries.length > 0 && (
-          <p className={styles.reportHint}>Confirm attendance in Client feedback, review every client below, and fill in the day summary before submitting.</p>
+          <p className={styles.reportHint}>{publishBlocker} No-shows can have a rescheduling note instead of a visit assessment.</p>
         )}
         <div className={styles.reportActions} style={{ marginTop: 18 }}>
           <button type="button" className={styles.reportCancelBtn} disabled={downloadSaved.isPending} onClick={() => downloadSaved.mutate(report)}>
@@ -974,3 +960,4 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
     </div>
   );
 }
+
