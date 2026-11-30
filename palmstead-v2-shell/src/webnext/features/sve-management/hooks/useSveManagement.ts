@@ -7,7 +7,6 @@ import { mapSveSubmissionRow } from '../../../data/mappers';
 import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
-import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { redactPII } from '../../../shared/lib/redact';
 import { friendlyFunctionsInvokeError } from '../../../shared/lib/friendlyError';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
@@ -16,6 +15,8 @@ import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
+import { canExportPerformanceSnapshot, performanceReadiness, readCompleteReportRows } from '../lib/performanceReadiness';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
 import type { Lead, SiteVisit, SveDayReport, SveDayReportEntry, SveDayReportPatch, SveSubmissionRecord } from '../../../types/domain';
@@ -490,54 +491,99 @@ export interface SalespersonConversionStats {
   }[];
 }
 
-function useAllLeadsForConversion() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['leadsForConversion'], queryFn: () => getDataSource(demoMode).leads.listAll() });
-}
+type PerformanceVisit = Pick<SiteVisit, 'id' | 'agentKey' | 'name' | 'contact' | 'visitDate' | 'createdAt' | 'site' | 'plot' | 'attended' | 'leadId'>;
+type PerformanceLead = Pick<Lead, 'id' | 'amtPaid' | 'grandTotal' | 'date' | 'stage'>;
 
-function useApprovedVisitAllocations() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({
-    queryKey: ['sveApprovedVisitAllocations'],
-    queryFn: async (): Promise<{ visit_id: string; amount: number }[]> => {
-      if (demoMode) return [];
+function useConversionSnapshot() {
+  const profile = useSessionStore((s) => s.profile);
+  const queryKey = ['sveVisits', 'performance', profile?.key, profile?.role] as const;
+  const queryClient = useQueryClient();
+  const result = useQuery({
+    queryKey,
+    enabled: !!profile?.key,
+    placeholderData: undefined,
+    queryFn: async ({ signal }) => {
       const client = getSupabaseClient();
-      if (!client) throw new Error('Approved site-visit costs are unavailable.');
-      const rows: { visit_id: string; amount: number }[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await client.from('site_visit_cost_allocations')
-          .select('visit_id,amount').order('visit_id').range(offset, offset + 999);
-        if (error) throw error;
-        rows.push(...(data ?? []));
-        if ((data ?? []).length < 1000) return rows;
-      }
+      if (!client) throw new Error('Performance data is unavailable.');
+      // Same role-scoped tables and filters as the original report, but
+      // preserve only the fields the report needs. Invitations/submissions
+      // were fetched before without being used in the calculations.
+      const [visits, leads, staff, allocations] = await Promise.all([
+        readCompleteReportRows(
+          (from, to) => client.from('site_visits')
+            .select('id,agent_key,name,contact,visit_date,created_at,site,plot,attended,lead_id,deleted_at', { count: 'exact' })
+            .is('deleted_at', null).order('id').range(from, to).abortSignal(signal),
+          (row) => row.id,
+        ),
+        readCompleteReportRows(
+          (from, to) => client.from('leads')
+            .select('id,amt_paid,grand_total,date_added,stage', { count: 'exact' })
+            .is('deleted_at', null).order('id').range(from, to).abortSignal(signal),
+          (row) => row.id,
+        ),
+        readCompleteReportRows(
+          (from, to) => client.from('profiles')
+            .select('agent_key,name,role,active', { count: 'exact' })
+            .eq('active', true).order('agent_key').range(from, to).abortSignal(signal),
+          (row) => row.agent_key,
+        ),
+        readCompleteReportRows(
+          (from, to) => client.from('site_visit_cost_allocations')
+            .select('visit_id,amount', { count: 'exact' })
+            .order('visit_id').range(from, to).abortSignal(signal),
+          (row) => row.visit_id,
+        ),
+      ]);
+      const reportVisits = visits.map((row): PerformanceVisit => ({
+        id: row.id, agentKey: row.agent_key, name: row.name, contact: row.contact ?? '',
+        visitDate: row.visit_date, createdAt: row.created_at, site: row.site ?? '', plot: row.plot ?? null,
+        attended: row.attended ?? null, leadId: row.lead_id ?? null,
+      }));
+      const reportLeads = leads.map((row): PerformanceLead => ({
+        id: row.id, amtPaid: Number(row.amt_paid ?? 0), grandTotal: Number(row.grand_total ?? 0),
+        date: row.date_added, stage: row.stage ?? '1',
+      }));
+      return {
+        visits: reportVisits, leads: reportLeads,
+        staff: staff.map((row) => ({ key: row.agent_key, name: row.name, role: row.role ?? 'agent' })),
+        allocations,
+      };
     },
   });
+  const readiness = performanceReadiness({
+    status: result.status,
+    fetchStatus: result.fetchStatus,
+    hasSnapshot: result.data !== undefined,
+  });
+  function canExportSnapshot() {
+    const active = useAuthStore.getState().profile;
+    const current = queryClient.getQueryState(queryKey);
+    return !!active?.key && active.key === profile?.key && active.role === profile?.role
+      && canExportPerformanceSnapshot(result.data, current);
+  }
+  return { snapshot: result.data, readiness, isFetching: result.isFetching, refetch: result.refetch, canExportSnapshot };
 }
 
-export function useConversionAnalytics(range: PeriodRange | null) {
-  const { data: visitStatuses, isLoading: visitsLoading } = useSveVisits();
-  const { data: leads, isLoading: leadsLoading } = useAllLeadsForConversion();
-  const { data: staff, isLoading: staffLoading } = useStaffDirectory();
-  const { data: allocations, isLoading: costsLoading } = useApprovedVisitAllocations();
+function usePerformanceStats(
+  snapshot: ReturnType<typeof useConversionSnapshot>['snapshot'],
+  range: PeriodRange | null,
+  include: boolean,
+) {
+  return useMemo<SalespersonConversionStats[]>(() => {
+    if (!snapshot || !include) return [];
+    const { visits, leads, staff, allocations } = snapshot;
+    const visitsInPeriod = visits.filter((v) => inPeriodRange(v.visitDate, range));
 
-  const stats = useMemo<SalespersonConversionStats[]>(() => {
-    if (!visitStatuses || !leads || !staff) return [];
-
-    const visitsInPeriod = visitStatuses
-      .map((v) => v.siteVisit)
-      .filter((v) => !v.deletedAt && inPeriodRange(v.visitDate, range));
-
-    const leadsById = new Map<string, Lead>(leads.map((l) => [l.id, l]));
-    const isPurchased = (l: Lead) => l.grandTotal > 0 && l.amtPaid >= l.grandTotal;
+    const leadsById = new Map<string, PerformanceLead>(leads.map((l) => [l.id, l]));
+    const isPurchased = (l: PerformanceLead) => l.grandTotal > 0 && l.amtPaid >= l.grandTotal;
 
     // The database ledger contains only approved actuals and accounts for
     // every attendee (including visitors without a linked pipeline lead).
     // Never divide a form total over this filtered subset: that would
     // misattribute spending when dates or staff access are filtered.
-    const costByVisit = new Map((allocations ?? []).map((row) => [row.visit_id, Number(row.amount)]));
+    const costByVisit = new Map(allocations.map((row) => [row.visit_id, Number(row.amount)]));
 
-    const byAgent = new Map<string, SiteVisit[]>();
+    const byAgent = new Map<string, PerformanceVisit[]>();
     for (const v of visitsInPeriod) {
       const list = byAgent.get(v.agentKey) ?? [];
       list.push(v);
@@ -554,7 +600,7 @@ export function useConversionAnalytics(range: PeriodRange | null) {
     return [...byAgent.entries()]
       .map(([agentKey, visits]): SalespersonConversionStats => {
         const matchedLeadIds = new Set(visits.map((v) => v.leadId).filter((id): id is string => !!id));
-        const matchedLeads = [...matchedLeadIds].map((id) => leadsById.get(id)).filter((l): l is Lead => !!l);
+        const matchedLeads = [...matchedLeadIds].map((id) => leadsById.get(id)).filter((l): l is PerformanceLead => !!l);
         const converted = matchedLeads.filter(isPurchased).length;
 
         let attributedCost = 0;
@@ -594,9 +640,14 @@ export function useConversionAnalytics(range: PeriodRange | null) {
         };
       })
       .sort((a, b) => b.visitorsBrought - a.visitorsBrought);
-  }, [visitStatuses, leads, staff, allocations, range]);
+  }, [snapshot, range, include]);
+}
 
-  return { stats, isLoading: visitsLoading || leadsLoading || staffLoading || costsLoading };
+export function useConversionAnalytics(range: PeriodRange | null, priorRange: PeriodRange | null) {
+  const { snapshot, ...status } = useConversionSnapshot();
+  const stats = usePerformanceStats(snapshot, range, true);
+  const priorStats = usePerformanceStats(snapshot, priorRange, priorRange !== null);
+  return { ...status, stats, priorStats };
 }
 
 export type { SveDayReportEntry };

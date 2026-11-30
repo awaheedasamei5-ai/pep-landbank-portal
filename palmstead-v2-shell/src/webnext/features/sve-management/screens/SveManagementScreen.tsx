@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import type { PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSvePerformancePdf } from '../lib/svePerformancePdf';
+import { isPerformancePeriodValid } from '../lib/performanceReadiness';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import {
   useConversionAnalytics,
@@ -434,9 +435,10 @@ function priorEqualPeriod(range: PeriodRange | null): PeriodRange | null {
 
 function ConversionTab() {
   const period = usePeriodFilter();
-  const { stats, isLoading } = useConversionAnalytics(period.range);
-  const comparisonRange = priorEqualPeriod(period.range);
-  const { stats: priorStats, isLoading: priorLoading } = useConversionAnalytics(comparisonRange);
+  const range = period.range;
+  const validRange = isPerformancePeriodValid(range);
+  const comparisonRange = validRange ? priorEqualPeriod(range) : null;
+  const { stats, priorStats, readiness, isFetching, refetch, canExportSnapshot } = useConversionAnalytics(range, comparisonRange);
   const profile = useSessionStore((s) => s.profile);
   const [staffFilter, setStaffFilter] = useState('all');
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -453,10 +455,17 @@ function ConversionTab() {
     ? staffFilter === 'all' || row.agentKey === staffFilter : row.agentKey === profile?.key);
   const priorBooked = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.visitorsBrought, 0) : null;
   const priorAttended = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.attended, 0) : null;
+  const showData = validRange && (readiness === 'ready' || readiness === 'refreshing' || readiness === 'degraded');
+  const exportReady = validRange && !!profile?.key && readiness === 'ready';
   async function downloadPerformance() {
+    if (pdfBusy || !exportReady || !canExportSnapshot()) return;
     setPdfBusy(true); setPdfError('');
     try {
       const logo = await loadImageAsDataUri('/logo.png').catch(() => null);
+      if (!canExportSnapshot()) {
+        setPdfError('Report data changed while preparing the PDF. Download again after the report refreshes.');
+        return;
+      }
       const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile?.name,
         comparisonRange ? `${comparisonRange.from} to ${comparisonRange.to}` : undefined);
       doc.save(`Site-visit-performance-${period.range?.from ?? 'all'}-${period.range?.to ?? 'time'}.pdf`);
@@ -483,27 +492,34 @@ function ConversionTab() {
   return (
     <>
       <p className={styles.sub}>Booked visits, confirmed outcomes, approved site spending and linked sales. A site visit cost is one part of acquisition spending, not the company&apos;s full acquisition cost.</p>
-      <PeriodFilterBar state={period} resultCount={visible.length} totalCount={stats.length} />
+      <PeriodFilterBar state={period} resultCount={validRange && readiness === 'ready' ? visible.length : undefined} totalCount={stats.length} />
       <div className={styles.performanceActions}>
-        <p>{profile?.role === 'manager' ? 'All staff, including colleagues with no bookings, appear below.' : 'Your own bookings and approved visit costs.'}</p>
-        <Button type="button" disabled={isLoading || priorLoading || pdfBusy} onClick={() => void downloadPerformance()}>
+        <p>{profile?.role === 'manager' ? 'Includes staff with and without bookings.' : 'Your own bookings and approved visit costs.'}</p>
+        <Button variant="outline" type="button" disabled={!profile?.key || isFetching || pdfBusy} onClick={() => { setPdfError(''); void refetch(); }}>
+          {readiness === 'unavailable' || readiness === 'degraded' ? 'Retry data load' : 'Refresh data'}
+        </Button>
+        <Button type="button" disabled={!exportReady || pdfBusy} onClick={() => void downloadPerformance()}>
           <Download className="size-4" aria-hidden="true" /> {pdfBusy ? 'Preparing PDF…' : 'Download performance PDF'}
         </Button>
       </div>
+      {!validRange && <p role="alert" className={styles.reportError}>Choose valid start and end dates. The end date cannot be before the start date.</p>}
+      {readiness === 'unavailable' && <p role="alert" className={styles.reportError}>Could not load all performance data. Retry to see results and download the PDF.</p>}
+      {readiness === 'degraded' && <p role="status" className={styles.reportError}>Could not refresh all performance data. Any results shown are the last loaded values. PDF download is paused until the next successful refresh.</p>}
+      {readiness === 'loading' && <p role="status" className={styles.emptyMsg}>Loading performance data…</p>}
+      {readiness === 'refreshing' && <p role="status" className={styles.emptyMsg}>Refreshing performance data. The last loaded values are shown until the refresh completes.</p>}
       {pdfError && <p role="alert" className={styles.reportError}>{pdfError}</p>}
-      {profile?.role === 'manager' && <label className={styles.staffFilter}>Compare staff
+      {showData && profile?.role === 'manager' && <label className={styles.staffFilter}>Compare staff
         <select className={styles.select} value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)}>
           <option value="all">All staff and company leads</option>
           {stats.map((row) => <option key={row.agentKey} value={row.agentKey}>{row.agentName}</option>)}
         </select>
       </label>}
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!isLoading && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
-      {comparisonRange && !priorLoading && <p className={styles.periodComparison}>
+      {validRange && readiness === 'ready' && booked === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
+      {showData && comparisonRange && <p className={styles.periodComparison}>
         Previous {comparisonRange.from} to {comparisonRange.to}: <strong>{priorBooked} booked</strong> and <strong>{priorAttended} attended</strong>.
         {' '}Current: <strong>{booked} booked</strong> and <strong>{attended} attended</strong>.
       </p>}
-      {visible.length > 0 && <section className={styles.performanceOverview} aria-label="Visit performance summary">
+      {showData && visible.length > 0 && <section className={styles.performanceOverview} aria-label="Visit performance summary">
         <div className={styles.donut} style={{ background: gradient }} role="img" aria-label={segments.map((segment) => `${segment.label}: ${segment.value}`).join(', ')}>
           <div className={styles.donutCore}><strong>{attended}</strong><span>attended</span></div>
         </div>
@@ -511,13 +527,13 @@ function ConversionTab() {
           <div className={styles.metricGrid}>
             <div><strong>{booked}</strong><span>Booked</span></div>
             <div><strong>{noShow}</strong><span>Did not attend</span></div>
-            <div><strong>{fmtGHS(approvedCost)}</strong><span>Approved visit cost</span></div>
+            <div><strong>{costedAttendees ? fmtGHS(approvedCost) : 'Not recorded'}</strong><span>Approved visit cost</span></div>
             <div><strong>{costedAttendees ? fmtGHS(approvedCost / costedAttendees) : '—'}</strong><span>Cost per costed attendee</span></div>
           </div>
           <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
         </div>
       </section>}
-      {visible.length > 0 && <section className={styles.performanceRoster} aria-label="Staff performance comparison">
+      {showData && visible.length > 0 && <section className={styles.performanceRoster} aria-label="Staff performance comparison">
         <div className={styles.rosterHead}><strong>Staff comparison</strong><span>{visible.length} people · select a name to see their client visits</span></div>
         <div className={styles.rosterScroller}><table className={styles.rosterTable}>
           <thead><tr><th>Staff</th><th>Booked</th><th>Attended</th><th>No show</th><th>Linked leads</th><th>Fully paid</th><th>Approved cost</th></tr></thead>
