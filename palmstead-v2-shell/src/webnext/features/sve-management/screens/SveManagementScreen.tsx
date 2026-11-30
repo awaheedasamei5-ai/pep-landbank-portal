@@ -457,7 +457,8 @@ function ConversionTab() {
     setPdfBusy(true); setPdfError('');
     try {
       const logo = await loadImageAsDataUri('/logo.png').catch(() => null);
-      const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile?.name);
+      const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile?.name,
+        comparisonRange ? `${comparisonRange.from} to ${comparisonRange.to}` : undefined);
       doc.save(`Site-visit-performance-${period.range?.from ?? 'all'}-${period.range?.to ?? 'time'}.pdf`);
     } catch {
       setPdfError('Could not prepare this report. Please try again.');

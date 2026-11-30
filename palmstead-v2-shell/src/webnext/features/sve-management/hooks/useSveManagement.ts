@@ -484,9 +484,9 @@ export interface SalespersonConversionStats {
   attributedCost: number | null;
   costPerConversion: number | null;
   clients: {
-    visitId: string; name: string; visitDate: string; site: string;
+    visitId: string; name: string; contact: string; visitDate: string; bookedAt: string; site: string; plot: string | null;
     outcome: string; leadLinked: boolean; amountPaid: number | null;
-    dealValue: number | null; approvedVisitCost: number | null;
+    dealValue: number | null; leadDate: string | null; leadStage: string | null; approvedVisitCost: number | null;
   }[];
 }
 
@@ -583,10 +583,11 @@ export function useConversionAnalytics(range: PeriodRange | null) {
           clients: visits.map((visit) => {
             const lead = visit.leadId ? leadsById.get(visit.leadId) : undefined;
             return {
-              visitId: visit.id, name: visit.name, visitDate: visit.visitDate,
-              site: visit.site, outcome: visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed',
+              visitId: visit.id, name: visit.name, contact: visit.contact, visitDate: visit.visitDate,
+              bookedAt: visit.createdAt, site: visit.site, plot: visit.plot,
+              outcome: visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed',
               leadLinked: !!visit.leadId, amountPaid: lead ? lead.amtPaid : null,
-              dealValue: lead ? lead.grandTotal : null,
+              dealValue: lead ? lead.grandTotal : null, leadDate: lead?.date ?? null, leadStage: lead?.stage ?? null,
               approvedVisitCost: visit.attended === true ? costByVisit.get(visit.id) ?? null : null,
             };
           }).sort((a, b) => b.visitDate.localeCompare(a.visitDate)),

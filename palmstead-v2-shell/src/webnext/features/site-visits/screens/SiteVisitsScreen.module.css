@@ -205,8 +205,12 @@
   .queueGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filterRow > * { min-width: 0; }
   .search { flex-basis: 100%; }
-  .row { flex-wrap: wrap; }
-  .right { flex-basis: 100%; text-align: left; padding-left: 48px; }
+  .row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 18px; align-items: center; gap: 6px 10px; padding: 11px 12px; }
+  .avatar { grid-column: 1; grid-row: 1 / 3; }
+  .rowMain { grid-column: 2 / 4; min-width: 0; }
+  .right { grid-column: 2; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; text-align: left; padding: 0; min-width: 0; }
+  .right .time, .right .statusWrap { margin-top: 0; }
+  .chevron { grid-column: 3; grid-row: 2; }
   .meta { white-space: normal; overflow-wrap: anywhere; }
   .detailRow { flex-wrap: wrap; }
   .detailLabel { min-width: 0; flex-basis: 100%; }
