@@ -1,4 +1,5 @@
 import { requireLeaveSelectionYear } from "../features/leave/lib/leaveDates";
+import { reconcileDayEntries } from "../features/sve-management/lib/reconcileDayEntries";
 import type { LeaveReminderHealth } from "../features/leave/lib/leaveReminderTypes";
 import { agentPoints } from "../features/manager/lib/leaderboardLogic";
 import { computeGrandTotal, deriveStageFromPayment, STAGES } from "../features/pipeline/lib/pipelineLogic";
@@ -1647,15 +1648,8 @@ export interface DataSource {
     getOrCreateDayReport(visitDate: string): Promise<SveDayReport>;
     saveDayReport(id: string, patch: SveDayReportPatch): Promise<SveDayReport>;
     listDayReports(): Promise<SveDayReport[]>;
-    // Real user ask: "site visit experience... apps, we would be able to
-    // delete logged data from our apps." Removes the underlying invite
-    // (and its submission, if the client responded) for one site visit --
-    // svei_staff_del/svesub_staff_del RLS added for exactly this. A day
-    // report's own `entries` jsonb is a snapshot taken once
-    // (getOrCreateDayReport only derives it the first time), so this alone
-    // doesn't touch an already-generated report's entries -- the caller
-    // (useDeleteSveEntry) also re-saves the report with that entry
-    // filtered out.
+    // Destructive source deletion is separate from editing a day report.
+    // A report must never delete a client's original submission implicitly.
     deleteInviteAndSubmission(siteVisitId: string, submissionId: string | null): Promise<void>;
     // Same tokenized-share pattern as issueReportLink above, pointed at a
     // day report instead of a single submission (sve_report_links.
@@ -5345,34 +5339,36 @@ function createLiveDataSource(): DataSource {
         const client = requireClient();
         const existing = await client.from("sve_day_reports").select("*").eq("visit_date", visitDate).maybeSingle();
         if (existing.error) throw existing.error;
-        if (existing.data) return linkAndAttachWeeklyVisitForm(client, mapSveDayReportRow(existing.data));
+        const saved = existing.data ? mapSveDayReportRow(existing.data) : null;
+        // Published PDFs are historical records. Only a draft follows new
+        // bookings, corrected contact details, cancellations and surveys.
+        if (saved?.status === "sent") return linkAndAttachWeeklyVisitForm(client, saved);
 
-        // Real starting point for a new day report: every client actually
-        // visited that day, each carrying whatever feedback submission
-        // already exists for them (if any) -- the AI feedback summary
-        // itself is generated later, on demand, not auto-filled here.
-        const [visitsRes, invitesRes, submissionsRes] = await Promise.all([
-          client.from("site_visits").select("*").eq("visit_date", visitDate).is("deleted_at", null),
-          client.from("site_visit_experience_invites").select("*"),
-          client.from("site_visit_experience_submissions").select("id,invite_id"),
-        ]);
+        const visitsRes = await client.from("site_visits").select("*").eq("visit_date", visitDate).is("deleted_at", null);
         if (visitsRes.error) throw visitsRes.error;
-        if (invitesRes.error) throw invitesRes.error;
-        if (submissionsRes.error) throw submissionsRes.error;
         const visits = (visitsRes.data ?? []).map(mapSiteVisitRow);
-        const entries: SveDayReport["entries"] = visits.map((v) => {
-          const invite = (invitesRes.data ?? []).find((i) => i.site_visit_id === v.id) ?? null;
-          const submission = invite ? (submissionsRes.data ?? []).find((s) => s.invite_id === invite.id) : null;
-          return {
-            siteVisitId: v.id,
-            clientName: v.name,
-            clientContact: v.contact,
-            submissionId: (submission?.id as string) ?? null,
-            aiFeedbackSummary: null,
-            managerReview: null,
-            managerNotesAi: null,
-          };
-        });
+        const visitIds = visits.map((visit) => visit.id);
+        const invitesRes = visitIds.length
+          ? await client.from("site_visit_experience_invites").select("id,site_visit_id").in("site_visit_id", visitIds).order("created_at", { ascending: false })
+          : { data: [], error: null };
+        if (invitesRes.error) throw invitesRes.error;
+        const inviteIds = (invitesRes.data ?? []).map((invite) => invite.id);
+        const submissionsRes = inviteIds.length
+          ? await client.from("site_visit_experience_submissions").select("id,invite_id").in("invite_id", inviteIds).order("created_at", { ascending: false })
+          : { data: [], error: null };
+        if (submissionsRes.error) throw submissionsRes.error;
+        const submissionByInvite = new Map<string, string>();
+        for (const submission of submissionsRes.data ?? []) {
+          if (!submissionByInvite.has(submission.invite_id)) submissionByInvite.set(submission.invite_id, submission.id);
+        }
+        const submissionByVisit: Record<string, string | null> = {};
+        for (const invite of invitesRes.data ?? []) {
+          if (submissionByVisit[invite.site_visit_id]) continue;
+          const submissionId = submissionByInvite.get(invite.id);
+          if (submissionId) submissionByVisit[invite.site_visit_id] = submissionId;
+        }
+        const entries = reconcileDayEntries(saved?.entries ?? [], visits, submissionByVisit);
+        if (saved) return linkAndAttachWeeklyVisitForm(client, { ...saved, entries });
         const ins = await client
           .from("sve_day_reports")
           .insert({ visit_date: visitDate, site: visits[0]?.site ?? "Royal Palm Enclave", entries })

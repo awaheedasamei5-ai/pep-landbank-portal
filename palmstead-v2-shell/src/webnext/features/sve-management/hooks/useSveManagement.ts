@@ -126,7 +126,10 @@ export function useSveRealtime() {
     const client = getSupabaseClient();
     if (!client) return;
 
-    const invalidateVisits = () => queryClient.invalidateQueries({ queryKey: ['sveVisits'] });
+    const invalidateVisits = () => {
+      void queryClient.invalidateQueries({ queryKey: ['sveVisits'] });
+      void queryClient.invalidateQueries({ queryKey: ['sveDayReport'] });
+    };
     const invalidateReports = () => {
       queryClient.invalidateQueries({ queryKey: ['sveDayReports'] });
       queryClient.invalidateQueries({ queryKey: ['sveDayReport'] });
