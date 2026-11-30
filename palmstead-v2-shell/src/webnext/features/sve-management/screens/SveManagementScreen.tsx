@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import {
@@ -90,6 +91,22 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
   // links_staff_sel), so this UI gate now matches what the database
   // actually allows.
   const hasAccess = !!profile;
+  const reportAccess = useQuery({
+    queryKey: ['sve-report-access', profile?.key],
+    enabled: !!profile && !demoMode,
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Report access is unavailable.');
+      const [viewResult, manageResult] = await Promise.all([
+        client.rpc('has_permission', { p_key: 'site_visit_experience.view_reports' }),
+        client.rpc('has_permission', { p_key: 'site_visit_experience.manage_reports' }),
+      ]);
+      if (viewResult.error || manageResult.error) throw viewResult.error ?? manageResult.error;
+      return { view: viewResult.data === true, manage: manageResult.data === true };
+    },
+  });
+  const canViewReports = demoMode || reportAccess.data?.view === true;
+  const canManageReports = demoMode || (canViewReports && reportAccess.data?.manage === true);
   useSveRealtime();
   const { data: visits, isLoading } = useSveVisits();
   const sendInvite = useSendSveInvite();
@@ -238,7 +255,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
 
       <nav className={styles.tabRow} aria-label="Site visit experience pages">
         <a className={`${styles.tabBtn} ${tab === 'feedback' ? styles.tabBtnOn : ''}`} aria-current={tab === 'feedback' ? 'page' : undefined} href="/dashboard/site-visits/experience">Client feedback</a>
-        <a className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} href="/dashboard/site-visits/experience/reports">Day reports</a>
+        {canViewReports && <a className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} href="/dashboard/site-visits/experience/reports">Day reports</a>}
         <a className={`${styles.tabBtn} ${tab === 'conversion' ? styles.tabBtnOn : ''}`} aria-current={tab === 'conversion' ? 'page' : undefined} href="/dashboard/site-visits/experience/performance">Performance</a>
       </nav>
 
@@ -383,7 +400,13 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
         </>
       )}
 
-      {tab === 'reports' && <DayReportsTab visits={visits ?? []} visitsLoading={isLoading} selectedDate={selectedReportDate} onSelectDate={selectReportDate} />}
+      {tab === 'reports' && (reportAccess.isPending && !demoMode
+        ? <p className={styles.emptyMsg}>Checking report access…</p>
+        : reportAccess.isError && !demoMode
+          ? <p className={styles.reportError}>Report access could not be checked. Reload this page.</p>
+          : canViewReports
+            ? <DayReportsTab visits={visits ?? []} visitsLoading={isLoading} selectedDate={selectedReportDate} onSelectDate={selectReportDate} canManage={canManageReports} />
+            : <p className={styles.emptyMsg}>Day reports are restricted for this account. Ask Management for access if you need them.</p>)}
       {tab === 'conversion' && <ConversionTab />}
     </div>
   );
@@ -496,11 +519,12 @@ function ConversionTab() {
   );
 }
 
-function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate }: {
+function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canManage }: {
   visits: NonNullable<ReturnType<typeof useSveVisits>['data']>;
   visitsLoading: boolean;
   selectedDate: string | null;
   onSelectDate: (date: string | null) => void;
+  canManage: boolean;
 }) {
   const { data: dayReports } = useSveDayReportsList();
   const download = useDownloadSveDayReportPdf();
@@ -520,6 +544,7 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate }: {
   const allSentReports = useMemo(() => (dayReports ?? []).filter((r) => r.status === 'sent'), [dayReports]);
   const sentReports = useMemo(() => allSentReports.filter((r) => inPeriodRange(r.visitDate, sentPeriod.range)), [allSentReports, sentPeriod.range]);
 
+  if (selectedDate && !canManage) return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to published reports</button><p className={styles.emptyMsg}>Management assigns day-report editing in Staff access.</p></div>;
   if (selectedDate && visitsLoading) return <p className={styles.emptyMsg}>Loading visits for this day…</p>;
   if (selectedDate && !visits.some((visit) => !visit.siteVisit.deletedAt && visit.siteVisit.visitDate === selectedDate)) {
     return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports</button><p className={styles.emptyMsg}>No accessible visit is scheduled for this date.</p></div>;
@@ -528,7 +553,8 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate }: {
 
   return (
     <>
-      <p className={styles.sub}>Pick a day to build or review its Site Visit Experience report — one report covers every client visited that day.</p>
+      {canManage ? <>
+      <p className={styles.sub}>Pick a day to build or review its Site Visit Experience report — one report covers every client booked that day.</p>
       <PeriodFilterBar state={daysPeriod} resultCount={days.length} totalCount={allDays.length} />
       {days.map(([date, count]) => {
         const existing = dayReports?.find((r) => r.visitDate === date);
@@ -557,6 +583,7 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate }: {
       })}
       {allDays.length === 0 && <p className={styles.emptyMsg}>No site visits logged yet.</p>}
       {allDays.length > 0 && days.length === 0 && <p className={styles.emptyMsg}>No site visits for {daysPeriod.label}. Widen the filter above to see older ones.</p>}
+      </> : <p className={styles.sub}>You can download published reports. Management can assign report editing in Staff access.</p>}
 
       <div className={styles.reportHead} style={{ marginTop: 22 }}>
         Published reports
@@ -579,6 +606,7 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate }: {
           </div>
         </div>
       ))}
+      {download.error && <p role="alert" className={styles.reportError}>{friendlyError(download.error, 'Could not download the published PDF')}</p>}
       {sentReports.length === 0 && <p className={styles.emptyMsg}>No sent reports in this range.</p>}
     </>
   );

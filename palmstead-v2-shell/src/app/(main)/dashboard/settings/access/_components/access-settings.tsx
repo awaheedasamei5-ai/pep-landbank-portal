@@ -28,6 +28,8 @@ const SUPPORTED_KEYS = [
   "company_leads.view",
   "company_leads.create",
   "site_visits.view_all",
+  "site_visit_experience.view_reports",
+  "site_visit_experience.manage_reports",
   "announcements.view",
   "announcements.comment",
   "allocations.manage",
@@ -39,7 +41,7 @@ const SUPPORTED_KEYS = [
 ];
 const ACCESS_GROUPS = [
   { title: "Operations", keys: SUPPORTED_KEYS.filter((key) => key.startsWith("operations.")) },
-  { title: "Sales and finance", keys: ["company_leads.view", "company_leads.create", "site_visits.view_all", "allocations.manage", "contracts.view_all", "contracts.generate", "payments.view_all", "payments.manage"] },
+  { title: "Sales and finance", keys: ["company_leads.view", "company_leads.create", "site_visits.view_all", "site_visit_experience.view_reports", "site_visit_experience.manage_reports", "allocations.manage", "contracts.view_all", "contracts.generate", "payments.view_all", "payments.manage"] },
   { title: "Communication", keys: ["announcements.view", "announcements.comment", "memorandum.view", "memorandum.manage", "polls.create"] },
   { title: "Personal workspace", keys: ["notes.view", "notes.manage"] },
 ];
@@ -198,7 +200,9 @@ export function AccessSettings() {
                 );
                 let setting: Setting = "default";
                 if (override) setting = override.granted ? "allow" : "deny";
-                const viewKey = permission.key.endsWith(".create") || permission.key.endsWith(".comment")
+                const viewKey = permission.key === "site_visit_experience.manage_reports"
+                  ? "site_visit_experience.view_reports"
+                  : permission.key.endsWith(".create") || permission.key.endsWith(".comment")
                   ? permission.key.replace(/\.(create|comment)$/, ".view")
                   : permission.key.replace(/\.manage$/, ".view");
                 const viewOverride = overrides.find(

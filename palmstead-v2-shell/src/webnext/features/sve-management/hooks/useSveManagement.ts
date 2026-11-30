@@ -11,6 +11,7 @@ import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { redactPII } from '../../../shared/lib/redact';
 import { friendlyFunctionsInvokeError } from '../../../shared/lib/friendlyError';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
+import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
@@ -375,19 +376,28 @@ export function useSendSveDayReport() {
   });
 }
 
-// Real user ask: "the staff can also download it via download report
-// button." Rebuilds the PDF fresh from the report's own already-loaded
-// data (no storage fetch needed) -- used both for a quick look at a
-// still-draft report and for re-downloading an already-sent one.
+// Draft previews are generated from current data. Published reports download
+// the original archived PDF so later attendance or costs cannot rewrite what
+// Management actually received on publication day.
 export function useDownloadSveDayReportPdf() {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const logDownload = useLogDownload();
   return useMutation({
     mutationFn: async (report: SveDayReport) => {
-      // List rows omit the joined authorization form. Reload the saved day
-      // report so a sent-report re-download includes the current cost facts.
+      // List rows omit the joined authorization form and archive path.
       const saved = await getDataSource(demoMode).sve.getOrCreateDayReport(report.visitDate);
+      const filename = sveDayReportFilename(saved.visitDate);
+      if (saved.status === 'sent' && !demoMode) {
+        if (!saved.reportPdfPath) throw new Error('The published report has no archived PDF. Ask Management to review its record.');
+        const client = getSupabaseClient();
+        if (!client) throw new Error('The published report is unavailable. Please sign in again.');
+        const { data, error } = await client.storage.from('sve-reports').download(saved.reportPdfPath);
+        if (error || !data) throw new Error('Could not retrieve the original published PDF. Please retry or ask Management for access.');
+        downloadBlob(data, filename);
+        logDownload(filename, 'pdf', arrayBufferToDataUri(await data.arrayBuffer(), 'application/pdf'));
+        return;
+      }
       let logo: string | null = null;
       try {
         // Internal document -- see useSendSveDayReport's own comment.
@@ -397,7 +407,6 @@ export function useDownloadSveDayReportPdf() {
       }
       const [attendance, submissions, allocations] = await Promise.all([loadReportAttendance(saved, demoMode), loadReportSubmissions(saved, demoMode), loadReportCostAllocations(saved, demoMode)]);
       const doc = buildSveDayReportPdf(saved, logo, profile?.name, attendance, submissions, allocations);
-      const filename = sveDayReportFilename(saved.visitDate);
       doc.save(filename);
       logDownload(filename, 'pdf', doc.output('datauristring'));
     },
