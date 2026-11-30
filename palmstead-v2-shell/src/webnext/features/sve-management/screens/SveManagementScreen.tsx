@@ -405,6 +405,7 @@ function ConversionTab() {
   const attended = visible.reduce((sum, row) => sum + row.attended, 0);
   const noShow = visible.reduce((sum, row) => sum + row.noShow, 0);
   const approvedCost = visible.reduce((sum, row) => sum + (row.attributedCost ?? 0), 0);
+  const costedAttendees = visible.reduce((sum, row) => sum + row.costedVisits, 0);
   const palette = ['#e75a37', '#155e75', '#22a06b', '#8b5cf6', '#d69e2e', '#be4178', '#0f766e', '#6b7280'];
   const segments = profile?.role === 'manager' && staffFilter === 'all'
     ? visible.map((row, index) => ({ label: row.agentName, value: row.attended, color: palette[index % palette.length] }))
@@ -442,7 +443,7 @@ function ConversionTab() {
             <div><strong>{booked}</strong><span>Booked</span></div>
             <div><strong>{noShow}</strong><span>Did not attend</span></div>
             <div><strong>{fmtGHS(approvedCost)}</strong><span>Approved visit cost</span></div>
-            <div><strong>{attended ? fmtGHS(approvedCost / attended) : '—'}</strong><span>Cost per attendee</span></div>
+            <div><strong>{costedAttendees ? fmtGHS(approvedCost / costedAttendees) : '—'}</strong><span>Cost per costed attendee</span></div>
           </div>
           <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
         </div>
@@ -466,11 +467,11 @@ function ConversionTab() {
               </div>
               <div>
                 <div className={styles.budgetStatVal}>{s.matchedLeads}</div>
-                <div className={styles.budgetStatLbl}>Matched to a lead</div>
+                <div className={styles.budgetStatLbl}>Accessible linked leads</div>
               </div>
               <div>
                 <div className={styles.budgetStatVal}>{s.converted}</div>
-                <div className={styles.budgetStatLbl}>Fully paid linked leads</div>
+                <div className={styles.budgetStatLbl}>Fully paid linked leads · {s.matchedLeads ? Math.round(s.converted / s.matchedLeads * 100) : 0}%</div>
               </div>
               <div>
                 <div className={styles.budgetStatVal}>{s.costPerConversion === null ? '—' : fmtGHS(s.costPerConversion)}</div>
@@ -484,7 +485,7 @@ function ConversionTab() {
                   <span className={styles.budgetBreakdownValue}>{fmtGHS(s.attributedCost)}</span>
                 </div>
                 <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Attended visits with approved cost</span><span className={styles.budgetBreakdownValue}>{s.costedVisits} of {s.attended}</span></div>
-                <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Payments on linked leads</span><span className={styles.budgetBreakdownValue}>{fmtGHS(s.paidValue)}</span></div>
+                <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Cumulative payments on linked leads</span><span className={styles.budgetBreakdownValue}>{fmtGHS(s.paidValue)}</span></div>
               </div>
             )}
             {s.attributedCost === null && <p className={styles.reportHint}>No linked Site Visit Authorization cost data for this period&apos;s visits.</p>}

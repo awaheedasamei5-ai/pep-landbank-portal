@@ -61,33 +61,34 @@ async function loadReportSubmissions(report: SveDayReport, demoMode: boolean): P
 }
 
 async function loadReportCostAllocations(report: SveDayReport, demoMode: boolean): Promise<SveReportCostAllocation[]> {
-  if (demoMode || report.weeklyVisitForm?.status !== 'Finalized' || !report.weeklyVisitForm.approvedBy) return [];
+  if (demoMode) return report.entries.map((entry) => ({ visitId: entry.siteVisitId, clientName: entry.clientName, agentName: 'Demo staff', amount: null, linkedLead: false, attendance: 'unconfirmed' as const }));
   const client = getSupabaseClient();
   if (!client) throw new Error('Approved site-visit costs are unavailable.');
-  const visitRows: { id: string; name: string; agent_name: string | null; agent_key: string; lead_id: string | null }[] = [];
+  const approved = report.weeklyVisitForm?.status === 'Finalized' && !!report.weeklyVisitForm.approvedBy;
+  const visitRows: { id: string; name: string; agent_name: string | null; agent_key: string; lead_id: string | null; attended: boolean | null }[] = [];
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await client.from('site_visits')
-      .select('id,name,agent_name,agent_key,lead_id')
+      .select('id,name,agent_name,agent_key,lead_id,attended')
       .eq('visit_date', report.visitDate).is('deleted_at', null).order('id').range(offset, offset + 999);
     if (error) throw error;
     visitRows.push(...(data ?? []));
     if ((data ?? []).length < 1000) break;
   }
-  const visitById = new Map(visitRows.map((visit) => [visit.id, visit]));
   const ids = visitRows.map((visit) => visit.id);
-  const allocations: SveReportCostAllocation[] = [];
-  for (let index = 0; index < ids.length; index += 100) {
-    const { data, error } = await client.from('site_visit_cost_allocations')
-      .select('visit_id,amount').in('visit_id', ids.slice(index, index + 100));
-    if (error) throw error;
-    for (const row of data ?? []) {
-      const visit = visitById.get(row.visit_id);
-      if (!visit) continue;
-      allocations.push({ visitId: row.visit_id, clientName: visit.name,
-        agentName: visit.agent_name || visit.agent_key || 'Unassigned', amount: Number(row.amount), linkedLead: !!visit.lead_id });
+  const costByVisit = new Map<string, number>();
+  if (approved) {
+    for (let index = 0; index < ids.length; index += 100) {
+      const { data, error } = await client.from('site_visit_cost_allocations')
+        .select('visit_id,amount').in('visit_id', ids.slice(index, index + 100));
+      if (error) throw error;
+      for (const row of data ?? []) costByVisit.set(row.visit_id, Number(row.amount));
     }
   }
-  return allocations;
+  return visitRows.map((visit) => ({
+    visitId: visit.id, clientName: visit.name, agentName: visit.agent_name || visit.agent_key || 'Unassigned',
+    amount: costByVisit.get(visit.id) ?? null, linkedLead: !!visit.lead_id,
+    attendance: visit.attended === true ? 'attended' : visit.attended === false ? 'no-show' : 'unconfirmed',
+  }));
 }
 
 async function sveFeedbackThankYouTemplate(): Promise<string | null> {
@@ -573,7 +574,7 @@ export function useConversionAnalytics(range: PeriodRange | null) {
           attended: visits.filter((v) => v.attended === true).length,
           noShow: visits.filter((v) => v.attended === false).length,
           unconfirmed: visits.filter((v) => v.attended === null).length,
-          matchedLeads: matchedLeadIds.size,
+          matchedLeads: matchedLeads.length,
           converted,
           paidValue: matchedLeads.reduce((sum, lead) => sum + Math.max(0, lead.amtPaid), 0),
           costedVisits,
