@@ -14,6 +14,7 @@ import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
+import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
 import type { Lead, SiteVisit, SveDayReport, SveDayReportEntry, SveDayReportPatch, SveSubmissionRecord } from '../../../types/domain';
@@ -255,31 +256,6 @@ export function useSveDayReportsList() {
   return useQuery({ queryKey: ['sveDayReports'], queryFn: () => getDataSource(demoMode).sve.listDayReports() });
 }
 
-// Real user ask: "site visit experience... apps, we would be able to
-// delete logged data from our apps and it effects at the other ends of
-// the system in real time." Deletes the underlying invite/submission
-// (so the client's feedback is genuinely gone, not just hidden from one
-// report -- also clears it from the "Send invite" tab's own list, which
-// reads the same two tables) AND re-saves the day report with that entry
-// filtered out of its `entries` snapshot, since getOrCreateDayReport
-// only derives entries once and never re-syncs afterward.
-export function useDeleteSveEntry() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ reportId, entries, siteVisitId, submissionId }: { reportId: string; entries: SveDayReportEntry[]; siteVisitId: string; submissionId: string | null }) => {
-      const ds = getDataSource(demoMode);
-      await ds.sve.deleteInviteAndSubmission(siteVisitId, submissionId);
-      return ds.sve.saveDayReport(reportId, { entries: entries.filter((e) => e.siteVisitId !== siteVisitId) });
-    },
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['sveDayReport', updated.visitDate], updated);
-      queryClient.invalidateQueries({ queryKey: ['sveDayReports'] });
-      queryClient.invalidateQueries({ queryKey: ['sveVisits'] });
-    },
-  });
-}
-
 // Stage 1 of the two-stage AI pass, real user ask: "the ai analyzes all
 // the submission, then build it into client after client feedback
 // section with what each client is saying." One call per client (not one
@@ -365,6 +341,8 @@ export function useSendSveDayReport() {
         // Missing/blocked logo shouldn't stop the report from generating.
       }
       const [attendance, submissions, allocations] = await Promise.all([loadReportAttendance(report, demoMode), loadReportSubmissions(report, demoMode), loadReportCostAllocations(report, demoMode)]);
+      const publishBlocker = svePublishReadiness(report, attendance);
+      if (publishBlocker) throw new Error(publishBlocker);
       const doc = buildSveDayReportPdf(report, logo, profile?.name, attendance, submissions, allocations);
       const blob = doc.output('blob');
       const token = await ds.sve.issueDayReportLink(report.id, blob, profile?.key ?? '', profile?.name ?? '');
@@ -589,3 +567,4 @@ export function useConversionAnalytics(range: PeriodRange | null) {
 }
 
 export type { SveDayReportEntry };
+

@@ -310,10 +310,15 @@ export function buildSveExecutiveReportPdf(
       paragraph('What the client would improve', survey.improvementSuggestions);
       paragraph('Additional client comments', survey.additionalComments);
     }
-    section('Site manager assessment');
-    paragraph('Original manager debrief', reviewDigest(entry.managerReview) || 'Not recorded');
-    if (entry.managerNotesAi) paragraph('Edited manager wording / not client testimony', entry.managerNotesAi);
-    if (entry.aiFeedbackSummary) paragraph('AI summary / not the original response', entry.aiFeedbackSummary);
+    if (attendanceByVisitId[entry.siteVisitId] === 'no-show') {
+      section('Rescheduling follow-up');
+      paragraph('Manager follow-up record', entry.noShowFollowUp || 'No follow-up note recorded yet.');
+    } else {
+      section('Site manager assessment');
+      paragraph('Original manager debrief', reviewDigest(entry.managerReview) || 'Not recorded');
+      if (entry.managerNotesAi) paragraph('Edited manager wording / not client testimony', entry.managerNotesAi);
+      if (entry.aiFeedbackSummary) paragraph('AI summary / not the original response', entry.aiFeedbackSummary);
+    }
   });
 
   header('Financial allocation');
@@ -381,3 +386,4 @@ export function buildSveExecutiveReportPdf(
   }
   return doc;
 }
+

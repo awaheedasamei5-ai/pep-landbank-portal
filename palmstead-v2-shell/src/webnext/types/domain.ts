@@ -1624,6 +1624,7 @@ export interface SveDayReportEntry {
   aiFeedbackSummary: string | null;
   managerReview: SveReviewAnswers | null;
   managerNotesAi: string | null;
+  noShowFollowUp?: string | null;
 }
 
 export interface SveDayReview {
