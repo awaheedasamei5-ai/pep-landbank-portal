@@ -220,6 +220,13 @@
   .detailRow { flex-wrap: wrap; }
   .detailLabel { min-width: 0; width: 100%; }
   .reviewGrid { grid-template-columns: 1fr; }
+  .feedbackCard .row { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 6px 10px; padding: 12px; }
+  .feedbackCard .avatar { grid-column: 1; grid-row: 1 / 3; }
+  .feedbackCard .rowMain { grid-column: 2; min-width: 0; }
+  .feedbackCard .right { grid-column: 2; width: auto; margin: 0; }
+  .feedbackCard .attendanceRow { margin-top: 5px; }
+  .feedbackCard .feedbackTools { padding: 8px 12px 11px; }
+  .feedbackCard .copyBtn { margin-top: 0; }
 }
 
 .reviewField { margin-top: 10px; }

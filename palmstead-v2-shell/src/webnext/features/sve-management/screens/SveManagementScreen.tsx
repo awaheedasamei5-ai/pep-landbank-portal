@@ -272,7 +272,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
             const eligibility = sveInviteEligibility(siteVisit);
             const canMark = !siteVisit.deletedAt && validVisitDate(siteVisit.visitDate) && siteVisit.visitDate <= new Date().toISOString().slice(0, 10);
             return (
-              <div className={styles.card} key={siteVisit.id}>
+              <div className={`${styles.card} ${styles.feedbackCard}`} key={siteVisit.id}>
                 <div className={styles.row}>
                   <span className={styles.avatar}>{initials(siteVisit.name)}</span>
                   <div className={styles.rowMain}>
