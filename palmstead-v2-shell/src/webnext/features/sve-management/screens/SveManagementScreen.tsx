@@ -617,12 +617,31 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   // "adjusting state when a prop changes" pattern) rather than an effect,
   // so it doesn't cost an extra render on every report update.
   const [loadedUpdatedAt, setLoadedUpdatedAt] = useState<string | null>(null);
-  if (report && report.updatedAt !== loadedUpdatedAt) {
-    setLoadedUpdatedAt(report.updatedAt);
-    setEntries(report.entries);
-    setSiteSummary(report.siteSummary ?? '');
-    setSiteSummaryAi(report.siteSummaryAi);
-    setDayReview(report.dayReview ?? {});
+  const [loadedEntryVersion, setLoadedEntryVersion] = useState('');
+  const entryVersion = report?.entries.map((entry) => `${entry.siteVisitId}:${entry.submissionId ?? ''}:${entry.clientName}:${entry.clientContact}`).join('|') ?? '';
+  if (report && (report.updatedAt !== loadedUpdatedAt || entryVersion !== loadedEntryVersion)) {
+    setLoadedEntryVersion(entryVersion);
+    if (report.updatedAt !== loadedUpdatedAt) {
+      setLoadedUpdatedAt(report.updatedAt);
+      setEntries(report.entries);
+      setSiteSummary(report.siteSummary ?? '');
+      setSiteSummaryAi(report.siteSummaryAi);
+      setDayReview(report.dayReview ?? {});
+    } else {
+      // A new booking or client survey arrived while this draft was open.
+      // Keep unsaved manager notes while refreshing source details.
+      setEntries((current) => report.entries.map((fresh) => {
+        const local = current.find((entry) => entry.siteVisitId === fresh.siteVisitId);
+        if (!local) return fresh;
+        return {
+          ...fresh,
+          managerReview: local.managerReview,
+          managerNotesAi: local.managerNotesAi,
+          noShowFollowUp: local.noShowFollowUp,
+          aiFeedbackSummary: local.submissionId === fresh.submissionId ? local.aiFeedbackSummary : null,
+        };
+      }));
+    }
   }
 
   if (isLoading || !report) {
