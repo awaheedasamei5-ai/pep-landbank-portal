@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 25852)
-Total output lines: 2545
-
 // App-level domain types -- deliberately only the fields Phase 1's Home/
 // StreakCard slice actually touches. Widened as later phases port more of
 // index.html's DB shape (leads/payments/schedule_items/etc.).
@@ -921,7 +918,590 @@ export type PlotStatus =
   | "Subdivided"
   | "Reserved"
   | "Held for Approval"
-…5852 tokens truncated…hem to manager + the 'elias'/'emmanuel'/
+  | "Blocked"
+  | "Disputed"
+  | "Archived";
+export type PlotUnitKind = "whole" | "half";
+
+// Deliberately its own type, not a reuse of PlotType above -- that one
+// is the SALES unit a client buys (Full/Half, drives pricing/quotation/
+// contract logic everywhere it's used). This is the PHYSICAL INVENTORY
+// classification (Plot.plotType only), where a real land parcel can be an
+// irregular "Partial" piece (per the real supplied workbook -- factors
+// like 0.3/0.55/0.7, not just 0.5) that still gets sold, priced
+// proportionally to the parcel's real area, without ever needing
+// pricingFor()/contract logic to learn a third sales unit they don't
+// actually have a defined price/contract clause for.
+export type PlotClassification = "Full Plot" | "Half Plot" | "Partial Plot";
+
+// Real RLS on this table (confirmed live) restricts read/write to manager
+// or specifically the 'elias'/'emmanuel' staff keys -- not every agent.
+// This screen should only ever be reachable by those roles/keys, matching
+// how Sales Desk gates it.
+// width_ft/length_ft/areaSqft/section: real columns (added 2026-09-04,
+// Master Spec 7.1/7.2 -- "the system must model actual dimensions and
+// area, not only a binary Full/Half label"). areaSqft is a real generated
+// column (width_ft * length_ft), never written directly.
+// factor/customerCode: also added 2026-09-04, from the real supplied
+// workbook (ALLOCATION SHEET - ROYAL PALM.xlsx) -- factor is the
+// workbook's own fractional unit multiplier (1=full, 0.5=half, irregular
+// values like 0.3/0.55/0.7 for Partial Plot); customerCode is the
+// workbook's legacy customer identifier (C0xx scheme), adopted as the
+// plot/client-facing ID for allocations going forward too, per explicit
+// user decision -- not retrofitted onto live Pipeline leads, which stay
+// identified by their own real Lead ID (fuzzy name-matching 330+ historical
+// customers against live leads was ruled out as unreliable for this pass).
+// All 414 real plots from the workbook were imported 2026-09-04, replacing
+// the smaller placeholder/partial dataset that existed before.
+export interface Plot {
+  id: string;
+  site: string;
+  section: string | null;
+  plotNumber: string;
+  plotType: PlotClassification;
+  status: PlotStatus;
+  price: number | null;
+  clientName: string | null;
+  clientContact: string | null;
+  agentKey: string | null;
+  notes: string | null;
+  unitKind: PlotUnitKind;
+  parentPlotId: string | null;
+  widthFt: number | null;
+  lengthFt: number | null;
+  areaSqft: number | null;
+  factor: number | null;
+  customerCode: string | null;
+  // Real column `lead_id` (added Phase E, client-ID cross-app integration
+  // plan) -- set by confirm_allocation() alongside the pre-existing
+  // free-text client_name/client_contact, which stay as-is for plots
+  // allocated outside the normal flow. Closes the Pipeline -> Allocation
+  // -> Plot identity chain: the plot now knows which real lead it belongs
+  // to, not just a name string.
+  leadId: string | null;
+}
+
+export interface NewPlot {
+  site: string;
+  section?: string | null;
+  plotNumber: string;
+  plotType: PlotClassification;
+  status: PlotStatus;
+  price?: number | null;
+  clientName?: string | null;
+  clientContact?: string | null;
+  agentKey?: string | null;
+  notes?: string | null;
+  widthFt?: number | null;
+  lengthFt?: number | null;
+  factor?: number | null;
+  customerCode?: string | null;
+}
+
+export interface PlotUpdate {
+  status?: PlotStatus;
+  plotType?: PlotClassification;
+  price?: number | null;
+  clientName?: string | null;
+  clientContact?: string | null;
+  agentKey?: string | null;
+  section?: string | null;
+  widthFt?: number | null;
+  lengthFt?: number | null;
+  notes?: string | null;
+  factor?: number | null;
+  customerCode?: string | null;
+}
+
+// Not a real table -- there is no clients master table in production (confirmed
+// live: client_portal_access only covers clients with a portal PIN, ~9 of 105
+// real leads, and is a login record, not a client roster). A Client is a
+// client-side aggregation over `leads`, grouped the same way production's own
+// RLS matches a client to their records: normalized lower/trim(name) + last-9-
+// digits(contact). See features/clients/lib/groupClients.ts.
+export interface Client {
+  name: string;
+  contact: string;
+  leadIds: string[];
+  leadCount: number;
+  totalValue: number;
+  totalPaid: number;
+  latestDate: string;
+}
+
+// Real table (confirmed live, 25 columns, 43 real rows). RLS: agent sees/
+// edits only their own (agent_key = my_key()), plus manager and a small
+// staff allowlist ('elias','emmanuel','elizabeth') see/edit all -- same
+// shape as site_visits_ins/_sel/_upd/_del policies. `status` exists in the
+// schema but every real row today is 'Pending' -- it's effectively unused
+// in practice, not a working outcome tracker yet, so it's modelled as a
+// plain string rather than a closed enum.
+// feedbackAfter/keyNextSteps are real columns but populated *after* a visit
+// happens (a follow-up log, not part of creation) -- deliberately excluded
+// from NewSiteVisit below; editing them is a distinct later piece of work,
+// same discipline as leaving live payment recording unwired.
+export interface SiteVisit {
+  id: string;
+  agentKey: string;
+  agentName: string;
+  name: string;
+  contact: string;
+  site: string;
+  plot: string | null;
+  visitDate: string;
+  visitTime: string | null;
+  people: number | null;
+  transport: string | null;
+  pickup: string | null;
+  placeOfWork: string | null;
+  position: string | null;
+  nationality: string | null;
+  purpose: string | null;
+  discussionSoFar: string | null;
+  keyUnderstanding: string | null;
+  feedbackAfter: string | null;
+  keyNextSteps: string | null;
+  source: string | null;
+  accompanied: string | null;
+  notes: string | null;
+  status: string;
+  createdAt: string;
+  // Real column added this session (site_visits.lead_id) -- closes Master
+  // Spec Section 4's named gap: "no FK from site_visits to a lead at all
+  // today." Nullable: a site visit can genuinely happen for a walk-in
+  // prospect with no pipeline record yet, so linking stays optional, not
+  // mandatory. Historical rows were backfilled by an exact name+contact
+  // match against `leads`; new ones are set explicitly by the picker on
+  // AddSiteVisitScreen instead of relying on fuzzy matching going forward.
+  leadId: string | null;
+  // Real column added 2026-11-05 (Phase B, docs/plans/43 section 2.1):
+  // "who showed up vs. who booked" had no field anywhere -- `status` is a
+  // free-text scheduling status, not an attendance flag. null = not yet
+  // marked by the site manager; true = actually showed up; false = booked
+  // but did not attend. Lives here (not in sve_day_reports' own entries
+  // jsonb) because attendance is a fact about the visit itself.
+  attended: boolean | null;
+  // Real columns added 2026-09-05 (Master Spec 9.4: "Delete icon must
+  // work. Deletion requires confirmation and reason; it archives/cancels
+  // the visit and preserves audit history.") -- a soft cancel via UPDATE,
+  // never a hard DELETE, so the row (and its costs/history) survives.
+  deletedAt: string | null;
+  deletedBy: string | null;
+  deletedByName: string | null;
+  cancellationReason: string | null;
+  // Real columns added 2026-09-05 -- de-dupe tracking for the two
+  // scheduled client reminder SMS (send_site_visit_reminders(), run by
+  // pg_cron daily at 18:00 the evening before, and 07:00 the morning of),
+  // so a visit is never reminded twice. Read-only here -- only the
+  // server-side function ever sets these.
+  advanceReminderSentAt: string | null;
+  finalReminderSentAt: string | null;
+  // Real columns added 2026-09-12 (user ask: delete icon offers "Remove
+  // completely" or "Reschedule" -- moving the visit to a new date/time
+  // instead of cancelling it, tagged with who moved it and what date it
+  // was moved from).
+  rescheduledAt: string | null;
+  rescheduledBy: string | null;
+  rescheduledByName: string | null;
+  previousVisitDate: string | null;
+}
+
+export interface NewSiteVisit {
+  name: string;
+  contact: string;
+  site: string;
+  plot?: string;
+  visitDate: string;
+  visitTime?: string;
+  people?: number;
+  transport?: string;
+  pickup?: string;
+  placeOfWork?: string;
+  position?: string;
+  nationality?: string;
+  purpose?: string;
+  discussionSoFar?: string;
+  keyUnderstanding?: string;
+  // Real v1 fields (formSiteVisit(), index.html:16234-16235): v1's own
+  // "Notes (optional -- can fill now or after the visit)" section lets
+  // these be captured at REQUEST time too, not only after the visit --
+  // previously only settable via a later update, never at creation.
+  feedbackAfter?: string;
+  keyNextSteps?: string;
+  source?: string;
+  accompanied?: string;
+  notes?: string;
+  leadId?: string;
+}
+
+// Real table `activity_log` (this is the CRM contact-log, distinct from
+// `audit_events` -- see PHASE0_INVENTORY.md #3). `leadId` is a real
+// column added this session, backfilled by exact-name match against
+// `leads` for historical rows; every new write from the four payment
+// RPCs (approve/decline/flag-correction/resubmit) sets it explicitly.
+// Feeds Pipeline Detail's new Activity section (Master Spec Section 4's
+// "combined activity timeline").
+export interface ActivityLogEntry {
+  id: string;
+  agentKey: string;
+  agentName: string | null;
+  client: string;
+  action: string;
+  detail: string | null;
+  note: string | null;
+  method: string | null;
+  follow: string | null;
+  // docs/plans/28-company-leads-engagement-upgrade-plan.md -- new real
+  // column (migration activity_log_call_log_upgrade), the real Call
+  // Log's outcome field (e.g. "Reached — interested", "No answer").
+  outcome: string | null;
+  createdAt: string;
+  leadId: string | null;
+}
+
+// Real table `client_cost_attributions` (docs/plans/43 §4.2, Phase G): a
+// real, queryable per-client cost ledger, so "how much has the company
+// spent on this client" is a direct sum instead of a cross-table
+// reconstruction. Populated server-side by a trigger on
+// site_visits.attended (sync_site_visit_cost_attribution) -- never written
+// to directly from the client. source_type is 'site_visit' only for now;
+// banner-sourced attribution is explicitly out of scope (banners has no
+// cost field today).
+export interface ClientCostAttribution {
+  id: string;
+  leadId: string;
+  sourceType: string;
+  sourceId: string;
+  amount: number;
+  note: string | null;
+  createdAt: string;
+}
+
+// Real table (confirmed live, 15 columns, 1 real row). CONFIRMED LIVE BUG
+// (2026-08-29, see project-referral-integrity-bug memory): the real UPDATE
+// RLS policy (referrals_upd_staff) has no WITH CHECK clause tying a status
+// change to a real referred lead / 30% deposit -- only the safe
+// clear_referral() RPC enforces that, and RLS doesn't force callers through
+// it. The one real production row was cleared bypassing that RPC (its
+// referred_lead_id is null, which the RPC would have rejected).
+// Deliberate scope boundary because of this: this app never calls a direct
+// UPDATE on referrals' status. There is no "mark cleared" UI here at all --
+// read-only list + create only, same discipline as leaving live payment
+// recording unwired. A future clear/payout screen must call clear_referral()
+// exclusively, never .update().
+//
+// RLS also means an agent only ever sees referrals whose referrer_lead_id
+// points at one of their OWN leads (or is staff/manager) -- there is no
+// agent_key column on this table at all. So the create flow requires
+// picking one of the agent's own existing leads as the referrer, both to
+// satisfy that real constraint and so the agent can see their own referral
+// again afterward.
+export interface Referral {
+  id: string;
+  referrerLeadId: string | null;
+  referrerName: string;
+  referrerContact: string | null;
+  referredName: string;
+  referredContact: string;
+  referredLocation: string | null;
+  referredNoPlots: number;
+  referredLeadId: string | null;
+  status: string;
+  pointsAwarded: number;
+  source: string;
+  createdByKey: string | null;
+  createdAt: string;
+  clearedAt: string | null;
+  archived: boolean;
+}
+
+export interface NewReferral {
+  referrerLeadId: string;
+  referredName: string;
+  referredContact: string;
+  referredLocation?: string;
+  referredNoPlots?: number;
+}
+
+// Real table (confirmed live, 13 columns, 2 real rows), agent-scoped via
+// agent_key exactly like site_visits/leads. No status/owner/resolution
+// fields exist here (unlike the structurally similar but purpose-different
+// `complaints` table, which has a real ticket workflow) -- this is a
+// contact-log shape: `follow`/`followDate` is the only follow-up
+// mechanism, both free text/nullable, not a worked queue. `types` is a
+// real comma-joined free-text column in production (not an array or
+// enum), e.g. "Plot Availability,Site Visit,Price" -- modelled as a plain
+// string here and split/joined at the UI layer to match the real shape
+// exactly rather than inventing a differently-typed column.
+export interface Enquiry {
+  id: string;
+  agentKey: string;
+  agentName: string | null;
+  name: string | null;
+  contact: string | null;
+  leadId: string | null;
+  location: string | null;
+  types: string | null;
+  plot: string | null;
+  source: string | null;
+  details: string | null;
+  follow: string | null;
+  followDate: string | null;
+  createdAt: string;
+  // Real columns added 2026-09-05 (user ask: "what stage is it at
+  // closed/escalated to another staff or etc") -- enquiries previously had
+  // no status or assignment concept at all, unlike complaints which
+  // already had both (just not wired to reach the assignee -- fixed the
+  // same day).
+  status: string;
+  owner: string | null;
+}
+
+export interface NewEnquiry {
+  name: string;
+  contact: string;
+  location?: string;
+  types?: string[];
+  plot?: string;
+  source?: string;
+  details?: string;
+  follow?: string;
+  followDate?: string;
+}
+
+export interface EnquiryUpdate {
+  status?: string;
+  owner?: string;
+  follow?: string;
+  followDate?: string;
+}
+
+// Real table `attendance_log` (confirmed live, 17 columns) -- currently 0
+// rows in production, a genuinely unused-so-far feature, not a guess.
+// Exactly ONE row per (staff_key, work_date), enforced by a real unique
+// index -- sign-in creates the row, sign-out is an UPDATE to the same row,
+// never a second row. RLS: staff insert/select/update their own
+// (staff_key = my_key()), manager sees/edits all, only manager deletes --
+// same shape as site_visits. No RPC exists (no clock_in()/clock_out()) --
+// the app itself must check "does today's row already exist" before
+// inserting, and "is sign_out_at already set" before updating, since the
+// unique index would otherwise surface as a raw constraint-violation error.
+// Corrected 2026-09-04: office_lat/office_lng/office_radius_meters/
+// attendance_cutoff_time DO exist on app_config (confirmed live) -- an
+// earlier pass here wrongly assumed they didn't and left late/off-site
+// pure self-report. AttendanceScreen now computes both for real (Config's
+// geofence + cutoff-time, via shared/lib/geolocation.ts's haversineMeters)
+// and forces a reason when either is genuinely true, matching
+// index.html's own checkOffSite()/late-cutoff logic; these columns still
+// just store whatever was determined, self-reported or computed.
+export interface AttendanceRecord {
+  id: string;
+  staffKey: string;
+  staffName: string | null;
+  workDate: string;
+  signInAt: string | null;
+  signInLat: number | null;
+  signInLng: number | null;
+  signOutAt: string | null;
+  signOutLat: number | null;
+  signOutLng: number | null;
+  notes: string | null;
+  createdAt: string;
+  lateReason: string | null;
+  signInReason: string | null;
+  signOutReason: string | null;
+  isOffSiteIn: boolean | null;
+  isOffSiteOut: boolean | null;
+  signInPhoto: string | null;
+  // Real columns added 2026-09-05 (Master Spec 11.1: "Store photo,
+  // timestamp, coordinates, accuracy, late/off-site reason and
+  // device/session metadata") -- accuracy was already read from the
+  // browser's geolocation API (shared/lib/geolocation.ts) but discarded
+  // before reaching here; device metadata was never captured at all.
+  signInAccuracyMeters: number | null;
+  signOutAccuracyMeters: number | null;
+  deviceInfo: string | null;
+}
+
+export interface SignInInput {
+  lat?: number;
+  lng?: number;
+  accuracy?: number;
+  deviceInfo?: string;
+  offSite?: boolean;
+  reason?: string;
+  late?: boolean;
+  lateReason?: string;
+  // Real column sign_in_photo (confirmed live) -- a resized JPEG data URI,
+  // matching index.html's captureSelfie()/resizeImageToB64 pattern. Never
+  // populated before this -- the column existed, nothing wrote to it.
+  photo?: string;
+}
+
+export interface SignOutInput {
+  lat?: number;
+  lng?: number;
+  accuracy?: number;
+  offSite?: boolean;
+  reason?: string;
+}
+
+// Real table `attendance_notes` (new, Master Spec 11.3: "Praise / Warning
+// action with reason and audit trail" -- zero precedent in index.html,
+// confirmed via exhaustive grep, so this schema is new rather than ported).
+// staff_key/work_date are plain columns, not a foreign key onto
+// attendance_log -- a warning must be issuable against an Absent day too,
+// which has no attendance_log row at all. Append-only by design (no
+// update/delete RLS policy): an audit trail that could be edited or
+// deleted after the fact isn't an audit trail (same lesson already
+// learned the hard way on payment corrections -- see
+// pipeline-payment-integrity in project memory).
+export interface AttendanceNote {
+  id: string;
+  staffKey: string;
+  staffName: string;
+  kind: "praise" | "warning";
+  reason: string;
+  workDate: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+// ATTENDANCE_BLUEPRINT.md §13 -- distinct from AttendanceException (ask
+// permission ahead of time): this is Management labeling an off-site
+// sign-in/out AFTER it already happened, real Master Spec 11.2 requirement.
+// `classification` is a real enum column (added 2026-09-11), not encoded
+// into `note` -- the whole point of this session's schema work has been
+// avoiding exactly that kind of string-prefix hack.
+export interface AttendanceReview {
+  id: string;
+  attendanceLogId: string;
+  staffKey: string;
+  staffName: string;
+  reviewType: "exception";
+  status: "pending" | "reviewed";
+  classification: "authorized" | "exception" | null;
+  note: string | null;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+// Real tables `memos` + `memo_recipients` (confirmed live, 6 real memo
+// rows) -- NOT a filtered view of the separate `messages` table used for
+// other things (plot requests, critical alerts). A memo has one primary
+// addressee (to_key/to_name) plus an optional CC list via memo_recipients
+// rows (sender-insert-only). "Draft" is a real `status='draft'` value the
+// recipient literally cannot SELECT yet (RLS blocks it) -- sending is a
+// plain UPDATE flipping status to 'sent', not a separate action/RPC.
+// body_html is real column name/intent (rich text), but this app
+// deliberately treats it as PLAIN TEXT end to end -- never rendered via
+// dangerouslySetInnerHTML -- to avoid taking on stored-XSS risk for a
+// first-cut screen. Newlines are preserved via CSS white-space, not markup.
+export interface Memo {
+  id: string;
+  fromKey: string;
+  fromName: string;
+  toKey: string;
+  toName: string;
+  subject: string;
+  bodyHtml: string;
+  parentId: string | null;
+  kind: string;
+  createdAt: string;
+  read: boolean;
+  status: string;
+}
+
+export interface MemoRecipient {
+  id: string;
+  memoId: string;
+  staffKey: string;
+  staffName: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface NewMemo {
+  toKey: string;
+  toName: string;
+  subject: string;
+  bodyHtml: string;
+  status: "draft" | "sent";
+  cc?: { key: string; name: string }[];
+}
+
+// Company-wide aggregation for Manager Home -- confirmed live (2026-08-29)
+// that `leads`/`payments`/`complaints` RLS all let a real manager-role
+// session SELECT every row (leads_sel/payments_sel/complaints_sel), so
+// this is a real unfiltered query, not a client-side illusion. Computed
+// from `leads` alone (amtPaid/grandTotal per row) rather than also
+// summing `payments` separately -- same computation "My pipeline"
+// already uses, just company-wide instead of one agent's rows.
+export interface ManagerOverview {
+  totalLeads: number;
+  pipelineValue: number;
+  collected: number;
+  outstanding: number;
+  fullyPaidCount: number;
+  openComplaints: number;
+  siteVisitsCount: number;
+  stageFunnel: { stage: Stage; count: number }[];
+  byAgent: { key: string; name: string; leadCount: number; value: number }[];
+  // Real amount collected per month, oldest to newest, for the trailing 6
+  // months including the current one -- feeds the KPI strip's sparkline.
+  // Always length 6 (zero-filled for months with no payments), never
+  // synthetic/interpolated data.
+  collectedTrend: number[];
+}
+
+// Public, unauthenticated Site Visit Experience feedback form -- a
+// genuinely different access pattern from everything else in this app.
+// Confirmed live (2026-08-29) that RLS on the underlying tables is
+// closed to `anon` entirely (no token-based bypass existed), so this
+// goes through two new SECURITY DEFINER RPCs
+// (get_site_visit_invite/submit_site_visit_experience) added to BOTH
+// production and staging this session -- deliberately narrow (a token
+// lookup and one validated insert) rather than opening the tables
+// themselves to anon, which would make invite tokens enumerable via a
+// broad SELECT policy. See data/sveClient.ts, not data/source.ts --
+// this never goes through the demo/live DataSource seam because a
+// public visitor has no session/profile for demoMode to key off of.
+export interface SiteVisitInvite {
+  inviteId: string;
+  clientName: string | null;
+  site: string | null;
+  plot: string | null;
+  visitDate: string | null;
+  alreadySubmitted: boolean;
+}
+
+export type SveSubmitResult = "ok" | "already_submitted" | "not_found";
+
+export interface SveSubmissionInput {
+  fullName: string;
+  phone: string;
+  siteVisited?: string;
+  visitDate?: string;
+  journeyRating?: string;
+  siteManagerName?: string;
+  relationshipRating?: number;
+  handlingFeedback?: string;
+  siteDescriptionRating?: string;
+  belowExpectationReason?: string;
+  overallRating?: number;
+  npsScore?: number;
+  improvementSuggestions?: string;
+  purchaseIntent?: string;
+  additionalComments?: string;
+}
+
+// Staff-side records for the SAME site_visit_experience_invites/
+// _submissions tables the public form (SveFeedbackScreen) writes to via
+// RPC. These, by contrast, ARE staff-authenticated reads/writes -- real
+// RLS confirmed live restricts them to manager + the 'elias'/'emmanuel'/
 // 'elizabeth' allowlist, same shape as site_visits itself, so a screen
 // built on these is gated the same way Plot Inventory is gated. `token`
 // is deliberately left server-generated (the column's real default is
@@ -1961,5 +2541,4 @@ export interface DataCheckDismissal {
   dismissedAt: string;
   isCompanyWide: boolean;
 }
-
 
