@@ -31,6 +31,13 @@ function ghanaTimestamp(value: string | null): string {
 }
 
 export type SveReportAttendance = 'attended' | 'no-show' | 'unconfirmed' | 'cancelled';
+export type SveReportCostAllocation = {
+  visitId: string;
+  clientName: string;
+  agentName: string;
+  amount: number;
+  linkedLead: boolean;
+};
 
 function amount(value: number): string {
   return `GHS ${value.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -60,7 +67,7 @@ function reportFields(doc: jsPDF, initialY: number, fields: [string, string | nu
   return y;
 }
 
-export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string | null, generatedByName?: string | null, attendanceByVisitId: Record<string, SveReportAttendance> = {}, submissionsById: Record<string, SveSubmissionRecord> = {}): jsPDF {
+export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string | null, generatedByName?: string | null, attendanceByVisitId: Record<string, SveReportAttendance> = {}, submissionsById: Record<string, SveSubmissionRecord> = {}, costAllocations: SveReportCostAllocation[] = []): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const nextPage = () => {
@@ -106,6 +113,7 @@ export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string |
   y += 3;
 
   const budget = report.weeklyVisitForm;
+  const approvedActual = budget?.status === 'Finalized' && !!budget.approvedBy;
   if (y > 205) y = nextPage();
   y = sitePdfSectionBar(doc, y, pageW, 'AUTHORIZATION & LOGISTICS COST');
   if (budget) {
@@ -127,8 +135,8 @@ export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string |
     y += 5;
     y = reportFields(doc, y, [
       ['Authorization record', `${budget.id} · ${budget.status}${budget.approvedByName ? ` · approved by ${budget.approvedByName}` : ''}`],
-      ['Cost basis', `Variance is actual less estimate; a positive amount is over budget.${budget.status !== 'Finalized' ? ' This form is still Open, so recorded actuals are provisional.' : ''}`],
-      [budget.status === 'Finalized' ? 'Actual cost per confirmed attendee' : 'Provisional cost per confirmed attendee', attendedCount > 0 && actual > 0 ? amount(actual / attendedCount) : 'Not calculated: confirm attendance and recorded actual costs first.'],
+      ['Cost basis', approvedActual ? 'Approved actual. Variance is actual less estimate; a positive amount is over budget.' : 'Recorded actual is provisional until Management approval. No per-client cost is attributed yet.'],
+      ['Approved cost per confirmed attendee', approvedActual && attendedCount > 0 ? amount(actual / attendedCount) : 'Not available until actuals are approved and attendance confirmed.'],
     ], nextPage);
   } else {
     y = reportFields(doc, y, [['Cost status', 'No linked Site Visit Authorization form. Cost and cost-per-client are unavailable.']], nextPage);
@@ -142,6 +150,25 @@ export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string |
     y = reportFields(doc, y, [
       ['Site manager original notes', report.siteSummary],
       ...(report.siteSummaryAi ? [['AI-polished manager summary', report.siteSummaryAi] as [string, string]] : []),
+    ], nextPage);
+    y += 3;
+  }
+
+  const review = report.dayReview ?? {};
+  if (Object.values(review).some((value) => !!value?.trim())) {
+    if (y > 205) y = nextPage();
+    y = sitePdfSectionBar(doc, y, pageW, "SITE MANAGER'S OPERATIONS REVIEW");
+    y = reportFields(doc, y, [
+      ['Departure and return', `${review.departureTime || 'Not recorded'} / ${review.returnTime || 'Not recorded'}`],
+      ['Vehicle condition', review.vehicleCondition],
+      ['Air conditioning', review.airConditioning],
+      ['Site condition and readiness', review.siteReadiness],
+      ['Operational challenges', review.operationalChallenges],
+      ['Client complaints and themes', review.clientComplaints],
+      ['Safety or security incidents', review.safetyIncidents],
+      ['Actions taken', review.resolutions],
+      ['Staff and service observations', review.teamObservations],
+      ['Follow-up plan and owners', review.nextActions],
     ], nextPage);
     y += 3;
   }
@@ -175,6 +202,12 @@ export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string |
     const submission = entry.submissionId ? submissionsById[entry.submissionId] : null;
     const clientAnswers: [string, string | null][] = submission ? [
       ['Client survey submitted', ghanaTimestamp(submission.createdAt)],
+      ['Client answer — full name', submission.fullName],
+      ['Client answer — phone', submission.phone],
+      ['Client answer — site visited', submission.siteVisited],
+      ['Client answer — date of visit', submission.visitDate],
+      ['Client answer — site manager or agent', submission.siteManagerName],
+      ['Client answer — relationship rating', submission.relationshipRating == null ? null : `${submission.relationshipRating} / 5`],
       ['Client answer — overall rating', submission.overallRating == null ? null : `${submission.overallRating} / 5`],
       ['Client answer — NPS score', submission.npsScore == null ? null : String(submission.npsScore)],
       ['Client answer — journey to site', submission.journeyRating],
@@ -202,6 +235,39 @@ export function buildSveDayReportPdf(report: SveDayReport, logoDataUri: string |
     );
     y += 2;
   });
+
+  y = nextPage();
+  y = sitePdfSectionBar(doc, y, pageW, 'APPROVED COST BY STAFF AND CLIENT');
+  if (!approvedActual) {
+    y = reportFields(doc, y, [['Allocation status', 'No Management-approved actual is linked to this visit day. Client and staff costs are intentionally withheld.']], nextPage);
+  } else if (costAllocations.length === 0) {
+    y = reportFields(doc, y, [['Allocation status', 'No approved visit-level allocations are available to this account. Check attendance, authorization approval, and access to the allocation ledger.']], nextPage);
+  } else {
+    const byStaff = new Map<string, SveReportCostAllocation[]>();
+    for (const allocation of costAllocations) {
+      const rows = byStaff.get(allocation.agentName) ?? [];
+      rows.push(allocation);
+      byStaff.set(allocation.agentName, rows);
+    }
+    for (const [staffName, rows] of [...byStaff.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      if (y > 240) y = nextPage();
+      y = sitePdfSectionBar(doc, y, pageW, `${staffName} · ${rows.length} ATTENDED`);
+      y = reportFields(doc, y, [['Staff share of approved actual', amount(rows.reduce((sum, row) => sum + row.amount, 0))]], nextPage);
+      for (const row of rows.sort((a, b) => a.clientName.localeCompare(b.clientName))) {
+        y = reportFields(doc, y, [[`${row.clientName}${row.linkedLead ? '' : ' (pipeline link missing)'}`, amount(row.amount)]], nextPage);
+      }
+    }
+    const allocated = costAllocations.reduce((sum, row) => sum + row.amount, 0);
+    const actual = (budget?.vehicleRentalAct ?? 0) + (budget?.driversTipAct ?? 0) + (budget?.fuelAct ?? 0) + (budget?.refreshmentAct ?? 0) + (budget?.tntAct ?? 0);
+    if (y > 225) y = nextPage();
+    y = sitePdfSectionBar(doc, y, pageW, 'FINANCIAL RECONCILIATION');
+    y = reportFields(doc, y, [
+      ['Approved day actual', amount(actual)],
+      ['Sum allocated across attendees', amount(allocated)],
+      ['Difference', amount(actual - allocated)],
+      ['Status', Math.abs(actual - allocated) < 0.005 ? 'Reconciled to the pesewa.' : 'Not reconciled. Check missing visits or ledger access before relying on staff totals.'],
+    ], nextPage);
+  }
 
   pdfReportFooter(doc, 'Trulander JSF Limited');
   pdfGeneratedStamp(doc, generatedByName);

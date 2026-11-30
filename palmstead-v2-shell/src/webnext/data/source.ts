@@ -5394,6 +5394,7 @@ function createLiveDataSource(): DataSource {
         if ("entries" in patch) dbPatch.entries = patch.entries;
         if ("siteSummary" in patch) dbPatch.site_summary = patch.siteSummary;
         if ("siteSummaryAi" in patch) dbPatch.site_summary_ai = patch.siteSummaryAi;
+        if ("dayReview" in patch) dbPatch.day_review = patch.dayReview;
         if ("preparedBy" in patch) dbPatch.prepared_by = patch.preparedBy;
         if ("preparedByName" in patch) dbPatch.prepared_by_name = patch.preparedByName;
         const { data, error } = await client.from("sve_day_reports").update(dbPatch).eq("id", id).select().single();

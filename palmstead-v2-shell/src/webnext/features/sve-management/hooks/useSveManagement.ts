@@ -13,7 +13,7 @@ import { friendlyFunctionsInvokeError } from '../../../shared/lib/friendlyError'
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
-import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance } from '../lib/sveReportPdf';
+import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
 import type { Lead, SiteVisit, SveDayReport, SveDayReportEntry, SveDayReportPatch, SveSubmissionRecord } from '../../../types/domain';
@@ -58,6 +58,36 @@ async function loadReportSubmissions(report: SveDayReport, demoMode: boolean): P
     results.push(...(data ?? []).map(mapSveSubmissionRow));
   }
   return Object.fromEntries(results.map((row) => [row.id, row]));
+}
+
+async function loadReportCostAllocations(report: SveDayReport, demoMode: boolean): Promise<SveReportCostAllocation[]> {
+  if (demoMode || report.weeklyVisitForm?.status !== 'Finalized' || !report.weeklyVisitForm.approvedBy) return [];
+  const client = getSupabaseClient();
+  if (!client) throw new Error('Approved site-visit costs are unavailable.');
+  const visitRows: { id: string; name: string; agent_name: string | null; agent_key: string; lead_id: string | null }[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await client.from('site_visits')
+      .select('id,name,agent_name,agent_key,lead_id')
+      .eq('visit_date', report.visitDate).is('deleted_at', null).order('id').range(offset, offset + 999);
+    if (error) throw error;
+    visitRows.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
+  const visitById = new Map(visitRows.map((visit) => [visit.id, visit]));
+  const ids = visitRows.map((visit) => visit.id);
+  const allocations: SveReportCostAllocation[] = [];
+  for (let index = 0; index < ids.length; index += 100) {
+    const { data, error } = await client.from('site_visit_cost_allocations')
+      .select('visit_id,amount').in('visit_id', ids.slice(index, index + 100));
+    if (error) throw error;
+    for (const row of data ?? []) {
+      const visit = visitById.get(row.visit_id);
+      if (!visit) continue;
+      allocations.push({ visitId: row.visit_id, clientName: visit.name,
+        agentName: visit.agent_name || visit.agent_key || 'Unassigned', amount: Number(row.amount), linkedLead: !!visit.lead_id });
+    }
+  }
+  return allocations;
 }
 
 async function sveFeedbackThankYouTemplate(): Promise<string | null> {
@@ -333,8 +363,8 @@ export function useSendSveDayReport() {
       } catch {
         // Missing/blocked logo shouldn't stop the report from generating.
       }
-      const [attendance, submissions] = await Promise.all([loadReportAttendance(report, demoMode), loadReportSubmissions(report, demoMode)]);
-      const doc = buildSveDayReportPdf(report, logo, profile?.name, attendance, submissions);
+      const [attendance, submissions, allocations] = await Promise.all([loadReportAttendance(report, demoMode), loadReportSubmissions(report, demoMode), loadReportCostAllocations(report, demoMode)]);
+      const doc = buildSveDayReportPdf(report, logo, profile?.name, attendance, submissions, allocations);
       const blob = doc.output('blob');
       const token = await ds.sve.issueDayReportLink(report.id, blob, profile?.key ?? '', profile?.name ?? '');
       const link = `${APP_ORIGIN}/sve-report/${token}`;
@@ -383,8 +413,8 @@ export function useDownloadSveDayReportPdf() {
       } catch {
         // Missing/blocked logo shouldn't stop the report from generating.
       }
-      const [attendance, submissions] = await Promise.all([loadReportAttendance(saved, demoMode), loadReportSubmissions(saved, demoMode)]);
-      const doc = buildSveDayReportPdf(saved, logo, profile?.name, attendance, submissions);
+      const [attendance, submissions, allocations] = await Promise.all([loadReportAttendance(saved, demoMode), loadReportSubmissions(saved, demoMode), loadReportCostAllocations(saved, demoMode)]);
+      const doc = buildSveDayReportPdf(saved, logo, profile?.name, attendance, submissions, allocations);
       const filename = sveDayReportFilename(saved.visitDate);
       doc.save(filename);
       logDownload(filename, 'pdf', doc.output('datauristring'));
@@ -453,8 +483,13 @@ export interface SalespersonConversionStats {
   agentKey: string;
   agentName: string;
   visitorsBrought: number;
+  attended: number;
+  noShow: number;
+  unconfirmed: number;
   matchedLeads: number;
   converted: number;
+  paidValue: number;
+  costedVisits: number;
   attributedCost: number | null;
   costPerConversion: number | null;
 }
@@ -464,16 +499,31 @@ function useAllLeadsForConversion() {
   return useQuery({ queryKey: ['leadsForConversion'], queryFn: () => getDataSource(demoMode).leads.listAll() });
 }
 
-function useAllWeeklyVisitForms() {
+function useApprovedVisitAllocations() {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['weeklyVisitFormsAll'], queryFn: () => getDataSource(demoMode).weeklyVisitForms.listAll() });
+  return useQuery({
+    queryKey: ['sveApprovedVisitAllocations'],
+    queryFn: async (): Promise<{ visit_id: string; amount: number }[]> => {
+      if (demoMode) return [];
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Approved site-visit costs are unavailable.');
+      const rows: { visit_id: string; amount: number }[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await client.from('site_visit_cost_allocations')
+          .select('visit_id,amount').order('visit_id').range(offset, offset + 999);
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if ((data ?? []).length < 1000) return rows;
+      }
+    },
+  });
 }
 
 export function useConversionAnalytics(range: PeriodRange | null) {
   const { data: visitStatuses, isLoading: visitsLoading } = useSveVisits();
   const { data: leads, isLoading: leadsLoading } = useAllLeadsForConversion();
   const { data: staff, isLoading: staffLoading } = useStaffDirectory();
-  const { data: forms, isLoading: formsLoading } = useAllWeeklyVisitForms();
+  const { data: allocations, isLoading: costsLoading } = useApprovedVisitAllocations();
 
   const stats = useMemo<SalespersonConversionStats[]>(() => {
     if (!visitStatuses || !leads || !staff) return [];
@@ -485,23 +535,11 @@ export function useConversionAnalytics(range: PeriodRange | null) {
     const leadsById = new Map<string, Lead>(leads.map((l) => [l.id, l]));
     const isPurchased = (l: Lead) => l.grandTotal > 0 && l.amtPaid >= l.grandTotal;
 
-    // Real per-day actual-spend total (Phase C's own formula, reused
-    // rather than re-derived) keyed by visit_date, so the cost attributed
-    // to a salesperson's visits can be looked up per day without a second
-    // round-trip per date.
-    const spentByDate = new Map<string, number>();
-    for (const f of forms ?? []) {
-      const total = f.vehicleRentalAct + f.driversTipAct + f.fuelAct + f.refreshmentAct + f.tntAct;
-      spentByDate.set(f.visitDate, (spentByDate.get(f.visitDate) ?? 0) + total);
-    }
-    // Company-wide attended headcount per day -- the same denominator
-    // Phase C's "per attended client" figure uses, needed here to split
-    // one day's shared transport/refreshment spend across whichever
-    // salespeople actually brought attended clients that day.
-    const attendedCountByDate = new Map<string, number>();
-    for (const v of visitsInPeriod) {
-      if (v.attended === true) attendedCountByDate.set(v.visitDate, (attendedCountByDate.get(v.visitDate) ?? 0) + 1);
-    }
+    // The database ledger contains only approved actuals and accounts for
+    // every attendee (including visitors without a linked pipeline lead).
+    // Never divide a form total over this filtered subset: that would
+    // misattribute spending when dates or staff access are filtered.
+    const costByVisit = new Map((allocations ?? []).map((row) => [row.visit_id, Number(row.amount)]));
 
     const byAgent = new Map<string, SiteVisit[]>();
     for (const v of visitsInPeriod) {
@@ -519,30 +557,34 @@ export function useConversionAnalytics(range: PeriodRange | null) {
         const converted = matchedLeads.filter(isPurchased).length;
 
         let attributedCost = 0;
-        let hasAnyCostData = false;
+        let costedVisits = 0;
         for (const v of visits) {
           if (v.attended !== true) continue;
-          const dayTotal = spentByDate.get(v.visitDate);
-          const dayAttended = attendedCountByDate.get(v.visitDate);
-          if (dayTotal === undefined || !dayAttended) continue;
-          hasAnyCostData = true;
-          attributedCost += dayTotal / dayAttended;
+          const visitCost = costByVisit.get(v.id);
+          if (visitCost === undefined) continue;
+          costedVisits += 1;
+          attributedCost += visitCost;
         }
 
         return {
           agentKey,
           agentName: staffNameByKey.get(agentKey) ?? agentKey,
           visitorsBrought: visits.length,
+          attended: visits.filter((v) => v.attended === true).length,
+          noShow: visits.filter((v) => v.attended === false).length,
+          unconfirmed: visits.filter((v) => v.attended === null).length,
           matchedLeads: matchedLeadIds.size,
           converted,
-          attributedCost: hasAnyCostData ? attributedCost : null,
-          costPerConversion: hasAnyCostData && converted > 0 ? attributedCost / converted : null,
+          paidValue: matchedLeads.reduce((sum, lead) => sum + Math.max(0, lead.amtPaid), 0),
+          costedVisits,
+          attributedCost: costedVisits > 0 ? attributedCost : null,
+          costPerConversion: costedVisits > 0 && converted > 0 ? attributedCost / converted : null,
         };
       })
       .sort((a, b) => b.visitorsBrought - a.visitorsBrought);
-  }, [visitStatuses, leads, staff, forms, range]);
+  }, [visitStatuses, leads, staff, allocations, range]);
 
-  return { stats, isLoading: visitsLoading || leadsLoading || staffLoading || formsLoading };
+  return { stats, isLoading: visitsLoading || leadsLoading || staffLoading || costsLoading };
 }
 
 export type { SveDayReportEntry };

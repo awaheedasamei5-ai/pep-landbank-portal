@@ -1626,6 +1626,20 @@ export interface SveDayReportEntry {
   managerNotesAi: string | null;
 }
 
+export interface SveDayReview {
+  departureTime?: string;
+  returnTime?: string;
+  vehicleCondition?: string;
+  airConditioning?: string;
+  siteReadiness?: string;
+  operationalChallenges?: string;
+  clientComplaints?: string;
+  safetyIncidents?: string;
+  resolutions?: string;
+  teamObservations?: string;
+  nextActions?: string;
+}
+
 export interface SveDayReport {
   id: string;
   visitDate: string;
@@ -1635,6 +1649,7 @@ export interface SveDayReport {
   entries: SveDayReportEntry[];
   siteSummary: string | null;
   siteSummaryAi: string | null;
+  dayReview: SveDayReview;
   status: "draft" | "sent";
   reportPdfPath: string | null;
   sentAt: string | null;
@@ -1658,6 +1673,7 @@ export interface SveDayReportPatch {
   entries?: SveDayReportEntry[];
   siteSummary?: string | null;
   siteSummaryAi?: string | null;
+  dayReview?: SveDayReview;
   preparedBy?: string;
   preparedByName?: string;
 }

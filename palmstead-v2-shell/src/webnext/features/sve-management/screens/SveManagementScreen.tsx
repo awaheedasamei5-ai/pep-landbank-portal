@@ -22,11 +22,13 @@ import {
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { reviewDigest, reviewIsAnswered } from '../lib/sveReviewDigest';
 import { SVE_REVIEW_QUESTIONS } from '../../../types/domain';
-import type { SveDayReportEntry } from '../../../types/domain';
+import type { SveDayReportEntry, SveDayReview } from '../../../types/domain';
 import { PeriodFilterBar } from '../../../shared/ui/PeriodFilterBar';
 import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
+import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
 import styles from './SveManagementScreen.module.css';
 
 function initials(name: string): string {
@@ -77,8 +79,9 @@ function validVisitDate(value: string | null): value is string {
 // Two tabs -- the feedback inbox (per-client invites/ratings, unchanged)
 // and Day reports (new: one report per real site-visit day, covering
 // every client who visited that day).
-export function SveManagementScreen() {
+export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' | 'reports' | 'conversion' }) {
   const profile = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
   // Real user ask (2026-09-11): "give all staff full access to the site
   // visit experience app." Was manager + elias/emmanuel/elizabeth only,
   // a leftover from when this was first built as a small pilot -- the
@@ -90,23 +93,33 @@ export function SveManagementScreen() {
   useSveRealtime();
   const { data: visits, isLoading } = useSveVisits();
   const sendInvite = useSendSveInvite();
+  const setAttendance = useSetSiteVisitAttendance();
   const downloadSubmission = useDownloadSveSubmissionPdf();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'feedback' | 'reports' | 'conversion'>('feedback');
+  const tab = view;
   const [selectedReportDate, setSelectedReportDate] = useState<string | null>(null);
   const [smsFailedId, setSmsFailedId] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<{ id: string; message: string } | null>(null);
+  const [markingVisitId, setMarkingVisitId] = useState<string | null>(null);
+  const [outcomeNotice, setOutcomeNotice] = useState<{ id: string; message: string; warning: boolean } | null>(null);
   const feedbackPeriod = usePeriodFilter();
   const filteredVisits = (visits ?? []).filter((v) => inPeriodRange(v.siteVisit.visitDate, feedbackPeriod.range));
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const requestedTab = params.get('tab');
-    if (requestedTab === 'feedback' || requestedTab === 'reports' || requestedTab === 'conversion') setTab(requestedTab);
+    if (view === 'feedback' && requestedTab === 'reports') {
+      window.location.replace(`/dashboard/site-visits/experience/reports?date=${encodeURIComponent(params.get('date') ?? '')}`);
+      return;
+    }
+    if (view === 'feedback' && requestedTab === 'conversion') {
+      window.location.replace('/dashboard/site-visits/experience/performance');
+      return;
+    }
     const requestedDate = params.get('date');
-    if (requestedTab === 'reports' && validVisitDate(requestedDate)) setSelectedReportDate(requestedDate);
-    if (requestedTab === 'feedback' && validVisitDate(requestedDate)) {
+    if (view === 'reports' && validVisitDate(requestedDate)) setSelectedReportDate(requestedDate);
+    if (view === 'feedback' && validVisitDate(requestedDate)) {
       feedbackPeriod.setMode('day');
       feedbackPeriod.setDayKey(requestedDate);
       const requestedVisit = params.get('visit');
@@ -123,12 +136,6 @@ export function SveManagementScreen() {
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }
 
-  function selectTab(nextTab: 'feedback' | 'reports' | 'conversion') {
-    setTab(nextTab);
-    if (nextTab !== 'reports') setSelectedReportDate(null);
-    updateLocation(nextTab, nextTab === 'reports' ? selectedReportDate : null);
-  }
-
   function selectReportDate(date: string | null) {
     setSelectedReportDate(date);
     updateLocation('reports', date);
@@ -140,8 +147,67 @@ export function SveManagementScreen() {
     try {
       const { smsSent } = await sendInvite.mutateAsync({ siteVisitId });
       if (!smsSent) setSmsFailedId(siteVisitId);
+      return smsSent;
     } catch (error) {
       setInviteError({ id: siteVisitId, message: friendlyError(error, 'Could not send the invite') });
+      return false;
+    }
+  }
+
+  async function recordOutcome(siteVisit: NonNullable<ReturnType<typeof useSveVisits>['data']>[number]['siteVisit'], attended: boolean) {
+    if (siteVisit.deletedAt || !validVisitDate(siteVisit.visitDate) || siteVisit.visitDate > new Date().toISOString().slice(0, 10)) return;
+    if (markingVisitId) return;
+    setMarkingVisitId(siteVisit.id);
+    setOutcomeNotice(null);
+    setInviteError(null);
+    try {
+      if (siteVisit.attended !== attended) await setAttendance.mutateAsync({ siteVisitId: siteVisit.id, attended });
+      if (attended) {
+        // The invite hook rechecks the saved visit before sending; a failed
+        // provider call leaves a copyable link for the staff member.
+        const needsInvite = !siteVisit.attended || !(visits ?? []).find((row) => row.siteVisit.id === siteVisit.id)?.invite;
+        const smsSent = needsInvite ? await sendInviteFor(siteVisit.id) : null;
+        setOutcomeNotice({
+          id: siteVisit.id,
+          message: smsSent === null ? 'Attendance was already confirmed. Use Resend feedback SMS below if the client needs the form again.'
+            : smsSent ? 'Attendance confirmed. The feedback SMS was accepted by the provider.'
+              : 'Attendance confirmed, but the feedback SMS was not sent. Use the feedback link or contact the client directly.',
+          warning: smsSent === false,
+        });
+      } else if (siteVisit.attended !== false) {
+        const firstName = siteVisit.name.trim().split(/\s+/)[0] || 'there';
+        const message = `Hello ${firstName}, we're sorry you couldn't join the Royal Palm Enclave site visit today. We would be happy to arrange another date that suits you. Please contact your Trulander representative if you would like us to reschedule your visit. Thank you.`;
+        const client = demoMode ? null : getSupabaseClient();
+        if (!demoMode && !client) throw new Error('The SMS service is unavailable. Attendance was saved; contact the client directly.');
+        let recipient: string | null = siteVisit.contact;
+        if (client) {
+          const claim = await client.rpc('claim_site_visit_no_show_sms', { p_visit_id: siteVisit.id });
+          if (claim.error) throw claim.error;
+          recipient = claim.data as string | null;
+        }
+        if (!recipient) {
+          setOutcomeNotice({ id: siteVisit.id, message: 'Did not attend recorded. The rescheduling SMS was already attempted for this visit date, or the client has no phone number. Please follow up directly if needed.', warning: true });
+          return;
+        }
+        const smsSent = await getDataSource(demoMode).sms.send(
+          recipient, message, 'site_visit_no_show_reschedule_offer', profile?.key ?? null,
+        ).catch(() => false);
+        if (client) {
+          const result = await client.rpc('finish_site_visit_no_show_sms', { p_visit_id: siteVisit.id, p_visit_date: siteVisit.visitDate, p_sent: smsSent });
+          if (result.error) throw result.error;
+        }
+        setOutcomeNotice({
+          id: siteVisit.id,
+          message: smsSent
+            ? 'Did not attend recorded. The rescheduling offer was accepted by the SMS provider.'
+            : 'Did not attend recorded, but the rescheduling SMS was not sent. Please contact the client directly.',
+          warning: !smsSent,
+        });
+      }
+    } catch (error) {
+      setOutcomeNotice({ id: siteVisit.id, message: friendlyError(error, 'Could not record the visit outcome'), warning: true });
+    } finally {
+      setMarkingVisitId(null);
     }
   }
 
@@ -168,19 +234,13 @@ export function SveManagementScreen() {
   return (
     <div className={styles.wrap}>
       <h1 className={styles.title}>Site Visit Experience</h1>
-      <p className={styles.sub}>Send a feedback link after a visit, review what clients said, and build the day's report</p>
+      <p className={styles.sub}>On the visit day, confirm who attended. We send attending clients the feedback form and offer a new date to clients who could not attend.</p>
 
-      <div className={styles.tabRow}>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'feedback' ? styles.tabBtnOn : ''}`} onClick={() => selectTab('feedback')}>
-          Client feedback
-        </button>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} onClick={() => selectTab('reports')}>
-          Day reports
-        </button>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'conversion' ? styles.tabBtnOn : ''}`} onClick={() => selectTab('conversion')}>
-          Conversion
-        </button>
-      </div>
+      <nav className={styles.tabRow} aria-label="Site visit experience pages">
+        <a className={`${styles.tabBtn} ${tab === 'feedback' ? styles.tabBtnOn : ''}`} aria-current={tab === 'feedback' ? 'page' : undefined} href="/dashboard/site-visits/experience">Client feedback</a>
+        <a className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} href="/dashboard/site-visits/experience/reports">Day reports</a>
+        <a className={`${styles.tabBtn} ${tab === 'conversion' ? styles.tabBtnOn : ''}`} aria-current={tab === 'conversion' ? 'page' : undefined} href="/dashboard/site-visits/experience/performance">Performance</a>
+      </nav>
 
       {tab === 'feedback' && (
         <>
@@ -189,6 +249,7 @@ export function SveManagementScreen() {
           {filteredVisits.map(({ siteVisit, invite, submission }) => {
             const isOpen = expanded === siteVisit.id;
             const eligibility = sveInviteEligibility(siteVisit);
+            const canMark = !siteVisit.deletedAt && validVisitDate(siteVisit.visitDate) && siteVisit.visitDate <= new Date().toISOString().slice(0, 10);
             return (
               <div className={styles.card} key={siteVisit.id}>
                 <div className={styles.row}>
@@ -217,39 +278,24 @@ export function SveManagementScreen() {
                   </div>
                   <div className={styles.right}>
                     <div className={styles.date}>{siteVisit.visitDate}</div>
-                    {!invite && eligibility.allowed && (
-                      <button
-                        type="button"
-                        className={styles.sendBtn}
-                        disabled={sendInvite.isPending}
-                        onClick={() => sendInviteFor(siteVisit.id)}
-                      >
-                        {sendInvite.isPending ? 'Sending…' : 'Send invite'}
-                      </button>
-                    )}
-                    {!invite && !eligibility.allowed && !siteVisit.deletedAt && (
-                      <a className={styles.copyBtn} href={`/dashboard/site-visits/${siteVisit.id}`}>Open visit record</a>
-                    )}
-                    {invite && !submission && (
-                      <>
-                        {eligibility.allowed && (
-                          <button type="button" className={styles.sendBtn} disabled={sendInvite.isPending}
-                            onClick={() => sendInviteFor(siteVisit.id)}>
-                            {sendInvite.isPending ? 'Sending…' : 'Resend invite SMS'}
-                          </button>
-                        )}
-                        <button type="button" className={styles.copyBtn} onClick={() => copyLink(invite.token, siteVisit.id)}>
-                          {copiedId === siteVisit.id ? 'Copied!' : 'Copy link'}
-                        </button>
-                      </>
-                    )}
-                    {submission && (
-                      <button type="button" className={styles.viewBtn} onClick={() => setExpanded(isOpen ? null : siteVisit.id)}>
-                        {isOpen ? 'Hide' : 'View feedback'}
-                      </button>
-                    )}
+                    <div className={styles.attendanceRow} aria-label={`Attendance for ${siteVisit.name}`}>
+                      <button type="button" className={`${styles.attendanceBtn} ${siteVisit.attended === true ? styles.attendanceBtnAttendedOn : ''}`}
+                        disabled={!canMark || markingVisitId !== null} aria-pressed={siteVisit.attended === true}
+                        onClick={() => recordOutcome(siteVisit, true)}>Attended</button>
+                      <button type="button" className={`${styles.attendanceBtn} ${siteVisit.attended === false ? styles.attendanceBtnNoShowOn : ''}`}
+                        disabled={!canMark || markingVisitId !== null} aria-pressed={siteVisit.attended === false}
+                        onClick={() => recordOutcome(siteVisit, false)}>Didn&apos;t attend</button>
+                    </div>
                   </div>
                 </div>
+                <div className={styles.feedbackTools}>
+                  {!canMark && !siteVisit.deletedAt && <span className={styles.meta}>Attendance opens on the visit day.</span>}
+                  <a className={styles.copyBtn} href={`/dashboard/site-visits/${siteVisit.id}`}>Open visit record</a>
+                  {invite && !submission && <button type="button" className={styles.copyBtn} onClick={() => copyLink(invite.token, siteVisit.id)}>{copiedId === siteVisit.id ? 'Copied!' : 'Copy feedback link'}</button>}
+                  {invite && !submission && eligibility.allowed && <button type="button" className={styles.copyBtn} disabled={sendInvite.isPending} onClick={() => sendInviteFor(siteVisit.id)}>{sendInvite.isPending ? 'Sending…' : 'Resend feedback SMS'}</button>}
+                  {submission && <button type="button" className={styles.copyBtn} onClick={() => setExpanded(isOpen ? null : siteVisit.id)}>{isOpen ? 'Hide feedback' : 'View client feedback'}</button>}
+                </div>
+                {outcomeNotice?.id === siteVisit.id && <div className={outcomeNotice.warning ? styles.smsWarning : styles.reportSentNote} role="status">{outcomeNotice.message}</div>}
                 {inviteError?.id === siteVisit.id && <div className={styles.inviteError} role="alert">{inviteError.message}</div>}
                 {smsFailedId === siteVisit.id && (
                   <div className={styles.smsWarning}>
@@ -342,7 +388,6 @@ export function SveManagementScreen() {
     </div>
   );
 }
-
 // Real user ask (2026-11-05, Phase D, docs/plans/43 section 2.3): "which
 // salesperson is converting their site goers and who isn't." A read-only
 // report for Management, not a thing a site manager fills in -- its own
@@ -351,21 +396,65 @@ export function SveManagementScreen() {
 function ConversionTab() {
   const period = usePeriodFilter();
   const { stats, isLoading } = useConversionAnalytics(period.range);
+  const profile = useSessionStore((s) => s.profile);
+  const [staffFilter, setStaffFilter] = useState('all');
+  const visible = profile?.role === 'manager'
+    ? stats.filter((row) => staffFilter === 'all' || row.agentKey === staffFilter)
+    : stats.filter((row) => row.agentKey === profile?.key);
+  const booked = visible.reduce((sum, row) => sum + row.visitorsBrought, 0);
+  const attended = visible.reduce((sum, row) => sum + row.attended, 0);
+  const noShow = visible.reduce((sum, row) => sum + row.noShow, 0);
+  const approvedCost = visible.reduce((sum, row) => sum + (row.attributedCost ?? 0), 0);
+  const palette = ['#e75a37', '#155e75', '#22a06b', '#8b5cf6', '#d69e2e', '#be4178', '#0f766e', '#6b7280'];
+  const segments = profile?.role === 'manager' && staffFilter === 'all'
+    ? visible.map((row, index) => ({ label: row.agentName, value: row.attended, color: palette[index % palette.length] }))
+    : [
+      { label: 'Attended', value: attended, color: '#22a06b' },
+      { label: 'Did not attend', value: noShow, color: '#e75a37' },
+      { label: 'Unconfirmed', value: Math.max(0, booked - attended - noShow), color: '#94a3b8' },
+    ];
+  const chartTotal = segments.reduce((sum, segment) => sum + segment.value, 0);
+  let cumulative = 0;
+  const gradient = chartTotal > 0 ? `conic-gradient(${segments.filter((segment) => segment.value > 0).map((segment) => {
+    const start = cumulative;
+    cumulative += segment.value / chartTotal * 100;
+    return `${segment.color} ${start}% ${cumulative}%`;
+  }).join(', ')})` : 'conic-gradient(var(--c-line) 0 100%)';
 
   return (
     <>
-      <p className={styles.sub}>For each salesperson: how many site visitors they brought, how many are real pipeline leads, how many converted, and the real site-visit cost per conversion.</p>
-      <PeriodFilterBar state={period} resultCount={stats.length} totalCount={stats.length} />
+      <p className={styles.sub}>Booked visits, confirmed outcomes, approved site spending and linked sales. A site visit cost is one part of acquisition spending, not the company&apos;s full acquisition cost.</p>
+      <PeriodFilterBar state={period} resultCount={visible.length} totalCount={stats.length} />
+      {profile?.role === 'manager' && <label className={styles.staffFilter}>Compare staff
+        <select className={styles.select} value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)}>
+          <option value="all">All staff and company leads</option>
+          {stats.map((row) => <option key={row.agentKey} value={row.agentKey}>{row.agentName}</option>)}
+        </select>
+      </label>}
       {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!isLoading && stats.length === 0 && <p className={styles.emptyMsg}>No site visits for {period.label}. Widen the filter above to see older ones.</p>}
-      {stats.map((s) => (
+      {!isLoading && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
+      {visible.length > 0 && <section className={styles.performanceOverview} aria-label="Visit performance summary">
+        <div className={styles.donut} style={{ background: gradient }} role="img" aria-label={segments.map((segment) => `${segment.label}: ${segment.value}`).join(', ')}>
+          <div className={styles.donutCore}><strong>{attended}</strong><span>attended</span></div>
+        </div>
+        <div className={styles.performanceSummary}>
+          <div className={styles.metricGrid}>
+            <div><strong>{booked}</strong><span>Booked</span></div>
+            <div><strong>{noShow}</strong><span>Did not attend</span></div>
+            <div><strong>{fmtGHS(approvedCost)}</strong><span>Approved visit cost</span></div>
+            <div><strong>{attended ? fmtGHS(approvedCost / attended) : '—'}</strong><span>Cost per attendee</span></div>
+          </div>
+          <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
+        </div>
+      </section>}
+      {visible.map((s) => (
         <div key={s.agentKey} className={styles.card}>
           <div className={styles.row}>
             <span className={styles.avatar}>{initials(s.agentName)}</span>
             <div className={styles.rowMain}>
               <div className={styles.name}>{s.agentName}</div>
               <div className={styles.meta}>
-                {s.visitorsBrought} visitor{s.visitorsBrought === 1 ? '' : 's'} · {s.matchedLeads} matched to a pipeline lead · {s.converted} converted
+                {s.visitorsBrought} booked · {s.attended} attended · {s.noShow} did not attend · {s.unconfirmed} unconfirmed
               </div>
             </div>
           </div>
@@ -373,7 +462,7 @@ function ConversionTab() {
             <div className={styles.budgetStats}>
               <div>
                 <div className={styles.budgetStatVal}>{s.visitorsBrought}</div>
-                <div className={styles.budgetStatLbl}>Visitors brought</div>
+                <div className={styles.budgetStatLbl}>Bookings</div>
               </div>
               <div>
                 <div className={styles.budgetStatVal}>{s.matchedLeads}</div>
@@ -381,11 +470,11 @@ function ConversionTab() {
               </div>
               <div>
                 <div className={styles.budgetStatVal}>{s.converted}</div>
-                <div className={styles.budgetStatLbl}>Converted</div>
+                <div className={styles.budgetStatLbl}>Fully paid linked leads</div>
               </div>
               <div>
                 <div className={styles.budgetStatVal}>{s.costPerConversion === null ? '—' : fmtGHS(s.costPerConversion)}</div>
-                <div className={styles.budgetStatLbl}>Cost per conversion</div>
+                <div className={styles.budgetStatLbl}>Visit cost per fully paid lead</div>
               </div>
             </div>
             {s.attributedCost !== null && (
@@ -394,6 +483,8 @@ function ConversionTab() {
                   <span className={styles.budgetBreakdownLabel}>Total site-visit cost attributed</span>
                   <span className={styles.budgetBreakdownValue}>{fmtGHS(s.attributedCost)}</span>
                 </div>
+                <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Attended visits with approved cost</span><span className={styles.budgetBreakdownValue}>{s.costedVisits} of {s.attended}</span></div>
+                <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Payments on linked leads</span><span className={styles.budgetBreakdownValue}>{fmtGHS(s.paidValue)}</span></div>
               </div>
             )}
             {s.attributedCost === null && <p className={styles.reportHint}>No linked Site Visit Authorization cost data for this period&apos;s visits.</p>}
@@ -512,13 +603,12 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   const genFeedback = useGenerateClientFeedback();
   const polish = usePolishManagerNarrative();
   const deleteEntry = useDeleteSveEntry();
-  const setAttendance = useSetSiteVisitAttendance();
   const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
-  const [markingAttendanceId, setMarkingAttendanceId] = useState<string | null>(null);
 
   const [entries, setEntries] = useState<SveDayReportEntry[]>([]);
   const [siteSummary, setSiteSummary] = useState('');
   const [siteSummaryAi, setSiteSummaryAi] = useState<string | null>(null);
+  const [dayReview, setDayReview] = useState<SveDayReview>({});
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<{ token: string; managerCount: number; notificationSent: boolean; smsAttempted: number; smsSent: number } | null>(null);
@@ -533,6 +623,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
     setEntries(report.entries);
     setSiteSummary(report.siteSummary ?? '');
     setSiteSummaryAi(report.siteSummaryAi);
+    setDayReview(report.dayReview ?? {});
   }
 
   if (isLoading || !report) {
@@ -587,18 +678,6 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
     return (visits ?? []).find((v) => v.siteVisit.id === siteVisitId)?.siteVisit.attended ?? null;
   }
 
-  async function markAttendance(siteVisitId: string, attended: boolean) {
-    setError(null);
-    setMarkingAttendanceId(siteVisitId);
-    try {
-      await setAttendance.mutateAsync({ siteVisitId, attended });
-    } catch (e) {
-      setError(friendlyError(e, 'Could not mark attendance'));
-    } finally {
-      setMarkingAttendanceId(null);
-    }
-  }
-
   async function polishDaySummary() {
     setError(null);
     if (!siteSummary.trim()) return;
@@ -611,7 +690,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   }
 
   function currentPatch() {
-    return { entries, siteSummary: siteSummary || null, siteSummaryAi, preparedBy: profile?.key ?? undefined, preparedByName: profile?.name ?? undefined };
+    return { entries, siteSummary: siteSummary || null, siteSummaryAi, dayReview, preparedBy: profile?.key ?? undefined, preparedByName: profile?.name ?? undefined };
   }
 
   async function saveDraft() {
@@ -651,7 +730,10 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
     entries.length > 0 &&
     entries.every((e) => reviewIsAnswered(e.managerReview)) &&
     entries.every((e) => attendedFor(e.siteVisitId) !== null) &&
-    siteSummary.trim() !== '';
+    siteSummary.trim() !== '' &&
+    !!dayReview.siteReadiness?.trim() &&
+    !!dayReview.operationalChallenges?.trim() &&
+    !!dayReview.nextActions?.trim();
 
   return (
     <div className={styles.card}>
@@ -678,15 +760,15 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
           const perAttended = attendedCount > 0 ? totalSpent / attendedCount : null;
           return (
             <div className={styles.budgetBox}>
-              <div className={styles.reportHead}>Budget — reconciled with Site Visit Authorization</div>
+              <div className={styles.reportHead}>Site Visit Authorization · {wvf.status === 'Finalized' && wvf.approvedBy ? 'Management-approved actual' : 'Recorded actual awaiting Management approval'}</div>
               <div className={styles.budgetStats}>
                 <div>
                   <div className={styles.budgetStatVal}>{fmtGHS(totalSpent)}</div>
-                  <div className={styles.budgetStatLbl}>Total spent</div>
+                  <div className={styles.budgetStatLbl}>{wvf.status === 'Finalized' && wvf.approvedBy ? 'Approved actual' : 'Provisional actual'}</div>
                 </div>
                 <div>
-                  <div className={styles.budgetStatVal}>{perAttended === null ? '—' : fmtGHS(perAttended)}</div>
-                  <div className={styles.budgetStatLbl}>Per attended client{attendedCount > 0 ? ` (${attendedCount})` : ''}</div>
+                  <div className={styles.budgetStatVal}>{wvf.status === 'Finalized' && wvf.approvedBy && perAttended !== null ? fmtGHS(perAttended) : '—'}</div>
+                  <div className={styles.budgetStatLbl}>Approved cost per attendee{attendedCount > 0 ? ` (${attendedCount})` : ''}</div>
                 </div>
               </div>
               <div className={styles.budgetBreakdown}>
@@ -711,6 +793,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
                   <span className={styles.budgetBreakdownValue}>{fmtGHS(wvf.tntAct)}</span>
                 </div>
               </div>
+              <a className={styles.copyBtn} href={`/dashboard/site-visit-authorization?date=${visitDate}`}>Open shared authorization and expenses</a>
             </div>
           );
         })()}
@@ -735,6 +818,28 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
           </div>
         )}
 
+        <div className={styles.reportHead} style={{ marginTop: 18 }}>Site manager&apos;s operations review</div>
+        <p className={styles.reportHint}>Your first-hand record of transport, site conditions, incidents and follow-up. Enter “None” where no issue occurred. This remains separate from each client&apos;s own survey.</p>
+        <div className={styles.reviewGrid}>
+          <label className={styles.reviewFieldLabel}>Departure time<input className={styles.select} type="time" value={dayReview.departureTime ?? ''} onChange={(e) => setDayReview((prev) => ({ ...prev, departureTime: e.target.value }))} /></label>
+          <label className={styles.reviewFieldLabel}>Return time<input className={styles.select} type="time" value={dayReview.returnTime ?? ''} onChange={(e) => setDayReview((prev) => ({ ...prev, returnTime: e.target.value }))} /></label>
+          <label className={styles.reviewFieldLabel}>Vehicle condition<select className={styles.select} value={dayReview.vehicleCondition ?? ''} onChange={(e) => setDayReview((prev) => ({ ...prev, vehicleCondition: e.target.value }))}><option value="">Choose</option><option>Clean and roadworthy</option><option>Acceptable, minor issue</option><option>Needs attention</option><option>Company vehicle not used</option></select></label>
+          <label className={styles.reviewFieldLabel}>Air conditioning<select className={styles.select} value={dayReview.airConditioning ?? ''} onChange={(e) => setDayReview((prev) => ({ ...prev, airConditioning: e.target.value }))}><option value="">Choose</option><option>Working</option><option>Not working</option><option>Not available</option><option>Not applicable</option></select></label>
+        </div>
+        {([
+          ['siteReadiness', 'Site condition and readiness', 'What did clients see on arrival? Include access roads, plot markings, presentation and any constraints.'],
+          ['operationalChallenges', 'Operational challenges', 'Record delays, transport or logistics issues, or write None.'],
+          ['clientComplaints', 'Client complaints and recurring themes', 'Summarize the issues raised across clients, or write None.'],
+          ['safetyIncidents', 'Safety or security incidents', 'Record facts and immediate response, or write None.'],
+          ['resolutions', 'Actions taken on the day', 'Who handled each issue and what was done?'],
+          ['teamObservations', 'Staff and service observations', 'Record service quality and coordination without guessing client intent.'],
+          ['nextActions', 'Follow-up plan and owners', 'What happens next, who owns it, and when?'],
+        ] as const).map(([key, label, placeholder]) => (
+          <label key={key} className={styles.reviewFieldLabel}>{label}{['siteReadiness', 'operationalChallenges', 'nextActions'].includes(key) ? ' *' : ''}
+            <textarea className={styles.reportTextarea} rows={2} placeholder={placeholder} value={dayReview[key] ?? ''} onChange={(e) => setDayReview((prev) => ({ ...prev, [key]: e.target.value }))} />
+          </label>
+        ))}
+
         <div className={styles.reportHead} style={{ marginTop: 18 }}>
           Client-by-client
         </div>
@@ -743,24 +848,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
             <div className={styles.name}>{entry.clientName}</div>
             <div className={styles.meta}>{entry.clientContact}</div>
 
-            <div className={styles.attendanceRow}>
-              <button
-                type="button"
-                className={`${styles.attendanceBtn} ${attendedFor(entry.siteVisitId) === true ? styles.attendanceBtnAttendedOn : ''}`}
-                disabled={markingAttendanceId === entry.siteVisitId}
-                onClick={() => markAttendance(entry.siteVisitId, true)}
-              >
-                Attended
-              </button>
-              <button
-                type="button"
-                className={`${styles.attendanceBtn} ${attendedFor(entry.siteVisitId) === false ? styles.attendanceBtnNoShowOn : ''}`}
-                disabled={markingAttendanceId === entry.siteVisitId}
-                onClick={() => markAttendance(entry.siteVisitId, false)}
-              >
-                No-show
-              </button>
-            </div>
+            <p className={styles.reportHint}>Attendance: {attendedFor(entry.siteVisitId) === true ? 'Attended' : attendedFor(entry.siteVisitId) === false ? 'Did not attend' : 'Not confirmed'}. Change this in Client feedback.</p>
 
             {deletingEntryId === entry.siteVisitId ? (
               <div className={styles.reportActions} style={{ marginTop: 8 }}>
@@ -859,7 +947,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
         {entries.length === 0 && <p className={styles.emptyMsg}>No site visits were logged for this day.</p>}
 
         {!canSubmit && entries.length > 0 && (
-          <p className={styles.reportHint}>Mark attendance, review every client below, and fill in the day summary before this report can be submitted.</p>
+          <p className={styles.reportHint}>Confirm attendance in Client feedback, review every client below, and fill in the day summary before submitting.</p>
         )}
         <div className={styles.reportActions} style={{ marginTop: 18 }}>
           <button type="button" className={styles.reportCancelBtn} disabled={downloadSaved.isPending} onClick={() => downloadSaved.mutate(report)}>
