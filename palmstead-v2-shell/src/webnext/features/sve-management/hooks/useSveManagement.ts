@@ -15,6 +15,7 @@ import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
+import { conversionReadState } from '../lib/conversionReadState';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
@@ -511,13 +512,19 @@ function useApprovedVisitAllocations() {
 }
 
 export function useConversionAnalytics(range: PeriodRange | null) {
-  const { data: visitStatuses, isLoading: visitsLoading } = useSveVisits();
-  const { data: leads, isLoading: leadsLoading } = useAllLeadsForConversion();
-  const { data: staff, isLoading: staffLoading } = useStaffDirectory();
-  const { data: allocations, isLoading: costsLoading } = useApprovedVisitAllocations();
+  const visitRead = useSveVisits();
+  const leadRead = useAllLeadsForConversion();
+  const staffRead = useStaffDirectory();
+  const allocationRead = useApprovedVisitAllocations();
+  const reads = [visitRead, leadRead, staffRead, allocationRead] as const;
+  const readState = conversionReadState(reads);
+  const { data: visitStatuses } = visitRead;
+  const { data: leads } = leadRead;
+  const { data: staff } = staffRead;
+  const { data: allocations } = allocationRead;
 
   const stats = useMemo<SalespersonConversionStats[]>(() => {
-    if (!visitStatuses || !leads || !staff) return [];
+    if (readState !== 'ready' || !visitStatuses || !leads || !staff || !allocations) return [];
 
     const visitsInPeriod = visitStatuses
       .map((v) => v.siteVisit)
@@ -530,7 +537,7 @@ export function useConversionAnalytics(range: PeriodRange | null) {
     // every attendee (including visitors without a linked pipeline lead).
     // Never divide a form total over this filtered subset: that would
     // misattribute spending when dates or staff access are filtered.
-    const costByVisit = new Map((allocations ?? []).map((row) => [row.visit_id, Number(row.amount)]));
+    const costByVisit = new Map(allocations.map((row) => [row.visit_id, Number(row.amount)]));
 
     const byAgent = new Map<string, SiteVisit[]>();
     for (const v of visitsInPeriod) {
@@ -573,9 +580,17 @@ export function useConversionAnalytics(range: PeriodRange | null) {
         };
       })
       .sort((a, b) => b.visitorsBrought - a.visitorsBrought);
-  }, [visitStatuses, leads, staff, allocations, range]);
+  }, [readState, visitStatuses, leads, staff, allocations, range]);
 
-  return { stats, isLoading: visitsLoading || leadsLoading || staffLoading || costsLoading };
+  function retry() {
+    void Promise.all(
+      reads
+        .filter((source) => source.status === 'error' || source.fetchStatus === 'paused')
+        .map((source) => source.refetch()),
+    );
+  }
+
+  return { stats, readState, retry, isRetrying: reads.some((source) => source.fetchStatus === 'fetching') };
 }
 
 export type { SveDayReportEntry };

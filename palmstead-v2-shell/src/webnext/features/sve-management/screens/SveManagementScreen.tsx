@@ -418,7 +418,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
 // recommendation.
 function ConversionTab() {
   const period = usePeriodFilter();
-  const { stats, isLoading } = useConversionAnalytics(period.range);
+  const { stats, readState, retry, isRetrying } = useConversionAnalytics(period.range);
   const profile = useSessionStore((s) => s.profile);
   const [staffFilter, setStaffFilter] = useState('all');
   const visible = profile?.role === 'manager'
@@ -448,15 +448,21 @@ function ConversionTab() {
   return (
     <>
       <p className={styles.sub}>Booked visits, confirmed outcomes, approved site spending and linked sales. A site visit cost is one part of acquisition spending, not the company&apos;s full acquisition cost.</p>
-      <PeriodFilterBar state={period} resultCount={visible.length} totalCount={stats.length} />
+      <PeriodFilterBar state={period} {...(readState === 'ready' ? { resultCount: visible.length, totalCount: stats.length } : {})} />
       {profile?.role === 'manager' && <label className={styles.staffFilter}>Compare staff
         <select className={styles.select} value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)}>
           <option value="all">All staff and company leads</option>
           {stats.map((row) => <option key={row.agentKey} value={row.agentKey}>{row.agentName}</option>)}
         </select>
       </label>}
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!isLoading && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
+      {readState === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit performance…</p>}
+      {readState === 'error' && <div className={styles.reportError}>
+        <p role="alert">Visit performance could not be loaded. No totals are shown until all sources are available.</p>
+        <button type="button" className={styles.copyBtn} onClick={retry} disabled={isRetrying}>
+          {isRetrying ? 'Retrying…' : 'Retry'}
+        </button>
+      </div>}
+      {readState === 'ready' && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
       {visible.length > 0 && <section className={styles.performanceOverview} aria-label="Visit performance summary">
         <div className={styles.donut} style={{ background: gradient }} role="img" aria-label={segments.map((segment) => `${segment.label}: ${segment.value}`).join(', ')}>
           <div className={styles.donutCore}><strong>{attended}</strong><span>attended</span></div>
@@ -465,7 +471,7 @@ function ConversionTab() {
           <div className={styles.metricGrid}>
             <div><strong>{booked}</strong><span>Booked</span></div>
             <div><strong>{noShow}</strong><span>Did not attend</span></div>
-            <div><strong>{fmtGHS(approvedCost)}</strong><span>Approved visit cost</span></div>
+            <div><strong>{costedAttendees ? fmtGHS(approvedCost) : '—'}</strong><span>Approved visit cost</span></div>
             <div><strong>{costedAttendees ? fmtGHS(approvedCost / costedAttendees) : '—'}</strong><span>Cost per costed attendee</span></div>
           </div>
           <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
