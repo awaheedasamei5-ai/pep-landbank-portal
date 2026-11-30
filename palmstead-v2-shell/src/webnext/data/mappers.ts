@@ -610,6 +610,7 @@ export function mapSveDayReportRow(r: Record<string, unknown>): SveDayReport {
     entries: Array.isArray(r.entries) ? (r.entries as SveDayReportEntry[]) : [],
     siteSummary: (r.site_summary as string) ?? null,
     siteSummaryAi: (r.site_summary_ai as string) ?? null,
+    dayReview: r.day_review && typeof r.day_review === 'object' && !Array.isArray(r.day_review) ? r.day_review as SveDayReport['dayReview'] : {},
     status: (r.status as SveDayReport["status"]) ?? "draft",
     reportPdfPath: (r.report_pdf_path as string) ?? null,
     sentAt: (r.sent_at as string) ?? null,
