@@ -260,6 +260,28 @@
 
 .staffFilter { display: block; max-width: 360px; margin: 0 0 16px; font-size: 12px; font-weight: 700; }
 .staffFilter .select { display: block; margin-top: 6px; }
+.performanceActions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+.performanceActions p { margin: 0; color: var(--c-muted); font-size: 12px; }
+.periodComparison { padding: 10px 14px; margin: 0 0 14px; background: var(--c-paper); border: 1px solid var(--c-line); border-radius: 10px; color: var(--c-muted); font-size: 12px; line-height: 1.5; }
+.periodComparison strong { color: var(--c-text); }
+.performanceRoster { border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-card); box-shadow: var(--shadow); overflow: hidden; }
+.rosterHead { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 14px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--c-line); }
+.rosterHead strong { font-size: 14px; }
+.rosterHead span { color: var(--c-muted); font-size: 11px; }
+.rosterScroller { overflow-x: auto; max-width: 100%; }
+.rosterTable { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+.rosterTable th, .rosterTable td { padding: 10px 14px; border-bottom: 1px solid var(--c-line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rosterTable thead th { background: var(--c-paper); color: var(--c-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.rosterTable tbody tr:last-child th, .rosterTable tbody tr:last-child td { border-bottom: 0; }
+.rosterTable tbody tr:hover { background: var(--c-paper); }
+.rosterTable tbody th { font-weight: 600; min-width: 210px; white-space: normal; }
+.staffDrilldown summary { cursor: pointer; color: var(--c-text); }
+.staffDrilldown summary:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 3px; }
+.zeroFlag { display: inline-block; margin-left: 8px; padding: 2px 6px; border-radius: 20px; color: var(--c-muted); background: var(--c-paper); font-weight: 500; font-size: 10px; }
+.staffClientList { display: grid; gap: 3px; max-height: 220px; overflow-y: auto; padding-top: 8px; }
+.staffClientList a { display: grid; gap: 1px; padding: 6px 8px; border-radius: 7px; color: var(--c-text); font-weight: 400; text-decoration: none; }
+.staffClientList a:hover { background: var(--c-paper); }
+.staffClientList a span, .staffClientList p { color: var(--c-muted); font-size: 11px; }
 .performanceOverview { display: flex; align-items: center; gap: 28px; padding: 22px; margin-bottom: 16px; border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-card); box-shadow: var(--shadow); }
 .donut { position: relative; flex: 0 0 180px; width: 180px; height: 180px; border-radius: 50%; animation: revealDonut .65s ease-out both; }
 .donutCore { position: absolute; inset: 31px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 50%; background: var(--c-card); color: var(--c-text); text-align: center; }
@@ -278,6 +300,7 @@
 @keyframes revealDonut { from { opacity: 0; transform: scale(.86) rotate(-25deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
 @media (prefers-reduced-motion: reduce) { .donut { animation: none; } }
 @media (max-width: 640px) { .performanceOverview { align-items: stretch; flex-direction: column; gap: 16px; } .donut { align-self: center; } }
+@media (max-width: 640px) { .performanceActions button { width: 100%; } .rosterTable th, .rosterTable td { padding: 9px 10px; } }
 
 .select {
   width: 100%;

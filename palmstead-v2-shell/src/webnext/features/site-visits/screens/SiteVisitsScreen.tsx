@@ -11,7 +11,6 @@ import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
 import { PeriodFilterBar } from '../../../shared/ui/PeriodFilterBar';
 import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
-import type { SiteVisit } from '../../../types/domain';
 import { useAllSiteVisits, useCancelSiteVisit } from '../hooks/useSiteVisits';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { leadDestination } from '../lib/leadDestination';
@@ -25,21 +24,6 @@ function initials(name: string): string {
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
 }
-
-const DETAIL_FIELDS: { key: keyof SiteVisit; label: string }[] = [
-  { key: 'purpose', label: 'Purpose' },
-  { key: 'discussionSoFar', label: 'Discussion so far' },
-  { key: 'keyUnderstanding', label: 'Key understanding' },
-  { key: 'feedbackAfter', label: 'Feedback after visit' },
-  { key: 'keyNextSteps', label: 'Key next steps' },
-  { key: 'transport', label: 'Transport' },
-  { key: 'pickup', label: 'Pickup point' },
-  { key: 'placeOfWork', label: 'Place of work' },
-  { key: 'position', label: 'Position' },
-  { key: 'nationality', label: 'Nationality' },
-  { key: 'accompanied', label: 'Accompanied by' },
-  { key: 'source', label: 'Source' },
-];
 
 // Real production table (site_visits) is agent-scoped by RLS exactly like
 // leads/payments for a plain agent -- listForAgent() already enforces it
@@ -268,6 +252,10 @@ export function SiteVisitsScreen() {
 
       <div className={styles.filterRow}>
         <input className={styles.search} aria-label="Search visits" placeholder="Search client name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      <details className={styles.advancedFilters}>
+        <summary>More filters {staffFilter || outcomeFilter !== 'all' || linkFilter !== 'all' || siteFilter ? '· active' : ''}</summary>
+        <div className={styles.filterRow}>
         <select className={styles.staffSelect} aria-label="Filter staff" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
           <option value="">All staff</option>
           {(staff ?? []).filter((s) => s.role === 'agent').map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
@@ -282,7 +270,8 @@ export function SiteVisitsScreen() {
           <option value="">All sites</option>{sites.map((site) => <option key={site} value={site}>{site}</option>)}
         </select>
         {(query || staffFilter || outcomeFilter !== 'all' || linkFilter !== 'all' || siteFilter || queueFilter !== 'all') && <button type="button" className={styles.clearBtn} onClick={() => { setQuery(''); setStaffFilter(''); setOutcomeFilter('all'); setLinkFilter('all'); setSiteFilter(''); setQueueFilter('all'); }}>Clear filters</button>}
-      </div>
+        </div>
+      </details>
 
       {queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
         <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>}
@@ -290,7 +279,6 @@ export function SiteVisitsScreen() {
       {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
       {filtered.map((v) => {
         const isOpen = expanded.has(v.id);
-        const details = DETAIL_FIELDS.filter((f) => v[f.key]);
         const visibleLeadOwner = v.leadId ? leadOwners.data?.[v.leadId] : undefined;
         const leadRoute = v.leadId && (demoMode || visibleLeadOwner === profile?.key || visibleLeadOwner === 'company' || isManager)
           ? (demoMode ? `/dashboard/pipeline/${v.leadId}` : leadDestination(v.leadId, visibleLeadOwner))
@@ -325,12 +313,6 @@ export function SiteVisitsScreen() {
                   onClick={() => navigate(`/dashboard/site-visit-authorization?date=${v.visitDate}`)}>
                   View in Authorization on {v.visitDate} →
                 </button>
-                {details.map((f) => (
-                  <div className={styles.detailRow} key={f.key}>
-                    <span className={styles.detailLabel}>{f.label}</span>
-                    <span className={styles.detailValue}>{v[f.key]}</span>
-                  </div>
-                ))}
                 <button
                   type="button"
                   className={styles.pdfRowBtn}
