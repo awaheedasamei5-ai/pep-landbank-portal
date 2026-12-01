@@ -16,6 +16,8 @@ import { LayoutControls } from "./_components/header/layout-controls";
 import { SearchDialog } from "./_components/header/search-dialog";
 import { ThemeSwitcher } from "./_components/header/theme-switcher";
 import { CallProvider } from "./_components/call-provider";
+import { MobileDock } from "./_components/mobile-dock";
+import mobileShell from "./_components/mobile-shell.module.css";
 import { PageTransition } from "./_components/page-transition";
 import { PortalNavigationProvider } from "./_components/portal-navigation";
 import { RealtimeBridge } from "./_components/realtime-bridge";
@@ -49,6 +51,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
             "peer-data-[variant=inset]:border",
             "[--dashboard-header-height:--spacing(12)]",
             "min-w-0 overflow-x-clip",
+            mobileShell.shell,
           )}
         >
           <header
@@ -76,7 +79,10 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
             </div>
           </header>
           {/* Pages can set data-content-padding="false" to render full-bleed app layouts. */}
-          <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-4 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0">
+          <div
+            className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-4 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0"
+            data-mobile-portal-scroll
+          >
             {/* Real web-next Sales-desk screens (src/webnext/) render their
                 own CSS Modules against the real Palmstead Design Language
                 tokens -- scoped here (not globally) so this shell's own
@@ -88,6 +94,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
               </PortalNavigationProvider>
             </div>
           </div>
+          <MobileDock />
         </SidebarInset>
       </SidebarProvider>
       </CallProvider>

@@ -4,8 +4,8 @@ import styles from './PipePill.module.css';
 
 export type PillTone = 'blue' | 'orange' | 'gold' | 'green' | 'red';
 
-export function PipePillStrip({ children }: { children: ReactNode }) {
-  return <div className={styles.strip}>{children}</div>;
+export function PipePillStrip({ children, variant = 'default' }: { children: ReactNode; variant?: 'default' | 'register' }) {
+  return <div className={variant === 'register' ? `${styles.strip} ${styles.registerStrip}` : styles.strip}>{children}</div>;
 }
 
 // `trend` is optional and additive -- only pills with a real monthly series

@@ -28,7 +28,14 @@
 .sub { color: var(--c-muted); margin: 4px 0 0; font-size: 13.5px; max-width: 60ch; line-height: 1.45; }
 .emptyMsg { color: var(--c-muted); font-size: 13.5px; }
 
-.headActions { display: flex; gap: 8px; flex-shrink: 0; }
+.head > :first-child { min-width: 0; }
+.headActions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+@media (width < 1100px) {
+  .head { align-items: stretch; flex-direction: column; }
+  .headActions { width: 100%; }
+  .headActions button { min-height: 44px; }
+  .headActions .iconBtn { min-width: 44px; }
+}
 
 .iconBtn {
   display: inline-flex;
@@ -51,7 +58,7 @@
   align-items: center;
   gap: 6px;
   background: var(--c-accent);
-  color: #fff;
+  color: var(--primary-foreground);
   border: none;
   border-radius: var(--r-pill);
   padding: 10px 16px;
@@ -76,7 +83,7 @@
 .searchRow { display: flex; gap: 10px; margin-bottom: 14px; }
 .searchRow .search { margin-bottom: 0; flex: 1; }
 
-.kpiWrap { margin-bottom: 16px; }
+.kpiWrap { container-type: inline-size; margin-bottom: 16px; }
 
 .stageTabsRow { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stageTabs {
@@ -104,7 +111,7 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.stageTabOn { background: var(--c-ink); border-color: var(--c-ink); color: #fff; }
+.stageTabOn { background: var(--c-ink); border-color: var(--c-ink); color: var(--c-card); }
 
 .filterToggle {
   flex-shrink: 0;
@@ -204,59 +211,8 @@
   .cardList { display: none; }
 }
 
-.row { display: flex; flex-direction: column; gap: 0; background: var(--c-card); border: 1px solid var(--c-line); border-radius: var(--r-md); box-shadow: var(--shadow); overflow: hidden; }
-.rowTop { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
 .rowCheck { flex-shrink: 0; }
-.rowBody { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; cursor: pointer; }
 
-.editIconBtnMobile {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  border: 1px solid var(--c-line);
-  background: var(--c-paper);
-  color: var(--c-text);
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12.5px;
-  font-weight: 800;
-  color: #fff;
-  background: linear-gradient(135deg, var(--c-accent-soft), var(--c-accent));
-}
-
-.rowMain { flex: 1; min-width: 0; }
-.name { font-weight: 700; font-size: 14px; color: var(--c-text); }
-.meta { color: var(--c-muted); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.right { text-align: right; flex-shrink: 0; }
-.value { font-family: var(--font-mono); font-weight: 700; font-size: 14px; }
-.stageWrap { margin-top: 4px; }
-
-/* -------- Company Leads-specific: the one real functional difference
-   (assign-to-agent / set-source), the user's own explicit exception. -------- */
-.sourceTag {
-  display: inline-block;
-  margin: 8px 16px 0;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--c-muted);
-  background: color-mix(in srgb, var(--c-muted) 10%, transparent);
-  padding: 3px 9px;
-  border-radius: 100px;
-}
 .assignPanel { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--c-line); background: var(--c-paper); flex-wrap: wrap; }
 .hint { font-size: 12px; color: var(--c-muted); flex: 1 1 100%; margin: 0; }
 .discModeRow { display: flex; gap: 8px; flex-wrap: wrap; flex: 1 1 100%; }
@@ -288,7 +244,7 @@
   border-radius: var(--r-pill);
   border: none;
   background: var(--c-accent);
-  color: #fff;
+  color: var(--primary-foreground);
   font-weight: 700;
   font-size: 12px;
   cursor: pointer;

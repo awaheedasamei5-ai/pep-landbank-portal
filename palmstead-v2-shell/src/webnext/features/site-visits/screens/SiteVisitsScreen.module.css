@@ -46,60 +46,68 @@
   background: var(--c-card);
   border: 1px solid var(--c-line);
   border-radius: var(--r-md);
-  margin-bottom: 10px;
-  box-shadow: var(--shadow);
-  overflow: hidden;
+  margin-bottom: 9px;
 }
 
 .row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr) max-content 1rem;
+  grid-template-areas: "date identity outcome chevron";
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 12px;
+  min-height: 64px;
   cursor: pointer;
   width: 100%;
   min-width: 0;
   background: none;
   border: none;
+  border-radius: inherit;
   font: inherit;
   color: inherit;
   text-align: left;
+  transition: background-color .15s ease;
 }
-
-.avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  flex-shrink: 0;
-  display: flex;
+.row:hover { background: var(--c-accent-bg); }
+.row:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.dateBlock {
+  grid-area: date;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  font-size: 12.5px;
-  font-weight: 800;
-  color: #fff;
-  background: linear-gradient(135deg, #5EEAD4, #0D9488);
+  align-self: stretch;
+  align-content: center;
+  column-gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-inline-start: 2px solid var(--c-accent);
+  background: var(--c-paper);
 }
-
-.rowMain { flex: 1; min-width: 0; }
-.name { font-weight: 700; font-size: 14px; }
-.meta { color: var(--c-muted); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.right { text-align: right; flex-shrink: 0; }
-.date { font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
-.time { color: var(--c-muted); font-size: 11px; margin-top: 2px; }
-.statusWrap { margin-top: 4px; }
-
-.chevron { flex-shrink: 0; color: var(--c-faint); display: flex; transition: transform .15s ease; }
-.chevronOpen { transform: rotate(180deg); color: var(--c-muted); }
-
+.dateIcon { color: var(--c-accent); }
+.date { font-family: var(--font-mono); font-weight: 700; font-size: 11px; overflow-wrap: anywhere; }
+.time { grid-column: 2; color: var(--c-muted); font-size: 11px; margin-top: 2px; }
+.rowMain { grid-area: identity; display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.name { font-weight: 750; font-size: 14px; line-height: 1.2; }
+.location { font-size: 12px; font-weight: 550; }
+.meta { color: var(--c-muted); font-size: 11px; }
+.chevron { grid-area: chevron; color: var(--c-muted); display: flex; transition: transform .15s ease; }
+.chevronOpen { transform: rotate(180deg); }
 .status {
-  display: inline-block;
-  padding: 3px 9px;
-  border-radius: 100px;
-  font-size: 10.5px;
+  grid-area: outcome;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  font-size: 11px;
   font-weight: 700;
-  background: var(--c-warn-bg);
-  color: var(--c-warn);
+  color: var(--c-muted);
+  line-height: 1.2;
 }
+.status::before { content: ""; background: currentColor; width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; }
+.status[data-outcome="attended"] { color: var(--c-success); }
+.status[data-outcome="no-show"] { color: var(--c-danger); }
+.status[data-outcome="unconfirmed"] { color: var(--c-warn); }
+@media (prefers-reduced-motion: reduce) { .chevron, .row { transition: none; } }
 
 .detail { border-top: 1px solid var(--c-line); padding: 10px 16px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .detailRow { display: flex; gap: 6px; font-size: 12.5px; }
@@ -205,13 +213,16 @@
   .queueGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filterRow > * { min-width: 0; }
   .search { flex-basis: 100%; }
-  .row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 18px; align-items: center; gap: 6px 10px; padding: 11px 12px; }
-  .avatar { grid-column: 1; grid-row: 1 / 3; }
-  .rowMain { grid-column: 2 / 4; min-width: 0; }
-  .right { grid-column: 2; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; text-align: left; padding: 0; min-width: 0; }
-  .right .time, .right .statusWrap { margin-top: 0; }
-  .chevron { grid-column: 3; grid-row: 2; }
-  .meta { white-space: normal; overflow-wrap: anywhere; }
+  .row {
+    grid-template-columns: minmax(0, 1fr) max-content 1rem;
+    grid-template-areas: "date outcome chevron" "identity identity identity";
+    gap: 8px;
+    align-items: start;
+  }
+  .dateBlock { margin: -2px 0 0; padding: 3px 5px; width: fit-content; max-width: 100%; }
+  .dateIcon { width: 12px; height: 12px; }
+  .status { align-self: center; }
+  .chevron { align-self: center; }
   .detailRow { flex-wrap: wrap; }
   .detailLabel { min-width: 0; flex-basis: 100%; }
 }
