@@ -274,7 +274,12 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
                 className={styles.finalizeBtn}
                 style={{ flex: 1 }}
                 disabled={finalize.isPending}
-                onClick={() => finalize.mutateAsync(form.id).then(() => setConfirmingFinalize(false))}
+                onClick={() => {
+                  setError(null);
+                  void finalize.mutateAsync(form.id)
+                    .then(() => setConfirmingFinalize(false))
+                    .catch((cause) => setError(friendlyError(cause, 'Could not approve this day')));
+                }}
               >
                 {finalize.isPending ? 'Approving…' : 'Yes, finalize'}
               </button>
