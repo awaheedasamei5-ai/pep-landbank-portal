@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ArrowLeft, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
+import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 import { Button } from '@/components/ui/button';
@@ -526,7 +527,7 @@ export function SiteVisitReportsScreen(){
     }catch(cause){setPdfError(cause instanceof Error?cause.message:'Could not create the PDF.')}finally{setPdfBusy(false)}
   }
   return <main className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 p-4 pb-12 md:p-8">
-    <Button asChild variant="ghost" className="self-start"><Link href="/dashboard/site-visits"><ArrowLeft className="size-4"/>Back to site visits</Link></Button>
+    <SiteVisitBackLink />
     <div><p className="text-sm font-medium text-primary">Site visit insights</p><h1 className="text-3xl font-semibold tracking-tight">Site visits report</h1><p className="mt-1 text-muted-foreground">Visit records, confirmed outcomes and pipeline linkage. Counts use the scheduled visit date.</p></div>
     <Card><CardHeader><CardTitle>Report filters</CardTitle></CardHeader><CardContent className="flex flex-wrap items-end gap-3">
       <div className="flex w-full flex-wrap gap-2" aria-label="Date range shortcuts">

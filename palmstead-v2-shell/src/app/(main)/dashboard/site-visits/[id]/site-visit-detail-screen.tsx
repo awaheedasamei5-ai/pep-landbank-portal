@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Download, ExternalLink } from 'lucide-react';
+import { Download, ExternalLink } from 'lucide-react';
+import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -153,7 +154,7 @@ export function SiteVisitDetailScreen() {
   }, [id, profile?.key, demoMode, queryClient]);
 
   return <main className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 p-4 pb-12 md:p-8">
-    <Button asChild variant="ghost" className="self-start"><Link href="/dashboard/site-visits"><ArrowLeft className="size-4" /> Back to site visits</Link></Button>
+    <SiteVisitBackLink />
     {query.isLoading && <p className="text-sm text-muted-foreground">Loading visit record…</p>}
     {query.error && <p role="alert" className="text-sm text-destructive">Could not load this visit. Try again.</p>}
     {!query.isLoading && !query.error && !visit && <Card><CardContent className="pt-6"><h1 className="text-xl font-semibold">Visit unavailable</h1><p className="mt-2 text-sm text-muted-foreground">This visit does not exist or your account cannot access it.</p></CardContent></Card>}

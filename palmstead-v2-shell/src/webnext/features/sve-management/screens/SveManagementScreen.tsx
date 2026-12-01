@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import type { PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSvePerformancePdf } from '../lib/svePerformancePdf';
@@ -235,6 +236,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
   if (!hasAccess) {
     return (
       <div className={styles.wrap}>
+        <SiteVisitBackLink className="mb-2" />
         <h1 className={styles.title}>Site Visit Experience</h1>
         <p className={styles.sub}>You don&apos;t have access to this. Ask a manager if you need it.</p>
       </div>
@@ -254,6 +256,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
 
   return (
     <div className={styles.wrap}>
+      <SiteVisitBackLink className="mb-2" />
       <h1 className={styles.title}>Site Visit Experience</h1>
       <p className={styles.sub}>On the visit day, confirm who attended. We send attending clients the feedback form and offer a new date to clients who could not attend.</p>
 
@@ -571,7 +574,14 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
   const activeListView = canManage ? listView : 'published';
 
   if (selectedDate && !canManage) return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to published reports</button><p className={styles.emptyMsg}>Management assigns day-report editing in Staff access.</p></div>;
-  if (selectedDate && visitsLoading) return <p className={styles.emptyMsg}>Loading visits for this day…</p>;
+  if (selectedDate && visitsLoading) return (
+    <div>
+      <button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}>
+        <ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports
+      </button>
+      <p role="status" className={styles.emptyMsg}>Loading visits for this day…</p>
+    </div>
+  );
   if (selectedDate && !visits.some((visit) => !visit.siteVisit.deletedAt && visit.siteVisit.visitDate === selectedDate)) {
     return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports</button><p className={styles.emptyMsg}>No accessible visit is scheduled for this date.</p></div>;
   }
@@ -706,7 +716,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
     return (
       <div>
         <button type="button" className={styles.copyBtn} onClick={onClose}>
-          <ArrowLeft className="size-4" aria-hidden="true" /> Back
+          <ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports
         </button>
         <p className={styles.emptyMsg}>Loading…</p>
       </div>
@@ -818,7 +828,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
           </div>
         </div>
         <button type="button" className={styles.copyBtn} onClick={onClose}>
-          <ArrowLeft className="size-4" aria-hidden="true" /> Back
+          <ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports
         </button>
       </div>
 

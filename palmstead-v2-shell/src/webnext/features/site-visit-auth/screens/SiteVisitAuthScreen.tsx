@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Calendar, Download, X } from 'lucide-react';
+import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { ghs } from '../../../shared/lib/format';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
@@ -19,10 +20,8 @@ import styles from './SiteVisitAuthScreen.module.css';
 // UI (Site Visit Authorization's Logistics half; the other half, Site
 // Visit Experience, already shipped as SveManagementScreen). One form
 // per (week, day), created on demand, matching v1's own
-// apiLoadOrCreateWeeklyVisitForm exactly. Same one real adaptation as
-// Banner Tracking's own port: web-next's "← Back" button (to its own
-// /app/office hub, which doesn't exist here) is dropped -- this is now
-// a direct top-level sidebar link like every other app in this shell.
+// apiLoadOrCreateWeeklyVisitForm exactly. The V2 back link points to
+// the Site Visits register rather than the retired office hub.
 export function SiteVisitAuthScreen() {
   const canView = useCanViewSiteVisitAuth();
   const profile = useSessionStore((s) => s.profile);
@@ -51,6 +50,7 @@ export function SiteVisitAuthScreen() {
   if (!canView) {
     return (
       <div className={styles.wrap}>
+        <SiteVisitBackLink className="mb-2" />
         <h1 className={styles.title}>Site Visit Authorization</h1>
         <p className={styles.sub}>Sign in to view the company site visit schedule.</p>
       </div>
@@ -66,6 +66,7 @@ export function SiteVisitAuthScreen() {
 
   return (
     <div className={styles.wrap}>
+      <SiteVisitBackLink className="mb-2" />
       <h1 className={styles.title}>Site Visit Authorization</h1>
       <p className={styles.sub}>Pick a day, estimate and reconcile that day&apos;s site-visit costs, then get Management&apos;s approval.</p>
 
