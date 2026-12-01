@@ -26,6 +26,7 @@ export interface LeadOption {
   id: string;
   name: string;
   contact: string | null;
+  clientNo: string | null;
   agentKey: string;
   plotType: string | null;
   grandTotal: number;
@@ -142,14 +143,14 @@ export function usePayments() {
   });
 }
 
-export function useLeadSearch(search: string) {
+export function useLeadSearch(search: string, enabled = true) {
   return useQuery({
     queryKey: ["finance-lead-search", search],
     queryFn: async (): Promise<LeadOption[]> => {
       const sb = requireSupabase();
       let query = sb
         .from("leads")
-        .select("id,name,contact,agent_key,plot_type,grand_total,amt_paid")
+        .select("id,name,contact,client_no,agent_key,plot_type,grand_total,amt_paid")
         .is("deleted_at", null)
         .order("name", { ascending: true })
         .limit(25);
@@ -161,6 +162,7 @@ export function useLeadSearch(search: string) {
           id: string;
           name: string;
           contact: string | null;
+          client_no: string | null;
           agent_key: string;
           plot_type: string | null;
           grand_total: number | null;
@@ -170,13 +172,14 @@ export function useLeadSearch(search: string) {
         id: l.id,
         name: l.name,
         contact: l.contact,
+        clientNo: l.client_no,
         agentKey: l.agent_key,
         plotType: l.plot_type,
         grandTotal: Number(l.grand_total ?? 0),
         amtPaid: Number(l.amt_paid ?? 0),
       }));
     },
-    enabled: true,
+    enabled,
   });
 }
 

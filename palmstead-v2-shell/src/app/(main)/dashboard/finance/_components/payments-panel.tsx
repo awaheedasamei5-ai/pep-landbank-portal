@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 
 import { AlertTriangle, Check, Loader2, Plus, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -11,12 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Combobox,
-  ComboboxContent,
   ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
   ComboboxList,
-  ComboboxValue,
 } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -71,14 +71,30 @@ function LogPaymentDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadOption | null>(null);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<string>("Cash");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
+  const restoreSearchFocus = useRef(false);
 
-  const { data: leads, isFetching: searching } = useLeadSearch(search);
+  const { data: leads, isFetching: searching, isError: searchFailed, refetch: retrySearch } = useLeadSearch(
+    search,
+    canManage && open && !selectedLead,
+  );
   const logPayment = useLogPayment(callerRole);
+
+  useEffect(() => {
+    if (!open) return;
+    if (selectedLead) amountInput.current?.focus({ preventScroll: true });
+    else if (restoreSearchFocus.current) {
+      restoreSearchFocus.current = false;
+      searchInput.current?.focus({ preventScroll: true });
+    }
+  }, [open, selectedLead]);
 
   // The missed-payment staff digest SMS links straight to
   // /dashboard/finance?tab=payments&action=log-payment so a staff member can
@@ -130,50 +146,98 @@ function LogPaymentDialog({
           Log payment
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent ref={setDialogContainer} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Log a payment</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label>Client / lead</Label>
+            {selectedLead ? <Label>Client / lead</Label> : <Label htmlFor="payment-client-search">Client / lead</Label>}
             {selectedLead ? (
               <div className="flex items-center justify-between rounded-md border border-input px-3 py-2 text-sm">
                 <div>
                   <div className="font-medium">{selectedLead.name}</div>
                   <div className="text-muted-foreground text-xs">
-                    {selectedLead.plotType ?? "—"} · Paid {money(selectedLead.amtPaid)} of{" "}
-                    {money(selectedLead.grandTotal)}
+                    {selectedLead.clientNo ?? `Lead · ${selectedLead.id.slice(-8)}`} · {selectedLead.plotType ?? "—"} ·
+                    Paid {money(selectedLead.amtPaid)} of {money(selectedLead.grandTotal)}
                   </div>
                 </div>
-                <Button variant="ghost" size="icon-xs" onClick={() => setSelectedLead(null)}>
-                  <X />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Change client"
+                  disabled={logPayment.isPending}
+                  onClick={() => {
+                    restoreSearchFocus.current = true;
+                    setSearch("");
+                    setSelectedLead(null);
+                  }}
+                >
+                  <X aria-hidden="true" />
                 </Button>
               </div>
             ) : (
-              <Combobox
-                items={leads ?? []}
-                itemToStringLabel={(l: LeadOption) => l.name}
-                isItemEqualToValue={(a: LeadOption, b: LeadOption) => a.id === b.id}
-                inputValue={search}
-                onInputValueChange={setSearch}
-                onValueChange={(v) => setSelectedLead(v as LeadOption | null)}
-              >
-                <ComboboxInput placeholder="Search client by name…" showTrigger={false} />
-                <ComboboxContent>
-                  <ComboboxEmpty>{searching ? "Searching…" : "No leads found"}</ComboboxEmpty>
-                  <ComboboxList>
-                    {(item: LeadOption) => (
-                      <ComboboxItem key={item.id} value={item}>
-                        <div>
-                          <div>{item.name}</div>
-                          <div className="text-muted-foreground text-xs">{item.plotType ?? "—"}</div>
-                        </div>
-                      </ComboboxItem>
-                    )}
-                  </ComboboxList>
-                </ComboboxContent>
-              </Combobox>
+              <>
+                <Combobox
+                  items={searchFailed ? [] : (leads ?? [])}
+                  itemToStringLabel={(l: LeadOption) => l.name}
+                  isItemEqualToValue={(a: LeadOption, b: LeadOption) => a.id === b.id}
+                  inputValue={search}
+                  onInputValueChange={setSearch}
+                  onValueChange={(value) => setSelectedLead(value)}
+                >
+                  <ComboboxInput
+                    id="payment-client-search"
+                    ref={searchInput}
+                    placeholder="Search client by name…"
+                    showTrigger={false}
+                  />
+                  {/* Keep this popup inside the modal's DOM and focus boundary.
+                      The shared body-portal popup is visible but inert here. */}
+                  {dialogContainer && (
+                    <ComboboxPrimitive.Portal container={dialogContainer}>
+                      <ComboboxPrimitive.Positioner sideOffset={6} className="isolate z-10">
+                        <ComboboxPrimitive.Popup
+                          data-slot="combobox-content"
+                          className="group/combobox-content w-(--anchor-width) max-w-(--available-width) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10"
+                        >
+                          <ComboboxEmpty>
+                            {searching ? "Searching…" : searchFailed ? "Client search unavailable" : "No leads found"}
+                          </ComboboxEmpty>
+                          {searchFailed && !searching && (
+                            <div className="flex justify-center px-2 pb-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  searchInput.current?.focus({ preventScroll: true });
+                                  void retrySearch();
+                                }}
+                              >
+                                Retry client search
+                              </Button>
+                            </div>
+                          )}
+                          <ComboboxList>
+                            {(item: LeadOption) => (
+                              <ComboboxItem key={item.id} value={item} className="min-h-11">
+                                <div>
+                                  <div>{item.name}</div>
+                                  <div className="text-muted-foreground text-xs">
+                                    {item.clientNo ?? `Lead · ${item.id.slice(-8)}`} · {item.plotType ?? "—"}
+                                  </div>
+                                </div>
+                              </ComboboxItem>
+                            )}
+                          </ComboboxList>
+                        </ComboboxPrimitive.Popup>
+                      </ComboboxPrimitive.Positioner>
+                    </ComboboxPrimitive.Portal>
+                  )}
+                </Combobox>
+              </>
             )}
           </div>
 
@@ -181,6 +245,7 @@ function LogPaymentDialog({
             <Label htmlFor="payment-amount">Amount (GHS)</Label>
             <Input
               id="payment-amount"
+              ref={amountInput}
               type="number"
               min="0"
               step="0.01"
@@ -501,6 +566,7 @@ export function PaymentsPanel() {
       </Card>
 
       <ReceiptModal
+        key={receiptPayment?.id ?? "no-receipt"}
         payment={receiptPayment}
         open={!!receiptPayment}
         onOpenChange={(next) => !next && setReceiptPayment(null)}
