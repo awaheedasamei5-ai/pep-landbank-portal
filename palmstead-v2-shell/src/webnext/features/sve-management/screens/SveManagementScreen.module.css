@@ -103,6 +103,22 @@
   border-top: 1px dashed var(--c-line);
 }
 .reportHead { font-size: 11px; font-weight: 800; color: var(--c-muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
+.reportLayers { display: flex; flex-wrap: wrap; gap: 5px; width: fit-content; max-width: 100%; padding: 4px; margin: 0 0 18px; border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-paper); }
+.reportLayers button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--c-muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.reportLayers button span { font-size: 11px; opacity: .75; }
+.reportLayers .reportLayerOn { background: var(--c-card); color: var(--c-text); box-shadow: var(--shadow); }
+.reportLayers button:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.dayReportList { display: grid; gap: 8px; }
+.dayReportRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-card); box-shadow: var(--shadow); }
+.dayReportActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.dayReportActions .copyBtn, .dayReportActions .viewBtn, .dayReportRow .viewBtn { margin-top: 0; }
+@media (max-width: 640px) {
+  .reportLayers { width: 100%; }
+  .reportLayers button { flex: 1; justify-content: center; }
+  .dayReportRow { align-items: stretch; flex-direction: column; padding: 12px; }
+  .dayReportActions { justify-content: flex-start; }
+  .dayReportRow .right { text-align: left; }
+}
 .reportSentNote { font-size: 12px; color: var(--c-success); margin: 0 0 8px; }
 .reportError { font-size: 12px; color: var(--c-danger); margin: 0 0 8px; }
 
