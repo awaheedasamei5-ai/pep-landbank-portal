@@ -548,10 +548,11 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
   onSelectDate: (date: string | null) => void;
   canManage: boolean;
 }) {
-  const { data: dayReports } = useSveDayReportsList();
+  const { data: dayReports, isLoading: reportsLoading, isError: reportsError, refetch: retryReports } = useSveDayReportsList();
   const download = useDownloadSveDayReportPdf();
   const daysPeriod = usePeriodFilter();
   const sentPeriod = usePeriodFilter();
+  const [listView, setListView] = useState<'work' | 'published'>('work');
 
   const allDays = useMemo(() => {
     const map = new Map<string, number>();
@@ -562,9 +563,12 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
     return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
   }, [visits]);
   const days = useMemo(() => allDays.filter(([date]) => inPeriodRange(date, daysPeriod.range)), [allDays, daysPeriod.range]);
+  const openDays = useMemo(() => days.filter(([date]) => dayReports?.find((report) => report.visitDate === date)?.status !== 'sent'), [days, dayReports]);
+  const allOpenDays = useMemo(() => allDays.filter(([date]) => dayReports?.find((report) => report.visitDate === date)?.status !== 'sent'), [allDays, dayReports]);
 
   const allSentReports = useMemo(() => (dayReports ?? []).filter((r) => r.status === 'sent'), [dayReports]);
   const sentReports = useMemo(() => allSentReports.filter((r) => inPeriodRange(r.visitDate, sentPeriod.range)), [allSentReports, sentPeriod.range]);
+  const activeListView = canManage ? listView : 'published';
 
   if (selectedDate && !canManage) return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to published reports</button><p className={styles.emptyMsg}>Management assigns day-report editing in Staff access.</p></div>;
   if (selectedDate && visitsLoading) return <p className={styles.emptyMsg}>Loading visits for this day…</p>;
@@ -572,17 +576,23 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
     return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports</button><p className={styles.emptyMsg}>No accessible visit is scheduled for this date.</p></div>;
   }
   if (selectedDate) return <DayReportEditor visitDate={selectedDate} onClose={() => onSelectDate(null)} />;
+  if (reportsLoading) return <p role="status" className={styles.emptyMsg}>Loading day reports…</p>;
+  if (reportsError) return <div className={styles.reportError}><p role="alert">Day reports could not be loaded.</p><button type="button" className={styles.copyBtn} onClick={() => void retryReports()}>Retry</button></div>;
 
   return (
     <>
-      {canManage ? <>
-      <p className={styles.sub}>Pick a day to build or review its Site Visit Experience report — one report covers every client booked that day.</p>
-      <PeriodFilterBar state={daysPeriod} resultCount={days.length} totalCount={allDays.length} />
-      {days.map(([date, count]) => {
+      {canManage && <nav className={styles.reportLayers} aria-label="Day report sections">
+        <button type="button" aria-pressed={activeListView === 'work'} className={activeListView === 'work' ? styles.reportLayerOn : ''} onClick={() => setListView('work')}>To prepare <span>{allOpenDays.length}</span></button>
+        <button type="button" aria-pressed={activeListView === 'published'} className={activeListView === 'published' ? styles.reportLayerOn : ''} onClick={() => setListView('published')}>Published <span>{allSentReports.length}</span></button>
+      </nav>}
+
+      {activeListView === 'work' && <section aria-label="Reports to prepare">
+      <p className={styles.sub}>One day report covers every client booked on that date. Open a day to review feedback, record costs and prepare the report.</p>
+      <PeriodFilterBar state={daysPeriod} resultCount={openDays.length} totalCount={allOpenDays.length} />
+      <div className={styles.dayReportList}>{openDays.map(([date, count]) => {
         const existing = dayReports?.find((r) => r.visitDate === date);
         return (
-          <div key={date} className={styles.card}>
-            <div className={styles.row}>
+          <div key={date} className={styles.dayReportRow}>
               <div className={styles.rowMain}>
                 <div className={styles.name}>{fmtLongDate(date)}</div>
                 <div className={styles.meta}>
@@ -596,40 +606,38 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
               </div>
               <div className={styles.right}>
                 <button type="button" className={styles.viewBtn} onClick={() => onSelectDate(date)}>
-                  {existing ? 'Open' : 'Build report'}
+                  {existing ? 'Continue' : 'Build report'}
                 </button>
               </div>
-            </div>
           </div>
         );
-      })}
-      {allDays.length === 0 && <p className={styles.emptyMsg}>No site visits logged yet.</p>}
-      {allDays.length > 0 && days.length === 0 && <p className={styles.emptyMsg}>No site visits for {daysPeriod.label}. Widen the filter above to see older ones.</p>}
-      </> : <p className={styles.sub}>You can download published reports. Management can assign report editing in Staff access.</p>}
+      })}</div>
+      {allDays.length === 0 && !visitsLoading && <p className={styles.emptyMsg}>No site visits logged yet.</p>}
+      {allDays.length > 0 && openDays.length === 0 && <p className={styles.emptyMsg}>No reports to prepare for {daysPeriod.label}. Widen the filter or view Published.</p>}
+      </section>}
 
-      <div className={styles.reportHead} style={{ marginTop: 22 }}>
-        Published reports
-      </div>
+      {activeListView === 'published' && <section aria-label="Published reports">
+      <p className={styles.sub}>{canManage ? 'Review or download a finished day report.' : 'Download published day reports. Management can assign report editing in Staff access.'}</p>
       <PeriodFilterBar state={sentPeriod} resultCount={sentReports.length} totalCount={allSentReports.length} />
-      {sentReports.map((r) => (
-        <div key={r.id} className={styles.card}>
-          <div className={styles.row}>
+      <div className={styles.dayReportList}>{sentReports.map((r) => (
+        <div key={r.id} className={styles.dayReportRow}>
             <div className={styles.rowMain}>
               <div className={styles.name}>{fmtLongDate(r.visitDate)}</div>
               <div className={styles.meta}>
                 {r.entries.length} scheduled client{r.entries.length === 1 ? '' : 's'} · published {r.sentAt ? new Date(r.sentAt).toLocaleDateString('en-GB') : ''}
               </div>
             </div>
-            <div className={styles.right}>
+            <div className={styles.dayReportActions}>
+              {canManage && <button type="button" className={styles.viewBtn} onClick={() => onSelectDate(r.visitDate)}>Review</button>}
               <button type="button" className={styles.copyBtn} disabled={download.isPending} onClick={() => download.mutate(r)}>
                 {download.isPending ? 'Preparing…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download</span>)}
               </button>
             </div>
-          </div>
         </div>
-      ))}
+      ))}</div>
       {download.error && <p role="alert" className={styles.reportError}>{friendlyError(download.error, 'Could not download the published PDF')}</p>}
       {sentReports.length === 0 && <p className={styles.emptyMsg}>No sent reports in this range.</p>}
+      </section>}
     </>
   );
 }
