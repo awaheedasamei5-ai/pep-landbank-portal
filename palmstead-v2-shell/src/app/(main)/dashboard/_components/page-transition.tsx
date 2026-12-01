@@ -18,8 +18,10 @@ import styles from "./page-transition.module.css";
 // is still loading.
 export function PageTransition({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const siteVisits = pathname === "/dashboard/site-visit-authorization" ||
+    pathname === "/dashboard/site-visits" || pathname.startsWith("/dashboard/site-visits/");
   return (
-    <div key={pathname} className={styles.page}>
+    <div key={pathname} className={styles.page} data-site-visit-transition={siteVisits || undefined}>
       {children}
     </div>
   );

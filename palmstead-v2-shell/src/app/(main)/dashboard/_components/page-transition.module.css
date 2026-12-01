@@ -30,3 +30,19 @@
     opacity: 1;
   }
 }
+
+/* Keep new Site Visits content readable from the first frame. */
+.page[data-site-visit-transition] {
+  animation: site-visit-enter 135ms ease-out;
+}
+
+@keyframes site-visit-enter {
+  from { opacity: 0.95; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page[data-site-visit-transition] {
+    animation: none;
+  }
+}

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SiteVisitRouteLink } from '@/webnext/features/site-visits/components/SiteVisitRouteLink';
 import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import type { PeriodRange } from '../../../shared/lib/periodFilter';
@@ -261,9 +262,9 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
       <p className={styles.sub}>On the visit day, confirm who attended. We send attending clients the feedback form and offer a new date to clients who could not attend.</p>
 
       <nav className={styles.tabRow} aria-label="Site visit experience pages">
-        <a className={`${styles.tabBtn} ${tab === 'feedback' ? styles.tabBtnOn : ''}`} aria-current={tab === 'feedback' ? 'page' : undefined} href="/dashboard/site-visits/experience">Client feedback</a>
-        {canViewReports && <a className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} href="/dashboard/site-visits/experience/reports">Day reports</a>}
-        <a className={`${styles.tabBtn} ${tab === 'conversion' ? styles.tabBtnOn : ''}`} aria-current={tab === 'conversion' ? 'page' : undefined} href="/dashboard/site-visits/experience/performance">Performance</a>
+        <SiteVisitRouteLink className={`${styles.tabBtn} ${tab === 'feedback' ? styles.tabBtnOn : ''}`} aria-current={tab === 'feedback' ? 'page' : undefined} href="/dashboard/site-visits/experience">Client feedback</SiteVisitRouteLink>
+        {canViewReports && <SiteVisitRouteLink className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} href="/dashboard/site-visits/experience/reports">Day reports</SiteVisitRouteLink>}
+        <SiteVisitRouteLink className={`${styles.tabBtn} ${tab === 'conversion' ? styles.tabBtnOn : ''}`} aria-current={tab === 'conversion' ? 'page' : undefined} href="/dashboard/site-visits/experience/performance">Performance</SiteVisitRouteLink>
       </nav>
 
       {tab === 'feedback' && (
@@ -314,7 +315,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
                 </div>
                 <div className={styles.feedbackTools}>
                   {!canMark && !siteVisit.deletedAt && <span className={styles.meta}>Attendance opens on the visit day.</span>}
-                  <a className={styles.copyBtn} href={`/dashboard/site-visits/${siteVisit.id}`}>Open visit record</a>
+                  <SiteVisitRouteLink prefetch={false} className={styles.copyBtn} href={`/dashboard/site-visits/${siteVisit.id}`}>Open visit record</SiteVisitRouteLink>
                   {invite && !submission && <button type="button" className={styles.copyBtn} onClick={() => copyLink(invite.token, siteVisit.id)}>{copiedId === siteVisit.id ? 'Copied!' : 'Copy feedback link'}</button>}
                   {invite && !submission && eligibility.allowed && <button type="button" className={styles.copyBtn} disabled={sendInvite.isPending} onClick={() => sendInviteFor(siteVisit.id)}>{sendInvite.isPending ? 'Sending…' : 'Resend feedback SMS'}</button>}
                   {submission && <button type="button" className={styles.copyBtn} onClick={() => setExpanded(isOpen ? null : siteVisit.id)}>{isOpen ? 'Hide feedback' : 'View client feedback'}</button>}
@@ -531,9 +532,9 @@ function ConversionTab() {
           <tbody>{visible.map((s) => <tr key={s.agentKey}>
             <th scope="row"><details className={styles.staffDrilldown}><summary>{s.agentName}{s.visitorsBrought === 0 && <span className={styles.zeroFlag}>No bookings</span>}</summary>
               <div className={styles.staffClientList}>{s.clients.length ? s.clients.map((client) =>
-                <a key={client.visitId} href={`/dashboard/site-visits/${client.visitId}`}>
+                <SiteVisitRouteLink prefetch={false} key={client.visitId} href={`/dashboard/site-visits/${client.visitId}`}>
                   <strong>{client.name}</strong><span>{client.visitDate} · {client.site} · {client.outcome}</span>
-                </a>) : <p>No client visits in this period.</p>}</div>
+                </SiteVisitRouteLink>) : <p>No client visits in this period.</p>}</div>
             </details></th>
             <td>{s.visitorsBrought}</td><td>{s.attended}</td><td>{s.noShow}</td><td>{s.matchedLeads}</td><td>{s.converted}</td>
             <td>{s.costedVisits ? fmtGHS(s.attributedCost ?? 0) : 'Not recorded'}</td>
@@ -876,7 +877,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
                   <span className={styles.budgetBreakdownValue}>{fmtGHS(wvf.tntAct)}</span>
                 </div>
               </div>
-              <a className={styles.copyBtn} href={`/dashboard/site-visit-authorization?date=${visitDate}`}>Open shared authorization and expenses</a>
+              <SiteVisitRouteLink prefetch={false} className={styles.copyBtn} href={`/dashboard/site-visit-authorization?date=${visitDate}`}>Open shared authorization and expenses</SiteVisitRouteLink>
             </div>
           );
         })()}
@@ -933,9 +934,9 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
 
             <p className={styles.reportHint}>Attendance: {attendedFor(entry.siteVisitId) === true ? 'Attended' : attendedFor(entry.siteVisitId) === false ? 'Did not attend' : 'Not confirmed'}. Change this in Client feedback.</p>
 
-            <a className={styles.copyBtn} href={`/dashboard/site-visits/${encodeURIComponent(entry.siteVisitId)}`}>
+            <SiteVisitRouteLink prefetch={false} className={styles.copyBtn} href={`/dashboard/site-visits/${encodeURIComponent(entry.siteVisitId)}`}>
               Open booking to correct or cancel it
-            </a>
+            </SiteVisitRouteLink>
 
             {attendedFor(entry.siteVisitId) === false ? (
               <label className={styles.reviewFieldLabel}>Rescheduling follow-up

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, ClipboardList, Download, MessageSquareText } from 'lucide-react';
+import { SiteVisitRouteLink } from '../components/SiteVisitRouteLink';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { Icon } from '../../../shared/ui/Icon';
@@ -196,17 +197,17 @@ export function SiteVisitsScreen() {
 
       <nav className={styles.quickActions} aria-label="Site visit analysis">
         {hasSveAccess && (
-          <button type="button" className={styles.quickAction} onClick={() => navigate('/dashboard/site-visits/experience')}>
+          <SiteVisitRouteLink className={styles.quickAction} href="/dashboard/site-visits/experience">
             <span className={styles.quickActionIcon}><MessageSquareText size={20} aria-hidden="true" /></span>
             <span className={styles.quickActionCopy}><strong>Experience feedback</strong><small>Client responses and site manager reviews</small></span>
             <ArrowUpRight size={18} className={styles.quickActionArrow} aria-hidden="true" />
-          </button>
+          </SiteVisitRouteLink>
         )}
-        <button type="button" className={styles.quickAction} onClick={() => navigate('/dashboard/site-visits/reports')}>
+        <SiteVisitRouteLink className={styles.quickAction} href="/dashboard/site-visits/reports">
           <span className={styles.quickActionIcon}><ClipboardList size={20} aria-hidden="true" /></span>
           <span className={styles.quickActionCopy}><strong>Visit reports</strong><small>Attendance, trends and downloadable PDF</small></span>
           <ArrowUpRight size={18} className={styles.quickActionArrow} aria-hidden="true" />
-        </button>
+        </SiteVisitRouteLink>
       </nav>
 
       {!isManager && !demoMode && <section className={styles.mySpend} aria-label="My site visit spending">
