@@ -180,6 +180,7 @@
   .layerTab { flex: 1; justify-content: center; min-width: 0; text-align: center; }
   .sectitle { align-items: flex-start; flex-direction: column; }
   .costRow { align-items: stretch; flex-direction: column; gap: 4px; padding: 8px 0; }
+  .costLabel { width: 100%; text-align: left; }
   .costInput { width: 100%; text-align: left; }
 }
 

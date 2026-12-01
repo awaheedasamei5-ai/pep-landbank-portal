@@ -311,6 +311,7 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const canManageVisit = canCancel && (profile?.role === 'manager' || profile?.key === visit.agentKey);
+  const accompanied = accompaniedText(visit.people, visit.accompanied);
 
   function reset() {
     setMode('none');
@@ -361,7 +362,7 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
         )}
       </div>
       <div className={styles.visitMeta}>
-        {visit.contact} · {accompaniedText(visit.people, visit.accompanied)} accompanied
+        {visit.contact}{accompanied !== '-' && ` · ${accompanied} accompanied`}
       </div>
       <div className={styles.visitField}>Staff: {visit.agentName} · Attendance: {visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed'}</div>
       <details className={styles.visitDetails}>
