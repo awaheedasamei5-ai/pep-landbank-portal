@@ -1,0 +1,103 @@
+/* Presentation only. The existing handheld Home and app shell keep all
+   their DOM, controls, classes and mobile affordances. */
+@media (width >= 64rem) {
+  .workspace { container: home-workspace / inline-size; }
+  .workspace, .updates { row-gap: .875rem; }
+  .workspace :is(a, button):focus-visible, .updates a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .hero, .agenda, .updates, .metricStrip {
+    overflow: visible;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .masthead {
+    background: transparent;
+    border-bottom: 1px solid var(--border);
+    padding: 0 0 .575rem;
+    flex-wrap: wrap;
+  }
+  .masthead :is(p, time), .greeting :is(div, h1, p), .shortcuts a {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .greeting { padding: .9rem 0 .75rem; }
+  .shortcuts { padding: 0 0 .2rem; border: 0; }
+  .headline { gap: .25rem .75rem; padding-block-start: .05rem; }
+  .metrics { gap: .5rem; }
+  .metricCells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    background: transparent;
+    border-block: 1px solid var(--border);
+  }
+  .metricCells > li { background: transparent; }
+  .metricCells > li:nth-child(even) { border-inline-start: 1px solid var(--border); }
+  .metricCells > li:nth-child(n+3) { border-block-start: 1px solid var(--border); }
+  .metricLink {
+    min-block-size: 3.65rem;
+    justify-content: start;
+    padding: .425rem .75rem;
+    gap: .25rem;
+    overflow-wrap: anywhere;
+  }
+  .metricLink:hover, .row:hover { background: var(--muted); }
+  .agenda, .updates { padding-block: .65rem .25rem; }
+  .agendaHead, .updatesHead { padding-inline: 0; }
+  .agendaGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "tasks" "visits" "chart";
+    align-items: start;
+    gap: .75rem 1.25rem;
+    padding-inline: 0;
+  }
+  .noTasks { grid-template-areas: "visits" "chart"; }
+  .taskLane { grid-area: tasks; padding-inline: 0; border-inline: 0; }
+  .visitLane { grid-area: visits; padding-inline: 0; border-inline: 0; }
+  .chartLane {
+    grid-area: chart;
+    border: 1px solid var(--border);
+    background: var(--card);
+    border-radius: .65rem;
+    padding: .8rem .9rem;
+    min-inline-size: 0;
+  }
+  .chartLane section > div:first-child > span {
+    font-size: 1.475rem;
+    line-height: 1.2;
+    font-weight: 650;
+  }
+  .chartLane :is(h2, span, p) { min-inline-size: 0; overflow-wrap: anywhere; }
+  .laneHead { margin-block-end: .3rem; }
+  .laneRows { row-gap: 0; }
+  .row {
+    border: 0;
+    border-block-end: 1px solid var(--border);
+    border-radius: 0;
+    min-block-size: 2.4rem;
+    align-items: center;
+    padding: .45rem .25rem;
+    overflow-wrap: anywhere;
+    flex-wrap: wrap;
+  }
+  .row :is(span, time) { min-inline-size: 0; overflow-wrap: anywhere; }
+  .row :global(.truncate) { overflow: visible; white-space: normal; text-overflow: clip; }
+  .row > span:last-child { max-inline-size: 100%; }
+  .updatesBody { grid-template-columns: minmax(0, 1fr); padding-inline: 0; gap: 0; }
+  .updatesHead { flex-wrap: wrap; }
+  .updatesHead a, .laneHead a { padding-block: .225rem; }
+  @container home-workspace (width >= 42rem) {
+    .metricCells { grid-template-columns: minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr); }
+    .metricCells > li:nth-child(n+2) { border-inline-start: 1px solid var(--border); }
+    .metricCells > li:nth-child(n+3) { border-block-start: 0; }
+    .agendaGrid { grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); grid-template-areas: "tasks chart" "visits chart"; }
+    .noTasks { grid-template-areas: "visits chart"; }
+  }
+}
+@media (width >= 64rem) and (prefers-reduced-motion: reduce) {
+  .metricLink { transition: none; }
+}

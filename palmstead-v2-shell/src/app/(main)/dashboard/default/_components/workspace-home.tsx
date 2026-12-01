@@ -17,6 +17,7 @@ import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
 import { MetricCards } from "./metric-cards";
 import { PerformanceOverview } from "./performance-overview";
+import desktop from "./home-desktop.module.css";
 
 function weekEnd(start: string): string {
   const date = new Date(`${start}T12:00:00Z`);
@@ -55,15 +56,15 @@ export function WorkspaceHome() {
   }).format(new Date(`${start}T12:00:00Z`));
 
   return (
-    <section className="grid gap-4" aria-label="Workspace overview">
-      <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground">
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2.5 sm:px-6">
+    <section className={`grid gap-4 ${desktop.workspace}`} aria-label="Workspace overview">
+      <div className={`min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground ${desktop.hero}`}>
+        <div className={`flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2.5 sm:px-6 ${desktop.masthead}`}>
           <p className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-wide">
             <Image src="/trulander-logo.png" alt="" width={18} height={18} className="shrink-0 object-contain" /> Palmstead workspace
           </p>
           <time dateTime={start} className="text-right text-xs text-muted-foreground">{dateLabel}</time>
         </div>
-        <div className="flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6">
+        <div className={`flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6 ${desktop.greeting}`}>
           <div>
             <h1 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h1>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
@@ -74,7 +75,7 @@ export function WorkspaceHome() {
             <CalendarDays className="size-4" aria-hidden="true" /> Open schedule
           </Link>}
         </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-1 text-sm sm:px-6">
+        <div className={`flex flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-1 text-sm sm:px-6 ${desktop.shortcuts}`}>
           {canViewOperations && <Link href="/dashboard/operations" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><ClipboardList className="size-4 text-primary" aria-hidden="true" />Operations</Link>}
           <Link href="/dashboard/site-visits" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><MapPinned className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
           <Link href="/dashboard/banners" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><FlagTriangleRight className="size-4 text-primary" aria-hidden="true" />Banners</Link>
@@ -83,42 +84,42 @@ export function WorkspaceHome() {
       </div>
 
       <MetricCards />
-      <Card className="min-w-0">
-        <CardHeader><CardTitle>Today and next</CardTitle></CardHeader>
-        <CardContent className="grid min-w-0 gap-5 lg:grid-cols-3 lg:divide-x">
-        {canViewSchedule && <div className="min-w-0 lg:pr-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <Card className={`min-w-0 ${desktop.agenda}`}>
+        <CardHeader className={desktop.agendaHead}><CardTitle>Today and next</CardTitle></CardHeader>
+        <CardContent className={`grid min-w-0 gap-5 lg:grid-cols-3 lg:divide-x ${desktop.agendaGrid} ${canViewSchedule ? "" : desktop.noTasks}`}>
+        {canViewSchedule && <div className={`min-w-0 lg:pr-5 ${desktop.taskLane}`}>
+          <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
             <h2 className="text-sm font-semibold">Coming up</h2>
             <Link href="/dashboard/operations?view=schedule" className="text-sm font-medium text-primary hover:underline">View schedule</Link>
           </div>
-          <div className="grid gap-2">
+          <div className={`grid gap-2 ${desktop.laneRows}`}>
             {schedule.isLoading && <p className="text-sm text-muted-foreground">Loading your schedule…</p>}
             {schedule.isError && <p className="text-sm text-muted-foreground">Schedule is unavailable right now. Open it to retry.</p>}
             {!schedule.isLoading && !schedule.isError && upcoming.length === 0 && <p className="text-sm text-muted-foreground">No open tasks in the next seven days.</p>}
             {upcoming.map((item) => (
-              <Link key={item.id} href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50">
+              <Link key={item.id} href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
                 <span className="min-w-0 break-words text-sm font-medium">{item.title}</span>
                 <span className="text-xs text-muted-foreground">{item.date}{item.startTime ? ` · ${item.startTime}` : ""}</span>
               </Link>
             ))}
           </div>
         </div>}
-        <div className="min-w-0 lg:px-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className={`min-w-0 lg:px-5 ${desktop.visitLane}`}>
+          <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
             <h2 className="text-sm font-semibold">{isManager ? "Upcoming team visits" : "My upcoming visits"}</h2>
             <Link href="/dashboard/site-visits" className="shrink-0 text-sm font-medium text-primary hover:underline">All visits</Link>
           </div>
-          <div className="grid gap-2">
+          <div className={`grid gap-2 ${desktop.laneRows}`}>
             {visibleVisits.isLoading && <p className="text-sm text-muted-foreground">Loading visits…</p>}
             {visibleVisits.isError && <p role="alert" className="text-sm text-destructive">Visits are unavailable. Open Site Visits to retry.</p>}
             {!visibleVisits.isLoading && !visibleVisits.isError && nextVisits.length === 0 && <p className="text-sm text-muted-foreground">No upcoming visits recorded.</p>}
-            {nextVisits.map((visit) => <Link key={visit.id} href={`/dashboard/site-visits/${visit.id}`} className="flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
+            {nextVisits.map((visit) => <Link key={visit.id} href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
               <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}</span></span>
               <span className="shrink-0 text-right text-xs text-muted-foreground">{visit.visitDate}{visit.visitTime ? <span className="block">{visit.visitTime}</span> : null}</span>
             </Link>)}
           </div>
         </div>
-        <div className="min-w-0 lg:pl-5"><PerformanceOverview /></div>
+        <div className={`min-w-0 lg:pl-5 ${desktop.chartLane}`}><PerformanceOverview /></div>
         </CardContent>
       </Card>
     </section>
@@ -137,16 +138,16 @@ export function CompanyUpdates() {
     .filter((item) => item.active && new Date(item.publishAt).getTime() <= now && (!item.expiresAt || new Date(item.expiresAt).getTime() > now))
     .slice(0, 3);
 
-  return <Card className="min-w-0">
-    <CardHeader className="flex flex-row items-center justify-between gap-3">
+  return <Card className={`min-w-0 ${desktop.updates}`}>
+    <CardHeader className={`flex flex-row items-center justify-between gap-3 ${desktop.updatesHead}`}>
       <CardTitle>Company updates</CardTitle>
       <Link href="/dashboard/announcements" className="shrink-0 text-sm font-medium text-primary hover:underline">All updates</Link>
     </CardHeader>
-    <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+    <CardContent className={`grid gap-2 sm:grid-cols-2 xl:grid-cols-3 ${desktop.updatesBody}`}>
       {announcements.isLoading && <p className="text-sm text-muted-foreground">Loading updates…</p>}
       {announcements.isError && <p role="alert" className="text-sm text-destructive">Updates are unavailable right now.</p>}
       {!announcements.isLoading && !announcements.isError && news.length === 0 && <p className="text-sm text-muted-foreground">No active company updates.</p>}
-      {news.map((item) => <Link key={item.id} href={`/dashboard/announcements#announcement-${item.id}`} className="flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50">
+      {news.map((item) => <Link key={item.id} href={`/dashboard/announcements#announcement-${item.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
         <span className="min-w-0"><span className="block truncate text-sm font-medium">{item.title}</span><span className="block text-xs text-muted-foreground">{item.createdAt.slice(0, 10)}</span></span>
         {!item.isRead && <Badge variant="secondary">New</Badge>}
       </Link>)}
