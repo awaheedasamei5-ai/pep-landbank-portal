@@ -9,6 +9,8 @@ import { useConfig } from "../../features/manager/hooks/useConfigSettings";
 import { useLead } from "../../features/pipeline/hooks/useLead";
 import { useCanManageCompanyLeads } from "../../features/company-leads/hooks/useCompanyLeads";
 import { usePayments } from "../../features/pipeline/hooks/usePayments";
+import { ClientDossierDialog } from "../../features/pipeline/components/ClientDossierDialog";
+import { useSessionStore } from "../../auth/useSessionStore";
 import { StageBadge } from "../../features/pipeline/components/StageBadge";
 import { LeadConversationTimeline } from "../../features/pipeline/components/LeadConversationTimeline";
 import {
@@ -52,6 +54,7 @@ export function LeadClientScreen({ backHref, eyebrow = "Client" }: { backHref: s
   const { data: payments } = usePayments(id ?? "");
   const { data: config } = useConfig();
   const canManageCompanyLeads = useCanManageCompanyLeads();
+  const role = useSessionStore((state) => state.profile?.role);
 
   if (isLoading) return <div className={pipelineStyles.wrap}>Loading…</div>;
   if (!lead) return <div className={pipelineStyles.wrap}>Lead not found.</div>;
@@ -103,6 +106,12 @@ export function LeadClientScreen({ backHref, eyebrow = "Client" }: { backHref: s
               </div>
             </div>
           </div>
+
+          {!sharedReadOnly && (lead.agent !== "company" || role === "manager") && (
+            <div className="flex justify-end pb-1">
+              <ClientDossierDialog key={lead.id} leadId={lead.id} />
+            </div>
+          )}
 
           <Tabs defaultValue="overview" className={styles.tabs}>
             <TabsList className={styles.tabsList}>
