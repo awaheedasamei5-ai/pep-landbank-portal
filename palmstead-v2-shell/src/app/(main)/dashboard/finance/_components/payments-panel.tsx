@@ -18,7 +18,7 @@ import {
   ComboboxItem,
   ComboboxList,
 } from "@/components/ui/combobox";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -303,150 +303,180 @@ function LogPaymentDialog({
   );
 }
 
-function DeclineDialog({ paymentId }: { paymentId: string }) {
-  const [open, setOpen] = useState(false);
+type ReviewAction = "decline" | "flag" | "resubmit";
+type ReviewContext = {
+  kind: ReviewAction;
+  payment: Payment;
+  trigger: HTMLButtonElement;
+  agentKey: string;
+  role: "agent" | "manager";
+  canManage: boolean;
+};
+type ReviewAvailability = "ready" | "refreshing" | "unavailable" | "changed";
+
+const REVIEW_COPY = {
+  decline: { title: "Decline payment", action: "Decline" },
+  flag: { title: "Flag for correction", action: "Flag" },
+  resubmit: { title: "Resubmit payment", action: "Resubmit for review" },
+} as const;
+
+function PaymentReviewDialog({
+  review,
+  availability,
+  canRetry,
+  onRetry,
+  onClose,
+  onCloseAutoFocus,
+}: {
+  review: ReviewContext;
+  availability: ReviewAvailability;
+  canRetry: boolean;
+  onRetry: () => void;
+  onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const { kind, payment } = review;
   const [reason, setReason] = useState("");
-  const decline = useDeclinePayment();
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          <X data-icon="inline-start" />
-          Decline
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>Decline payment</DialogTitle>
-        </DialogHeader>
-        <Textarea placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
-        <DialogFooter>
-          <SubmitButton
-            variant="destructive"
-            loading={decline.isPending}
-            onClick={async () => {
-              await decline.mutateAsync({ paymentId, reason });
-              setOpen(false);
-            }}
-          >
-            Decline
-          </SubmitButton>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function FlagCorrectionDialog({ paymentId }: { paymentId: string }) {
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const flag = useFlagPaymentCorrection();
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          <AlertTriangle data-icon="inline-start" />
-          Needs correction
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>Flag for correction</DialogTitle>
-        </DialogHeader>
-        <Textarea
-          placeholder="What needs to change?"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          rows={3}
-        />
-        <DialogFooter>
-          <SubmitButton
-            loading={flag.isPending}
-            disabled={!reason.trim()}
-            onClick={async () => {
-              await flag.mutateAsync({ paymentId, reason: reason.trim() });
-              setOpen(false);
-            }}
-          >
-            Flag
-          </SubmitButton>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ResubmitDialog({ payment }: { payment: Payment }) {
-  const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(String(payment.amount));
   const [method, setMethod] = useState(payment.paymentMethod ?? "Cash");
   const [note, setNote] = useState("");
+  const decline = useDeclinePayment();
+  const flag = useFlagPaymentCorrection();
   const resubmit = useResubmitPayment();
+  const pending = decline.isPending || flag.isPending || resubmit.isPending;
+  const ready = availability === "ready";
+  const focusDraftOnRecovery = useRef<boolean>(false);
+  const retry = useRef<HTMLButtonElement>(null);
+  const draft = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if ((availability !== "ready" && availability !== "changed") || !focusDraftOnRecovery.current) return;
+    focusDraftOnRecovery.current = false;
+    if (document.activeElement === document.body || document.activeElement === retry.current) {
+      draft.current?.focus({ preventScroll: true });
+    }
+  }, [availability]);
+
+  async function submit() {
+    if (!ready || pending || (kind === "flag" && !reason.trim())) return;
+    switch (kind) {
+      case "decline":
+        await decline.mutateAsync({ paymentId: payment.id, reason });
+        break;
+      case "flag":
+        await flag.mutateAsync({ paymentId: payment.id, reason: reason.trim() });
+        break;
+      case "resubmit":
+        await resubmit.mutateAsync({ paymentId: payment.id, amount: Number(amount), paymentMethod: method, note });
+        break;
+    }
+    onClose();
+  }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button size="sm">Resubmit</Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-sm">
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-sm" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle>Resubmit payment</DialogTitle>
+          <DialogTitle>{REVIEW_COPY[kind].title}</DialogTitle>
+          <DialogDescription className="sr-only">Review this payment before submitting.</DialogDescription>
         </DialogHeader>
-        <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">{payment.correctionReason}</p>
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label>Amount (GHS)</Label>
-            <Input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        {!ready && (
+          <p role="status" className="rounded-md border border-border px-3 py-2 text-sm">
+            {availability === "refreshing" && "Refreshing this payment. Your draft is still here."}
+            {availability === "unavailable" && "Payments could not be verified. Your draft is still here, but cannot be submitted yet."}
+            {availability === "changed" && "This payment or your access changed. Keep this window open to copy your draft before closing."}
+          </p>
+        )}
+        {kind === "resubmit" ? (
+          <div className="flex flex-col gap-3">
+            <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground text-sm">{payment.correctionReason}</p>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="finance-review-amount">Amount (GHS)</Label>
+              <Input id="finance-review-amount" type="number" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="finance-review-method">Payment method</Label>
+              <Select value={method} onValueChange={setMethod}>
+                <SelectTrigger id="finance-review-method">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAYMENT_METHODS.map((m) => (
+                    <SelectItem key={m} value={m}>{m}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Textarea ref={draft} aria-label="Note (optional)" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label>Payment method</Label>
-            <Select value={method} onValueChange={setMethod}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PAYMENT_METHODS.map((m) => (
-                  <SelectItem key={m} value={m}>
-                    {m}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <Textarea placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
-        </div>
+        ) : (
+          <Textarea
+            ref={draft}
+            aria-label={kind === "flag" ? "What needs to change?" : "Reason (optional)"}
+            placeholder={kind === "flag" ? "What needs to change?" : "Reason (optional)"}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            rows={3}
+          />
+        )}
         <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+          {(canRetry || availability === "refreshing") && (
+            <Button
+              ref={retry}
+              type="button"
+              variant="outline"
+              aria-disabled={!canRetry}
+              onBlur={(event) => {
+                if (event.relatedTarget) focusDraftOnRecovery.current = false;
+              }}
+              onClick={() => {
+                if (!canRetry) return;
+                focusDraftOnRecovery.current = document.activeElement === retry.current;
+                onRetry();
+              }}
+            >
+              Retry payments
+            </Button>
+          )}
           <SubmitButton
-            loading={resubmit.isPending}
-            onClick={async () => {
-              await resubmit.mutateAsync({
-                paymentId: payment.id,
-                amount: Number(amount),
-                paymentMethod: method,
-                note,
-              });
-              setOpen(false);
-            }}
+            variant={kind === "decline" ? "destructive" : "default"}
+            loading={pending}
+            disabled={!ready || (kind === "flag" && !reason.trim())}
+            onClick={() => void submit()}
           >
-            Resubmit for review
+            {REVIEW_COPY[kind].action}
           </SubmitButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
+}
+
+function isReviewEligible(review: ReviewContext, current: Payment | undefined, canManage: boolean): boolean {
+  if (!current || current.id !== review.payment.id || current.leadId !== review.payment.leadId || current.agentKey !== review.payment.agentKey) return false;
+  if (canManage !== review.canManage) return false;
+  if (current.amount !== review.payment.amount || current.paymentMethod !== review.payment.paymentMethod || current.correctionReason !== review.payment.correctionReason || current.decidedAt !== review.payment.decidedAt) return false;
+  if (review.kind === "resubmit") {
+    return current.status === "needs_correction" && (review.role === "manager" || review.agentKey === "elias");
+  }
+  return current.status === "pending" && review.role === "manager";
 }
 
 export function PaymentsPanel() {
   const profile = useAuthStore((s) => s.profile);
-  const { data: canManage, isLoading: loadingPermission } = useHasPaymentsManage();
+  const permission = useHasPaymentsManage();
+  const { data: canManage, isLoading: loadingPermission } = permission;
   const ledger = usePayments();
   const payments = ledger.data;
   const approve = useApprovePayment();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [review, setReview] = useState<ReviewContext | null>(null);
+  const latestReview = useRef<ReviewContext | null>(null);
+  const receiptTrigger = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const refocusOnRecovery = useRef(false);
   const retryInFlight = useRef<boolean>(false);
@@ -482,6 +512,56 @@ export function PaymentsPanel() {
   }, [payments, canManage, profile?.key]);
 
   const pendingQueue = useMemo(() => visible.filter((p) => p.status === "pending"), [visible]);
+  const profileMatchesReview = profile?.active && review?.agentKey === profile.key && review.role === profile.role;
+  const capabilityRevoked = review?.canManage && permission.isSuccess && !permission.isFetching && canManage === false;
+  const activeReview = profileMatchesReview && !capabilityRevoked ? review : null;
+
+  useEffect(() => {
+    if (!review || activeReview) return;
+    // A known scope change is not a transient fetch failure. Never re-open this stored draft.
+    setReview((current) => (current === review ? null : current));
+  }, [activeReview, review]);
+
+  function openReview(kind: ReviewAction, payment: Payment, trigger: HTMLButtonElement) {
+    if (!profile?.active || !permission.isSuccess) return;
+    const opened = { kind, payment, trigger, role: profile.role, agentKey: profile.key, canManage: !!canManage };
+    latestReview.current = opened;
+    setReview(opened);
+  }
+
+  function closeReview(closed: ReviewContext) {
+    setReview((current) => (current === closed ? null : current));
+  }
+
+  function reviewAvailability(): ReviewAvailability {
+    if (retrying || ledger.isFetching || permission.isFetching) return "refreshing";
+    if (!ledger.isSuccess || ledger.isPaused || !permission.isSuccess || permission.isPaused) return "unavailable";
+    const current = visible.find((p) => p.id === activeReview?.payment.id);
+    return activeReview && isReviewEligible(activeReview, current, !!canManage) ? "ready" : "changed";
+  }
+
+  function closeFocus(event: Event, trigger: HTMLButtonElement | null, replacement?: HTMLButtonElement | null) {
+    event.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body && document.activeElement !== document.documentElement) return;
+    const target = trigger?.isConnected && !trigger.disabled ? trigger : replacement;
+    (target ?? retryButton.current ?? heading.current)?.focus({ preventScroll: true });
+  }
+
+  function reviewTriggerKey(kind: ReviewAction, id: string) {
+    return CSS.escape(`${kind}:${id}`);
+  }
+
+  function closeReviewFocus(event: Event, closed: ReviewContext) {
+    if (latestReview.current !== closed) {
+      event.preventDefault();
+      return;
+    }
+    const eligible = reviewAvailability() === "ready";
+    const replacement = eligible
+      ? panel.current?.querySelector<HTMLButtonElement>(`[data-finance-review-trigger="${reviewTriggerKey(closed.kind, closed.payment.id)}"]`)
+      : null;
+    closeFocus(event, eligible ? closed.trigger : null, replacement);
+  }
 
   if (loadingPermission) {
     return (
@@ -494,7 +574,7 @@ export function PaymentsPanel() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={panel} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 ref={heading} tabIndex={-1} className="font-medium text-lg">
@@ -504,7 +584,10 @@ export function PaymentsPanel() {
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
         </div>
-        <LogPaymentDialog canManage={!!canManage} callerRole={profile?.role} onApproved={setReceiptPayment} />
+        <LogPaymentDialog canManage={!!canManage} callerRole={profile?.role} onApproved={(payment) => {
+          receiptTrigger.current = null;
+          setReceiptPayment(payment);
+        }} />
       </div>
 
       {showRecords && profile?.role === "manager" && pendingQueue.length > 0 && (
@@ -528,8 +611,10 @@ export function PaymentsPanel() {
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
-                    onClick={async () => {
+                    onClick={async (event) => {
+                      const trigger = event.currentTarget;
                       const snapshot = await approve.mutateAsync(p.id);
+                      receiptTrigger.current = trigger;
                       setReceiptPayment({ ...p, status: "approved", ...snapshot });
                     }}
                     disabled={approve.isPending}
@@ -537,8 +622,14 @@ export function PaymentsPanel() {
                     {approve.isPending ? <Loader2 className="animate-spin" /> : <Check data-icon="inline-start" />}
                     Approve
                   </Button>
-                  <FlagCorrectionDialog paymentId={p.id} />
-                  <DeclineDialog paymentId={p.id} />
+                  <Button size="sm" variant="outline" aria-haspopup="dialog" data-finance-review-trigger={`flag:${p.id}`} onClick={(event) => openReview("flag", p, event.currentTarget)}>
+                    <AlertTriangle data-icon="inline-start" />
+                    Needs correction
+                  </Button>
+                  <Button size="sm" variant="outline" aria-haspopup="dialog" data-finance-review-trigger={`decline:${p.id}`} onClick={(event) => openReview("decline", p, event.currentTarget)}>
+                    <X data-icon="inline-start" />
+                    Decline
+                  </Button>
                 </div>
               </div>
             ))}
@@ -620,10 +711,15 @@ export function PaymentsPanel() {
                     </TableCell>
                     <TableCell className="text-right">
                       {p.status === "needs_correction" && (profile?.role === "manager" || profile?.key === "elias") && (
-                        <ResubmitDialog payment={p} />
+                        <Button size="sm" aria-haspopup="dialog" data-finance-review-trigger={`resubmit:${p.id}`} onClick={(event) => openReview("resubmit", p, event.currentTarget)}>
+                          Resubmit
+                        </Button>
                       )}
                       {p.status === "approved" && (
-                        <Button size="sm" variant="ghost" onClick={() => setReceiptPayment(p)}>
+                        <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={(event) => {
+                          receiptTrigger.current = event.currentTarget;
+                          setReceiptPayment(p);
+                        }}>
                           Receipt
                         </Button>
                       )}
@@ -636,11 +732,24 @@ export function PaymentsPanel() {
         </Card>
       )}
 
+      {activeReview && (
+        <PaymentReviewDialog
+          key={activeReview.kind + activeReview.payment.id}
+          review={activeReview}
+          availability={reviewAvailability()}
+          canRetry={ledger.isError && !ledger.isFetching && !ledger.isPaused && !retrying}
+          onRetry={() => void retryPayments()}
+          onClose={() => closeReview(activeReview)}
+          onCloseAutoFocus={(event) => closeReviewFocus(event, activeReview)}
+        />
+      )}
+
       <ReceiptModal
         key={receiptPayment?.id ?? "no-receipt"}
         payment={receiptPayment}
         open={!!receiptPayment}
         onOpenChange={(next) => !next && setReceiptPayment(null)}
+        onCloseAutoFocus={(event) => closeFocus(event, receiptTrigger.current)}
       />
     </div>
   );
