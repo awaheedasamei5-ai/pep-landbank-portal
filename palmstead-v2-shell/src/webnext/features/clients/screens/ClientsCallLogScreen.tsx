@@ -38,7 +38,7 @@ export function ClientsCallLogScreen() {
       </Button>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <PageHeader title="Call Log" description={`Every real call, message and contact attempt logged${isMgr ? " company-wide" : " for your own clients"}.`} />
+        <PageHeader title="Call Log" description={`Recorded calls, messages and other activity${isMgr ? " company-wide" : " for your own clients"}.`} />
       </div>
 
       <EngagementCallLogPanel

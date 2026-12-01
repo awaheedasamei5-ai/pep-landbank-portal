@@ -14,6 +14,7 @@ import { useAllocationRequests, useCreateAllocationRequest } from '../../allocat
 import { isPaymentPlan, PAYMENT_PLANS, type Lead, type Payment } from '../../../types/domain';
 import { computeDepositStatus, computeMonthlySchedule, previewGrandTotal, qtyOfType } from '../lib/pipelineLogic';
 import { friendlyError } from '../../../shared/lib/friendlyError';
+import { CALL_LOG_TIME_NOTE, CallLoggedAt } from '../../../shared/ui/CallLoggedAt';
 import { StageBadge } from '../components/StageBadge';
 import { PartialPlotAdder } from '../components/PartialPlotAdder';
 import { useActivityForLead, useAssignLead, useAuditForLead, useCanViewDocStage, useComplaintsForLead, useCostAttributionsForLead, useDeleteLead, useEnquiriesForLead, useLead, useLogActivity, useSiteVisitsForLead, useUpdateLead, useUpdateLeadDocStage } from '../hooks/useLead';
@@ -1125,6 +1126,7 @@ export function ActivitySection({ lead }: { lead: Lead }) {
           Log a call
         </button>
       </div>
+      <p className={styles.readLabel}>{CALL_LOG_TIME_NOTE}</p>
       {(!entries || entries.length === 0) && <p className={styles.emptyMsg}>No activity recorded for this lead yet.</p>}
       {entries?.map((a) => (
         <div className={styles.historyRow} key={a.id}>
@@ -1137,7 +1139,7 @@ export function ActivitySection({ lead }: { lead: Lead }) {
             {(a.note || a.detail) && <div className={styles.readLabel}>{a.note || a.detail}</div>}
             {a.follow && <div className={styles.readLabel}>Follow up: {a.follow}</div>}
           </div>
-          <span className={styles.readLabel}>{a.createdAt.slice(0, 10)}</span>
+          <CallLoggedAt className={styles.readLabel} value={a.createdAt} />
         </div>
       ))}
       <LogCallDialog lead={lead} open={logOpen} onOpenChange={setLogOpen} />

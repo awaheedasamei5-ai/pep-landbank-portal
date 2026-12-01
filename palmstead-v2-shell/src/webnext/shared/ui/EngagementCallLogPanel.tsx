@@ -12,6 +12,7 @@ import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } f
 import type { ActivityLogEntry, Lead, SiteVisit } from "../../types/domain";
 import { getOpenFollowUps, isToday } from "../lib/callActivityLogic";
 import { useEngagementTrends } from "../hooks/useEngagementTrends";
+import { CALL_LOG_TIME_NOTE, CallLoggedAt } from "./CallLoggedAt";
 import { EngagementPeriodFilterBar } from "./EngagementPeriodFilterBar";
 import { LogCallEntryButton } from "./LogCallEntryButton";
 import styles from "./staggerEnter.module.css";
@@ -19,10 +20,6 @@ import styles from "./staggerEnter.module.css";
 const trendsChartConfig = { calls: { label: "Calls", color: "var(--chart-1)" } } satisfies ChartConfig;
 
 type QuickFilter = "all" | "mine" | "followups";
-
-function fmtDateTime(iso: string): string {
-  return iso.slice(0, 16).replace("T", " ");
-}
 
 // docs/plans/29-company-leads-full-system-blueprint.md Section 7.4,
 // generalized for Pipeline and Client Database -- the full real Call Log
@@ -51,7 +48,7 @@ export function EngagementCallLogPanel({
   const trends = useEngagementTrends(leads, activity, visits);
 
   const openFollowUps = useMemo(() => getOpenFollowUps(activity), [activity]);
-  const callsToday = activity.filter((e) => isToday(e.createdAt)).length;
+  const callsToday = activity.filter((e) => typeof e.createdAt === "string" && isToday(e.createdAt)).length;
   const overdueCount = openFollowUps.filter((f) => f.overdue).length;
 
   const filtered = useMemo(() => {
@@ -62,6 +59,7 @@ export function EngagementCallLogPanel({
 
   return (
     <div>
+      <p className="mb-3 text-muted-foreground text-sm">{CALL_LOG_TIME_NOTE}</p>
       <div className="mb-4 flex justify-end">
         <LogCallEntryButton leads={leads} />
       </div>
@@ -148,7 +146,7 @@ export function EngagementCallLogPanel({
               <TableHeader>
                 <TableRow>
                   <TableHead>Client</TableHead>
-                  <TableHead>Last contact</TableHead>
+                  <TableHead>Latest activity</TableHead>
                   <TableHead>Follow-up due</TableHead>
                   <TableHead className="text-right">Action</TableHead>
                 </TableRow>
@@ -163,7 +161,8 @@ export function EngagementCallLogPanel({
                     <TableRow key={f.leadId}>
                       <TableCell className="font-medium">{f.client}</TableCell>
                       <TableCell className="text-muted-foreground">
-                        {f.latestEntry.action} · {fmtDateTime(f.latestEntry.createdAt)}
+                        {f.latestEntry.action}<br />
+                        <CallLoggedAt value={f.latestEntry.createdAt} />
                       </TableCell>
                       <TableCell>
                         <Badge variant={f.overdue ? "destructive" : "outline"}>
@@ -190,7 +189,7 @@ export function EngagementCallLogPanel({
                   <TableHead>Outcome</TableHead>
                   <TableHead>Note</TableHead>
                   <TableHead>By</TableHead>
-                  <TableHead>When</TableHead>
+                  <TableHead>Logged at (Accra)</TableHead>
                   <TableHead className="text-right">Action</TableHead>
                 </TableRow>
               </TableHeader>
@@ -207,7 +206,9 @@ export function EngagementCallLogPanel({
                       <TableCell className="text-muted-foreground">{e.outcome || "—"}</TableCell>
                       <TableCell className="max-w-56 truncate text-muted-foreground">{e.note || e.detail || "—"}</TableCell>
                       <TableCell className="text-muted-foreground">{e.agentName || e.agentKey}</TableCell>
-                      <TableCell className="text-muted-foreground">{fmtDateTime(e.createdAt)}</TableCell>
+                      <TableCell className="text-muted-foreground">
+                        <CallLoggedAt value={e.createdAt} showLabel={false} />
+                      </TableCell>
                       <TableCell className="text-right">
                         {e.leadId && (
                           <Button asChild variant="outline" size="sm">

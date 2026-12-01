@@ -37,7 +37,7 @@ export function PipelineCallLogScreen() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <PageHeader
           title="Call Log"
-          description={`Every real call, message and contact attempt logged${isMaster ? " company-wide" : " for your own pipeline"}.`}
+          description={`Recorded calls, messages and other activity${isMaster ? " company-wide" : " for your own pipeline"}.`}
         />
       </div>
 
