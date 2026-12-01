@@ -454,8 +454,7 @@ export function SettingsScreen() {
                 <CardHeader>
                   <CardTitle>Manage app access</CardTitle>
                   <CardDescription>
-                    Review staff access to Operations and Notes. Other apps will appear as their data rules are
-                    enforced.
+                    Find access controls by app, and see which areas use existing role rules or still need a dedicated policy.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
