@@ -27,6 +27,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
+import { uniquePendingApprovalRows } from "./pending-approval-pagination";
 import { ReceiptModal } from "./receipt-modal";
 import {
   type LeadOption,
@@ -39,6 +40,7 @@ import {
   useLeadSearch,
   useLogPayment,
   usePayments,
+  usePendingApprovalQueue,
   useResubmitPayment,
 } from "./use-finance-payments";
 
@@ -468,10 +470,18 @@ export function PaymentsPanel() {
   const permission = useHasPaymentsManage();
   const { data: canManage, isLoading: loadingPermission } = permission;
   const ledger = usePayments();
+  const manager = profile?.active && profile.role === "manager";
+  const queue = usePendingApprovalQueue(manager && permission.isSuccess ? profile.key : null, canManage === true);
   const payments = ledger.data;
   const approve = useApprovePayment();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [queueRestarting, setQueueRestarting] = useState(false);
+  const queueHeading = useRef<HTMLDivElement>(null);
+  const queueRetryButton = useRef<HTMLButtonElement>(null);
+  const queueMoreButton = useRef<HTMLButtonElement>(null);
+  const queueRestartInFlight = useRef<boolean>(false);
+  const queueFocusOnUpdate = useRef<"retry" | "more" | null>(null);
   const [review, setReview] = useState<ReviewContext | null>(null);
   const latestReview = useRef<ReviewContext | null>(null);
   const receiptTrigger = useRef<HTMLButtonElement | null>(null);
@@ -511,7 +521,37 @@ export function PaymentsPanel() {
     return payments.filter((p) => p.agentKey === profile?.key);
   }, [payments, canManage, profile?.key]);
 
-  const pendingQueue = useMemo(() => visible.filter((p) => p.status === "pending"), [visible]);
+  const pendingQueue = useMemo(() => queue.data?.pages.flatMap((page) => page.rows) ?? [], [queue.data]);
+  const queueFailed = queue.isError || !uniquePendingApprovalRows(pendingQueue);
+  const queueUsable = permission.isSuccess && !permission.isPaused && queue.isSuccess && !queueFailed && !queue.isPaused && !queueRestarting;
+  const canActOnQueue = queueUsable && !queue.isFetching && !permission.isFetching;
+  const queueWaitingForConnection = permission.isPaused || queue.isPaused;
+  const pendingReview = review !== null && review.kind !== "resubmit";
+  const canRetryLedger = ledger.isError && !ledger.isFetching && !ledger.isPaused && !retrying;
+  const canRestartQueue = permission.isSuccess && !permission.isPaused && queueFailed && !queue.isFetching && !queue.isPaused && !queueRestarting;
+
+  async function restartQueue() {
+    if (!canRestartQueue || queueRestartInFlight.current) return;
+    queueRestartInFlight.current = true;
+    if (document.activeElement === queueRetryButton.current) queueFocusOnUpdate.current = "retry";
+    setQueueRestarting(true);
+    try {
+      await queue.restart();
+    } finally {
+      queueRestartInFlight.current = false;
+      setQueueRestarting(false);
+    }
+  }
+
+  useEffect(() => {
+    const source = queueFocusOnUpdate.current;
+    if (!source || queue.isFetching || queueRestarting) return;
+    queueFocusOnUpdate.current = null;
+    const initiatingButton = source === "retry" ? queueRetryButton.current : queueMoreButton.current;
+    if (document.activeElement === initiatingButton || document.activeElement !== document.body) return;
+    const target = queueFailed ? queueRetryButton.current ?? queueHeading.current : queueHeading.current;
+    target?.focus({ preventScroll: true });
+  }, [queue.isFetching, queueRestarting, queueFailed]);
   const profileMatchesReview = profile?.active && review?.agentKey === profile.key && review.role === profile.role;
   const capabilityRevoked = review?.canManage && permission.isSuccess && !permission.isFetching && canManage === false;
   const activeReview = profileMatchesReview && !capabilityRevoked ? review : null;
@@ -524,6 +564,7 @@ export function PaymentsPanel() {
 
   function openReview(kind: ReviewAction, payment: Payment, trigger: HTMLButtonElement) {
     if (!profile?.active || !permission.isSuccess) return;
+    if (kind !== "resubmit" && !canActOnQueue) return;
     const opened = { kind, payment, trigger, role: profile.role, agentKey: profile.key, canManage: !!canManage };
     latestReview.current = opened;
     setReview(opened);
@@ -534,9 +575,11 @@ export function PaymentsPanel() {
   }
 
   function reviewAvailability(): ReviewAvailability {
-    if (retrying || ledger.isFetching || permission.isFetching) return "refreshing";
-    if (!ledger.isSuccess || ledger.isPaused || !permission.isSuccess || permission.isPaused) return "unavailable";
-    const current = visible.find((p) => p.id === activeReview?.payment.id);
+    if (retrying || ledger.isFetching || permission.isFetching || (pendingReview && (queue.isFetching || queueRestarting))) return "refreshing";
+    if (!ledger.isSuccess || ledger.isPaused || !permission.isSuccess || permission.isPaused || (pendingReview && !queueUsable)) {
+      return "unavailable";
+    }
+    const current = (pendingReview ? pendingQueue : visible).find((p) => p.id === activeReview?.payment.id);
     return activeReview && isReviewEligible(activeReview, current, !!canManage) ? "ready" : "changed";
   }
 
@@ -590,49 +633,98 @@ export function PaymentsPanel() {
         }} />
       </div>
 
-      {showRecords && profile?.role === "manager" && pendingQueue.length > 0 && (
+      {showRecords && manager && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Approval queue</CardTitle>
-            <CardDescription>{pendingQueue.length} payment(s) awaiting a decision.</CardDescription>
+            <CardTitle ref={queueHeading} tabIndex={-1} role="heading" aria-level={3} className="text-base">Approval queue</CardTitle>
+            <CardDescription>Oldest pending payments first, followed by entries without a recorded time. The queue can change during review.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
-            {pendingQueue.map((p) => (
-              <div
+            {!queueUsable && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {queueWaitingForConnection || queueRestarting || (!queueFailed && !permission.isError) ? (
+                  <p role="status">{queueWaitingForConnection ? "Waiting for a connection to verify the approval queue…" : "Loading the approval queue…"}</p>
+                ) : (
+                  <p role="alert">The approval queue could not be verified. No queue actions are available.</p>
+                )}
+                {(canRestartQueue || queueRestarting) && (
+                  <Button
+                    ref={queueRetryButton}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-disabled={!canRestartQueue}
+                    onBlur={(event) => {
+                      if (event.relatedTarget) queueFocusOnUpdate.current = null;
+                    }}
+                    onClick={() => void restartQueue()}
+                  >
+                    Retry approval queue
+                  </Button>
+                )}
+              </div>
+            )}
+            {queueUsable && pendingQueue.length === 0 && <p role="status">No pending payments were returned.</p>}
+            {queueUsable && pendingQueue.length > 0 && <p role="status">{pendingQueue.length} pending payment{pendingQueue.length === 1 ? "" : "s"} shown.</p>}
+            {queueUsable && pendingQueue.map((p) => (
+              <fieldset
                 key={p.id}
+                aria-labelledby={`pending-name-${p.id} pending-id-${p.id}`}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
               >
-                <div>
-                  <div className="font-medium">{p.leadName}</div>
+                <div className="min-w-0">
+                  <div id={`pending-name-${p.id}`} className="font-medium">{p.leadName}</div>
                   <div className="text-muted-foreground text-xs">
                     {money(p.amount)} · {p.paymentMethod ?? "—"} · logged by {p.agentKey}
                   </div>
+                  <div id={`pending-id-${p.id}`} className="break-all text-muted-foreground text-xs">Payment ID: {p.id}{!p.createdAt && " · Entry time not recorded"}</div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
                     onClick={async (event) => {
+                      if (!canActOnQueue || approve.isPending) return;
                       const trigger = event.currentTarget;
                       const snapshot = await approve.mutateAsync(p.id);
                       receiptTrigger.current = trigger;
                       setReceiptPayment({ ...p, status: "approved", ...snapshot });
                     }}
-                    disabled={approve.isPending}
+                    disabled={approve.isPending || !canActOnQueue}
                   >
                     {approve.isPending ? <Loader2 className="animate-spin" /> : <Check data-icon="inline-start" />}
                     Approve
                   </Button>
-                  <Button size="sm" variant="outline" aria-haspopup="dialog" data-finance-review-trigger={`flag:${p.id}`} onClick={(event) => openReview("flag", p, event.currentTarget)}>
+                  <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!canActOnQueue} data-finance-review-trigger={`flag:${p.id}`} onClick={(event) => openReview("flag", p, event.currentTarget)}>
                     <AlertTriangle data-icon="inline-start" />
                     Needs correction
                   </Button>
-                  <Button size="sm" variant="outline" aria-haspopup="dialog" data-finance-review-trigger={`decline:${p.id}`} onClick={(event) => openReview("decline", p, event.currentTarget)}>
+                  <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!canActOnQueue} data-finance-review-trigger={`decline:${p.id}`} onClick={(event) => openReview("decline", p, event.currentTarget)}>
                     <X data-icon="inline-start" />
                     Decline
                   </Button>
                 </div>
-              </div>
+              </fieldset>
             ))}
+            {queueUsable && queue.hasNextPage && (
+              <Button
+                ref={queueMoreButton}
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-disabled={queue.isFetching}
+                className="self-start aria-disabled:opacity-50"
+                onBlur={(event) => {
+                  if (event.relatedTarget) queueFocusOnUpdate.current = null;
+                }}
+                onClick={() => {
+                  if (queue.isFetching) return;
+                  if (document.activeElement === queueMoreButton.current) queueFocusOnUpdate.current = "more";
+                  void queue.fetchNextPage({ cancelRefetch: false });
+                }}
+              >
+                {queue.isFetchingNextPage ? "Loading more payments…" : "Load more payments"}
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
@@ -737,8 +829,11 @@ export function PaymentsPanel() {
           key={activeReview.kind + activeReview.payment.id}
           review={activeReview}
           availability={reviewAvailability()}
-          canRetry={ledger.isError && !ledger.isFetching && !ledger.isPaused && !retrying}
-          onRetry={() => void retryPayments()}
+          canRetry={canRetryLedger || (pendingReview && canRestartQueue)}
+          onRetry={() => {
+            if (canRetryLedger) void retryPayments();
+            else if (pendingReview && canRestartQueue) void restartQueue();
+          }}
           onClose={() => closeReview(activeReview)}
           onCloseAutoFocus={(event) => closeReviewFocus(event, activeReview)}
         />
