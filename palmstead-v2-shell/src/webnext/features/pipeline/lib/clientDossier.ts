@@ -1,16 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { mapConfigRow, mapLeadRow, mapPaymentRow } from '../../../data/mappers';
-import { isPaymentPlan } from '../../../types/domain';
-import { computeDepositStatus, computeMonthlySchedule } from './pipelineLogic';
-
 export const DOSSIER_SECTIONS = [
   { id: 'identity', label: 'Identity and address', help: 'Client name, contact and recorded address' },
   { id: 'plots', label: 'Plots and allocations', help: 'Plot requirements and records linked to this lead' },
   { id: 'quotations', label: 'Quotation terms', help: 'Current saved terms, not issued quotation PDFs' },
   { id: 'contracts', label: 'Contract of sale records', help: 'Issue and generation history, not signed documents' },
   { id: 'conversations', label: 'Conversations and service dates', help: 'Shared discussion text, contact activity and visit dates; no personal notes' },
-  { id: 'schedule', label: 'Follow-up and payment schedule', help: 'Recorded follow-up, visits and an installment estimate where supported' },
+  { id: 'schedule', label: 'Follow-ups and scheduled visits', help: 'Recorded follow-up and visit dates; no payment forecasts' },
   { id: 'payments', label: 'Payments and receipt references', help: 'Payment ledger and existing approved receipt numbers; no receipt PDFs' },
 ] as const;
 
@@ -37,11 +33,9 @@ const GENERATIONS: TableSpec = { table: 'contract_generations', fields: 'generat
 const CONVERSATIONS: TableSpec = { table: 'lead_conversations', fields: 'created_at,channel,body,next_action,next_action_date', detail: 'Shared conversations' };
 const ACTIVITIES: TableSpec = { table: 'activity_log', fields: 'created_at,action,method,outcome,follow', detail: 'Contact activities' };
 const VISITS: TableSpec = { table: 'site_visits', fields: 'visit_date,visit_time,site,plot,status,attended,deleted_at', detail: 'Site visits' };
-const SCHEDULE_PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status', detail: 'Schedule payments' };
 const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number', detail: 'Payment ledger' };
 
 const CURRENT_TERMS = ['plot_type', 'no_plots', 'unit_price', 'discount', 'net_total', 'grand_total', 'payment_plan', 'deposit_target'];
-const CONFIG_FIELDS = ['full_price', 'half_price', 'full_discount', 'half_discount', 'int_3', 'int_6', 'int_9', 'int_12', 'allocation_threshold_pct'];
 
 function unavailable(detail: string): DossierReadError {
   return new DossierReadError(`${detail} could not be read completely. No PDF was saved. Try again or choose fewer sections.`);
@@ -154,42 +148,6 @@ function visitBlocks(visits: DataRow[]): DossierBlock[] {
   }));
 }
 
-function scheduleBlocks(lead: DataRow, payments: DataRow[], config: DataRow | null): DossierBlock[] {
-  const plan = value(lead.payment_plan);
-  if (!isPaymentPlan(plan)) return [{ title: 'Installment estimate unavailable', detail: 'No recognized payment plan is recorded.' }];
-  if (plan === 'Full Payment') return [{ title: 'Full payment', detail: 'No installment plan is recorded.' }];
-  const approved = payments.filter((row) => row.status === 'approved');
-  const total = amount(lead.grand_total);
-  const paid = amount(lead.amt_paid);
-  const net = amount(lead.net_total);
-  const target = amount(lead.deposit_target);
-  const approvedTotal = approved.reduce((sum, row) => sum + (amount(row.amount) ?? NaN), 0);
-  if (!config || total === undefined || total <= 0 || paid === undefined || !Number.isFinite(approvedTotal) ||
-      !approved.every((row) => date(row.payment_date) === row.payment_date && row.payment_date !== undefined) ||
-      Math.round(paid * 100) !== Math.round(approvedTotal * 100) ||
-      payments.some((row) => !value(row.status)) ||
-      (target === undefined && (net === undefined || amount(config.allocation_threshold_pct) === undefined))) {
-    return [{ title: 'Installment estimate unavailable', detail: 'Recorded terms or approved payment history could not be reconciled. Check the billing record before relying on a due date.' }];
-  }
-  const mLead = mapLeadRow(lead);
-  const mConfig = mapConfigRow(config);
-  const mPayments = approved.map(mapPaymentRow);
-  const deposit = computeDepositStatus(mConfig, mLead, mPayments);
-  const schedule = computeMonthlySchedule(mConfig, mLead, mPayments);
-  let scheduleNotice = 'No installment due date was calculated.';
-  if (schedule && paid >= total) scheduleNotice = 'The recorded total is fully paid; no upcoming due date is shown.';
-  if (schedule && paid < total) scheduleNotice = 'Confirm the due date against the signed agreement.';
-  return [{
-    title: 'Installment estimate from the recorded terms',
-    detail: [
-      fields([['Plan', plan], ['Deposit target', money(deposit.target)], ['Deposit remaining', money(deposit.remaining)],
-        ...(schedule && paid < total ? [['Estimated next due', schedule.nextDueDate], ['Estimated monthly installment', money(schedule.monthlyInstallment)],
-          ['Estimated arrears', money(schedule.arrears)]] as Array<[string, unknown]> : [])]),
-      scheduleNotice,
-    ].join('\n'),
-  }];
-}
-
 export async function prepareClientDossier(db: SupabaseClient, leadId: string, selected: DossierSectionId[], signal: AbortSignal) {
   const sections = new Set(selected);
   if (!leadId || !sections.size || !selected.every((id) => DOSSIER_SECTIONS.some((section) => section.id === id))) {
@@ -200,8 +158,8 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   const addColumns = (fields: string[]) => { for (const field of fields) columns.add(field); };
   if (sections.has('identity')) addColumns(['name', 'contact', 'address', 'client_no', 'date_added']);
   if (sections.has('plots')) addColumns(['plot_type', 'no_plots']);
-  if (sections.has('quotations') || sections.has('schedule')) addColumns(CURRENT_TERMS);
-  if (sections.has('schedule') || sections.has('payments')) addColumns(['grand_total', 'amt_paid']);
+  if (sections.has('quotations')) addColumns(CURRENT_TERMS);
+  if (sections.has('payments')) addColumns(['grand_total', 'amt_paid']);
   if (sections.has('schedule')) addColumns(['next_action', 'next_action_date']);
   const projection = [...columns].join(',');
   const lead = await readLead(db, leadId, projection, signal);
@@ -209,7 +167,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     throw new DossierReadError('Management controls PDF exports of shared company leads.');
   }
 
-  const [plots, allocations, contracts, generations, conversations, activity, visits, payments, config] = await Promise.all([
+  const [plots, allocations, contracts, generations, conversations, activity, visits, payments] = await Promise.all([
     sections.has('plots') ? readLinked(db, leadId, PLOTS, signal) : [],
     sections.has('plots') ? readLinked(db, leadId, ALLOCATIONS, signal) : [],
     sections.has('contracts') ? readLinked(db, leadId, CONTRACTS, signal) : [],
@@ -217,13 +175,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     sections.has('conversations') ? readLinked(db, leadId, CONVERSATIONS, signal) : [],
     sections.has('conversations') ? readLinked(db, leadId, ACTIVITIES, signal) : [],
     sections.has('conversations') || sections.has('schedule') ? readLinked(db, leadId, VISITS, signal) : [],
-    sections.has('payments') || (sections.has('schedule') && isPaymentPlan(value(lead.payment_plan)) && lead.payment_plan !== 'Full Payment')
-      ? readLinked(db, leadId, sections.has('payments') ? PAYMENTS : SCHEDULE_PAYMENTS, signal) : [],
-    sections.has('schedule') && isPaymentPlan(value(lead.payment_plan)) && lead.payment_plan !== 'Full Payment'
-      ? db.from('app_config').select(CONFIG_FIELDS.join(',')).eq('id', 1).abortSignal(signal).maybeSingle().then(({ data, error }) => {
-        if (error) throw unavailable('Payment schedule settings');
-        return data as unknown as DataRow | null;
-      }) : null,
+    sections.has('payments') ? readLinked(db, leadId, PAYMENTS, signal) : [],
   ]);
   if ([plots, allocations, contracts, generations, conversations, activity, visits, payments].reduce((sum, list) => sum + list.length, 0) > MAX_ROWS) {
     throw new DossierReadError('The selected record is too large for one export. No partial PDF was saved. Choose fewer sections.');
@@ -264,7 +216,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     schedule: () => [
       { title: 'Recorded follow-up', detail: fields([['Next action', lead.next_action], ['Due', date(lead.next_action_date)]]) },
       ...(visits.length ? visitBlocks(visits) : [noRows('site visits')]),
-      ...scheduleBlocks(lead, payments, config),
+      { title: 'Payment forecasts not included', detail: 'Refer to the signed agreement for payment terms.' },
     ],
     payments: () => [
       { title: 'Payment ledger and existing receipt references',
