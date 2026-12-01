@@ -15,6 +15,7 @@ import { useSiteVisits } from '../../site-visits/hooks/useSiteVisits';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getDataSource } from '../../../data/source';
+import { LeadRegisterCard } from '../components/LeadRegisterCard';
 import { StageBadge } from '../components/StageBadge';
 import { StaffPipelineImportCard } from '../components/StaffPipelineImportCard';
 import { PipelineImportCard } from '../../manager/components/PipelineImportCard';
@@ -34,15 +35,6 @@ import {
 import { qtyOfType } from '../lib/pipelineLogic';
 import type { Lead } from '../../../types/domain';
 import styles from './PipelineListScreen.module.css';
-
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('');
-}
 
 function exportLeadsCsv(leads: Lead[]) {
   const headers = ['Name', 'Contact', 'Plot type', 'No. plots', 'Stage', 'Priority', 'Grand total', 'Paid', 'Balance', 'Next action', 'Due date'];
@@ -350,7 +342,7 @@ export function PipelineListScreen() {
       </div>
 
       <div className={styles.kpiWrap}>
-        <PipePillStrip>
+        <PipePillStrip variant="register">
           <PipePill tone="blue" value={ghs(kpis.pipelineValue)} label="Pipeline value" isMoney />
           <PipePill tone="green" value={ghs(kpis.collected)} label="Collected" isMoney />
           <PipePill tone="orange" value={ghs(kpis.outstanding)} label="Outstanding" isMoney />
@@ -592,50 +584,22 @@ export function PipelineListScreen() {
       )}
 
       <div className={styles.cardList}>
-        {filtered.map((l) => {
-          const overdue = isLeadOverdue(l);
-          return (
-            <div className={styles.row} key={l.id}>
-              <input type="checkbox" className={styles.rowCheck} checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />
-              <div className={styles.rowBody} onClick={() => navigate(`${basePath}/${l.id}`)} role="button" tabIndex={0}>
-                <span className={styles.avatar}>{initials(l.name)}</span>
-                <div className={styles.rowMain}>
-                  <div className={styles.name}>{l.name}</div>
-                  <div className={styles.meta}>
-                    {ghs(Math.max(l.grandTotal - l.amtPaid, 0))} owed
-                    {l.nextAction ? ` · ${l.nextAction}` : ''}
-                    {overdue ? <span className={styles.overdueChip}> Overdue</span> : ''}
-                  </div>
-                </div>
-                <div className={styles.right}>
-                  <div className={styles.value}>{ghs(l.grandTotal)}</div>
-                  <div className={styles.stageWrap}>
-                    <StageBadge stage={l.stage} />
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                className={styles.editIconBtnMobile}
-                title="Download quotation"
-                aria-label={`Download quotation for ${l.name}`}
-                disabled={!config || downloadLeadQuotation.isPending}
-                onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
-              >
-                <Receipt className="size-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className={styles.editIconBtnMobile}
-                title="Edit"
-                aria-label={`Edit ${l.name}`}
-                onClick={() => navigate(`${basePath}/${l.id}`)}
-              >
-                <Pencil className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-          );
-        })}
+        {filtered.map((lead) => (
+          <LeadRegisterCard
+            key={lead.id}
+            lead={lead}
+            onOpen={() => navigate(`${basePath}/${lead.id}`)}
+            selection={{ checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) }}
+            actions={[
+              {
+                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt,
+                disabled: !config || downloadLeadQuotation.isPending,
+                onClick: () => { if (config) downloadLeadQuotation.mutate({ lead, config }); },
+              },
+              { label: 'Edit', accessibleLabel: `Edit ${lead.name}`, icon: Pencil, onClick: () => navigate(`${basePath}/${lead.id}`) },
+            ]}
+          />
+        ))}
       </div>
 
       {profile?.role === 'manager' && (

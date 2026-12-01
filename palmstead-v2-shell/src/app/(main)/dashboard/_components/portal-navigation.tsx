@@ -45,8 +45,23 @@ function RouteObserver() {
   const search = useSearchParams().toString();
   const navigation = useContext(NavigationContext);
   const href = search ? `${pathname}?${search}` : pathname;
-  useEffect(() => navigation?.observe(href), [href, navigation?.observe]);
+  const observe = navigation?.observe;
+  useEffect(() => {
+    // App Router's popstate listener can commit the new route before the
+    // portal's own listener runs. Observe after both listeners, otherwise
+    // browser Back looks like a new visit and the mobile scroll is lost.
+    const queued = window.setTimeout(() => observe?.(href), 0);
+    return () => window.clearTimeout(queued);
+  }, [href, observe]);
   return null;
+}
+
+// The phone pilot puts its dock in a separate layout row. Use its scroll
+// region only when actually scrollable; desktop and editor routes retain
+// document scrolling and existing native history behavior.
+function getMobileScrollRegion() {
+  const region = document.querySelector<HTMLElement>("[data-mobile-portal-scroll]");
+  return region && getComputedStyle(region).getPropertyValue("--mobile-portal-scroll-active").trim() === "on" ? region : null;
 }
 
 function NavigationSession({ children, role }: { children: ReactNode; role: PortalRole }) {
@@ -57,19 +72,32 @@ function NavigationSession({ children, role }: { children: ReactNode; role: Port
   const positions = useRef(new Map<string, number>());
   const restore = useRef<{ href: string; top: number } | null>(null);
   const cancelRestore = useRef<(() => void) | null>(null);
+  const currentPath = useRef<string | null>(null);
 
   useEffect(() => {
     const pop = () => {
       popped.current = safePortalHref(`${window.location.pathname}${window.location.search}`, role);
     };
-    const scroll = () => {
-      if (current.current) positions.current.set(current.current, window.scrollY);
+    const region = document.querySelector<HTMLElement>("[data-mobile-portal-scroll]");
+    const savePosition = (top: number) => {
+      const href = current.current;
+      // Layout changes may emit a scroll event before the URL observer
+      // sees the next route. Never store that new offset for the old page.
+      if (href && window.location.pathname === currentPath.current) positions.current.set(href, top);
+    };
+    const scrollWindow = () => {
+      if (!getMobileScrollRegion()) savePosition(window.scrollY);
+    };
+    const scrollRegion = () => {
+      if (region && getMobileScrollRegion() === region) savePosition(region.scrollTop);
     };
     window.addEventListener("popstate", pop);
-    window.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("scroll", scrollWindow, { passive: true });
+    region?.addEventListener("scroll", scrollRegion, { passive: true });
     return () => {
       window.removeEventListener("popstate", pop);
-      window.removeEventListener("scroll", scroll);
+      window.removeEventListener("scroll", scrollWindow);
+      region?.removeEventListener("scroll", scrollRegion);
       cancelRestore.current?.();
     };
   }, [role]);
@@ -87,9 +115,16 @@ function NavigationSession({ children, role }: { children: ReactNode; role: Port
         if (first !== undefined) positions.current.delete(first);
       }
       cancelRestore.current?.();
-      const target = restore.current;
+      const region = getMobileScrollRegion();
+      const path = href.split("?")[0];
+      const routeChanged = currentPath.current !== path;
+      currentPath.current = path;
+      const target = restore.current ?? (region && kind === "pop" ? { href, top: positions.current.get(href) ?? 0 } : null);
       restore.current = null;
-      if (target?.href !== href) return;
+      if (target?.href !== href) {
+        if (routeChanged) region?.scrollTo({ top: 0, behavior: "instant" });
+        return;
+      }
       let timer: ReturnType<typeof setTimeout>;
       let attempts = 0;
       const cancel = () => {
@@ -99,9 +134,12 @@ function NavigationSession({ children, role }: { children: ReactNode; role: Port
         window.removeEventListener("keydown", cancel);
       };
       const attempt = () => {
-        const available = document.documentElement.scrollHeight - window.innerHeight;
+        const scroller = getMobileScrollRegion();
+        const available = scroller
+          ? scroller.scrollHeight - scroller.clientHeight
+          : document.documentElement.scrollHeight - window.innerHeight;
         if (available >= target.top || ++attempts >= 20) {
-          window.scrollTo({ top: target.top, behavior: "instant" });
+          (scroller ?? window).scrollTo({ top: target.top, behavior: "instant" });
           cancel();
         } else timer = setTimeout(attempt, 100);
       };

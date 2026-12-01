@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, ClipboardList, Download, MessageSquareText } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, ClipboardList, Download, MessageSquareText } from 'lucide-react';
 import { SiteVisitRouteLink } from '../components/SiteVisitRouteLink';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -17,13 +17,13 @@ import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { leadDestination } from '../lib/leadDestination';
 import styles from './SiteVisitsScreen.module.css';
 
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('');
+const visitDateLabel = new Intl.DateTimeFormat('en-GH', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+
+function formatVisitDate(value: string): string {
+  const date = new Date(`${value}T12:00:00Z`);
+  return Number.isFinite(date.getTime()) ? visitDateLabel.format(date) : value;
 }
 
 // Real production table (site_visits) is agent-scoped by RLS exactly like
@@ -284,31 +284,29 @@ export function SiteVisitsScreen() {
         const leadRoute = v.leadId && (demoMode || visibleLeadOwner === profile?.key || visibleLeadOwner === 'company' || isManager)
           ? (demoMode ? `/dashboard/pipeline/${v.leadId}` : leadDestination(v.leadId, visibleLeadOwner))
           : null;
+        const outcome = v.deletedAt ? 'cancelled' : v.attended === true ? 'attended' : v.attended === false ? 'no-show' : 'unconfirmed';
+        const outcomeLabel = { cancelled: 'Cancelled', attended: 'Attended', 'no-show': 'Did not attend', unconfirmed: 'Unconfirmed' }[outcome];
+        const detailId = `visit-register-details-${v.id}`;
         return (
           <div className={styles.card} key={v.id}>
-            <button type="button" className={styles.row} onClick={() => toggle(v.id)} aria-expanded={isOpen}>
-              <span className={styles.avatar}>{initials(v.name)}</span>
-              <div className={styles.rowMain}>
-                <div className={styles.name}>{v.name}</div>
-                <div className={styles.meta}>
-                  {v.contact} · {v.site}
-                  {v.plot ? ` · ${v.plot}` : ''}
-                  {v.agentName ? ` · ${v.agentName}` : ''}
-                </div>
-              </div>
-              <div className={styles.right}>
-                <div className={styles.date}>{v.visitDate}</div>
-                {v.visitTime && <div className={styles.time}>{v.visitTime}</div>}
-                <div className={styles.statusWrap}>
-                  <span className={styles.status}>{v.deletedAt ? 'Cancelled' : v.attended === true ? 'Attended' : v.attended === false ? 'Did not attend' : 'Unconfirmed'}</span>
-                </div>
-              </div>
-              <span className={`${styles.chevron} ${isOpen ? styles.chevronOpen : ''}`}>
+            <button type="button" className={styles.row} onClick={() => toggle(v.id)} aria-expanded={isOpen} aria-controls={isOpen ? detailId : undefined}>
+              <span className={styles.dateBlock}>
+                <CalendarDays size={15} aria-hidden="true" className={styles.dateIcon} />
+                <time className={styles.date} dateTime={v.visitDate}>{formatVisitDate(v.visitDate)}</time>
+                {v.visitTime && <span className={styles.time}>{v.visitTime}</span>}
+              </span>
+              <span className={styles.rowMain}>
+                <span className={styles.name}>{v.name}</span>
+                {(v.site || v.plot) && <span className={styles.location}>{[v.site, v.plot].filter(Boolean).join(' · ')}</span>}
+                {(v.contact || v.agentName) && <span className={styles.meta}>{[v.contact, v.agentName].filter(Boolean).join(' · ')}</span>}
+              </span>
+              <span className={styles.status} data-outcome={outcome}>{outcomeLabel}</span>
+              <span aria-hidden="true" className={`${styles.chevron} ${isOpen ? styles.chevronOpen : ''}`}>
                 <Icon name="chevronDown" size={15} />
               </span>
             </button>
             {isOpen && (
-              <div className={styles.detail}>
+              <div className={styles.detail} id={detailId}>
                 <button type="button" className={styles.pdfRowBtn} onClick={() => navigate(`/dashboard/site-visits/${v.id}`)}>Open full visit record →</button>
                 <button type="button" className={styles.pdfRowBtn}
                   onClick={() => navigate(`/dashboard/site-visit-authorization?date=${v.visitDate}`)}>

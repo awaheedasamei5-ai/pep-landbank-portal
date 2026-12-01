@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPinned } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -49,27 +50,35 @@ export function WorkspaceHome() {
   const published = (announcements.data ?? []).filter((item) => item.active && new Date(item.publishAt).getTime() <= Date.now() && (!item.expiresAt || new Date(item.expiresAt).getTime() > Date.now()));
   const unread = published.filter((item) => !item.isRead).length;
   const firstName = profile?.name?.trim().split(/\s+/)[0] || "there";
+  const dateLabel = new Intl.DateTimeFormat("en-GH", {
+    weekday: "long", month: "long", day: "numeric", timeZone: "UTC",
+  }).format(new Date(`${start}T12:00:00Z`));
 
   return (
     <section className="grid gap-4" aria-label="Workspace overview">
-      <div className="relative overflow-hidden rounded-2xl border bg-linear-to-br from-primary/10 via-card to-card p-5 shadow-xs sm:p-7">
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Palmstead workspace</p>
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2.5 sm:px-6">
+          <p className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-wide">
+            <Image src="/trulander-logo.png" alt="" width={18} height={18} className="shrink-0 object-contain" /> Palmstead workspace
+          </p>
+          <time dateTime={start} className="text-right text-xs text-muted-foreground">{dateLabel}</time>
+        </div>
+        <div className="flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Hello, {firstName}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <h1 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h1>
+            <p className="mt-1 max-w-md text-sm text-muted-foreground">
               {profile?.role === "manager" ? "Review the team and open the work that needs attention." : "Your next tasks, client visits and company updates are here."}
             </p>
           </div>
-          {canViewSchedule && <Link href="/dashboard/operations?view=schedule" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+          {canViewSchedule && <Link href="/dashboard/operations?view=schedule" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
             <CalendarDays className="size-4" aria-hidden="true" /> Open schedule
           </Link>}
         </div>
-        <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t pt-4 text-sm">
-          {canViewOperations && <Link href="/dashboard/operations" className="inline-flex min-h-8 items-center gap-2 font-medium hover:text-primary"><ClipboardList className="size-4 text-primary" aria-hidden="true" />Operations</Link>}
-          <Link href="/dashboard/site-visits" className="inline-flex min-h-8 items-center gap-2 font-medium hover:text-primary"><MapPinned className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
-          <Link href="/dashboard/banners" className="inline-flex min-h-8 items-center gap-2 font-medium hover:text-primary"><FlagTriangleRight className="size-4 text-primary" aria-hidden="true" />Banners</Link>
-          {canViewAnnouncements && <Link href="/dashboard/announcements" className="inline-flex min-h-8 items-center gap-2 font-medium hover:text-primary"><Megaphone className="size-4 text-primary" aria-hidden="true" />Company updates{unread ? <Badge variant="secondary">{unread}</Badge> : null}</Link>}
+        <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-1 text-sm sm:px-6">
+          {canViewOperations && <Link href="/dashboard/operations" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><ClipboardList className="size-4 text-primary" aria-hidden="true" />Operations</Link>}
+          <Link href="/dashboard/site-visits" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><MapPinned className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
+          <Link href="/dashboard/banners" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><FlagTriangleRight className="size-4 text-primary" aria-hidden="true" />Banners</Link>
+          {canViewAnnouncements && <Link href="/dashboard/announcements" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><Megaphone className="size-4 text-primary" aria-hidden="true" />Company updates{unread ? <Badge variant="secondary">{unread}</Badge> : null}</Link>}
         </div>
       </div>
 

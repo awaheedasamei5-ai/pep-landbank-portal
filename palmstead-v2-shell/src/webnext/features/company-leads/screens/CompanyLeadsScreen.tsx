@@ -5,6 +5,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 import { AlertTriangle, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, Upload, UserPlus } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
+import { LeadRegisterCard } from '../../pipeline/components/LeadRegisterCard';
 import { StageBadge } from '../../pipeline/components/StageBadge';
 import { qtyOfType } from '../../pipeline/lib/pipelineLogic';
 import { StaffPipelineImportCard } from '../../pipeline/components/StaffPipelineImportCard';
@@ -31,15 +32,6 @@ import type { Lead } from '../../../types/domain';
 import styles from './CompanyLeadsScreen.module.css';
 
 const LEAD_SOURCES = ['Banner', 'Referral', 'Facebook', 'Instagram', 'TikTok', 'Google', 'Website', 'Radio', 'TV', 'Other'] as const;
-
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('');
-}
 
 function exportLeadsCsv(leads: Lead[]) {
   const headers = ['Name', 'Contact', 'Plot type', 'No. plots', 'Stage', 'Priority', 'Grand total', 'Paid', 'Balance', 'Source'];
@@ -222,7 +214,7 @@ export function CompanyLeadsScreen() {
       </div>
 
       <div className={styles.kpiWrap}>
-        <PipePillStrip>
+        <PipePillStrip variant="register">
           <PipePill tone="blue" value={ghs(kpis.pipelineValue)} label="Pipeline value" isMoney />
           <PipePill tone="green" value={ghs(kpis.collected)} label="Collected" isMoney />
           <PipePill tone="orange" value={ghs(kpis.outstanding)} label="Outstanding" isMoney />
@@ -473,57 +465,29 @@ export function CompanyLeadsScreen() {
       )}
 
       <div className={styles.cardList}>
-        {filtered.map((l) => {
-          const overdue = isLeadOverdue(l);
-          return (
-            <div className={styles.row} key={l.id}>
-              <div className={styles.rowTop}>
-                {canManage && <input type="checkbox" className={styles.rowCheck} checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />}
-                <div className={styles.rowBody} onClick={() => navigate(`/dashboard/company-leads/${l.id}`)} role="button" tabIndex={0}>
-                  <span className={styles.avatar}>{initials(l.name)}</span>
-                  <div className={styles.rowMain}>
-                    <div className={styles.name}>{l.name}</div>
-                    <div className={styles.meta}>
-                      {ghs(Math.max(l.grandTotal - l.amtPaid, 0))} owed
-                      {l.nextAction ? ` · ${l.nextAction}` : ''}
-                      {overdue ? <AlertTriangle className="ml-1 inline size-3.5 align-text-top" aria-hidden="true" /> : ''}
-                    </div>
-                  </div>
-                  <div className={styles.right}>
-                    <div className={styles.value}>{ghs(l.grandTotal)}</div>
-                    <div className={styles.stageWrap}>
-                      <StageBadge stage={l.stage} />
-                    </div>
-                  </div>
-                </div>
-                <button type="button" className={styles.editIconBtnMobile} title="Log a call" aria-label={`Log a call with ${l.name}`} onClick={() => setCallLead(l)}>
-                  <Phone className="size-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={styles.editIconBtnMobile}
-                  title="Download quotation"
-                  aria-label={`Download quotation for ${l.name}`}
-                  disabled={!config || downloadLeadQuotation.isPending}
-                  onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
-                >
-                  <Receipt className="size-4" aria-hidden="true" />
-                </button>
-                {canManage && <button
-                  type="button"
-                  className={styles.editIconBtnMobile}
-                  title="Assign to agent"
-                  aria-label={`Assign ${l.name} to an agent`}
-                  onClick={() => setExpandedId((cur) => (cur === l.id ? null : l.id))}
-                >
-                  <UserPlus className="size-4" aria-hidden="true" />
-                </button>}
-              </div>
-              {l.leadSource && <span className={styles.sourceTag}>{l.leadSource}</span>}
-              {canManage && expandedId === l.id && <LeadAssignPanel lead={l} onDone={() => setExpandedId(null)} />}
-            </div>
-          );
-        })}
+        {filtered.map((lead) => (
+          <LeadRegisterCard
+            key={lead.id}
+            lead={lead}
+            onOpen={() => navigate(`/dashboard/company-leads/${lead.id}`)}
+            selection={canManage ? { checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) } : undefined}
+            actions={[
+              { label: 'Log a call', accessibleLabel: `Log a call with ${lead.name}`, icon: Phone, onClick: () => setCallLead(lead) },
+              {
+                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt,
+                disabled: !config || downloadLeadQuotation.isPending,
+                onClick: () => { if (config) downloadLeadQuotation.mutate({ lead, config }); },
+              },
+              ...(canManage ? [{
+                label: 'Assign', accessibleLabel: `Assign ${lead.name} to an agent`, icon: UserPlus,
+                expanded: expandedId === lead.id,
+                onClick: () => setExpandedId((current) => (current === lead.id ? null : lead.id)),
+              }] : []),
+            ]}
+          >
+            {canManage && expandedId === lead.id && <LeadAssignPanel lead={lead} onDone={() => setExpandedId(null)} />}
+          </LeadRegisterCard>
+        ))}
       </div>
     </div>
     {callLead && <LogCallDialog lead={callLead} open={!!callLead} onOpenChange={(open) => !open && setCallLead(null)} />}

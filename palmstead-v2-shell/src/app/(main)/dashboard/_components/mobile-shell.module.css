@@ -1,0 +1,39 @@
+/* The dock has its own layout row, rather than covering the scroll area.
+ * Only pilot landing pages have a dock; other routes and desktop keep
+ * the existing document/viewport behavior. */
+@media (width < 48rem) {
+  .shell:has(> [data-mobile-dock]) {
+    height: 100dvh;
+  }
+
+  .shell:has(> [data-mobile-dock]) > [data-mobile-portal-scroll] {
+    overflow-y: auto;
+    --mobile-portal-scroll-active: on;
+    overscroll-behavior-y: contain;
+  }
+
+  /* Keep a focused filter above the phone keyboard. Some browsers resize
+   * only the visual viewport, so do not rely on dvh changing on focus. */
+  .shell:has(> [data-mobile-dock]):has(
+    [data-mobile-portal-scroll]
+      :is(
+        input:not([readonly]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),
+        textarea:not([readonly]),
+        [contenteditable="true"]
+      ):focus
+  ) {
+    height: var(--mobile-pilot-visible-height, 100dvh);
+  }
+
+  .shell:has(> [data-mobile-dock]):has(
+      [data-mobile-portal-scroll]
+        :is(
+          input:not([readonly]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),
+          textarea:not([readonly]),
+          [contenteditable="true"]
+        ):focus
+    )
+    > [data-mobile-dock] {
+    display: none;
+  }
+}
