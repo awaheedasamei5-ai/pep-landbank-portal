@@ -36,9 +36,15 @@ export function AccountSwitcher() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Avatar className="size-8 rounded-lg">
-          <AvatarFallback>{getInitials(profile.name)}</AvatarFallback>
-        </Avatar>
+        <button
+          type="button"
+          aria-label="Account menu"
+          className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <Avatar aria-hidden="true" className="size-8 rounded-lg">
+            <AvatarFallback>{getInitials(profile.name)}</AvatarFallback>
+          </Avatar>
+        </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="min-w-56 space-y-1 rounded-lg" side="bottom" align="end" sideOffset={4}>
         <div className="flex w-full items-center gap-2 px-2 py-1.5">
