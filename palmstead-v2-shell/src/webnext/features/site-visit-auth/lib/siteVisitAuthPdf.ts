@@ -45,7 +45,7 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
     { text: 'Date of visit' },
     { text: fmtLongDate(form.visitDate) || weekRangeLabel(form.weekStart).replace(/–/g, '-'), span: 3 },
     { text: '' },
-    { text: 'Actual approved by:' },
+    { text: 'Approved by:' },
     { text: form.status === 'Finalized' ? form.approvedByName || '' : '', span: 2 },
   ]);
   y += svaGridRow(
@@ -138,19 +138,16 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...SITE_INK);
-  doc.text('Signed:.....................................', x0, y);
-  doc.text('Date:.....................................', x0, y + 9);
+  doc.text(preparerSignature ? 'Signed:' : 'Signed: .....................................', x0, y);
+  doc.text(`Date: ${fmtLongDate(new Date().toISOString().slice(0, 10))}`, x0, y + 9);
   if (preparerSignature) pdfStampSignature(doc, x0 + doc.getTextWidth('Signed: '), y, 30, 10, preparerSignature);
-  doc.text(fmtLongDate(new Date().toISOString().slice(0, 10)), x0 + doc.getTextWidth('Date: '), y + 9);
 
   const rx = x0 + tableW - 72;
-  doc.text('Approved By:.....................................', rx, y);
-  doc.text('Signed:.....................................', rx, y + 9);
-  doc.text('Date:.....................................', rx, y + 18);
+  doc.text(form.status === 'Finalized' && form.approvedByName ? `Approved by: ${form.approvedByName}` : 'Approved by: .....................................', rx, y);
+  doc.text(form.status === 'Finalized' && form.approvedSignature ? 'Signed:' : 'Signed: .....................................', rx, y + 9);
+  doc.text(form.status === 'Finalized' && form.finalizedAt ? `Date: ${fmtLongDate(form.finalizedAt.slice(0, 10))}` : 'Date: .....................................', rx, y + 18);
   if (form.status === 'Finalized') {
-    if (form.approvedByName) doc.text(form.approvedByName, rx + doc.getTextWidth('Approved By: '), y);
     if (form.approvedSignature) pdfStampSignature(doc, rx + doc.getTextWidth('Signed: '), y + 9, 30, 10, form.approvedSignature);
-    if (form.finalizedAt) doc.text(fmtLongDate(form.finalizedAt.slice(0, 10)), rx + doc.getTextWidth('Date: '), y + 18);
   }
 
   // Real system-wide rule (2026-09-11): "any pdf documemnt in the system

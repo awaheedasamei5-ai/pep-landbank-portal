@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Calendar, Download, X } from 'lucide-react';
-import { ghs } from '../../../shared/lib/format';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
 import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
@@ -11,6 +10,8 @@ import { useDownloadSiteVisitAuthPdf } from '../hooks/useSiteVisitAuthPdf';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import styles from './SiteVisitAuthScreen.module.css';
+
+const costGhs = (amount: number) => `GHS ${new Intl.NumberFormat('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)}`;
 
 // Real user ask (2026-09-11): "note that u havent copied(duplicate) the
 // banner app from v1 and paste and merge into this version, same as
@@ -184,8 +185,8 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
       <div className={styles.sectitle}>Cost breakdown</div>
       <p className={styles.sectionIntro}>Record the estimate before the visit, then reconcile expenses afterward. The Experience day report holds the final client cost allocation.</p>
       <nav className={styles.layerNav} aria-label="Cost type">
-        <button type="button" aria-pressed={costStage === 'estimated'} className={`${styles.layerTab} ${costStage === 'estimated' ? styles.layerTabActive : ''}`} onClick={() => setCostStage('estimated')}>Estimate · {ghs(totalEst)}</button>
-        <button type="button" aria-pressed={costStage === 'actual'} className={`${styles.layerTab} ${costStage === 'actual' ? styles.layerTabActive : ''}`} onClick={() => setCostStage('actual')}>Actual · {ghs(totalAct)}</button>
+        <button type="button" aria-pressed={costStage === 'estimated'} className={`${styles.layerTab} ${costStage === 'estimated' ? styles.layerTabActive : ''}`} onClick={() => setCostStage('estimated')}>Estimate · {costGhs(totalEst)}</button>
+        <button type="button" aria-pressed={costStage === 'actual'} className={`${styles.layerTab} ${costStage === 'actual' ? styles.layerTabActive : ''}`} onClick={() => setCostStage('actual')}>Actual · {costGhs(totalAct)}</button>
       </nav>
       <div className={styles.costCard}>
         <label className={styles.label} htmlFor="site-manager-name">Site manager in charge</label>
@@ -209,7 +210,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
         ))}
         <div className={styles.costTotalRow}>
           <span>TOTAL COST GHS</span>
-          <span>{ghs(totalEst)}</span>
+          <span>{costGhs(totalEst)}</span>
         </div>
         </>}
 
@@ -234,7 +235,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
         ))}
         <div className={styles.costTotalRow}>
           <span>TOTAL COST GHS</span>
-          <span>{ghs(totalAct)}</span>
+          <span>{costGhs(totalAct)}</span>
         </div>
         {totalAct === 0 && !form.actualSubmittedAt && <label className={styles.label} htmlFor="zero-cost-reason">
           If no money was spent, explain why before submitting actuals
@@ -293,7 +294,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
         {hasUnsavedChanges && <p className={styles.fieldHint}>Save changes before moving to the next approval step.</p>}
         {confirmingFinalize && (
           <div className={styles.confirmBox}>
-            <p className={styles.fieldHint}>Approve the submitted actual costs of {ghs(totalAct)}? This locks the form and records your name and signature.</p>
+            <p className={styles.fieldHint}>Approve the submitted actual costs of {costGhs(totalAct)}? This locks the form and records your name and signature.</p>
             <div className={styles.confirmRow}>
               <button type="button" className={styles.cancelBtn} onClick={() => setConfirmingFinalize(false)}>
                 Cancel
