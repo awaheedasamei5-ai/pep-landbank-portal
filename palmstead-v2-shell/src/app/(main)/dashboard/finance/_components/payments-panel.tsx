@@ -441,9 +441,39 @@ function ResubmitDialog({ payment }: { payment: Payment }) {
 export function PaymentsPanel() {
   const profile = useAuthStore((s) => s.profile);
   const { data: canManage, isLoading: loadingPermission } = useHasPaymentsManage();
-  const { data: payments, isLoading } = usePayments();
+  const ledger = usePayments();
+  const payments = ledger.data;
   const approve = useApprovePayment();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const refocusOnRecovery = useRef(false);
+  const retryInFlight = useRef<boolean>(false);
+  const showUnavailable = retrying || ledger.isError || ledger.isPaused;
+  const showLoading = !showUnavailable && ledger.isPending;
+  const showRecords = !showUnavailable && !showLoading;
+
+  useEffect(() => {
+    if (retrying || !ledger.isSuccess || ledger.isFetching || !refocusOnRecovery.current) return;
+    refocusOnRecovery.current = false;
+    if (document.activeElement === document.body || document.activeElement === retryButton.current) {
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [ledger.isFetching, ledger.isSuccess, retrying]);
+
+  async function retryPayments() {
+    if (retryInFlight.current || ledger.isFetching || ledger.isPaused) return;
+    refocusOnRecovery.current = document.activeElement === retryButton.current;
+    retryInFlight.current = true;
+    setRetrying(true);
+    try {
+      await ledger.refetch({ cancelRefetch: false });
+    } finally {
+      retryInFlight.current = false;
+      setRetrying(false);
+    }
+  }
 
   const visible = useMemo(() => {
     if (!payments) return [];
@@ -453,9 +483,10 @@ export function PaymentsPanel() {
 
   const pendingQueue = useMemo(() => visible.filter((p) => p.status === "pending"), [visible]);
 
-  if (isLoading || loadingPermission) {
+  if (loadingPermission) {
     return (
-      <div className="flex flex-col gap-3">
+      <div role="status" className="flex flex-col gap-3">
+        <span className="sr-only">Loading payments…</span>
         <Skeleton className="h-9 w-40" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -464,9 +495,11 @@ export function PaymentsPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-medium">Payments ledger</h2>
+          <h2 ref={heading} tabIndex={-1} className="font-medium text-lg">
+            Payments ledger
+          </h2>
           <p className="text-sm text-muted-foreground">
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
@@ -474,7 +507,7 @@ export function PaymentsPanel() {
         <LogPaymentDialog canManage={!!canManage} callerRole={profile?.role} onApproved={setReceiptPayment} />
       </div>
 
-      {profile?.role === "manager" && pendingQueue.length > 0 && (
+      {showRecords && profile?.role === "manager" && pendingQueue.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Approval queue</CardTitle>
@@ -513,57 +546,95 @@ export function PaymentsPanel() {
         </Card>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Client</TableHead>
-                <TableHead>Amount</TableHead>
-                <TableHead>Method</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.length === 0 && (
+      {showUnavailable && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-sm">
+          <div>
+            {retrying || ledger.isPaused || ledger.isFetching ? (
+              <p role="status">
+                {ledger.isPaused ? "Waiting for a connection to load payments…" : "Retrying payments…"}
+              </p>
+            ) : (
+              <p role="alert">Payments could not be loaded. No payment records are shown.</p>
+            )}
+          </div>
+          {!ledger.isPaused || retrying ? (
+            <Button
+              ref={retryButton}
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-disabled={retrying || ledger.isPaused || ledger.isFetching}
+              className="aria-disabled:opacity-50"
+              onBlur={(event) => {
+                if (event.relatedTarget) refocusOnRecovery.current = false;
+              }}
+              onClick={() => void retryPayments()}
+            >
+              Retry payments
+            </Button>
+          ) : null}
+        </div>
+      )}
+
+      {showLoading && (
+        <p role="status" className="rounded-lg border border-border px-4 py-3 text-muted-foreground text-sm">
+          Loading payments…
+        </p>
+      )}
+
+      {showRecords && (
+        <Card>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                    No payments logged yet.
-                  </TableCell>
+                  <TableHead>Client</TableHead>
+                  <TableHead>Amount</TableHead>
+                  <TableHead>Method</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Date</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
                 </TableRow>
-              )}
-              {visible.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell className="font-medium">{p.leadName}</TableCell>
-                  <TableCell className="tabular-nums">{money(p.amount)}</TableCell>
-                  <TableCell>{p.paymentMethod ?? "—"}</TableCell>
-                  <TableCell>
-                    <Badge variant={STATUS_VARIANT[p.status]}>{STATUS_LABEL[p.status]}</Badge>
-                    {p.status === "declined" && (
-                      <div className="mt-1 text-xs text-muted-foreground">{p.correctionReason}</div>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {new Date(p.paymentDate).toLocaleDateString("en-GB")}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {p.status === "needs_correction" && (profile?.role === "manager" || profile?.key === "elias") && (
-                      <ResubmitDialog payment={p} />
-                    )}
-                    {p.status === "approved" && (
-                      <Button size="sm" variant="ghost" onClick={() => setReceiptPayment(p)}>
-                        Receipt
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              </TableHeader>
+              <TableBody>
+                {visible.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
+                      No payments logged yet.
+                    </TableCell>
+                  </TableRow>
+                )}
+                {visible.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell className="font-medium">{p.leadName}</TableCell>
+                    <TableCell className="tabular-nums">{money(p.amount)}</TableCell>
+                    <TableCell>{p.paymentMethod ?? "—"}</TableCell>
+                    <TableCell>
+                      <Badge variant={STATUS_VARIANT[p.status]}>{STATUS_LABEL[p.status]}</Badge>
+                      {p.status === "declined" && (
+                        <div className="mt-1 text-xs text-muted-foreground">{p.correctionReason}</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {new Date(p.paymentDate).toLocaleDateString("en-GB")}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {p.status === "needs_correction" && (profile?.role === "manager" || profile?.key === "elias") && (
+                        <ResubmitDialog payment={p} />
+                      )}
+                      {p.status === "approved" && (
+                        <Button size="sm" variant="ghost" onClick={() => setReceiptPayment(p)}>
+                          Receipt
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
 
       <ReceiptModal
         key={receiptPayment?.id ?? "no-receipt"}
