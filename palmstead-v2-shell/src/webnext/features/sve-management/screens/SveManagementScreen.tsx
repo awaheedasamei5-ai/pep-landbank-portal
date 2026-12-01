@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { loadImageAsDataUri } from '../../../shared/lib/image';
+import type { PeriodRange } from '../../../shared/lib/periodFilter';
+import { buildSvePerformancePdf } from '../lib/svePerformancePdf';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import {
   useConversionAnalytics,
@@ -268,7 +272,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
             const eligibility = sveInviteEligibility(siteVisit);
             const canMark = !siteVisit.deletedAt && validVisitDate(siteVisit.visitDate) && siteVisit.visitDate <= new Date().toISOString().slice(0, 10);
             return (
-              <div className={styles.card} key={siteVisit.id}>
+              <div className={`${styles.card} ${styles.feedbackCard}`} key={siteVisit.id}>
                 <div className={styles.row}>
                   <span className={styles.avatar}>{initials(siteVisit.name)}</span>
                   <div className={styles.rowMain}>
@@ -416,11 +420,27 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
 // report for Management, not a thing a site manager fills in -- its own
 // tab rather than crammed into the per-day editor, per the plan's own
 // recommendation.
+function priorEqualPeriod(range: PeriodRange | null): PeriodRange | null {
+  if (!range || range.from > range.to) return null;
+  const start = Date.parse(`${range.from}T00:00:00Z`);
+  const end = Date.parse(`${range.to}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const length = end - start + 86400000;
+  return {
+    from: new Date(start - length).toISOString().slice(0, 10),
+    to: new Date(start - 86400000).toISOString().slice(0, 10),
+  };
+}
+
 function ConversionTab() {
   const period = usePeriodFilter();
   const { stats, readState, retry, isRetrying } = useConversionAnalytics(period.range);
+  const comparisonRange = priorEqualPeriod(period.range);
+  const { stats: priorStats, readState: priorState } = useConversionAnalytics(comparisonRange);
   const profile = useSessionStore((s) => s.profile);
   const [staffFilter, setStaffFilter] = useState('all');
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const visible = profile?.role === 'manager'
     ? stats.filter((row) => staffFilter === 'all' || row.agentKey === staffFilter)
     : stats.filter((row) => row.agentKey === profile?.key);
@@ -429,6 +449,21 @@ function ConversionTab() {
   const noShow = visible.reduce((sum, row) => sum + row.noShow, 0);
   const approvedCost = visible.reduce((sum, row) => sum + (row.attributedCost ?? 0), 0);
   const costedAttendees = visible.reduce((sum, row) => sum + row.costedVisits, 0);
+  const priorVisible = priorStats.filter((row) => profile?.role === 'manager'
+    ? staffFilter === 'all' || row.agentKey === staffFilter : row.agentKey === profile?.key);
+  const priorBooked = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.visitorsBrought, 0) : null;
+  const priorAttended = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.attended, 0) : null;
+  async function downloadPerformance() {
+    setPdfBusy(true); setPdfError('');
+    try {
+      const logo = await loadImageAsDataUri('/logo.png').catch(() => null);
+      const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile?.name,
+        comparisonRange ? `${comparisonRange.from} to ${comparisonRange.to}` : undefined);
+      doc.save(`Site-visit-performance-${period.range?.from ?? 'all'}-${period.range?.to ?? 'time'}.pdf`);
+    } catch {
+      setPdfError('Could not prepare this report. Please try again.');
+    } finally { setPdfBusy(false); }
+  }
   const palette = ['#e75a37', '#155e75', '#22a06b', '#8b5cf6', '#d69e2e', '#be4178', '#0f766e', '#6b7280'];
   const segments = profile?.role === 'manager' && staffFilter === 'all'
     ? visible.map((row, index) => ({ label: row.agentName, value: row.attended, color: palette[index % palette.length] }))
@@ -449,6 +484,13 @@ function ConversionTab() {
     <>
       <p className={styles.sub}>Booked visits, confirmed outcomes, approved site spending and linked sales. A site visit cost is one part of acquisition spending, not the company&apos;s full acquisition cost.</p>
       <PeriodFilterBar state={period} {...(readState === 'ready' ? { resultCount: visible.length, totalCount: stats.length } : {})} />
+      <div className={styles.performanceActions}>
+        <p>{profile?.role === 'manager' ? 'All staff, including colleagues with no bookings, appear below.' : 'Your own bookings and approved visit costs.'}</p>
+        <Button type="button" disabled={readState !== 'ready' || (comparisonRange !== null && priorState !== 'ready') || pdfBusy} onClick={() => void downloadPerformance()}>
+          <Download className="size-4" aria-hidden="true" /> {pdfBusy ? 'Preparing PDF…' : 'Download performance PDF'}
+        </Button>
+      </div>
+      {pdfError && <p role="alert" className={styles.reportError}>{pdfError}</p>}
       {profile?.role === 'manager' && <label className={styles.staffFilter}>Compare staff
         <select className={styles.select} value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)}>
           <option value="all">All staff and company leads</option>
@@ -458,11 +500,13 @@ function ConversionTab() {
       {readState === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit performance…</p>}
       {readState === 'error' && <div className={styles.reportError}>
         <p role="alert">Visit performance could not be loaded. No totals are shown until all sources are available.</p>
-        <button type="button" className={styles.copyBtn} onClick={retry} disabled={isRetrying}>
-          {isRetrying ? 'Retrying…' : 'Retry'}
-        </button>
+        <button type="button" className={styles.copyBtn} onClick={retry} disabled={isRetrying}>{isRetrying ? 'Retrying…' : 'Retry'}</button>
       </div>}
       {readState === 'ready' && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
+      {comparisonRange && priorState === 'ready' && readState === 'ready' && <p className={styles.periodComparison}>
+        Previous {comparisonRange.from} to {comparisonRange.to}: <strong>{priorBooked} booked</strong> and <strong>{priorAttended} attended</strong>.
+        {' '}Current: <strong>{booked} booked</strong> and <strong>{attended} attended</strong>.
+      </p>}
       {visible.length > 0 && <section className={styles.performanceOverview} aria-label="Visit performance summary">
         <div className={styles.donut} style={{ background: gradient }} role="img" aria-label={segments.map((segment) => `${segment.label}: ${segment.value}`).join(', ')}>
           <div className={styles.donutCore}><strong>{attended}</strong><span>attended</span></div>
@@ -477,50 +521,22 @@ function ConversionTab() {
           <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
         </div>
       </section>}
-      {visible.map((s) => (
-        <div key={s.agentKey} className={styles.card}>
-          <div className={styles.row}>
-            <span className={styles.avatar}>{initials(s.agentName)}</span>
-            <div className={styles.rowMain}>
-              <div className={styles.name}>{s.agentName}</div>
-              <div className={styles.meta}>
-                {s.visitorsBrought} booked · {s.attended} attended · {s.noShow} did not attend · {s.unconfirmed} unconfirmed
-              </div>
-            </div>
-          </div>
-          <div className={styles.budgetBox} style={{ margin: '0 16px 14px' }}>
-            <div className={styles.budgetStats}>
-              <div>
-                <div className={styles.budgetStatVal}>{s.visitorsBrought}</div>
-                <div className={styles.budgetStatLbl}>Bookings</div>
-              </div>
-              <div>
-                <div className={styles.budgetStatVal}>{s.matchedLeads}</div>
-                <div className={styles.budgetStatLbl}>Accessible linked leads</div>
-              </div>
-              <div>
-                <div className={styles.budgetStatVal}>{s.converted}</div>
-                <div className={styles.budgetStatLbl}>Fully paid linked leads · {s.matchedLeads ? Math.round(s.converted / s.matchedLeads * 100) : 0}%</div>
-              </div>
-              <div>
-                <div className={styles.budgetStatVal}>{s.costPerConversion === null ? '—' : fmtGHS(s.costPerConversion)}</div>
-                <div className={styles.budgetStatLbl}>Visit cost per fully paid lead</div>
-              </div>
-            </div>
-            {s.attributedCost !== null && (
-              <div className={styles.budgetBreakdown}>
-                <div className={styles.budgetBreakdownRow}>
-                  <span className={styles.budgetBreakdownLabel}>Total site-visit cost attributed</span>
-                  <span className={styles.budgetBreakdownValue}>{fmtGHS(s.attributedCost)}</span>
-                </div>
-                <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Attended visits with approved cost</span><span className={styles.budgetBreakdownValue}>{s.costedVisits} of {s.attended}</span></div>
-                <div className={styles.budgetBreakdownRow}><span className={styles.budgetBreakdownLabel}>Cumulative payments on linked leads</span><span className={styles.budgetBreakdownValue}>{fmtGHS(s.paidValue)}</span></div>
-              </div>
-            )}
-            {s.attributedCost === null && <p className={styles.reportHint}>No linked Site Visit Authorization cost data for this period&apos;s visits.</p>}
-          </div>
-        </div>
-      ))}
+      {visible.length > 0 && <section className={styles.performanceRoster} aria-label="Staff performance comparison">
+        <div className={styles.rosterHead}><strong>Staff comparison</strong><span>{visible.length} people · select a name to see their client visits</span></div>
+        <div className={styles.rosterScroller}><table className={styles.rosterTable}>
+          <thead><tr><th>Staff</th><th>Booked</th><th>Attended</th><th>No show</th><th>Linked leads</th><th>Fully paid</th><th>Approved cost</th></tr></thead>
+          <tbody>{visible.map((s) => <tr key={s.agentKey}>
+            <th scope="row"><details className={styles.staffDrilldown}><summary>{s.agentName}{s.visitorsBrought === 0 && <span className={styles.zeroFlag}>No bookings</span>}</summary>
+              <div className={styles.staffClientList}>{s.clients.length ? s.clients.map((client) =>
+                <a key={client.visitId} href={`/dashboard/site-visits/${client.visitId}`}>
+                  <strong>{client.name}</strong><span>{client.visitDate} · {client.site} · {client.outcome}</span>
+                </a>) : <p>No client visits in this period.</p>}</div>
+            </details></th>
+            <td>{s.visitorsBrought}</td><td>{s.attended}</td><td>{s.noShow}</td><td>{s.matchedLeads}</td><td>{s.converted}</td>
+            <td>{s.costedVisits ? fmtGHS(s.attributedCost ?? 0) : 'Not recorded'}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </section>}
     </>
   );
 }
