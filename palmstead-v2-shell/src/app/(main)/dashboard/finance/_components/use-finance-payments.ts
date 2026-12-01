@@ -1,8 +1,14 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
+
+import {
+  PENDING_APPROVAL_PAGE_SIZE,
+  type PendingApprovalCursor,
+  validatePendingApprovalPage,
+} from "./pending-approval-pagination";
 
 // Real Payments (Finance app, Part B.1 -- docs/plans/04-finance-app-plan.md).
 // Every write that touches a lead's amt_paid/balance goes through the real
@@ -141,6 +147,55 @@ export function usePayments() {
       return ((data ?? []) as unknown as RawPayment[]).map(mapPayment);
     },
   });
+}
+
+export function usePendingApprovalQueue(agentKey: string | null, canManage: boolean) {
+  const qc = useQueryClient();
+  // Existing Finance mutation invalidations also refresh this distinct descendant read.
+  const queryKey = ["finance-payments", "pending-approval", agentKey, canManage] as const;
+  const ownerKey = canManage ? null : agentKey;
+  const query = useInfiniteQuery({
+    queryKey,
+    enabled: Boolean(agentKey),
+    initialPageParam: null as PendingApprovalCursor | null,
+    retry: false,
+    queryFn: async ({ pageParam, signal }) => {
+      if (!agentKey) throw new Error("Approval queue access is unavailable.");
+      const sb = requireSupabase();
+      let request = sb
+        .from("payments")
+        .select(
+          "id,lead_id,agent_key,client_name,amount,payment_method,status,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          { count: "exact" },
+        )
+        .eq("status", "pending")
+        .order("created_at", { ascending: true, nullsFirst: false })
+        .order("id", { ascending: true })
+        .limit(PENDING_APPROVAL_PAGE_SIZE)
+        .abortSignal(signal);
+      if (ownerKey !== null) request = request.eq("agent_key", ownerKey);
+      if (pageParam) {
+        // This tuple came from a response already verified as timestamp/UUID, not form input.
+        if (pageParam.createdAt === null) {
+          request = request.is("created_at", null).gt("id", pageParam.id);
+        } else {
+          request = request.or(
+            `created_at.gt.${pageParam.createdAt},and(created_at.eq.${pageParam.createdAt},id.gt.${pageParam.id}),created_at.is.null`,
+          );
+        }
+      }
+      const { data, count, error } = await request;
+      if (error || !Array.isArray(data)) throw new Error("Approval queue could not be read.");
+      const rows = data as unknown as RawPayment[];
+      const nextCursor = validatePendingApprovalPage(rows, count, pageParam, ownerKey);
+      return { rows: rows.map(mapPayment), nextCursor };
+    },
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+  });
+  return {
+    ...query,
+    restart: () => qc.resetQueries({ queryKey, exact: true }),
+  };
 }
 
 export function useLeadSearch(search: string, enabled = true) {
