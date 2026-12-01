@@ -28,7 +28,7 @@ function money(n: number): string {
   return `GHS ${n.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export function ReceiptModal({ payment, open, onOpenChange }: { payment: Payment | null; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: { payment: Payment | null; open: boolean; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const profile = useAuthStore((s) => s.profile);
   const { data: config } = useReceiptConfig();
   const { data: lead } = useReceiptLeadInfo(payment?.leadId ?? null);
@@ -56,7 +56,7 @@ export function ReceiptModal({ payment, open, onOpenChange }: { payment: Payment
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-sm" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Payment receipt</DialogTitle>
         </DialogHeader>
