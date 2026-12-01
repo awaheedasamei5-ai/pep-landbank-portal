@@ -301,6 +301,7 @@ type VisitCardMode = 'none' | 'menu' | 'cancel' | 'reschedule';
 // Rescheduled). Both close over the same visit; reschedule additionally
 // surfaces the previous date so a reviewer can see what changed.
 function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean }) {
+  const profile = useSessionStore((s) => s.profile);
   const cancelVisit = useCancelSiteVisit();
   const rescheduleVisit = useRescheduleSiteVisit();
   const [mode, setMode] = useState<VisitCardMode>('none');
@@ -309,6 +310,7 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
   const [newTime, setNewTime] = useState(visit.visitTime ?? '');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const canManageVisit = canCancel && (profile?.role === 'manager' || profile?.key === visit.agentKey);
 
   function reset() {
     setMode('none');
@@ -352,7 +354,7 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
     <div className={styles.visitCard}>
       <div className={styles.visitTop}>
         <div className={styles.visitName}>{visit.name}</div>
-        {canCancel && mode === 'none' && (
+        {canManageVisit && mode === 'none' && (
           <button type="button" className={styles.visitCancelIcon} title="Remove or reschedule this visit" aria-label={`Remove or reschedule visit for ${visit.name}`} onClick={() => setMode('menu')}>
             <X className="size-4" aria-hidden="true" />
           </button>
