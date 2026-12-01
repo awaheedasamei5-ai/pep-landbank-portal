@@ -45,7 +45,7 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
     { text: 'Date of visit' },
     { text: fmtLongDate(form.visitDate) || weekRangeLabel(form.weekStart).replace(/–/g, '-'), span: 3 },
     { text: '' },
-    { text: 'Approved By:' },
+    { text: 'Actual approved by:' },
     { text: form.status === 'Finalized' ? form.approvedByName || '' : '', span: 2 },
   ]);
   y += svaGridRow(
@@ -113,6 +113,22 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
   doc.setDrawColor(...SITE_INK);
   doc.setLineWidth(0.7);
   doc.rect(x0, tableTop, tableW, y - tableTop);
+  if (y > 250) { doc.addPage(); y = 16; }
+  const estimateLine = form.estimateApprovedAt
+    ? `Estimate approved: ${form.estimateApprovedByName || 'Management'} · ${form.estimateApprovedAt.slice(0, 10)}`
+    : 'Estimate: draft / awaiting Management approval';
+  const actualLine = form.status === 'Finalized'
+    ? `Actual approved: ${form.approvedByName || 'Management'} · ${(form.finalizedAt || '').slice(0, 10)}`
+    : form.actualSubmittedAt
+      ? `Actual submitted: ${form.actualSubmittedByName || 'staff'} · ${form.actualSubmittedAt.slice(0, 10)}; awaiting approval`
+      : 'Actual: not submitted / not approved';
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...SITE_INK);
+  doc.text(estimateLine.replace(' · ', ' | '), x0, y + 7);
+  doc.text(actualLine.replace(' · ', ' | '), x0, y + 12);
+  if (form.zeroCostReason && form.actualSubmittedAt) doc.text(`Zero-cost reason: ${form.zeroCostReason.slice(0, 100)}`, x0, y + 17);
+  y += form.zeroCostReason && form.actualSubmittedAt ? 19 : 14;
 
   y += 14;
   if (y > 264) {

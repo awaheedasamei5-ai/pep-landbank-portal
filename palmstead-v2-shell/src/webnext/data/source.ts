@@ -1211,13 +1211,10 @@ export interface DataSource {
   // emmanuel/elizabeth, confirmed live via wvf_staff_sel/ins/upd RLS).
   weeklyVisitForms: {
     getOrCreate(weekStart: string, visitDate: string): Promise<WeeklyVisitForm>;
-    saveCosts(id: string, patch: WeeklyVisitFormCostPatch): Promise<WeeklyVisitForm>;
-    finalize(
-      id: string,
-      approvedBy: string,
-      approvedByName: string,
-      signature: string | null,
-    ): Promise<WeeklyVisitForm>;
+    saveCosts(id: string, patch: WeeklyVisitFormCostPatch, expectedUpdatedAt: string | null): Promise<WeeklyVisitForm>;
+    approveEstimate(id: string): Promise<WeeklyVisitForm>;
+    submitActual(id: string, zeroCostReason: string | null): Promise<WeeklyVisitForm>;
+    finalize(id: string): Promise<WeeklyVisitForm>;
     // Real user ask (2026-11-05, Phase D, docs/plans/43 section 2.3):
     // conversion analytics needs the real per-day actual-spend figure for
     // every day in a chosen period at once, not one date at a time --
@@ -4292,7 +4289,7 @@ function createLiveDataSource(): DataSource {
         }
         return mapWeeklyVisitFormRow(ins.data);
       },
-      async saveCosts(id, patch) {
+      async saveCosts(id, patch, expectedUpdatedAt) {
         const dbPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
         if ("vehicleRentalEst" in patch) dbPatch.vehicle_rental_est = patch.vehicleRentalEst;
         if ("driversTipEst" in patch) dbPatch.drivers_tip_est = patch.driversTipEst;
@@ -4305,29 +4302,45 @@ function createLiveDataSource(): DataSource {
         if ("refreshmentAct" in patch) dbPatch.refreshment_act = patch.refreshmentAct;
         if ("tntAct" in patch) dbPatch.tnt_act = patch.tntAct;
         if ("siteManagerName" in patch) dbPatch.site_manager_name = patch.siteManagerName;
-        const { data, error } = await requireClient()
+        let query = requireClient()
           .from("weekly_visit_forms")
           .update(dbPatch)
-          .eq("id", id)
+          .eq("id", id);
+        if (expectedUpdatedAt) query = query.eq("updated_at", expectedUpdatedAt);
+        const { data, error } = await query
           .select()
-          .single();
+          .maybeSingle();
         if (error) throw error;
+        if (!data) throw new Error('This form changed in another session. Refresh and review it before saving.');
         return mapWeeklyVisitFormRow(data);
       },
-      async finalize(id, approvedBy, approvedByName, signature) {
+      async approveEstimate(id) {
+        const { data, error } = await requireClient().from("weekly_visit_forms")
+          .update({ estimate_approved_at: new Date().toISOString() })
+          .eq("id", id).eq("status", "Open").is("estimate_approved_at", null)
+          .select().maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('This estimate was already approved or changed. Refresh the form.');
+        return mapWeeklyVisitFormRow(data);
+      },
+      async submitActual(id, zeroCostReason) {
+        const { data, error } = await requireClient().from("weekly_visit_forms")
+          .update({ actual_submitted_at: new Date().toISOString(), zero_cost_reason: zeroCostReason })
+          .eq("id", id).eq("status", "Open").is("actual_submitted_at", null)
+          .select().maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('Actual costs were already submitted or changed. Refresh the form.');
+        return mapWeeklyVisitFormRow(data);
+      },
+      async finalize(id) {
         const { data, error } = await requireClient()
           .from("weekly_visit_forms")
-          .update({
-            status: "Finalized",
-            approved_by: approvedBy,
-            approved_by_name: approvedByName,
-            approved_signature: signature,
-            finalized_at: new Date().toISOString(),
-          })
-          .eq("id", id)
+          .update({ status: "Finalized" })
+          .eq("id", id).eq("status", "Open").not("actual_submitted_at", "is", null)
           .select()
-          .single();
+          .maybeSingle();
         if (error) throw error;
+        if (!data) throw new Error('Actual costs were already approved or changed. Refresh the form.');
         return mapWeeklyVisitFormRow(data);
       },
       async listAll() {

@@ -268,6 +268,12 @@ export function mapWeeklyVisitFormRow(r: Record<string, unknown>): WeeklyVisitFo
     approvedByName: (r.approved_by_name as string) ?? null,
     approvedSignature: (r.approved_signature as string) ?? null,
     finalizedAt: (r.finalized_at as string) ?? null,
+    updatedAt: (r.updated_at as string) ?? null,
+    estimateApprovedAt: (r.estimate_approved_at as string) ?? null,
+    estimateApprovedByName: (r.estimate_approved_by_name as string) ?? null,
+    actualSubmittedAt: (r.actual_submitted_at as string) ?? null,
+    actualSubmittedByName: (r.actual_submitted_by_name as string) ?? null,
+    zeroCostReason: (r.zero_cost_reason as string) ?? null,
   };
 }
 

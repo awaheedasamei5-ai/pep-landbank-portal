@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { Calendar, Download, X } from 'lucide-react';
-import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { ghs } from '../../../shared/lib/format';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
-import { useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
+import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
 import { useCancelSiteVisit, useRescheduleSiteVisit } from '../../site-visits/hooks/useSiteVisits';
 import { useDownloadSiteVisitAuthPdf } from '../hooks/useSiteVisitAuthPdf';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -20,8 +19,10 @@ import styles from './SiteVisitAuthScreen.module.css';
 // UI (Site Visit Authorization's Logistics half; the other half, Site
 // Visit Experience, already shipped as SveManagementScreen). One form
 // per (week, day), created on demand, matching v1's own
-// apiLoadOrCreateWeeklyVisitForm exactly. The V2 back link points to
-// the Site Visits register rather than the retired office hub.
+// apiLoadOrCreateWeeklyVisitForm exactly. Same one real adaptation as
+// Banner Tracking's own port: web-next's "← Back" button (to its own
+// /app/office hub, which doesn't exist here) is dropped -- this is now
+// a direct top-level sidebar link like every other app in this shell.
 export function SiteVisitAuthScreen() {
   const canView = useCanViewSiteVisitAuth();
   const profile = useSessionStore((s) => s.profile);
@@ -50,7 +51,6 @@ export function SiteVisitAuthScreen() {
   if (!canView) {
     return (
       <div className={styles.wrap}>
-        <SiteVisitBackLink className="mb-2" />
         <h1 className={styles.title}>Site Visit Authorization</h1>
         <p className={styles.sub}>Sign in to view the company site visit schedule.</p>
       </div>
@@ -66,7 +66,6 @@ export function SiteVisitAuthScreen() {
 
   return (
     <div className={styles.wrap}>
-      <SiteVisitBackLink className="mb-2" />
       <h1 className={styles.title}>Site Visit Authorization</h1>
       <p className={styles.sub}>Pick a day, estimate and reconcile that day&apos;s site-visit costs, then get Management&apos;s approval.</p>
 
@@ -84,7 +83,9 @@ export function SiteVisitAuthScreen() {
               ›
             </button>
           </div>
-          {form && <span className={`${styles.statusTag} ${form.status === 'Finalized' ? styles.statusOk : styles.statusWarn}`}>{form.status}</span>}
+          {form && <span className={`${styles.statusTag} ${form.status === 'Finalized' ? styles.statusOk : styles.statusWarn}`}>
+            {form.status === 'Finalized' ? 'Actual approved' : form.actualSubmittedAt ? 'Actual awaiting approval' : form.estimateApprovedAt ? 'Estimate approved' : 'Estimate draft'}
+          </span>}
         </div>
         <div className={styles.dayRow}>
           {days.map((iso) => {
@@ -114,15 +115,20 @@ export function SiteVisitAuthScreen() {
 
 function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitForm; visits: SiteVisit[]; activeDay: string; isManager: boolean }) {
   const saveCosts = useSaveWeeklyVisitCosts();
+  const approveEstimate = useApproveWeeklyVisitEstimate();
+  const submitActual = useSubmitWeeklyVisitActual();
   const finalize = useFinalizeWeeklyVisitForm();
   const downloadPdf = useDownloadSiteVisitAuthPdf();
   const costsEditable = form.status !== 'Finalized';
+  const estimateEditable = costsEditable && !form.estimateApprovedAt;
+  const actualEditable = costsEditable && !form.actualSubmittedAt;
   const [view, setView] = useState<'bookings' | 'costs'>('bookings');
   const [costStage, setCostStage] = useState<'estimated' | 'actual'>('estimated');
 
   const [siteManagerName, setSiteManagerName] = useState(form.siteManagerName ?? '');
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(COST_ROWS.flatMap((r) => [[r.estKey, String(form[r.estKey] ?? 0)], [r.actKey, String(form[r.actKey] ?? 0)]])));
   const [confirmingFinalize, setConfirmingFinalize] = useState(false);
+  const [zeroCostReason, setZeroCostReason] = useState(form.zeroCostReason ?? '');
   const [error, setError] = useState<string | null>(null);
 
   const draftForm: WeeklyVisitForm = { ...form, ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Number(v) || 0])) };
@@ -133,13 +139,13 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
 
   async function save(stage: 'estimated' | 'actual') {
     setError(null);
-    const patch: Record<string, number | string | null> = { siteManagerName: siteManagerName.trim() || null };
+    const patch: Record<string, number | string | null> = stage === 'estimated' ? { siteManagerName: siteManagerName.trim() || null } : {};
     COST_ROWS.forEach((r) => {
       const key = stage === 'estimated' ? r.estKey : r.actKey;
       patch[key] = Number(values[key]) || 0;
     });
     try {
-      await saveCosts.mutateAsync({ id: form.id, patch });
+      await saveCosts.mutateAsync({ id: form.id, patch, expectedUpdatedAt: form.updatedAt });
     } catch (e) {
       setError(friendlyError(e, 'Failed to save'));
     }
@@ -183,7 +189,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
       </nav>
       <div className={styles.costCard}>
         <label className={styles.label} htmlFor="site-manager-name">Site manager in charge</label>
-        <input id="site-manager-name" className={styles.input} placeholder="e.g. Abdul Waheed" value={siteManagerName} onChange={(e) => setSiteManagerName(e.target.value)} disabled={!costsEditable} />
+        <input id="site-manager-name" className={styles.input} placeholder="e.g. Abdul Waheed" value={siteManagerName} onChange={(e) => setSiteManagerName(e.target.value)} disabled={!estimateEditable} />
         {costStage === 'estimated' && <>
         <div className={styles.costColTitle}>Estimated Cost</div>
         {COST_ROWS.map((r) => (
@@ -196,7 +202,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
               min="0"
               step="0.01"
               value={values[r.estKey]}
-              disabled={!costsEditable}
+              disabled={!estimateEditable}
               onChange={(e) => setValues((v) => ({ ...v, [r.estKey]: e.target.value }))}
             />
           </div>
@@ -221,7 +227,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
               min="0"
               step="0.01"
               value={values[r.actKey]}
-              disabled={!costsEditable}
+              disabled={!actualEditable}
               onChange={(e) => setValues((v) => ({ ...v, [r.actKey]: e.target.value }))}
             />
           </div>
@@ -230,7 +236,18 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
           <span>TOTAL COST GHS</span>
           <span>{ghs(totalAct)}</span>
         </div>
+        {totalAct === 0 && !form.actualSubmittedAt && <label className={styles.label} htmlFor="zero-cost-reason">
+          If no money was spent, explain why before submitting actuals
+          <input id="zero-cost-reason" className={styles.input} value={zeroCostReason} disabled={!actualEditable}
+            onChange={(event) => setZeroCostReason(event.target.value)} />
+        </label>}
         </>}
+      </div>
+
+      <div className={styles.approvedCard}>
+        <strong>Estimate</strong> · {form.estimateApprovedAt ? `Approved by ${form.estimateApprovedByName ?? 'Management'} on ${form.estimateApprovedAt.slice(0, 16).replace('T', ' ')}` : 'Awaiting Management approval'}
+        <br />
+        <strong>Actual</strong> · {form.status === 'Finalized' ? `Approved by ${form.approvedByName ?? 'Management'}` : form.actualSubmittedAt ? `Submitted by ${form.actualSubmittedByName ?? 'staff'}; awaiting Management approval` : 'Not submitted'}
       </div>
 
       {form.status === 'Finalized' && (
@@ -252,20 +269,31 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
       {error && <p className={styles.errorMsg}>{error}</p>}
 
       <div className={styles.actionsCol}>
-        {costsEditable && (
+        {(costStage === 'estimated' ? estimateEditable : actualEditable) && (
           <button type="button" className={styles.saveBtn} disabled={saveCosts.isPending} onClick={() => save(costStage)}>
             {saveCosts.isPending ? 'Saving…' : `Save ${costStage === 'estimated' ? 'estimate' : 'actual expenses'}`}
           </button>
         )}
-        {form.status === 'Open' && isManager && !confirmingFinalize && (
-          <button type="button" className={styles.finalizeBtn} disabled={hasUnsavedChanges} onClick={() => setConfirmingFinalize(true)}>
-            Finalize &amp; approve
+        {costStage === 'estimated' && !form.estimateApprovedAt && isManager && (
+          <button type="button" className={styles.finalizeBtn} disabled={hasUnsavedChanges || approveEstimate.isPending || visits.length === 0}
+            onClick={() => { setError(null); void approveEstimate.mutateAsync(form.id).catch((cause) => setError(friendlyError(cause, 'Could not approve estimate'))); }}>
+            {approveEstimate.isPending ? 'Approving estimate…' : 'Approve estimate'}
           </button>
         )}
-        {hasUnsavedChanges && isManager && form.status === 'Open' && <p className={styles.fieldHint}>Save both cost sections and the site manager before approving.</p>}
+        {costStage === 'actual' && form.estimateApprovedAt && !form.actualSubmittedAt && (
+          <button type="button" className={styles.finalizeBtn}
+            disabled={hasUnsavedChanges || submitActual.isPending || (totalAct === 0 && zeroCostReason.trim().length < 10)}
+            onClick={() => { setError(null); void submitActual.mutateAsync({ id: form.id, zeroCostReason: totalAct === 0 ? zeroCostReason.trim() : null }).catch((cause) => setError(friendlyError(cause, 'Could not submit actual costs'))); }}>
+            {submitActual.isPending ? 'Submitting…' : 'Submit actuals for Management review'}
+          </button>
+        )}
+        {costStage === 'actual' && form.actualSubmittedAt && form.status === 'Open' && isManager && !confirmingFinalize && (
+          <button type="button" className={styles.finalizeBtn} onClick={() => setConfirmingFinalize(true)}>Approve actual costs</button>
+        )}
+        {hasUnsavedChanges && <p className={styles.fieldHint}>Save changes before moving to the next approval step.</p>}
         {confirmingFinalize && (
           <div className={styles.confirmBox}>
-            <p className={styles.fieldHint}>Finalize and approve this day&apos;s site visit costs? This locks the form and stamps your signature.</p>
+            <p className={styles.fieldHint}>Approve the submitted actual costs of {ghs(totalAct)}? This locks the form and records your name and signature.</p>
             <div className={styles.confirmRow}>
               <button type="button" className={styles.cancelBtn} onClick={() => setConfirmingFinalize(false)}>
                 Cancel
