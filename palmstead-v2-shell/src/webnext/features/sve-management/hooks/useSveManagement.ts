@@ -14,8 +14,8 @@ import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
-import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
 import { conversionReadState } from '../lib/conversionReadState';
+import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
@@ -484,6 +484,11 @@ export interface SalespersonConversionStats {
   costedVisits: number;
   attributedCost: number | null;
   costPerConversion: number | null;
+  clients: {
+    visitId: string; name: string; contact: string; visitDate: string; bookedAt: string; site: string; plot: string | null;
+    outcome: string; leadLinked: boolean; amountPaid: number | null;
+    dealValue: number | null; leadDate: string | null; leadStage: string | null; approvedVisitCost: number | null;
+  }[];
 }
 
 function useAllLeadsForConversion() {
@@ -547,6 +552,11 @@ export function useConversionAnalytics(range: PeriodRange | null) {
     }
 
     const staffNameByKey = new Map(staff.map((s) => [s.key, s.name]));
+    // Start with the directory, so a colleague with no bookings is visible
+    // in Management's comparison. Keep historical bookers after departure.
+    for (const colleague of staff) {
+      if (colleague.role === 'agent' && !byAgent.has(colleague.key)) byAgent.set(colleague.key, []);
+    }
 
     return [...byAgent.entries()]
       .map(([agentKey, visits]): SalespersonConversionStats => {
@@ -577,19 +587,26 @@ export function useConversionAnalytics(range: PeriodRange | null) {
           costedVisits,
           attributedCost: costedVisits > 0 ? attributedCost : null,
           costPerConversion: costedVisits > 0 && converted > 0 ? attributedCost / converted : null,
+          clients: visits.map((visit) => {
+            const lead = visit.leadId ? leadsById.get(visit.leadId) : undefined;
+            return {
+              visitId: visit.id, name: visit.name, contact: visit.contact, visitDate: visit.visitDate,
+              bookedAt: visit.createdAt, site: visit.site, plot: visit.plot,
+              outcome: visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed',
+              leadLinked: !!visit.leadId, amountPaid: lead ? lead.amtPaid : null,
+              dealValue: lead ? lead.grandTotal : null, leadDate: lead?.date ?? null, leadStage: lead?.stage ?? null,
+              approvedVisitCost: visit.attended === true ? costByVisit.get(visit.id) ?? null : null,
+            };
+          }).sort((a, b) => b.visitDate.localeCompare(a.visitDate)),
         };
       })
       .sort((a, b) => b.visitorsBrought - a.visitorsBrought);
   }, [readState, visitStatuses, leads, staff, allocations, range]);
 
   function retry() {
-    void Promise.all(
-      reads
-        .filter((source) => source.status === 'error' || source.fetchStatus === 'paused')
-        .map((source) => source.refetch()),
-    );
+    void Promise.all(reads.filter((source) => source.status === 'error' || source.fetchStatus === 'paused')
+      .map((source) => source.refetch()));
   }
-
   return { stats, readState, retry, isRetrying: reads.some((source) => source.fetchStatus === 'fetching') };
 }
 
