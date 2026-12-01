@@ -677,6 +677,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   const [siteSummary, setSiteSummary] = useState('');
   const [siteSummaryAi, setSiteSummaryAi] = useState<string | null>(null);
   const [dayReview, setDayReview] = useState<SveDayReview>({});
+  const [editorSection, setEditorSection] = useState<'summary' | 'operations' | 'clients' | 'publish'>('summary');
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<{ token: string; managerCount: number; notificationSent: boolean; smsAttempted: number; smsSent: number } | null>(null);
@@ -833,10 +834,26 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
         </button>
       </div>
 
+      <nav className={styles.editorLayers} aria-label="Day report sections">
+        {([
+          ['summary', 'Overview'],
+          ['operations', 'Operations'],
+          ['clients', `Clients (${entries.length})`],
+          ['publish', 'Review & publish'],
+        ] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={editorSection === key} className={editorSection === key ? styles.editorLayerOn : ''} onClick={() => setEditorSection(key)}>{label}</button>
+        ))}
+      </nav>
+
       <div className={styles.detail}>
         {error && <p className={styles.reportError}>{error}</p>}
         {savedNote && <p className={styles.reportSentNote}>{savedNote}</p>}
+        <div className={styles.editorSaveBar}>
+          <span>Changes stay on this page until you save the draft.</span>
+          <button type="button" className={styles.reportCancelBtn} disabled={busy} onClick={saveDraft}>{saveDayReport.isPending ? 'Saving…' : 'Save draft'}</button>
+        </div>
 
+        {editorSection === 'summary' && <section aria-label="Visit overview">
         {report.weeklyVisitForm && (() => {
           const wvf = report.weeklyVisitForm;
           const totalSpent = wvf.vehicleRentalAct + wvf.driversTipAct + wvf.fuelAct + wvf.refreshmentAct + wvf.tntAct;
@@ -901,7 +918,9 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
             <p className={styles.aiResultText}>{siteSummaryAi}</p>
           </div>
         )}
+        </section>}
 
+        {editorSection === 'operations' && <section aria-label="Site manager operations review">
         <div className={styles.reportHead} style={{ marginTop: 18 }}>Site manager&apos;s operations review</div>
         <p className={styles.reportHint}>Your first-hand record of transport, site conditions, incidents and follow-up. Enter “None” where no issue occurred. This remains separate from each client&apos;s own survey.</p>
         <div className={styles.reviewGrid}>
@@ -923,7 +942,9 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
             <textarea className={styles.reportTextarea} rows={2} placeholder={placeholder} value={dayReview[key] ?? ''} onChange={(e) => setDayReview((prev) => ({ ...prev, [key]: e.target.value }))} />
           </label>
         ))}
+        </section>}
 
+        {editorSection === 'clients' && <section aria-label="Client reviews">
         <div className={styles.reportHead} style={{ marginTop: 18 }}>
           Client-by-client
         </div>
@@ -1020,16 +1041,15 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
           </div>
         ))}
         {entries.length === 0 && <p className={styles.emptyMsg}>No site visits were logged for this day.</p>}
+        </section>}
 
+        {editorSection === 'publish' && <section aria-label="Review and publish report">
         {!canSubmit && entries.length > 0 && (
           <p className={styles.reportHint}>{publishBlocker} No-shows can have a rescheduling note instead of a visit assessment.</p>
         )}
         <div className={styles.reportActions} style={{ marginTop: 18 }}>
           <button type="button" className={styles.reportCancelBtn} disabled={downloadSaved.isPending} onClick={() => downloadSaved.mutate(report)}>
             {downloadSaved.isPending ? 'Preparing PDF…' : 'Download saved report PDF'}
-          </button>
-          <button type="button" className={styles.reportCancelBtn} disabled={busy} onClick={saveDraft}>
-            {saveDayReport.isPending ? 'Saving…' : 'Save draft'}
           </button>
           <button type="button" className={styles.reportSendBtn} disabled={busy || !canSubmit} onClick={submitReport}>
             {sendReport.isPending ? 'Sending…' : report.status === 'sent' ? 'Re-send report' : 'Submit report'}
@@ -1044,6 +1064,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
           </div>
         )}
         {report.status === 'sent' && !delivery && <p className={styles.reportSentNote}>Report published. Earlier SMS delivery was not recorded here.</p>}
+        </section>}
       </div>
     </div>
   );
