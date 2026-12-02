@@ -1,3 +1,6 @@
+.desktopOnly, .sourceLabel { display: none; }
+div.legacyOnly { display: contents; }
+
 /* Presentation only. The existing handheld Home and app shell keep all
    their DOM, controls, classes and mobile affordances. */
 @media (width >= 64rem) {
@@ -72,6 +75,40 @@
     font-weight: 650;
   }
   .chartLane :is(h2, span, p) { min-inline-size: 0; overflow-wrap: anywhere; }
+  .legacyOnly, div.legacyOnly { display: none; }
+  .desktopOnly { display: revert; }
+  div.desktopOnly { display: contents; }
+  .lane {
+    min-inline-size: 0;
+    border: 1px solid var(--border);
+    border-radius: .65rem;
+    background: var(--card);
+    padding: .75rem .85rem;
+  }
+  .laneHead h2 { font-size: 1.05rem; }
+  .sourceLabel {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    color: var(--muted-foreground);
+    font-size: .8rem;
+    font-weight: 650;
+    margin-block-end: .3rem;
+  }
+  .sourceLabel svg { inline-size: 1rem; block-size: 1rem; flex: none; }
+  .agendaState {
+    padding-block: .45rem .25rem;
+    color: var(--muted-foreground);
+    font-size: .875rem;
+  }
+  .agendaState button {
+    min-block-size: 2.75rem;
+    text-align: start;
+    color: var(--primary);
+    text-decoration: underline;
+  }
+  .agendaState button:disabled { opacity: .65; }
+  .laneRows li:last-child .row { border-block-end: 0; }
   .laneHead { margin-block-end: .3rem; }
   .laneRows { row-gap: 0; }
   .row {
