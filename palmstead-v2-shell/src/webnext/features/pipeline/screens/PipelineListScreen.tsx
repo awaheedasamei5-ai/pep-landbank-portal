@@ -95,6 +95,7 @@ export function PipelineListScreen() {
   const [searchParams] = useSearchParams();
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
+  const useLiventoDesktop = profile?.active === true && profile.role === 'agent';
   const basePath = '/dashboard/pipeline';
   // Real fix, caught live: the detail route is now nested under this
   // one (see router.tsx's own comment) so the list stays mounted while
@@ -112,7 +113,7 @@ export function PipelineListScreen() {
   // manager-vs-agent branch.
   const mine = useLeads();
   const master = useAllLeads();
-  const { data: leads, isLoading } = isMaster ? master : mine;
+  const { data: leads, isLoading, isError: leadsUnavailable } = isMaster ? master : mine;
   const { data: siteVisits } = useSiteVisits();
   const { data: staff } = useStaffDirectory();
   const scopedActivity = useScopedActivity(leads ?? []);
@@ -253,7 +254,7 @@ export function PipelineListScreen() {
   // actual ask -- not a one-off patch.
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
-    <div className={`${styles.wrap} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
+    <div className={`${styles.wrap} ${useLiventoDesktop ? styles.liventoDesktop : ''} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>{isMaster ? 'Master Pipeline' : 'My pipeline'}</h1>
@@ -341,6 +342,29 @@ export function PipelineListScreen() {
         )}
       </div>
 
+      {useLiventoDesktop && (
+        <section className={styles.liventoSummary} aria-label="My pipeline summary">
+          {isLoading || leadsUnavailable || !leads ? (
+            <p role="status" className={styles.liventoStatus}>
+              {isLoading ? 'Loading pipeline summary…' : 'Pipeline summary unavailable'}
+            </p>
+          ) : (
+            <>
+              <dl className={styles.liventoMoney}>
+                <div className={styles.liventoValue}><dt>Pipeline value</dt><dd>{ghs(kpis.pipelineValue)}</dd></div>
+                <div className={styles.liventoCollected}><dt>Collected</dt><dd>{ghs(kpis.collected)}</dd></div>
+                <div className={styles.liventoOutstanding}><dt>Outstanding</dt><dd>{ghs(kpis.outstanding)}</dd></div>
+                <div className={styles.liventoFullyPaid}><dt>Fully paid</dt><dd>{kpis.fullyPaid}</dd></div>
+              </dl>
+              <dl className={styles.liventoSupporting}>
+                <div><dt>Site visits</dt><dd>{kpis.siteVisits}</dd></div>
+                <div><dt>High priority</dt><dd>{kpis.highPriority}</dd></div>
+                <div><dt>Allocation ready</dt><dd>{kpis.allocationReady}</dd></div>
+              </dl>
+            </>
+          )}
+        </section>
+      )}
       <div className={styles.kpiWrap}>
         <PipePillStrip variant="register">
           <PipePill tone="blue" value={ghs(kpis.pipelineValue)} label="Pipeline value" isMoney />
@@ -522,7 +546,7 @@ export function PipelineListScreen() {
               <tr>
                 <th className={styles.th} />
                 <th className={styles.th}>Client</th>
-                <th className={styles.th}>Contact</th>
+                <th className={`${styles.th} ${styles.liventoContactColumn}`}>Contact</th>
                 <th className={styles.th}>Plot</th>
                 <th className={styles.th}>Grand total</th>
                 <th className={styles.th}>Paid</th>
@@ -542,9 +566,21 @@ export function PipelineListScreen() {
                       <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />
                     </td>
                     <td className={`${styles.td} ${styles.tdName}`} onClick={() => navigate(`${basePath}/${l.id}`)}>
-                      {l.name}
+                      {useLiventoDesktop && (
+                        <div className={styles.liventoContactIdentity}>
+                          <button
+                            type="button"
+                            aria-describedby={l.contact ? `register-contact-${l.id}` : undefined}
+                            onClick={(event) => { event.stopPropagation(); navigate(`${basePath}/${l.id}`); }}
+                          >
+                            {l.name}
+                          </button>
+                          {l.contact && <span id={`register-contact-${l.id}`}>{l.contact}</span>}
+                        </div>
+                      )}
+                      {useLiventoDesktop ? <span className={styles.liventoLegacyName}>{l.name}</span> : l.name}
                     </td>
-                    <td className={styles.td}>{l.contact}</td>
+                    <td className={`${styles.td} ${styles.liventoContactColumn}`}>{l.contact}</td>
                     <td className={styles.td}>
                       {l.plotType}
                       {qtyOfType(l.plotType, l.noPlots) > 1 ? ` ×${qtyOfType(l.plotType, l.noPlots)}` : ''}
