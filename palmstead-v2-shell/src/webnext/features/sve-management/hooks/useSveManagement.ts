@@ -15,6 +15,7 @@ import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { conversionReadState } from '../lib/conversionReadState';
+import { visitCostStatus, type ApprovedDayCost, type VisitCostStatus } from '../lib/visitCostStatus';
 import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
@@ -482,12 +483,16 @@ export interface SalespersonConversionStats {
   converted: number;
   paidValue: number;
   costedVisits: number;
+  awaitingCostApproval: number;
+  approvedZeroCost: number;
+  allocationMissing: number;
   attributedCost: number | null;
   costPerConversion: number | null;
   clients: {
     visitId: string; name: string; contact: string; visitDate: string; bookedAt: string; site: string; plot: string | null;
     outcome: string; leadLinked: boolean; amountPaid: number | null;
     dealValue: number | null; leadDate: string | null; leadStage: string | null; approvedVisitCost: number | null;
+    costStatus: VisitCostStatus;
   }[];
 }
 
@@ -516,20 +521,48 @@ function useApprovedVisitAllocations() {
   });
 }
 
+function useApprovedDayCosts() {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  return useQuery({
+    queryKey: ['sveApprovedDayCosts'],
+    queryFn: async (): Promise<{ visitDate: string; decision: ApprovedDayCost }[]> => {
+      if (demoMode) return [];
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Site-visit approvals are unavailable.');
+      const rows: { visitDate: string; decision: ApprovedDayCost }[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await client.from('weekly_visit_forms')
+          .select('id,visit_date,status,approved_by,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act')
+          .eq('status', 'Finalized').not('visit_date', 'is', null).order('id').range(offset, offset + 999);
+        if (error) throw error;
+        rows.push(...(data ?? []).filter((row) => row.visit_date).map((row) => ({
+          visitDate: row.visit_date as string,
+          decision: { status: row.status, approvedBy: row.approved_by,
+            actualTotal: Number(row.vehicle_rental_act ?? 0) + Number(row.drivers_tip_act ?? 0)
+              + Number(row.fuel_act ?? 0) + Number(row.refreshment_act ?? 0) + Number(row.tnt_act ?? 0) },
+        })));
+        if ((data ?? []).length < 1000) return rows;
+      }
+    },
+  });
+}
+
 export function useConversionAnalytics(range: PeriodRange | null) {
   const visitRead = useSveVisits();
   const leadRead = useAllLeadsForConversion();
   const staffRead = useStaffDirectory();
   const allocationRead = useApprovedVisitAllocations();
-  const reads = [visitRead, leadRead, staffRead, allocationRead] as const;
+  const approvalRead = useApprovedDayCosts();
+  const reads = [visitRead, leadRead, staffRead, allocationRead, approvalRead] as const;
   const readState = conversionReadState(reads);
   const { data: visitStatuses } = visitRead;
   const { data: leads } = leadRead;
   const { data: staff } = staffRead;
   const { data: allocations } = allocationRead;
+  const { data: approvedDays } = approvalRead;
 
   const stats = useMemo<SalespersonConversionStats[]>(() => {
-    if (readState !== 'ready' || !visitStatuses || !leads || !staff || !allocations) return [];
+    if (readState !== 'ready' || !visitStatuses || !leads || !staff || !allocations || !approvedDays) return [];
 
     const visitsInPeriod = visitStatuses
       .map((v) => v.siteVisit)
@@ -543,6 +576,9 @@ export function useConversionAnalytics(range: PeriodRange | null) {
     // Never divide a form total over this filtered subset: that would
     // misattribute spending when dates or staff access are filtered.
     const costByVisit = new Map(allocations.map((row) => [row.visit_id, Number(row.amount)]));
+    const decisionByDate = new Map(approvedDays.map((row) => [row.visitDate, row.decision]));
+    const costStateFor = (visit: SiteVisit) => visitCostStatus(
+      visit.attended === true, costByVisit.get(visit.id), decisionByDate.get(visit.visitDate));
 
     const byAgent = new Map<string, SiteVisit[]>();
     for (const v of visitsInPeriod) {
@@ -566,8 +602,15 @@ export function useConversionAnalytics(range: PeriodRange | null) {
 
         let attributedCost = 0;
         let costedVisits = 0;
+        let awaitingCostApproval = 0;
+        let approvedZeroCost = 0;
+        let allocationMissing = 0;
         for (const v of visits) {
           if (v.attended !== true) continue;
+          const state = costStateFor(v);
+          if (state === 'awaiting-approval') awaitingCostApproval += 1;
+          if (state === 'approved-zero') approvedZeroCost += 1;
+          if (state === 'allocation-missing') allocationMissing += 1;
           const visitCost = costByVisit.get(v.id);
           if (visitCost === undefined) continue;
           costedVisits += 1;
@@ -585,23 +628,28 @@ export function useConversionAnalytics(range: PeriodRange | null) {
           converted,
           paidValue: matchedLeads.reduce((sum, lead) => sum + Math.max(0, lead.amtPaid), 0),
           costedVisits,
-          attributedCost: costedVisits > 0 ? attributedCost : null,
-          costPerConversion: costedVisits > 0 && converted > 0 ? attributedCost / converted : null,
+          awaitingCostApproval,
+          approvedZeroCost,
+          allocationMissing,
+          attributedCost: costedVisits + approvedZeroCost > 0 ? attributedCost : null,
+          costPerConversion: costedVisits + approvedZeroCost > 0 && converted > 0 ? attributedCost / converted : null,
           clients: visits.map((visit) => {
             const lead = visit.leadId ? leadsById.get(visit.leadId) : undefined;
+            const costStatus = costStateFor(visit);
             return {
               visitId: visit.id, name: visit.name, contact: visit.contact, visitDate: visit.visitDate,
               bookedAt: visit.createdAt, site: visit.site, plot: visit.plot,
               outcome: visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed',
               leadLinked: !!visit.leadId, amountPaid: lead ? lead.amtPaid : null,
               dealValue: lead ? lead.grandTotal : null, leadDate: lead?.date ?? null, leadStage: lead?.stage ?? null,
-              approvedVisitCost: visit.attended === true ? costByVisit.get(visit.id) ?? null : null,
+              approvedVisitCost: costStatus === 'approved-zero' ? 0 : visit.attended === true ? costByVisit.get(visit.id) ?? null : null,
+              costStatus,
             };
           }).sort((a, b) => b.visitDate.localeCompare(a.visitDate)),
         };
       })
       .sort((a, b) => b.visitorsBrought - a.visitorsBrought);
-  }, [readState, visitStatuses, leads, staff, allocations, range]);
+  }, [readState, visitStatuses, leads, staff, allocations, approvedDays, range]);
 
   function retry() {
     void Promise.all(reads.filter((source) => source.status === 'error' || source.fetchStatus === 'paused')
