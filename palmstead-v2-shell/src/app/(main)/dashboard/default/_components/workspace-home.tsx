@@ -87,38 +87,90 @@ export function WorkspaceHome() {
       <Card className={`min-w-0 ${desktop.agenda}`}>
         <CardHeader className={desktop.agendaHead}><CardTitle>Today and next</CardTitle></CardHeader>
         <CardContent className={`grid min-w-0 gap-5 lg:grid-cols-3 lg:divide-x ${desktop.agendaGrid} ${canViewSchedule ? "" : desktop.noTasks}`}>
-        {canViewSchedule && <div className={`min-w-0 lg:pr-5 ${desktop.taskLane}`}>
-          <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
-            <h2 className="text-sm font-semibold">Coming up</h2>
-            <Link href="/dashboard/operations?view=schedule" className="text-sm font-medium text-primary hover:underline">View schedule</Link>
-          </div>
-          <div className={`grid gap-2 ${desktop.laneRows}`}>
-            {schedule.isLoading && <p className="text-sm text-muted-foreground">Loading your schedule…</p>}
-            {schedule.isError && <p className="text-sm text-muted-foreground">Schedule is unavailable right now. Open it to retry.</p>}
-            {!schedule.isLoading && !schedule.isError && upcoming.length === 0 && <p className="text-sm text-muted-foreground">No open tasks in the next seven days.</p>}
-            {upcoming.map((item) => (
-              <Link key={item.id} href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
-                <span className="min-w-0 break-words text-sm font-medium">{item.title}</span>
-                <span className="text-xs text-muted-foreground">{item.date}{item.startTime ? ` · ${item.startTime}` : ""}</span>
-              </Link>
-            ))}
-          </div>
-        </div>}
-        <div className={`min-w-0 lg:px-5 ${desktop.visitLane}`}>
-          <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
-            <h2 className="text-sm font-semibold">{isManager ? "Upcoming team visits" : "My upcoming visits"}</h2>
-            <Link href="/dashboard/site-visits" className="shrink-0 text-sm font-medium text-primary hover:underline">All visits</Link>
-          </div>
-          <div className={`grid gap-2 ${desktop.laneRows}`}>
-            {visibleVisits.isLoading && <p className="text-sm text-muted-foreground">Loading visits…</p>}
-            {visibleVisits.isError && <p role="alert" className="text-sm text-destructive">Visits are unavailable. Open Site Visits to retry.</p>}
-            {!visibleVisits.isLoading && !visibleVisits.isError && nextVisits.length === 0 && <p className="text-sm text-muted-foreground">No upcoming visits recorded.</p>}
-            {nextVisits.map((visit) => <Link key={visit.id} href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
-              <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}</span></span>
-              <span className="shrink-0 text-right text-xs text-muted-foreground">{visit.visitDate}{visit.visitTime ? <span className="block">{visit.visitTime}</span> : null}</span>
-            </Link>)}
-          </div>
-        </div>
+          {canViewSchedule && (
+            <section aria-labelledby="home-operations-agenda" className={`min-w-0 lg:pr-5 ${desktop.taskLane} ${desktop.lane}`}>
+              <p className={desktop.sourceLabel}><ClipboardList aria-hidden="true" />Operations Tracker</p>
+              <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
+                <h2 id="home-operations-agenda" className="text-sm font-semibold">
+                  <span className={desktop.legacyOnly}>Coming up</span>
+                  <span className={desktop.desktopOnly}>Coming Up</span>
+                </h2>
+                <Link href="/dashboard/operations?view=schedule" className="text-sm font-medium text-primary hover:underline">View schedule</Link>
+              </div>
+              <div className={`grid gap-2 ${desktop.laneRows}`}>
+                <div className={desktop.legacyOnly}>
+                  {schedule.isLoading && <p className="text-sm text-muted-foreground">Loading your schedule…</p>}
+                  {schedule.isError && <p className="text-sm text-muted-foreground">Schedule is unavailable right now. Open it to retry.</p>}
+                  {!schedule.isLoading && !schedule.isError && upcoming.length === 0 && <p className="text-sm text-muted-foreground">No open tasks in the next seven days.</p>}
+                </div>
+                <div className={desktop.desktopOnly}>
+                  {schedule.isError ? (
+                    <div className={desktop.agendaState}>
+                      <p role="alert">Operations schedule could not load.</p>
+                      <button type="button" disabled={schedule.isFetching} onClick={() => void schedule.refetch()}>Retry Operations schedule</button>
+                    </div>
+                  ) : !schedule.isSuccess ? (
+                    <p className={desktop.agendaState} role="status">Loading Operations schedule…</p>
+                  ) : upcoming.length === 0 ? (
+                    <p className={desktop.agendaState}>No open tasks in the next seven days.</p>
+                  ) : null}
+                </div>
+                {upcoming.length > 0 && (
+                  <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${schedule.isSuccess ? "" : desktop.legacyOnly}`}>
+                    {upcoming.map((item) => (
+                      <li key={item.id}>
+                        <Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
+                          <span className="min-w-0 break-words text-sm font-medium">{item.title}</span>
+                          <span className="text-xs text-muted-foreground">{item.date}{item.startTime ? ` · ${item.startTime}` : ""}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
+          <section aria-labelledby="home-site-visits-agenda" className={`min-w-0 lg:px-5 ${desktop.visitLane} ${desktop.lane}`}>
+            <p className={desktop.sourceLabel}><MapPinned aria-hidden="true" />Site Visits</p>
+            <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
+              <h2 id="home-site-visits-agenda" className="text-sm font-semibold">
+                <span className={desktop.legacyOnly}>{isManager ? "Upcoming team visits" : "My upcoming visits"}</span>
+                <span className={desktop.desktopOnly}>{isManager ? "Upcoming Team Visits" : "My Upcoming Site Visits"}</span>
+              </h2>
+              <Link href="/dashboard/site-visits" className="shrink-0 text-sm font-medium text-primary hover:underline">All visits</Link>
+            </div>
+            <div className={`grid gap-2 ${desktop.laneRows}`}>
+              <div className={desktop.legacyOnly}>
+                {visibleVisits.isLoading && <p className="text-sm text-muted-foreground">Loading visits…</p>}
+                {visibleVisits.isError && <p role="alert" className="text-sm text-destructive">Visits are unavailable. Open Site Visits to retry.</p>}
+                {!visibleVisits.isLoading && !visibleVisits.isError && nextVisits.length === 0 && <p className="text-sm text-muted-foreground">No upcoming visits recorded.</p>}
+              </div>
+              <div className={desktop.desktopOnly}>
+                {visibleVisits.isError ? (
+                  <div className={desktop.agendaState}>
+                    <p role="alert">Site visits could not load.</p>
+                    <button type="button" disabled={visibleVisits.isFetching} onClick={() => void visibleVisits.refetch()}>Retry site visits</button>
+                  </div>
+                ) : !visibleVisits.isSuccess ? (
+                  <p className={desktop.agendaState} role="status">Loading upcoming site visits…</p>
+                ) : nextVisits.length === 0 ? (
+                  <p className={desktop.agendaState}>No upcoming site visits recorded.</p>
+                ) : null}
+              </div>
+              {nextVisits.length > 0 && (
+                <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${visibleVisits.isSuccess ? "" : desktop.legacyOnly}`}>
+                  {nextVisits.map((visit) => (
+                    <li key={visit.id}>
+                      <Link href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
+                        <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}</span></span>
+                        <span className="shrink-0 text-right text-xs text-muted-foreground">{visit.visitDate}{visit.visitTime ? <span className="block">{visit.visitTime}</span> : null}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
         <div className={`min-w-0 lg:pl-5 ${desktop.chartLane}`}><PerformanceOverview /></div>
         </CardContent>
       </Card>
