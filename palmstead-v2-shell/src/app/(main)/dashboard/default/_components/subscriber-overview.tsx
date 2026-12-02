@@ -8,6 +8,7 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/
 import { ghs } from "@/lib/palmstead/format";
 import { useManagerOverview } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import desktop from "./home-desktop.module.css";
 
 const stageNames: Record<string, string> = { "1": "New", "2A": "Site visit", "2B": "Reserved", "3": "Documents", "4": "Closed", Lost: "Lost" };
 const colors = ["#f15b39", "#2563eb", "#0d9488", "#7c3aed", "#db2777", "#d97706", "#0891b2", "#65a30d", "#b45309", "#4f46e5"];
@@ -34,15 +35,15 @@ export function SubscriberOverview() {
   const plotted = segments.filter((segment) => segment.amount > 0);
   const total = plotted.reduce((sum, segment) => sum + segment.amount, 0);
 
-  return <Card className="min-w-0 overflow-hidden">
-    <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
+  return <Card className={`min-w-0 overflow-hidden ${desktop.pipelineChartCard}`}>
+    <CardHeader className={`gap-3 sm:flex-row sm:items-start sm:justify-between ${desktop.pipelineChartHeader}`}>
       <div className="space-y-1"><CardTitle>Pipeline at a glance</CardTitle><CardDescription>{mode === "team" ? "Share of pipeline value by person, including company leads." : "Share of leads at each stage."}</CardDescription></div>
       {isManager && <fieldset className="flex w-fit rounded-lg border bg-muted/50 p-1"><legend className="sr-only">Pipeline chart view</legend>
         <button type="button" onClick={() => setView("team")} aria-pressed={mode === "team"} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mode === "team" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>By person</button>
         <button type="button" onClick={() => setView("stages")} aria-pressed={mode === "stages"} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mode === "stages" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>By stage</button>
       </fieldset>}
     </CardHeader>
-    <CardContent className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
+    <CardContent className={`grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center ${desktop.pipelineChartBody}`}>
       <div className="relative mx-auto w-full max-w-72">
         {isLoading ? <div className="flex aspect-square items-center justify-center text-sm text-muted-foreground">Loading pipeline…</div> : total === 0 ? <div className="flex aspect-square items-center justify-center rounded-full border border-dashed text-center text-sm text-muted-foreground">No pipeline data yet</div> : <ChartContainer config={config} className="aspect-square w-full">
           <PieChart key={mode} accessibilityLayer>
@@ -59,11 +60,11 @@ export function SubscriberOverview() {
       </div>
       <div className="min-w-0 space-y-1.5">
       <ul aria-label={mode === "team" ? "Pipeline value by person" : "Leads by stage"}>
-        {segments.map((segment, index) => <li key={segment.key} className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50">
+        {segments.map((segment, index) => <li key={segment.key} className={`flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50 ${desktop.pipelineLegendRow}`}>
           <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors[index % colors.length] }} aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-sm" title={segment.label}>{segment.label}</span>
-          <span className="shrink-0 text-right text-xs font-medium tabular-nums">{mode === "team" ? ghs(segment.amount) : segment.amount}</span>
-          <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{percentage(segment.amount, total)}</span>
+          <span className={`min-w-0 flex-1 truncate text-sm ${desktop.pipelineLegendLabel}`} title={segment.label}>{segment.label}</span>
+          <span className={`shrink-0 text-right text-xs font-medium tabular-nums ${desktop.pipelineLegendAmount}`}>{mode === "team" ? ghs(segment.amount) : segment.amount}</span>
+          <span className={`w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground ${desktop.pipelineLegendShare}`}>{percentage(segment.amount, total)}</span>
         </li>)}
       </ul>
       <p className="px-2 text-xs text-muted-foreground">{data?.totalLeads ?? 0} leads · {mode === "team" ? "segments reflect value" : "segments reflect lead count"}</p>

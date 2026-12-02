@@ -439,3 +439,47 @@ div.legacyOnly { display: contents; }
     .salesStudioCards { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   }
 }
+
+/* The preview's desktop reflow follows the space left beside navigation,
+   rather than the browser viewport. Keep the released phone layout intact. */
+@media (width >= 64rem) {
+  @container home-workspace (width < 24rem) {
+    .salesStudioOverview .metricCells { grid-template-columns: minmax(0, 1fr); }
+    .salesStudioOverview .metricCells > li:nth-child(n) {
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--border);
+    }
+    .salesStudioOverview .metricCells > li:first-child { border-block-start: 0; }
+    .salesStudioOverview .metricLink { overflow-wrap: break-word; }
+  }
+
+  .salesStudioOverview .pipelineChartCard { container: home-pipeline / inline-size; }
+  @container home-pipeline (width < 33rem) {
+    .salesStudioOverview .pipelineLegendLabel {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+    }
+    .salesStudioOverview .pipelineChartHeader { flex-direction: column; }
+    .salesStudioOverview .pipelineChartHeader fieldset { flex-wrap: wrap; max-inline-size: 100%; }
+    .salesStudioOverview .pipelineChartBody { grid-template-columns: minmax(0, 1fr); }
+    .salesStudioOverview .pipelineLegendRow {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: baseline;
+      row-gap: .2rem;
+    }
+    .salesStudioOverview .pipelineLegendLabel { grid-column: 2 / -1; }
+    .salesStudioOverview .pipelineLegendAmount {
+      grid-column: 2;
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+      text-align: start;
+    }
+    .salesStudioOverview .pipelineLegendShare {
+      grid-column: 3;
+      inline-size: auto;
+    }
+  }
+}
