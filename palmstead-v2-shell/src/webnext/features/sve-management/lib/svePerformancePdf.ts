@@ -67,11 +67,11 @@ export function buildSvePerformancePdf(
     body: rows.map((row) => [clean(row.agentName), row.visitorsBrought, row.attended, row.noShow, row.awaitingCostApproval, row.costedVisits + row.approvedZeroCost ? money(row.attributedCost) : 'Not approved']),
     styles: { fontSize: 7.3, cellPadding: 2.5, overflow: 'linebreak' }, headStyles: { fillColor: SITE_NAVY }, alternateRowStyles: { fillColor: [245, 248, 249] } });
   y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10;
-  const leaders = rows.slice(0, 10);
+  const leaders = rows.length > 1 ? rows.slice(0, 10) : [];
   if (leaders.length) {
-    if (y + leaders.length * 7 + 18 > 270) { doc.addPage(); y = sitePdfHeader(doc, 'BOOKING COMPARISON', logo); }
+    if (y + leaders.length * 6 + 12 > 278) { doc.addPage(); y = sitePdfHeader(doc, 'BOOKING COMPARISON', logo); }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...SITE_NAVY);
-    doc.text('BOOKINGS BY STAFF', 14, y); y += 7;
+    doc.text('BOOKINGS BY STAFF', 14, y); y += 6;
     const max = Math.max(1, ...leaders.map((row) => row.visitorsBrought));
     for (const row of leaders) {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(65, 77, 92);
@@ -79,7 +79,7 @@ export function buildSvePerformancePdf(
       doc.setFillColor(232, 237, 240); doc.roundedRect(82, y - 3.4, 94, 3.8, 1.5, 1.5, 'F');
       if (row.visitorsBrought) { doc.setFillColor(24, 121, 83); doc.roundedRect(82, y - 3.4, 94 * row.visitorsBrought / max, 3.8, 1.5, 1.5, 'F'); }
       doc.text(String(row.visitorsBrought), 183, y);
-      y += 7;
+      y += 6;
     }
   }
   for (const row of rows) {
@@ -102,7 +102,7 @@ export function buildSvePerformancePdf(
         `${clean(client.site)}${client.plot ? ` / ${clean(client.plot)}` : ''}\n${client.outcome}`,
         client.leadLinked ? client.leadDate ? `Linked ${client.leadDate}\nStage ${client.leadStage ?? '—'}` : 'Linked; inaccessible' : 'Unlinked',
         client.amountPaid === null ? 'Unavailable' : `${money(client.dealValue)}\nPaid ${money(client.amountPaid)}\nBalance ${money(Math.max(0, (client.dealValue ?? 0) - client.amountPaid))}`,
-        `${money(client.approvedVisitCost)}\n${visitCostStatusLabel[client.costStatus]}`,
+        `${client.costStatus === 'not-applicable' ? 'Not applicable' : client.costStatus === 'awaiting-approval' ? 'Not approved' : client.costStatus === 'allocation-missing' ? 'Needs allocation' : money(client.approvedVisitCost)}\n${visitCostStatusLabel[client.costStatus]}`,
       ]), styles: { fontSize: 7.2, cellPadding: 2.8, overflow: 'linebreak' }, headStyles: { fillColor: SITE_NAVY }, alternateRowStyles: { fillColor: [245, 248, 249] } });
   }
   pdfReportFooter(doc, 'Trulander JSF Limited');

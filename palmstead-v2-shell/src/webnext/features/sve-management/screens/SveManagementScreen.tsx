@@ -531,7 +531,7 @@ function ConversionTab() {
         </div>
       </section>}
       {visible.length > 0 && <section className={styles.performanceRoster} aria-label="Staff performance comparison">
-        <div className={styles.rosterHead}><strong>Staff comparison</strong><span>{visible.length} people · select a name to see their client visits</span></div>
+        <div className={styles.rosterHead}><strong>Staff comparison</strong><span>{visible.length} people · select a name for client visits; scroll the table for cost detail</span></div>
         <div className={styles.rosterScroller}><table className={styles.rosterTable}>
           <thead><tr><th>Staff</th><th>Booked</th><th>Attended</th><th>No show</th><th>Linked leads</th><th>Fully paid</th><th>Approved cost</th><th>Cost review</th></tr></thead>
           <tbody>{visible.map((s) => <tr key={s.agentKey}>
