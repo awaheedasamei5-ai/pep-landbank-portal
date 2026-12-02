@@ -138,3 +138,95 @@ div.legacyOnly { display: contents; }
 @media (width >= 64rem) and (prefers-reduced-motion: reduce) {
   .metricLink { transition: none; }
 }
+
+/* Phase A: existing Home only. The attribute is opt-in at build time and
+   nothing in this block applies to phone widths or mounts another view. */
+@media (width >= 64rem) {
+  .overviewStudio[data-home-overview="studio"] {
+    --overview-card-tint: color-mix(in srgb, var(--primary) 5%, var(--card));
+    --overview-border: color-mix(in srgb, var(--primary) 13%, var(--border));
+  }
+
+  .overviewStudio[data-home-overview="studio"] .workspace { row-gap: 1.125rem; }
+
+  .overviewStudio[data-home-overview="studio"] .hero {
+    border: 1px solid var(--overview-border);
+    border-radius: .875rem;
+    background: linear-gradient(125deg, var(--card) 25%, var(--overview-card-tint));
+  }
+
+  .overviewStudio[data-home-overview="studio"] .masthead {
+    padding: .625rem 1rem;
+    border-block-end-color: var(--overview-border);
+  }
+
+  .overviewStudio[data-home-overview="studio"] .masthead > p {
+    font-size: .75rem;
+    letter-spacing: .065em;
+  }
+
+  .overviewStudio[data-home-overview="studio"] .greeting { padding: .9rem 1rem .55rem; }
+  .overviewStudio[data-home-overview="studio"] .greeting h1 { line-height: 1.12; }
+  .overviewStudio[data-home-overview="studio"] .greeting > a { border-radius: .55rem; }
+  .overviewStudio[data-home-overview="studio"] .shortcuts {
+    gap: .25rem .375rem;
+    padding: .25rem 1rem .625rem;
+  }
+
+  .overviewStudio[data-home-overview="studio"] .shortcuts > a {
+    border-radius: .5rem;
+    padding-inline: .55rem;
+  }
+
+  .overviewStudio[data-home-overview="studio"] :is(.shortcuts > a, .row):hover { background: var(--muted); }
+  .overviewStudio[data-home-overview="studio"] :is(.shortcuts > a, .row, .agendaState button):active {
+    background: var(--accent);
+  }
+  .overviewStudio[data-home-overview="studio"] .shortcuts > a > svg { flex: none; }
+  .overviewStudio[data-home-overview="studio"] .metricStrip {
+    border: 1px solid var(--overview-border);
+    border-radius: .75rem;
+    background: var(--card);
+  }
+
+  .overviewStudio[data-home-overview="studio"] .metricCells { border-block: 0; }
+  .overviewStudio[data-home-overview="studio"] .metricLink { padding: .625rem .75rem; }
+  .overviewStudio[data-home-overview="studio"] :is(.agenda, .updates) { padding-block-start: .3rem; }
+  .overviewStudio[data-home-overview="studio"] .agendaGrid { gap: .625rem 1rem; }
+
+  .overviewStudio[data-home-overview="studio"] :is(.lane, .chartLane) {
+    border-color: var(--overview-border);
+    border-radius: .75rem;
+  }
+  .overviewStudio[data-home-overview="studio"] .sourceLabel svg { color: var(--primary); }
+  .overviewStudio[data-home-overview="studio"] .laneHead { margin-block-end: .375rem; }
+  .overviewStudio[data-home-overview="studio"] .laneHead a { flex-shrink: 0; }
+
+  /* Independently sized existing Pipeline and Banner cards. Never stretch the
+     shorter card to match, and don't change the contents of either chart. */
+  .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid {
+    align-items: start;
+    min-inline-size: 0;
+  }
+  .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid > [data-slot="card"] {
+    border-color: var(--overview-border);
+    block-size: auto;
+    box-shadow: none;
+  }
+
+  .overviewStudio[data-home-overview="studio"] .updatesBody { gap: 0 .75rem; }
+
+  @container home-workspace (width >= 54rem) {
+    .overviewStudio[data-home-overview="studio"] .agendaGrid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.12fr);
+      grid-template-areas: "tasks visits chart";
+    }
+    .overviewStudio[data-home-overview="studio"] .noTasks {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-areas: "visits chart";
+    }
+    .overviewStudio[data-home-overview="studio"] .greeting, .overviewStudio[data-home-overview="studio"] .shortcuts {
+      padding-inline: 1.2rem;
+    }
+  }
+}
