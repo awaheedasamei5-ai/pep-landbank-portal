@@ -119,7 +119,7 @@ export function WorkspaceHome() {
                   <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${schedule.isSuccess ? "" : desktop.legacyOnly}`}>
                     {upcoming.map((item) => (
                       <li key={item.id}>
-                        <Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
+                        <Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
                           <span className="min-w-0 break-words text-sm font-medium">{item.title}</span>
                           <span className="text-xs text-muted-foreground">{item.date}{item.startTime ? ` · ${item.startTime}` : ""}</span>
                         </Link>
