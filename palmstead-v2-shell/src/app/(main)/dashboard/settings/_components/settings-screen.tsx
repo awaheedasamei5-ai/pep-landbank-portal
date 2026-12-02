@@ -20,7 +20,7 @@ import { MyAccess } from "./my-access";
 import { PhoneSettings } from "./phone-settings";
 import styles from "./staff-settings-console.module.css";
 
-const STAFF_SETTINGS_CONSOLE = process.env.NEXT_PUBLIC_PALMSTEAD_STAFF_SETTINGS_CONSOLE === "1";
+const STAFF_SETTINGS_CONSOLE = (process.env.NEXT_PUBLIC_PALMSTEAD_STAFF_SETTINGS_CONSOLE ?? "1") === "1";
 
 // The shared Tabs wrapper styles its orientation but does not pass it to
 // Radix Root. Supply true vertical keyboard semantics here without changing
