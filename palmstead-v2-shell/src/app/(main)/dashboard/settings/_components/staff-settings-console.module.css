@@ -1,0 +1,116 @@
+.heading {
+  inline-size: 100%;
+  max-inline-size: 72rem;
+  padding-block: 0.25rem 1.125rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.4rem;
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  overflow-wrap: anywhere;
+}
+
+.eyebrow svg {
+  flex: none;
+  color: var(--primary);
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: clamp(10rem, 24%, 13rem) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1rem, 3%, 2rem);
+  inline-size: 100%;
+  max-inline-size: 72rem;
+  min-inline-size: 0;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.3rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: clamp(0.6rem, 1.5vw, 0.85rem);
+  border: 1px solid #344254;
+  border-radius: 0.85rem;
+  background: #101925;
+  color: #eef5fb;
+}
+
+.railLabel {
+  padding: 0.5rem 0.55rem 0.2rem;
+  color: #b6c5d6;
+  font-size: 0.735rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+}
+
+.railBreak {
+  margin-block-start: 0.55rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid #44546a;
+}
+
+.rail [data-slot="tabs-trigger"] {
+  justify-content: flex-start;
+  gap: 0.55rem;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  block-size: auto;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e0eaf5;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: none;
+}
+
+.rail [data-slot="tabs-trigger"]:hover {
+  color: #fff;
+  background: #1c2a3c;
+}
+
+.rail [data-slot="tabs-trigger"][data-state="active"] {
+  border-color: #6cb8b1;
+  background: #1a3239;
+  color: #f3fffe;
+  font-weight: 700;
+}
+
+.rail [data-slot="tabs-trigger"]:focus-visible {
+  outline: 2px solid #a7f4e3;
+  outline-offset: 2px;
+}
+
+.workspace > [data-slot="tabs-content"] {
+  grid-column: 2;
+  grid-row: 1;
+  min-inline-size: 0;
+}
+
+.workspace > [data-slot="tabs-content"][hidden] {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .rail [data-slot="tabs-trigger"][data-state="active"] {
+    border-color: Highlight;
+  }
+
+  .rail [data-slot="tabs-trigger"]:focus-visible {
+    outline-color: Highlight;
+  }
+}

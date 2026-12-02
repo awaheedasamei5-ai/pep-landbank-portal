@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { cn } from "cn";
+import { Briefcase, KeyRound, ShieldCheck, User } from "lucide-react";
 import Link from "next/link";
+import { Tabs as TabsPrimitive } from "radix-ui";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +18,26 @@ import { useAuthStore } from "@/stores/auth/auth-store";
 
 import { MyAccess } from "./my-access";
 import { PhoneSettings } from "./phone-settings";
+import styles from "./staff-settings-console.module.css";
+
+const STAFF_SETTINGS_CONSOLE = process.env.NEXT_PUBLIC_PALMSTEAD_STAFF_SETTINGS_CONSOLE === "1";
+
+// The shared Tabs wrapper styles its orientation but does not pass it to
+// Radix Root. Supply true vertical keyboard semantics here without changing
+// the shared primitive or remounting the tab selection when the pane resizes.
+function StaffConsoleTabs({ className, orientation = "horizontal", ...props }: React.ComponentProps<typeof TabsPrimitive.Root>) {
+  return (
+    <TabsPrimitive.Root
+      data-slot="tabs"
+      data-orientation={orientation}
+      orientation={orientation}
+      className={cn("group/tabs flex gap-2 data-horizontal:flex-col", className)}
+      {...props}
+    />
+  );
+}
+
+const SettingsTabs = STAFF_SETTINGS_CONSOLE ? StaffConsoleTabs : Tabs;
 
 type StaffSettingsProfile = {
   id: string;
@@ -41,6 +64,8 @@ type WorkProfile = {
 };
 
 export function SettingsScreen() {
+  const settingsRoot = useRef<HTMLDivElement>(null);
+  const [roomy, setRoomy] = useState(false);
   const [profile, setProfile] = useState<StaffSettingsProfile | null>(null);
   const [work, setWork] = useState<WorkProfile | null>(null);
   const [professionalTitle, setProfessionalTitle] = useState("");
@@ -61,6 +86,23 @@ export function SettingsScreen() {
   const [newPassword, setNewPassword] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordMessage, setPasswordMessage] = useState("");
+  const consoleEligible = STAFF_SETTINGS_CONSOLE && profile?.active === true && profile.role === "agent";
+  const showConsole = consoleEligible && roomy;
+
+  useEffect(() => {
+    if (!consoleEligible || !settingsRoot.current) return;
+    const root = settingsRoot.current;
+    const viewport = window.matchMedia("(min-width: 1024px)");
+    const measure = () => setRoomy(viewport.matches && root.clientWidth >= 720);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(root);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [consoleEligible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -192,8 +234,14 @@ export function SettingsScreen() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex flex-col gap-1">
+    <div ref={settingsRoot} className="flex min-w-0 flex-col gap-6" data-staff-settings-console={showConsole ? "desktop" : undefined}>
+      <div className={cn("flex flex-col gap-1", showConsole && styles.heading)}>
+        {showConsole && (
+          <p className={styles.eyebrow}>
+            <ShieldCheck size={16} aria-hidden="true" />
+            Palmstead · Personal security console
+          </p>
+        )}
         <h1 className="font-semibold text-2xl tracking-tight">My settings</h1>
         <p className="text-muted-foreground text-sm">Manage your details, work role, access and sign-in security.</p>
       </div>
@@ -203,21 +251,27 @@ export function SettingsScreen() {
         </p>
       ) : null}
       {profile && (
-        <Tabs defaultValue="profile" className="min-w-0 gap-5">
+        <SettingsTabs defaultValue="profile" orientation={showConsole ? "vertical" : "horizontal"} className={cn("min-w-0 gap-5", showConsole && styles.workspace)}>
           <TabsList
-            className="h-auto w-full flex-wrap justify-start gap-1 bg-muted/60 p-1 sm:w-fit"
+            className={showConsole ? styles.rail : "h-auto w-full flex-wrap justify-start gap-1 bg-muted/60 p-1 sm:w-fit"}
             aria-label="Settings sections"
           >
+            {showConsole && <span aria-hidden="true" className={styles.railLabel}>Personal</span>}
             <TabsTrigger value="profile" className="min-h-9 flex-none px-3">
+              {showConsole && <User aria-hidden="true" />}
               Profile
             </TabsTrigger>
             <TabsTrigger value="work" className="min-h-9 flex-none px-3">
+              {showConsole && <Briefcase aria-hidden="true" />}
               Work
             </TabsTrigger>
+            {showConsole && <span aria-hidden="true" className={cn(styles.railLabel, styles.railBreak)}>Protection</span>}
             <TabsTrigger value="security" className="min-h-9 flex-none px-3">
+              {showConsole && <KeyRound aria-hidden="true" />}
               Security
             </TabsTrigger>
             <TabsTrigger value="access" className="min-h-9 flex-none px-3">
+              {showConsole && <ShieldCheck aria-hidden="true" />}
               Access
             </TabsTrigger>
             {profile.role === "manager" && (
@@ -480,7 +534,7 @@ export function SettingsScreen() {
               </Card>
             </TabsContent>
           )}
-        </Tabs>
+        </SettingsTabs>
       )}
       {!loading && !profile && (
         <p role="alert" className="text-destructive text-sm">
