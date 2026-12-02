@@ -9,6 +9,7 @@ import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/Sit
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import type { PeriodRange } from '../../../shared/lib/periodFilter';
 import { buildSvePerformancePdf } from '../lib/svePerformancePdf';
+import { visitCostStatusLabel } from '../lib/visitCostStatus';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import {
   useConversionAnalytics,
@@ -453,6 +454,9 @@ function ConversionTab() {
   const noShow = visible.reduce((sum, row) => sum + row.noShow, 0);
   const approvedCost = visible.reduce((sum, row) => sum + (row.attributedCost ?? 0), 0);
   const costedAttendees = visible.reduce((sum, row) => sum + row.costedVisits, 0);
+  const approvedZeroCost = visible.reduce((sum, row) => sum + row.approvedZeroCost, 0);
+  const awaitingCostApproval = visible.reduce((sum, row) => sum + row.awaitingCostApproval, 0);
+  const allocationMissing = visible.reduce((sum, row) => sum + row.allocationMissing, 0);
   const priorVisible = priorStats.filter((row) => profile?.role === 'manager'
     ? staffFilter === 'all' || row.agentKey === staffFilter : row.agentKey === profile?.key);
   const priorBooked = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.visitorsBrought, 0) : null;
@@ -519,25 +523,27 @@ function ConversionTab() {
           <div className={styles.metricGrid}>
             <div><strong>{booked}</strong><span>Booked</span></div>
             <div><strong>{noShow}</strong><span>Did not attend</span></div>
-            <div><strong>{costedAttendees ? fmtGHS(approvedCost) : '—'}</strong><span>Approved visit cost</span></div>
-            <div><strong>{costedAttendees ? fmtGHS(approvedCost / costedAttendees) : '—'}</strong><span>Cost per costed attendee</span></div>
+            <div><strong>{costedAttendees + approvedZeroCost ? fmtGHS(approvedCost) : '—'}</strong><span>Approved visit cost</span></div>
+            <div><strong>{costedAttendees + approvedZeroCost ? fmtGHS(approvedCost / (costedAttendees + approvedZeroCost)) : '—'}</strong><span>Cost per approved attendee</span></div>
           </div>
+          <p className={styles.costCoverage}>Cost review: <strong>{awaitingCostApproval} awaiting approval</strong> · {approvedZeroCost} approved at zero cost · {allocationMissing} approved but missing allocation. Unconfirmed visits are separate from these counts.</p>
           <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
         </div>
       </section>}
       {visible.length > 0 && <section className={styles.performanceRoster} aria-label="Staff performance comparison">
         <div className={styles.rosterHead}><strong>Staff comparison</strong><span>{visible.length} people · select a name to see their client visits</span></div>
         <div className={styles.rosterScroller}><table className={styles.rosterTable}>
-          <thead><tr><th>Staff</th><th>Booked</th><th>Attended</th><th>No show</th><th>Linked leads</th><th>Fully paid</th><th>Approved cost</th></tr></thead>
+          <thead><tr><th>Staff</th><th>Booked</th><th>Attended</th><th>No show</th><th>Linked leads</th><th>Fully paid</th><th>Approved cost</th><th>Cost review</th></tr></thead>
           <tbody>{visible.map((s) => <tr key={s.agentKey}>
             <th scope="row"><details className={styles.staffDrilldown}><summary>{s.agentName}{s.visitorsBrought === 0 && <span className={styles.zeroFlag}>No bookings</span>}</summary>
               <div className={styles.staffClientList}>{s.clients.length ? s.clients.map((client) =>
                 <SiteVisitRouteLink prefetch={false} key={client.visitId} href={`/dashboard/site-visits/${client.visitId}`}>
-                  <strong>{client.name}</strong><span>{client.visitDate} · {client.site} · {client.outcome}</span>
+                  <strong>{client.name}</strong><span>{client.visitDate} · {client.site} · {client.outcome} · {visitCostStatusLabel[client.costStatus]}</span>
                 </SiteVisitRouteLink>) : <p>No client visits in this period.</p>}</div>
             </details></th>
             <td>{s.visitorsBrought}</td><td>{s.attended}</td><td>{s.noShow}</td><td>{s.matchedLeads}</td><td>{s.converted}</td>
-            <td>{s.costedVisits ? fmtGHS(s.attributedCost ?? 0) : 'Not recorded'}</td>
+            <td>{s.costedVisits + s.approvedZeroCost ? fmtGHS(s.attributedCost ?? 0) : 'Not approved'}</td>
+            <td>{s.awaitingCostApproval} awaiting · {s.approvedZeroCost} zero · {s.allocationMissing} exception</td>
           </tr>)}</tbody>
         </table></div>
       </section>}

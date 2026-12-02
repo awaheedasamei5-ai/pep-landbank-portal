@@ -4,6 +4,7 @@ import type { SalespersonConversionStats } from '../hooks/useSveManagement';
 import { sitePdfHeader, SITE_NAVY } from '../../site-visits/lib/sitePdfPrimitives';
 import { pdfGeneratedStamp, pdfReportFooter } from '../../../shared/lib/pdfReport';
 import { sanitizePdfText } from '../../../shared/lib/pdfText';
+import { visitCostStatusLabel } from './visitCostStatus';
 
 const clean = (value: string) => sanitizePdfText(value);
 const money = (value: number | null) => value === null ? 'Not recorded' : `GHS ${value.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -21,19 +22,28 @@ export function buildSvePerformancePdf(
   doc.text(clean(`Visit dates: ${period}`), 14, y);
   y += 7;
   doc.setFontSize(8);
-  doc.text('Scheduled visits and confirmed outcomes. Approved costs exclude visits without a finalized allocation.', 14, y);
+  doc.text('Scheduled visits and outcomes. Cost states distinguish pending approval, approved zero cost and missing allocation.', 14, y);
   y += 10;
   const total = (key: 'visitorsBrought' | 'attended' | 'noShow' | 'converted') => rows.reduce((sum, row) => sum + row[key], 0);
   const booked = total('visitorsBrought');
   const attended = total('attended');
   const withCost = rows.reduce((sum, row) => sum + row.costedVisits, 0);
+  const approvedZero = rows.reduce((sum, row) => sum + row.approvedZeroCost, 0);
+  const awaiting = rows.reduce((sum, row) => sum + row.awaitingCostApproval, 0);
+  const allocationMissing = rows.reduce((sum, row) => sum + row.allocationMissing, 0);
   const approvedCost = rows.reduce((sum, row) => sum + (row.attributedCost ?? 0), 0);
   autoTable(doc, {
     startY: y, margin: { left: 14, right: 14 }, theme: 'plain',
     body: [[
       `BOOKED\n${booked}`, `ATTENDED\n${attended}`, `NO SHOW\n${total('noShow')}`,
-      `VISIT COST\n${withCost ? money(approvedCost) : 'Not recorded'}`,
+      `VISIT COST\n${withCost + approvedZero ? money(approvedCost) : 'Not approved'}`,
     ]], styles: { fillColor: [245, 248, 249], textColor: [14, 32, 55], fontStyle: 'bold', fontSize: 10, cellPadding: 5 },
+  });
+  y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 9;
+  autoTable(doc, {
+    startY: y, margin: { left: 14, right: 14 }, theme: 'plain',
+    body: [[`AWAITING COST APPROVAL\n${awaiting}`, `APPROVED AT ZERO COST\n${approvedZero}`, `ALLOCATION EXCEPTIONS\n${allocationMissing}`]],
+    styles: { fillColor: [247, 249, 250], textColor: [14, 32, 55], fontSize: 8, cellPadding: 3.5 },
   });
   y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 9;
   if (previous) {
@@ -41,18 +51,20 @@ export function buildSvePerformancePdf(
     const priorAttended = previous.reduce((sum, row) => sum + row.attended, 0);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...SITE_NAVY);
     doc.text(clean(`PREVIOUS EQUAL-LENGTH PERIOD${previousLabel ? ` · ${previousLabel}` : ''}`), 14, y); y += 4;
+    const priorAwaiting = previous.reduce((sum, row) => sum + row.awaitingCostApproval, 0);
     autoTable(doc, { startY: y, margin: { left: 14, right: 14 }, head: [['Measure', 'Selected', 'Previous', 'Change']],
       body: [
         ['Bookings', booked, priorBooked, booked - priorBooked],
         ['Attended', attended, priorAttended, attended - priorAttended],
+        ['Awaiting cost approval', awaiting, priorAwaiting, awaiting - priorAwaiting],
         ['Attendance rate', rate(attended, booked), rate(priorAttended, priorBooked), 'percentage shown'],
       ], styles: { fontSize: 8, cellPadding: 2.8 }, headStyles: { fillColor: SITE_NAVY } });
     y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 9;
   }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...SITE_NAVY);
   doc.text('STAFF COMPARISON', 14, y); y += 4;
-  autoTable(doc, { startY: y, margin: { left: 14, right: 14, bottom: 20 }, head: [['Staff', 'Booked', 'Attended', 'No show', 'Full paid', 'Visit cost']],
-    body: rows.map((row) => [clean(row.agentName), row.visitorsBrought, row.attended, row.noShow, row.converted, row.costedVisits ? money(row.attributedCost) : 'Not recorded']),
+  autoTable(doc, { startY: y, margin: { left: 14, right: 14, bottom: 20 }, head: [['Staff', 'Booked', 'Attended', 'No show', 'Awaiting cost', 'Visit cost']],
+    body: rows.map((row) => [clean(row.agentName), row.visitorsBrought, row.attended, row.noShow, row.awaitingCostApproval, row.costedVisits + row.approvedZeroCost ? money(row.attributedCost) : 'Not approved']),
     styles: { fontSize: 7.3, cellPadding: 2.5, overflow: 'linebreak' }, headStyles: { fillColor: SITE_NAVY }, alternateRowStyles: { fillColor: [245, 248, 249] } });
   y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10;
   const leaders = rows.slice(0, 10);
@@ -78,7 +90,8 @@ export function buildSvePerformancePdf(
     doc.setFontSize(8.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(65, 77, 92);
     doc.text(`${row.visitorsBrought} booked  ·  ${row.attended} attended  ·  ${row.noShow} no show  ·  ${row.unconfirmed} unconfirmed`, 14, y); y += 5;
     doc.text(`${row.matchedLeads} accessible linked leads  ·  ${row.converted} fully paid  ·  ${money(row.paidValue)} cumulative linked payments`, 14, y); y += 5;
-    doc.text(`Approved visit cost: ${row.costedVisits ? money(row.attributedCost) : 'Not recorded'}  ·  Costed attendees: ${row.costedVisits} of ${row.attended}`, 14, y); y += 8;
+    doc.text(`Approved visit cost: ${row.costedVisits + row.approvedZeroCost ? money(row.attributedCost) : 'Not approved'}  ·  Approved attendees: ${row.costedVisits + row.approvedZeroCost} of ${row.attended}`, 14, y); y += 5;
+    doc.text(`Cost review: ${row.awaitingCostApproval} awaiting approval; ${row.approvedZeroCost} approved at zero; ${row.allocationMissing} allocation exceptions.`, 14, y); y += 8;
     if (!row.clients.length) {
       doc.setFontSize(10); doc.text('No bookings in this period.', 14, y);
       continue;
@@ -89,7 +102,7 @@ export function buildSvePerformancePdf(
         `${clean(client.site)}${client.plot ? ` / ${clean(client.plot)}` : ''}\n${client.outcome}`,
         client.leadLinked ? client.leadDate ? `Linked ${client.leadDate}\nStage ${client.leadStage ?? '—'}` : 'Linked; inaccessible' : 'Unlinked',
         client.amountPaid === null ? 'Unavailable' : `${money(client.dealValue)}\nPaid ${money(client.amountPaid)}\nBalance ${money(Math.max(0, (client.dealValue ?? 0) - client.amountPaid))}`,
-        money(client.approvedVisitCost),
+        `${money(client.approvedVisitCost)}\n${visitCostStatusLabel[client.costStatus]}`,
       ]), styles: { fontSize: 7.2, cellPadding: 2.8, overflow: 'linebreak' }, headStyles: { fillColor: SITE_NAVY }, alternateRowStyles: { fillColor: [245, 248, 249] } });
   }
   pdfReportFooter(doc, 'Trulander JSF Limited');
