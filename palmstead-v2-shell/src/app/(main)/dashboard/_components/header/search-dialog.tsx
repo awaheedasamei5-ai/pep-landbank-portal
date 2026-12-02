@@ -162,12 +162,13 @@ export function SearchDialog() {
       <Button
         onClick={() => handleOpenChange(true)}
         aria-label="Search"
+        data-dashboard-header-search
         variant="link"
         className="size-8 px-0! font-normal text-muted-foreground hover:no-underline sm:w-auto"
       >
         <Search data-icon="inline-start" />
-        <span className="hidden sm:inline">Search</span>
-        <kbd className="hidden h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[10px] sm:inline-flex">
+        <span data-dashboard-header-search-detail className="hidden sm:inline">Search</span>
+        <kbd data-dashboard-header-search-detail className="hidden h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[10px] sm:inline-flex">
           <span className="text-xs">⌘</span>J
         </kbd>
       </Button>

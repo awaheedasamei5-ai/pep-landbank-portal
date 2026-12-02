@@ -1,0 +1,75 @@
+/* The open sidebar and enlarged text can leave far less room than the
+ * viewport breakpoint implies. Keep the existing phone header unchanged. */
+@media (width >= 48rem) {
+  .header {
+    container: palmstead-dashboard-header / inline-size;
+  }
+
+  @container palmstead-dashboard-header (width < 22rem) {
+    .row {
+      gap: 0.25rem;
+      padding-inline: 0.5rem;
+    }
+
+    .leading,
+    .trailing {
+      gap: 0.25rem;
+    }
+
+    .separator,
+    .leading [data-dashboard-header-search-detail] {
+      display: none;
+    }
+
+    .leading [data-dashboard-header-search] {
+      width: 2rem;
+    }
+  }
+
+  /* At the narrowest desktop widths, keep a single row: Chat and
+   * Memorandum use the standard header height to size their own panes. */
+  @container palmstead-dashboard-header (width < 13.5rem) {
+    .row {
+      gap: 3px;
+      padding-inline: 8px;
+    }
+
+    .leading,
+    .trailing {
+      gap: 3px;
+    }
+
+    .leading > [data-sidebar="trigger"],
+    .leading [data-dashboard-header-search],
+    .trailing > :is(button, a) {
+      width: clamp(24px, 13cqw, 2rem);
+      margin-inline: 0;
+    }
+
+    .leading > button svg,
+    .trailing > :is(button, a) svg {
+      max-width: 60%;
+    }
+
+    .trailing button > [data-slot="avatar"] {
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1;
+    }
+
+    .trailing [data-slot="avatar-fallback"] {
+      font-size: clamp(0.625rem, 6cqw, 0.875rem);
+    }
+
+    .trailing a > span {
+      width: 14px;
+      height: 14px;
+    }
+  }
+}
+
+@media (width >= 48rem) and (prefers-reduced-motion: reduce) {
+  .header {
+    transition: none;
+  }
+}
