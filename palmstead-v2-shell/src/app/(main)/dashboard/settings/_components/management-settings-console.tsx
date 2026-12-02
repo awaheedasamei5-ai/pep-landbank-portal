@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import styles from "./management-settings-console.module.css";
 
-export const MANAGEMENT_SETTINGS_CONSOLE = process.env.NEXT_PUBLIC_PALMSTEAD_MANAGEMENT_SETTINGS_CONSOLE === "1";
+export const MANAGEMENT_SETTINGS_CONSOLE = (process.env.NEXT_PUBLIC_PALMSTEAD_MANAGEMENT_SETTINGS_CONSOLE ?? "1") === "1";
 export { styles as managementConsoleStyles };
 
 const sections = {
