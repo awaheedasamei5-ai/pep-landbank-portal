@@ -3,7 +3,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, BadgeCheck, BarChart3, ChevronDown, Clock3, Download, FileText, ListFilter, Pencil, Phone, Plus, Receipt, Search, Trash2, Upload, Wallet, WalletCards } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BadgeCheck, BarChart3, ChevronDown, Clock3, Download, FileText, ListFilter, Pencil, Phone, Plus, Receipt, Search, Trash2, Upload, UsersRound, Wallet, WalletCards } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
 import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
@@ -95,7 +95,7 @@ export function PipelineListScreen() {
   const [searchParams] = useSearchParams();
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
-  const useLiventoDesktop = profile?.active === true && profile.role === 'agent';
+  const useLiventoMyDesktop = profile?.active === true && profile.role === 'agent';
   const basePath = '/dashboard/pipeline';
   // Real fix, caught live: the detail route is now nested under this
   // one (see router.tsx's own comment) so the list stays mounted while
@@ -115,7 +115,13 @@ export function PipelineListScreen() {
   const master = useAllLeads();
   const { data: leads, isLoading, isError: leadsUnavailable } = isMaster ? master : mine;
   const { data: siteVisits } = useSiteVisits();
-  const { data: staff } = useStaffDirectory();
+  const { data: staff, isSuccess: rosterReady } = useStaffDirectory();
+  // A corresponding active manager in the existing roster opts into the
+  // desktop presentation only. This is not an authorization check and
+  // does not control or add any read, export or action.
+  const useLiventoMasterDesktop = isMaster && profile?.active === true && rosterReady &&
+    staff.some((person) => person.key === profile.key && person.role === 'manager' && person.active === true);
+  const useLiventoDesktop = useLiventoMyDesktop || useLiventoMasterDesktop;
   const scopedActivity = useScopedActivity(leads ?? []);
   const demoModeForDashboard = useSessionStore((s) => s.demoMode);
   const paymentsQuery = useQuery({ queryKey: ['pipelinePayments'], queryFn: () => getDataSource(demoModeForDashboard).payments.listAll() });
@@ -256,13 +262,18 @@ export function PipelineListScreen() {
   // actual ask -- not a one-off patch.
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
-    <div className={`${styles.wrap} ${useLiventoDesktop ? styles.liventoDesktop : ''} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
+    <div className={`${styles.wrap} ${useLiventoDesktop ? styles.liventoDesktop : ''} ${useLiventoMasterDesktop ? styles.liventoMasterDesktop : ''} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>{isMaster ? 'Master Pipeline' : 'My pipeline'}</h1>
           <p className={styles.sub}>
             {all.length} lead{all.length === 1 ? '' : 's'}
-            {isMaster ? ' company-wide' : ''} · {paidCount} paid in full
+            {isMaster && (useLiventoMasterDesktop ? (
+              <>
+                <span className={styles.masterLegacyScope}> company-wide</span>
+                {staffFilter && <span className={styles.masterDesktopOnly}> for selected staff</span>}
+              </>
+            ) : ' company-wide')} · {paidCount} paid in full
           </p>
         </div>
         <div className={styles.headActions}>
@@ -293,13 +304,20 @@ export function PipelineListScreen() {
               type="button"
               className={styles.iconBtn}
               title={isMaster ? 'Export Master Pipeline (.xlsx)' : 'Export my pipeline (.xlsx)'}
+              aria-label={useLiventoMasterDesktop ? 'Export Master Pipeline (.xlsx)' : undefined}
               disabled={isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending}
               onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}
             >
               <Download className="size-4" aria-hidden="true" />
               {useLiventoDesktop && <span className={styles.liventoActionText}>Export</span>}
             </button>
-            <button type="button" className={styles.iconBtn} title={isMaster ? 'Import Master Pipeline (.xlsx)' : 'Import my pipeline (.xlsx)'} onClick={() => setShowImport((v) => !v)}>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              title={isMaster ? 'Import Master Pipeline (.xlsx)' : 'Import my pipeline (.xlsx)'}
+              aria-label={useLiventoMasterDesktop ? 'Import Master Pipeline (.xlsx)' : undefined}
+              onClick={() => setShowImport((v) => !v)}
+            >
               <Upload className="size-4" aria-hidden="true" />
               {useLiventoDesktop && <span className={styles.liventoActionText}>Import</span>}
             </button>
@@ -335,7 +353,7 @@ export function PipelineListScreen() {
       {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
 
       {useLiventoDesktop && (
-        <section className={styles.liventoSummary} aria-label="My pipeline summary">
+        <section className={styles.liventoSummary} aria-label={isMaster ? "Master Pipeline summary" : "My pipeline summary"}>
           {isLoading || leadsUnavailable || !leads ? (
             <p role="status" className={styles.liventoStatus}>
               {isLoading ? 'Loading pipeline summary…' : 'Pipeline summary unavailable'}
@@ -349,10 +367,11 @@ export function PipelineListScreen() {
                 <div className={styles.liventoFullyPaid}><dt><span className={styles.liventoMetricIcon}><BadgeCheck size={15} strokeWidth={1.75} aria-hidden="true" /></span>Fully paid</dt><dd>{kpis.fullyPaid}</dd></div>
               </dl>
               <dl className={styles.liventoSupporting}>
-                <div><dt>Site visits</dt><dd>{kpis.siteVisits}</dd></div>
+                <div><dt>Site visits</dt><dd>{useLiventoMasterDesktop && !siteVisits ? '—' : kpis.siteVisits}</dd></div>
                 <div><dt>High priority</dt><dd>{kpis.highPriority}</dd></div>
                 <div><dt>Allocation ready</dt><dd>{kpis.allocationReady}</dd></div>
               </dl>
+              {useLiventoMasterDesktop && <p className={styles.masterScopeNote}>Lead totals follow the staff filter. Site visits count visits on your account.</p>}
             </>
           )}
         </section>
@@ -374,6 +393,9 @@ export function PipelineListScreen() {
         </div>
       )}
       <div id={engagementId} className={styles.liventoEngagement} data-expanded={engagementOpen}>
+        {useLiventoMasterDesktop && engagementOpen && (
+          <p className={styles.masterScopeNote}>Call activity covers the leads you can view. Visit figures use visits on your account.</p>
+        )}
         <EngagementDashboardPanel
           leads={all}
           activity={scopedActivity.data}
@@ -388,14 +410,22 @@ export function PipelineListScreen() {
         {useLiventoDesktop && <Search className={styles.liventoSearchGlyph} size={16} strokeWidth={1.75} aria-hidden="true" />}
         <input className={styles.search} aria-label={useLiventoDesktop ? "Search clients by name or contact" : undefined} placeholder="Search by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
         {isMaster && (
-          <select className={styles.staffSelect} value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
-            <option value="">All staff</option>
-            {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <div className={styles.masterStaffFilter}>
+            {useLiventoMasterDesktop && <UsersRound className={styles.masterStaffIcon} size={16} strokeWidth={1.75} aria-hidden="true" />}
+            <select
+              className={styles.staffSelect}
+              aria-label={useLiventoMasterDesktop ? "Filter Master Pipeline by staff" : undefined}
+              value={staffFilter}
+              onChange={(e) => setStaffFilter(e.target.value)}
+            >
+              <option value="">All staff</option>
+              {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
       </div>
 

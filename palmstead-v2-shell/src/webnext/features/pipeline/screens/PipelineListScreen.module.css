@@ -589,3 +589,45 @@
 @media (prefers-reduced-motion: reduce) {
   .liventoInsightChevron { transition: none; }
 }
+
+/* Management-only presentation; the native roster selector and underlying
+   data remain the existing controls at every viewport. */
+.masterDesktopOnly,
+.masterScopeNote,
+.masterStaffIcon { display: none; }
+.masterStaffFilter { display: contents; }
+
+@media (width >= 1024px) {
+  .liventoMasterDesktop .masterLegacyScope { display: none; }
+  .liventoMasterDesktop .masterDesktopOnly { display: inline; }
+  .liventoMasterDesktop .masterScopeNote {
+    display: block;
+    margin: 5px 0 0;
+    color: var(--c-muted);
+    font-size: .6875rem;
+    line-height: 1.4;
+  }
+  .liventoMasterDesktop .liventoEngagement .masterScopeNote { margin: 0 0 8px; }
+  .liventoMasterDesktop .searchRow { flex-wrap: wrap; }
+  .liventoMasterDesktop .searchRow .search { flex: 1 1 min(210px, 100%); min-width: 0; }
+  .liventoMasterDesktop .liventoSearchGlyph { inset-block-start: 18px; }
+  .liventoMasterDesktop .masterStaffFilter { display: flex; position: relative; flex: 0 1 min(205px, 100%); min-width: 0; }
+  .liventoMasterDesktop .masterStaffIcon {
+    display: block;
+    position: absolute;
+    inset-inline-start: 9px;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    color: var(--c-muted);
+    pointer-events: none;
+  }
+  .liventoMasterDesktop .staffSelect {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px 7px 31px;
+    min-height: 36px;
+    border-radius: 9px;
+  }
+  .liventoMasterDesktop .staffSelect:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+  .liventoMasterDesktop .archivedLink { width: auto; margin-inline-start: auto; padding: 9px 3px; }
+}
