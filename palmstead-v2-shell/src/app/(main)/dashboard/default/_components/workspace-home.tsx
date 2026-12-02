@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPinned } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -18,6 +19,7 @@ import { getDataSource } from "@/webnext/data/source";
 import { MetricCards } from "./metric-cards";
 import { PerformanceOverview } from "./performance-overview";
 import desktop from "./home-desktop.module.css";
+import { HomePresentation } from "./home-presentation";
 
 function weekEnd(start: string): string {
   const date = new Date(`${start}T12:00:00Z`);
@@ -25,7 +27,7 @@ function weekEnd(start: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function WorkspaceHome() {
+export function WorkspaceHome({ overviewExtras }: { overviewExtras?: ReactNode } = {}) {
   const profile = useAuthStore((state) => state.profile);
   const isManager = profile?.role === "manager";
   const access = useNavigationAccess(profile?.key, isManager);
@@ -55,7 +57,7 @@ export function WorkspaceHome() {
     weekday: "long", month: "long", day: "numeric", timeZone: "UTC",
   }).format(new Date(`${start}T12:00:00Z`));
 
-  return (
+  const overview = (
     <section className={`grid gap-4 ${desktop.workspace}`} aria-label="Workspace overview">
       <div className={`min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground ${desktop.hero}`}>
         <div className={`flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2.5 sm:px-6 ${desktop.masthead}`}>
@@ -176,6 +178,19 @@ export function WorkspaceHome() {
       </Card>
     </section>
   );
+
+  if (!overviewExtras) return overview;
+
+  return <HomePresentation
+    name={profile?.active ? profile.name : undefined}
+    date={start}
+    dateLabel={dateLabel}
+    role={profile?.active ? profile.role : undefined}
+    canOpenSchedule={Boolean(profile?.active && canViewSchedule && !access.isError)}
+    canOpenUpdates={Boolean(profile?.active && canViewAnnouncements && !access.isError)}
+    hasUnreadUpdates={!announcements.isError && announcements.isSuccess && unread > 0}
+    overview={<>{overview}{overviewExtras}</>}
+  />;
 }
 
 export function CompanyUpdates() {

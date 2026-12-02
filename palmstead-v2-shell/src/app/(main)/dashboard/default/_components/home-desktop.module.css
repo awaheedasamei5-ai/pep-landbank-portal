@@ -230,3 +230,212 @@ div.legacyOnly { display: contents; }
     }
   }
 }
+
+/* Phase B renders no new data tree. The slight responsive wrapper flattens to
+   the existing Home composition on narrow screens. */
+.salesStudioHeader, .salesStudioPanel { display: none; }
+.salesStudioOverview { display: contents; }
+.salesStudioOverview[hidden] { display: none; }
+
+@media (width >= 64rem) {
+  .salesStudioHeader {
+    display: grid;
+    min-inline-size: 0;
+    gap: .75rem;
+    margin-block-end: -.5rem;
+  }
+  .salesStudioTop {
+    display: flex;
+    min-inline-size: 0;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .625rem .875rem;
+    padding-block-end: .75rem;
+    border-block-end: 1px solid var(--border);
+  }
+  .salesStudioLabel { display: flex; align-items: baseline; flex-wrap: wrap; min-inline-size: 0; gap: .25rem .75rem; }
+  .salesStudioTitle { font-size: 1.4rem; font-weight: 650; line-height: 1.15; letter-spacing: -.025em; }
+  .salesStudioDate { font-size: .75rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  .salesStudioUtility { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+  .salesStudioUtility a {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 2.125rem;
+    min-block-size: 2.125rem;
+    padding: .375rem;
+    border-radius: .5rem;
+    border: 1px solid var(--border);
+    color: var(--muted-foreground);
+    background: var(--card);
+  }
+  .salesStudioUtility a:hover { background: var(--muted); color: var(--foreground); }
+  .salesStudioUnread {
+    position: absolute;
+    inset: .4rem .4rem auto auto;
+    inline-size: .35rem;
+    block-size: .35rem;
+    background: var(--destructive);
+    border: 1px solid var(--card);
+    border-radius: 100%;
+  }
+  .salesStudioIdentity { display: inline-flex; align-items: center; margin-inline-start: .125rem; }
+  .salesStudioUtility a + .salesStudioIdentity { border-inline-start: 1px solid var(--border); padding-inline-start: .5rem; }
+  .salesStudioIdentity > span:first-child {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 1.875rem;
+    min-block-size: 1.875rem;
+    padding-inline: .25rem;
+    font-size: .7rem;
+    font-weight: 650;
+    border-radius: 100%;
+    background: color-mix(in srgb, var(--color-blue-400) 29%, var(--card));
+  }
+  .salesStudioIdentity[data-role="manager"] > span:first-child {
+    background: color-mix(in srgb, var(--color-violet-400) 29%, var(--card));
+  }
+  .salesStudioTabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem;
+    justify-self: start;
+    min-inline-size: 0;
+    padding: .2rem;
+    border-radius: .45rem;
+    background: var(--muted);
+  }
+  .salesStudioTabs button {
+    max-inline-size: 100%;
+    min-block-size: 1.95rem;
+    border: 1px solid transparent;
+    border-radius: .35rem;
+    padding: .25rem .65rem;
+    font-size: .85rem;
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .salesStudioTabs button[aria-selected="true"] {
+    background: var(--card);
+    color: var(--foreground);
+    border-color: var(--border);
+    font-weight: 650;
+  }
+  .salesStudioTabs button:hover { color: var(--foreground); }
+  .salesStudioTabs button:focus-visible,
+  .salesStudioUtility a:focus-visible, .salesStudioCard a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .salesStudioOverview:not([hidden]) { display: grid; min-inline-size: 0; gap: 1.5rem; }
+  .salesStudioOverview:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+  .overviewStudio .salesStudioOverview .hero {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .15rem .75rem;
+    background: transparent;
+    border: 0;
+  }
+  .overviewStudio .salesStudioOverview .masthead { display: none; }
+  .overviewStudio .salesStudioOverview :is(.greeting, .shortcuts) { padding: .125rem 0; }
+  .salesStudioOverview .greeting { flex: 1 1 17rem; gap: .3rem .75rem; }
+  .salesStudioOverview .greeting h1 { font-size: clamp(1.3rem, 1.7vw, 1.65rem); }
+  .salesStudioOverview[data-has-schedule-shortcut="true"] .greeting > a { display: none; }
+  /* At enlarged text with a narrow content column, preserve the released
+     metric strip and keep existing links easy to reach. */
+  @container main (width < 35rem) {
+    .salesStudioHeader { gap: .35rem; margin-block-end: -.65rem; }
+    .salesStudioTop { gap: .25rem .5rem; padding-block-end: .35rem; }
+    .salesStudioOverview:not([hidden]) { gap: 1.125rem; }
+    .salesStudioOverview .greeting > div > p { display: none; }
+  }
+  @container main (width >= 35rem) {
+    .overviewStudio .salesStudioOverview .metricStrip { border: 0; background: transparent; box-shadow: none; }
+    .salesStudioOverview .metricCells { gap: .625rem; border: 0; }
+    .salesStudioOverview .metricCells > li:nth-child(n) {
+      border: 1px solid var(--border);
+      border-radius: .55rem;
+      background: var(--card);
+    }
+    .salesStudioOverview .metricLink { border-radius: inherit; padding: .6rem .75rem; }
+  }
+  .overviewStudio[data-home-overview="studio"] > .salesStudioOverview > .overviewPortfolioGrid {
+    align-items: start;
+    min-inline-size: 0;
+  }
+  .overviewStudio[data-home-overview="studio"] > .salesStudioOverview > .overviewPortfolioGrid > [data-slot="card"] {
+    border-color: var(--overview-border);
+    block-size: auto;
+    box-shadow: none;
+  }
+  .salesStudioPanel:not([hidden]) { display: grid; min-inline-size: 0; gap: 1rem; }
+  .salesStudioPanel:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: .35rem; }
+  .salesStudioIntro {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: .65rem;
+    background: color-mix(in srgb, var(--color-blue-400) 6%, var(--card));
+    overflow-wrap: anywhere;
+  }
+  .salesStudioIntro p:first-child {
+    font-size: .72rem;
+    color: var(--muted-foreground);
+    font-weight: 600;
+    letter-spacing: .035em;
+  }
+  .salesStudioIntro h1 {
+    font-size: clamp(1.35rem, 2.1vw, 1.85rem);
+    font-weight: 650;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+    margin-block: .2rem .375rem;
+  }
+  .salesStudioIntro p:last-child, .salesStudioCard p { font-size: .875rem; color: var(--muted-foreground); }
+  .salesStudioCards {
+    container: home-sales / inline-size;
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+  }
+  .salesStudioCard {
+    display: grid;
+    min-inline-size: 0;
+    gap: .4rem;
+    border: 1px solid var(--border);
+    border-radius: .65rem;
+    padding: 1rem;
+    background: var(--card);
+    overflow-wrap: anywhere;
+  }
+  .salesStudioCard h2 { font-size: 1rem; line-height: 1.25; font-weight: 650; }
+  .salesStudioGlyph {
+    display: inline-grid;
+    justify-self: start;
+    place-items: center;
+    inline-size: 1.875rem;
+    block-size: 1.875rem;
+    border-radius: .4rem;
+    background: color-mix(in srgb, var(--color-blue-400) 13%, var(--card));
+  }
+  .salesStudioCard p.salesStudioUnavailable { font-weight: 650; color: var(--foreground); }
+  .salesStudioCard a {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    gap: .375rem;
+    min-block-size: 2rem;
+    padding-block: .25rem;
+    font-size: .85rem;
+    font-weight: 650;
+    color: var(--primary);
+    text-decoration: underline;
+    text-underline-offset: .175em;
+  }
+  .salesStudioCard a svg { flex: none; }
+  @container main (width >= 42rem) {
+    .salesStudioCards { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  }
+}
