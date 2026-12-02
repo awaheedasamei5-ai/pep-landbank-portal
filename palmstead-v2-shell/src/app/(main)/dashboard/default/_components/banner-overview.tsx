@@ -16,7 +16,7 @@ import styles from "./home-banner-footprint.module.css";
 
 type Filter = "all" | "attention" | "placed";
 
-const previewEnabled = process.env.NEXT_PUBLIC_PALMSTEAD_HOME_BANNER_FOOTPRINT === "1";
+const previewEnabled = (process.env.NEXT_PUBLIC_PALMSTEAD_HOME_BANNER_FOOTPRINT ?? "1") === "1";
 const desktopQuery = "(width >= 64rem)";
 
 function subscribeToDesktop(notify: () => void) {
