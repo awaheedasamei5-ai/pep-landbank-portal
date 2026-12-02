@@ -230,3 +230,47 @@ div.legacyOnly { display: contents; }
     }
   }
 }
+
+/* Desktop Home Overview: follow the usable section width beside navigation,
+   not the viewport. Leave the separate phone layout untouched. */
+@media (width >= 64rem) {
+  @container home-workspace (width < 24rem) {
+    .overviewStudio[data-home-overview="studio"] > .workspace .metricCells { grid-template-columns: minmax(0, 1fr); }
+    .overviewStudio[data-home-overview="studio"] > .workspace .metricCells > li:nth-child(n) {
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--border);
+    }
+    .overviewStudio[data-home-overview="studio"] > .workspace .metricCells > li:first-child { border-block-start: 0; }
+    .overviewStudio[data-home-overview="studio"] > .workspace .metricLink { overflow-wrap: break-word; }
+  }
+
+  .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineChartCard { container: home-pipeline / inline-size; }
+  @container home-pipeline (width < 33rem) {
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineLegendLabel {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+    }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineChartHeader { flex-direction: column; }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineChartHeader fieldset { flex-wrap: wrap; max-inline-size: 100%; }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineChartBody { grid-template-columns: minmax(0, 1fr); }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineLegendRow {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: baseline;
+      row-gap: .2rem;
+    }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineLegendLabel { grid-column: 2 / -1; }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineLegendAmount {
+      grid-column: 2;
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+      text-align: start;
+    }
+    .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid .pipelineLegendShare {
+      grid-column: 3;
+      inline-size: auto;
+    }
+  }
+}
