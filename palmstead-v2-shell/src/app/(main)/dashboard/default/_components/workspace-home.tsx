@@ -18,6 +18,7 @@ import { getDataSource } from "@/webnext/data/source";
 import { MetricCards } from "./metric-cards";
 import { PerformanceOverview } from "./performance-overview";
 import desktop from "./home-desktop.module.css";
+import agendaRegister from "./home-agenda-register.module.css";
 
 function weekEnd(start: string): string {
   const date = new Date(`${start}T12:00:00Z`);
@@ -88,9 +89,9 @@ export function WorkspaceHome() {
         <CardHeader className={desktop.agendaHead}><CardTitle>Today and next</CardTitle></CardHeader>
         <CardContent className={`grid min-w-0 gap-5 lg:grid-cols-3 lg:divide-x ${desktop.agendaGrid} ${canViewSchedule ? "" : desktop.noTasks}`}>
           {canViewSchedule && (
-            <section aria-labelledby="home-operations-agenda" className={`min-w-0 lg:pr-5 ${desktop.taskLane} ${desktop.lane}`}>
-              <p className={desktop.sourceLabel}><ClipboardList aria-hidden="true" />Operations Tracker</p>
-              <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
+            <section aria-labelledby="home-operations-agenda" className={`min-w-0 lg:pr-5 ${desktop.taskLane} ${desktop.lane} ${agendaRegister.operations} ${agendaRegister.register}`}>
+              <p className={`${desktop.sourceLabel} ${agendaRegister.source}`}><ClipboardList aria-hidden="true" />Operations Tracker</p>
+              <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead} ${agendaRegister.header}`}>
                 <h2 id="home-operations-agenda" className="text-sm font-semibold">
                   <span className={desktop.legacyOnly}>Coming up</span>
                   <span className={desktop.desktopOnly}>Coming Up</span>
@@ -119,7 +120,7 @@ export function WorkspaceHome() {
                   <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${schedule.isSuccess ? "" : desktop.legacyOnly}`}>
                     {upcoming.map((item) => (
                       <li key={item.id}>
-                        <Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
+                        <Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row} ${agendaRegister.entry}`}>
                           <span className="min-w-0 break-words text-sm font-medium">{item.title}</span>
                           <span className="text-xs text-muted-foreground">{item.date}{item.startTime ? ` · ${item.startTime}` : ""}</span>
                         </Link>
@@ -130,9 +131,9 @@ export function WorkspaceHome() {
               </div>
             </section>
           )}
-          <section aria-labelledby="home-site-visits-agenda" className={`min-w-0 lg:px-5 ${desktop.visitLane} ${desktop.lane}`}>
-            <p className={desktop.sourceLabel}><MapPinned aria-hidden="true" />Site Visits</p>
-            <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead}`}>
+          <section aria-labelledby="home-site-visits-agenda" className={`min-w-0 lg:px-5 ${desktop.visitLane} ${desktop.lane} ${agendaRegister.visits} ${agendaRegister.register}`}>
+            <p className={`${desktop.sourceLabel} ${agendaRegister.source}`}><MapPinned aria-hidden="true" />Site Visits</p>
+            <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead} ${agendaRegister.header}`}>
               <h2 id="home-site-visits-agenda" className="text-sm font-semibold">
                 <span className={desktop.legacyOnly}>{isManager ? "Upcoming team visits" : "My upcoming visits"}</span>
                 <span className={desktop.desktopOnly}>{isManager ? "Upcoming Team Visits" : "My Upcoming Site Visits"}</span>
@@ -161,7 +162,7 @@ export function WorkspaceHome() {
                 <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${visibleVisits.isSuccess ? "" : desktop.legacyOnly}`}>
                   {nextVisits.map((visit) => (
                     <li key={visit.id}>
-                      <Link href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
+                      <Link href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row} ${agendaRegister.entry}`}>
                         <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}</span></span>
                         <span className="shrink-0 text-right text-xs text-muted-foreground">{visit.visitDate}{visit.visitTime ? <span className="block">{visit.visitTime}</span> : null}</span>
                       </Link>
