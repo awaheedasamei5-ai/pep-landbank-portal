@@ -73,3 +73,74 @@
     transition: none;
   }
 }
+
+/* Leave the 31ad4ff desktop rules as-is. On a phone the six controls
+ * already visible with all permissions fit in a single 48px-high row,
+ * including enlarged text: the hit areas are explicit CSS pixels, not
+ * shrinkable rem boxes that can push Account past the sticky clip. */
+@media (width < 768px) {
+  .header {
+    height: 48px;
+    transition: none;
+  }
+
+  .row {
+    gap: 8px;
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+  }
+
+  .leading,
+  .trailing {
+    flex: none;
+    gap: 4px;
+  }
+
+  .separator,
+  .leading [data-dashboard-header-search-detail] {
+    display: none;
+  }
+
+  .leading > [data-sidebar="trigger"],
+  .leading [data-dashboard-header-search],
+  .trailing > :is(button, a) {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    margin-inline: 0;
+  }
+
+  .leading > button svg,
+  .trailing > :is(button, a) svg {
+    width: 18px;
+    height: 18px;
+    max-width: 100%;
+  }
+
+  .trailing button > [data-slot="avatar"] {
+    width: 32px;
+    height: 32px;
+  }
+
+  .trailing [data-slot="avatar-fallback"] {
+    font-size: min(0.75rem, 16px);
+  }
+
+  .trailing a > span {
+    top: 2px;
+    right: 1px;
+    min-width: 14px;
+    width: auto;
+    height: 14px;
+    padding-inline: 2px;
+    font-size: 10px;
+  }
+
+  /* This menu is portaled outside .header, so it needs its own viewport
+   * bound rather than the desktop min-w-56 at large root text sizes. */
+  .accountMenu {
+    min-inline-size: min(14rem, calc(100vw - 16px));
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: var(--radix-dropdown-menu-content-available-height, 100dvh);
+    overflow-y: auto;
+  }
+}

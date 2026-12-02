@@ -23,6 +23,7 @@ import { type NavMainLinkItem, type NavSubItem, sidebarItems } from "@/navigatio
 import { useAuthStore } from "@/stores/auth/auth-store";
 
 import { MobileWorkspaceIcon } from "./mobile-workspace-icon";
+import styles from "./mobile-shell.module.css";
 
 const pins = [
   { id: "home", label: "Home", icon: "home" },
@@ -41,10 +42,8 @@ function isAvailable(item: NavSubItem) {
   return !item.disabled && !item.url.includes("/coming-soon");
 }
 
-const iconTray = "grid h-7 w-11 place-items-center rounded-full";
-
 const targetClass =
-  "flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md px-1 text-center text-muted-foreground text-xs font-medium hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]";
+  "text-muted-foreground font-medium hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]";
 
 export function MobileDock() {
   const pathname = usePathname();
@@ -87,11 +86,11 @@ function LandingDock({ pathname }: { pathname: string }) {
   return (
     <nav
       aria-label="Palmstead shortcuts"
-      className="shrink-0 border-t bg-background px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
+      className={cn("shrink-0 border-t bg-background md:hidden", styles.dock)}
       data-mobile-dock
       ref={dockRef}
     >
-      <div className="grid auto-cols-fr grid-flow-col gap-1">
+      <div className={styles.dockGrid}>
         {pins.map((pin) => {
           const item = items.find((candidate) => candidate.id === pin.id);
           if (!item) return null;
@@ -99,13 +98,13 @@ function LandingDock({ pathname }: { pathname: string }) {
           return (
             <Link
               aria-current={current ? "page" : undefined}
-              className={cn(targetClass, current && "font-semibold text-primary")}
+              className={cn(targetClass, styles.dockTarget, current && "font-semibold text-primary")}
               href={item.url}
               key={item.id}
               prefetch={false}
             >
-              <span className={cn(iconTray, current && "bg-primary/12")}><MobileWorkspaceIcon name={pin.icon} /></span>
-              <span className="truncate">
+              <span className={cn(styles.dockIcon, current && "bg-primary/12")}><MobileWorkspaceIcon name={pin.icon} /></span>
+              <span className={styles.dockLabel}>
                 {pin.label}
                 {pin.id === "master-pipeline" && <span className="sr-only"> ({item.title})</span>}
               </span>
@@ -113,9 +112,9 @@ function LandingDock({ pathname }: { pathname: string }) {
           );
         })}
         <Sheet>
-          <SheetTrigger className={targetClass} type="button">
-            <span className={iconTray}><MobileWorkspaceIcon name="more" /></span>
-            <span>
+          <SheetTrigger className={cn(targetClass, styles.dockTarget)} type="button">
+            <span className={styles.dockIcon}><MobileWorkspaceIcon name="more" /></span>
+            <span className={styles.dockLabel}>
               More<span className="sr-only"> apps</span>
             </span>
           </SheetTrigger>
