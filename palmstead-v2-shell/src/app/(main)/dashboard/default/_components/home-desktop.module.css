@@ -204,11 +204,11 @@ div.legacyOnly { display: contents; }
 
   /* Independently sized existing Pipeline and Banner cards. Never stretch the
      shorter card to match, and don't change the contents of either chart. */
-  .overviewStudio[data-home-overview="studio"] > div {
+  .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid {
     align-items: start;
     min-inline-size: 0;
   }
-  .overviewStudio[data-home-overview="studio"] > div > [data-slot="card"] {
+  .overviewStudio[data-home-overview="studio"] > .overviewPortfolioGrid > [data-slot="card"] {
     border-color: var(--overview-border);
     block-size: auto;
     box-shadow: none;

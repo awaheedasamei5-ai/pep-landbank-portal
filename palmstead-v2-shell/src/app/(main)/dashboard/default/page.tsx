@@ -10,7 +10,7 @@ export default function Page() {
       data-home-overview={(process.env.NEXT_PUBLIC_PALMSTEAD_DESKTOP_HOME_STUDIO ?? "1") === "1" ? "studio" : undefined}
     >
       <WorkspaceHome />
-      <div className="grid min-w-0 items-stretch gap-4 xl:grid-cols-2">
+      <div className={`grid min-w-0 items-stretch gap-4 xl:grid-cols-2 ${desktop.overviewPortfolioGrid}`}>
         <SubscriberOverview />
         <BannerOverview />
       </div>
