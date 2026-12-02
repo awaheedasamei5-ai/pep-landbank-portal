@@ -13,6 +13,7 @@ import styles from "./staggerEnter.module.css";
 
 const callsConfig = { calls: { label: "Calls", color: "var(--chart-1)" } } satisfies ChartConfig;
 const cashConfig = { cashIn: { label: "Cash in", color: "var(--chart-2)" } } satisfies ChartConfig;
+const cashAxisFormat = new Intl.NumberFormat("en-GH", { notation: "compact", maximumFractionDigits: 1 });
 
 // docs/plans/29-company-leads-full-system-blueprint.md Section 7.3,
 // generalized for Pipeline and Client Database -- the real Day/Month/Year
@@ -96,7 +97,7 @@ export function EngagementAnalyticsTabs({
         </TabsContent>
 
         <TabsContent value="month" className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-4">
             <Card className={styles.section} style={{ "--stagger-index": 0 } as React.CSSProperties}>
               <CardHeader>
                 <CardTitle className="font-normal">Calls by month</CardTitle>
@@ -124,7 +125,7 @@ export function EngagementAnalyticsTabs({
                   <BarChart data={monthChartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} strokeOpacity={0.5} />
                     <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} fontSize={11} />
-                    <YAxis tickLine={false} axisLine={false} width={28} />
+                    <YAxis tickLine={false} axisLine={false} width="auto" tickFormatter={(value: number) => cashAxisFormat.format(value)} />
                     <ChartTooltip content={<ChartTooltipContent className="w-40" formatter={(value) => ghs(value as number)} />} />
                     <Bar dataKey="cashIn" fill="var(--color-cashIn)" radius={3} />
                   </BarChart>
