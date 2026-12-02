@@ -366,3 +366,226 @@
 .archivedLink:hover { color: var(--c-accent); }
 
 .overdueChip { color: var(--c-danger); font-weight: 700; }
+
+/* My Pipeline desktop presentation only. No table/card state or data lives here. */
+.liventoSummary,
+.liventoContactIdentity { display: none; }
+
+@media (width >= 1024px) {
+  .liventoDesktop .kpiWrap,
+  .liventoDesktop .liventoContactColumn,
+  .liventoDesktop .liventoLegacyName { display: none; }
+
+  .liventoDesktop .title { font-size: 1.5rem; letter-spacing: -.025em; }
+  .liventoDesktop .liventoSummary { display: block; container-type: inline-size; margin: 0 0 16px; }
+
+  .liventoMoney {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+
+  .liventoMoney > div {
+    min-width: 0;
+    border-radius: 10px;
+    border: 1px solid currentColor;
+    padding: 9px 11px;
+  }
+
+  .liventoMoney dt { font-size: .75rem; font-weight: 650; overflow-wrap: anywhere; }
+  .liventoMoney dd {
+    margin: 4px 0 0;
+    font-size: clamp(.875rem, 3cqi, 1.125rem);
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+
+  .liventoValue { color: #153c82; background: #e9f1ff; }
+  .liventoCollected { color: #095236; background: #e7f6ee; }
+  .liventoOutstanding { color: #733905; background: #fff1db; }
+  .liventoFullyPaid { color: #51288a; background: #f2eaff; }
+
+  :global(.dark) .liventoValue { color: #c5daff; background: #172641; }
+  :global(.dark) .liventoCollected { color: #b7ead4; background: #172f28; }
+  :global(.dark) .liventoOutstanding { color: #ffdb9d; background: #392a17; }
+  :global(.dark) .liventoFullyPaid { color: #e1cdff; background: #2f2442; }
+
+  .liventoSupporting {
+    margin: 8px 0 0;
+    padding: 6px 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    color: var(--c-text);
+    background: var(--c-card);
+    border: 1px solid var(--c-line);
+    border-radius: 8px;
+  }
+  .liventoSupporting > div { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: .75rem; }
+  .liventoSupporting dt { color: var(--c-muted); }
+  .liventoSupporting dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .liventoStatus { color: var(--c-text); background: var(--c-card); padding: 10px; margin: 0; border: 1px solid var(--c-line); border-radius: 8px; }
+
+  .liventoDesktop .liventoContactIdentity { display: grid; gap: 2px; min-width: 0; }
+  .liventoContactIdentity button {
+    justify-self: start;
+    max-width: 11rem;
+    min-height: 24px;
+    color: var(--c-text);
+    padding: 0;
+    text-align: left;
+    background: none;
+    font: inherit;
+    font-weight: 750;
+    white-space: normal;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .liventoContactIdentity button:hover { text-decoration: underline; }
+  .liventoContactIdentity button:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 2px; }
+  .liventoContactIdentity span { color: var(--c-muted); font-size: .75rem; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+  .liventoDesktop .tableWrap { border-radius: 10px; }
+  .liventoDesktop .table { min-width: 700px; }
+  .liventoDesktop .td { padding-block: 7px; }
+}
+
+@container (width >= 650px) {
+  .liventoMoney { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* Original Palmstead adaptation of Livento's compact register hierarchy.
+   Alternate appearances, never alternate actions, queries or chart instances. */
+.liventoActionGroup,
+.liventoEngagement { display: contents; }
+.liventoActionText,
+.liventoActionGlyph,
+.liventoSearchGlyph,
+.liventoRegisterHeader { display: none; }
+
+@media (width >= 1024px) {
+  .liventoDesktop .head { align-items: flex-start; gap: 16px; margin-bottom: 15px; }
+  .liventoDesktop .headActions { justify-content: flex-end; align-items: center; gap: 5px 7px; }
+  .liventoDesktop .liventoActionGroup { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+  .liventoDesktop .headActions .addBtn,
+  .liventoDesktop .headActions .iconBtn,
+  .liventoDesktop .headActions .bulkBtnDanger {
+    border: 1px solid transparent;
+    border-radius: 9px;
+    box-shadow: none;
+    gap: 6px;
+    min-height: 34px;
+    height: auto;
+    width: auto;
+    padding: 6px 9px;
+    background: var(--c-card);
+    color: var(--c-text);
+    font-size: .75rem;
+    line-height: 1.25;
+    white-space: normal;
+  }
+  .liventoDesktop .headActions .addBtn:not(.liventoPrimary),
+  .liventoDesktop .headActions .iconBtn { border-color: var(--c-line); }
+  .liventoDesktop .headActions .addBtn:not(.liventoPrimary):hover,
+  .liventoDesktop .headActions .iconBtn:hover { background: var(--c-paper); border-color: var(--c-accent); }
+  .liventoDesktop .headActions .liventoPrimary {
+    border-color: #0756af;
+    background: #0756af;
+    color: #fff;
+    font-size: .8125rem;
+    font-weight: 740;
+    padding-inline: 11px;
+  }
+  .liventoDesktop .headActions .liventoPrimary:hover { background: #08417e; }
+  :global(.dark) .liventoDesktop .headActions .liventoPrimary { border-color: #95c4ff; background: #95c4ff; color: #102941; }
+  :global(.dark) .liventoDesktop .headActions .liventoPrimary:hover { background: #c2dfff; }
+  .liventoDesktop .headActions .bulkBtnDanger {
+    display: inline-flex;
+    align-items: center;
+    background: transparent;
+    color: var(--c-danger);
+  }
+  .liventoDesktop .headActions .bulkBtnDanger:hover { border-color: currentColor; }
+  .liventoDesktop .headActions button:disabled { opacity: .55; cursor: not-allowed; }
+  .liventoDesktop .liventoActionText { display: inline; }
+  .liventoDesktop .liventoActionGlyph { display: block; flex: none; stroke-width: 1.75; }
+  .liventoDesktop .liventoPlusText { display: none; }
+
+  .liventoDesktop .liventoMoney > div { border-color: color-mix(in srgb, currentColor 23%, transparent); padding: 8px 10px 9px; }
+  .liventoDesktop .liventoMoney dt { display: flex; align-items: center; gap: 7px; }
+  .liventoDesktop .liventoMoney dd { margin-top: 6px; font-size: clamp(.875rem, 2.8cqi, 1.25rem); }
+  .liventoMetricIcon {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 25px;
+    height: 25px;
+    border-radius: 8px;
+    color: inherit;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+
+  .liventoDesktop .liventoRegisterHeader {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    margin-block: 2px 8px;
+  }
+  .liventoRegisterHeader h2 {
+    margin: 0;
+    color: var(--c-text);
+    font-size: 1rem;
+    font-weight: 750;
+    letter-spacing: -.015em;
+  }
+  .liventoInsightsToggle,
+  .liventoDesktop .filterToggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    border: 1px solid var(--c-line);
+    border-radius: 8px;
+    padding: 5px 8px;
+    background: var(--c-card);
+    color: var(--c-text);
+    font-weight: 650;
+    font-size: .75rem;
+    text-align: left;
+    white-space: normal;
+    cursor: pointer;
+  }
+  .liventoInsightsToggle:hover,
+  .liventoDesktop .filterToggle:hover { border-color: var(--c-accent); }
+  .liventoInsightChevron { flex: none; transition: transform 135ms ease-out; }
+  .liventoInsightsToggle[aria-expanded="true"] .liventoInsightChevron { transform: rotate(180deg); }
+  .liventoDesktop .liventoEngagement[data-expanded="false"] { display: none; }
+
+  .liventoDesktop .searchRow { position: relative; margin-bottom: 8px; }
+  .liventoDesktop .liventoSearchGlyph {
+    display: block;
+    position: absolute;
+    inset-inline-start: 11px;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    color: var(--c-muted);
+  }
+  .liventoDesktop .search { padding: 8px 10px 8px 34px; min-height: 36px; border-radius: 9px; }
+  .liventoDesktop .stageTabOn { color: var(--c-text); background: var(--c-accent-soft); border-color: var(--c-accent); }
+  .liventoDesktop .tableWrap { border-radius: 12px; box-shadow: none; }
+  .liventoDesktop .th { background: var(--c-paper); font-weight: 650; }
+  .liventoDesktop .editIconBtn { border-color: transparent; background: var(--c-paper); border-radius: 50%; }
+  .liventoDesktop .editIconBtn:hover { border-color: var(--c-accent); }
+  .liventoDesktop :is(button, input):focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liventoInsightChevron { transition: none; }
+}

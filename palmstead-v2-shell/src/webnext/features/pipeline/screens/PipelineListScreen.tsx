@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BadgeCheck, BarChart3, ChevronDown, Clock3, Download, FileText, ListFilter, Pencil, Phone, Plus, Receipt, Search, Trash2, Upload, Wallet, WalletCards } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
 import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
@@ -95,6 +95,7 @@ export function PipelineListScreen() {
   const [searchParams] = useSearchParams();
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
+  const useLiventoDesktop = profile?.active === true && profile.role === 'agent';
   const basePath = '/dashboard/pipeline';
   // Real fix, caught live: the detail route is now nested under this
   // one (see router.tsx's own comment) so the list stays mounted while
@@ -112,7 +113,7 @@ export function PipelineListScreen() {
   // manager-vs-agent branch.
   const mine = useLeads();
   const master = useAllLeads();
-  const { data: leads, isLoading } = isMaster ? master : mine;
+  const { data: leads, isLoading, isError: leadsUnavailable } = isMaster ? master : mine;
   const { data: siteVisits } = useSiteVisits();
   const { data: staff } = useStaffDirectory();
   const scopedActivity = useScopedActivity(leads ?? []);
@@ -137,6 +138,8 @@ export function PipelineListScreen() {
   const [staffFilter, setStaffFilter] = useState(() => searchParams.get('agent') ?? '');
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [engagementOpen, setEngagementOpen] = useState(false);
+  const engagementId = useId();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkMode, setBulkMode] = useState<'assign' | 'tag' | 'archive' | null>(null);
   const [bulkValue, setBulkValue] = useState('');
@@ -253,7 +256,7 @@ export function PipelineListScreen() {
   // actual ask -- not a one-off patch.
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
-    <div className={`${styles.wrap} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
+    <div className={`${styles.wrap} ${useLiventoDesktop ? styles.liventoDesktop : ''} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>{isMaster ? 'Master Pipeline' : 'My pipeline'}</h1>
@@ -274,29 +277,41 @@ export function PipelineListScreen() {
               Master mode swaps in the company-wide counterparts of both
               (useDownloadMasterPipeline / PipelineImportCard) -- the same
               two components Reports already used, not new ones. */}
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/calls')}>
-            <Phone className="size-4" aria-hidden="true" /> Call Log
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/analytics')}>
-            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/reports')}>
-            <FileText className="size-4" aria-hidden="true" /> Sales report
-          </button>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            title={isMaster ? 'Export Master Pipeline (.xlsx)' : 'Export my pipeline (.xlsx)'}
-            disabled={isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending}
-            onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}
-          >
-            <Download className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.iconBtn} title={isMaster ? 'Import Master Pipeline (.xlsx)' : 'Import my pipeline (.xlsx)'} onClick={() => setShowImport((v) => !v)}>
-            <Upload className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath } })}>
-            + Add lead
+          <div className={styles.liventoActionGroup}>
+            <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/calls')}>
+              <Phone className="size-4" aria-hidden="true" /> Call Log
+            </button>
+            <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/analytics')}>
+              <BarChart3 className="size-4" aria-hidden="true" /> Analytics
+            </button>
+            <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/reports')}>
+              <FileText className="size-4" aria-hidden="true" /> Sales report
+            </button>
+          </div>
+          <div className={styles.liventoActionGroup}>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              title={isMaster ? 'Export Master Pipeline (.xlsx)' : 'Export my pipeline (.xlsx)'}
+              disabled={isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending}
+              onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}
+            >
+              <Download className="size-4" aria-hidden="true" />
+              {useLiventoDesktop && <span className={styles.liventoActionText}>Export</span>}
+            </button>
+            <button type="button" className={styles.iconBtn} title={isMaster ? 'Import Master Pipeline (.xlsx)' : 'Import my pipeline (.xlsx)'} onClick={() => setShowImport((v) => !v)}>
+              <Upload className="size-4" aria-hidden="true" />
+              {useLiventoDesktop && <span className={styles.liventoActionText}>Import</span>}
+            </button>
+          </div>
+          <button type="button" className={`${styles.addBtn} ${styles.liventoPrimary}`} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath } })}>
+            {useLiventoDesktop ? (
+              <>
+                <Plus className={styles.liventoActionGlyph} size={16} aria-hidden="true" />
+                <span className={styles.liventoActionText}>Add lead</span>
+                <span className={styles.liventoPlusText}>+ Add lead</span>
+              </>
+            ) : '+ Add lead'}
           </button>
           {!isMaster && (
             <button
@@ -307,6 +322,7 @@ export function PipelineListScreen() {
               title="Permanently delete your entire pipeline"
               onClick={confirmDeleteFullPipeline}
             >
+              {useLiventoDesktop && <Trash2 className={styles.liventoActionGlyph} size={14} aria-hidden="true" />}
               {deleteFullPipeline.isPending ? 'Deleting…' : 'Delete pipeline'}
             </button>
           )}
@@ -318,17 +334,59 @@ export function PipelineListScreen() {
 
       {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
 
-      <EngagementDashboardPanel
-        leads={all}
-        activity={scopedActivity.data}
-        visits={siteVisits ?? []}
-        payments={paymentsQuery.data ?? []}
-        isLoading={isLoading || scopedActivity.isLoading || paymentsQuery.isLoading}
-        heading={isMaster ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
-      />
+      {useLiventoDesktop && (
+        <section className={styles.liventoSummary} aria-label="My pipeline summary">
+          {isLoading || leadsUnavailable || !leads ? (
+            <p role="status" className={styles.liventoStatus}>
+              {isLoading ? 'Loading pipeline summary…' : 'Pipeline summary unavailable'}
+            </p>
+          ) : (
+            <>
+              <dl className={styles.liventoMoney}>
+                <div className={styles.liventoValue}><dt><span className={styles.liventoMetricIcon}><WalletCards size={15} strokeWidth={1.75} aria-hidden="true" /></span>Pipeline value</dt><dd>{ghs(kpis.pipelineValue)}</dd></div>
+                <div className={styles.liventoCollected}><dt><span className={styles.liventoMetricIcon}><Wallet size={15} strokeWidth={1.75} aria-hidden="true" /></span>Collected</dt><dd>{ghs(kpis.collected)}</dd></div>
+                <div className={styles.liventoOutstanding}><dt><span className={styles.liventoMetricIcon}><Clock3 size={15} strokeWidth={1.75} aria-hidden="true" /></span>Outstanding</dt><dd>{ghs(kpis.outstanding)}</dd></div>
+                <div className={styles.liventoFullyPaid}><dt><span className={styles.liventoMetricIcon}><BadgeCheck size={15} strokeWidth={1.75} aria-hidden="true" /></span>Fully paid</dt><dd>{kpis.fullyPaid}</dd></div>
+              </dl>
+              <dl className={styles.liventoSupporting}>
+                <div><dt>Site visits</dt><dd>{kpis.siteVisits}</dd></div>
+                <div><dt>High priority</dt><dd>{kpis.highPriority}</dd></div>
+                <div><dt>Allocation ready</dt><dd>{kpis.allocationReady}</dd></div>
+              </dl>
+            </>
+          )}
+        </section>
+      )}
+      {useLiventoDesktop && (
+        <div className={styles.liventoRegisterHeader}>
+          <h2>Client register</h2>
+          <button
+            type="button"
+            className={styles.liventoInsightsToggle}
+            aria-expanded={engagementOpen}
+            aria-controls={engagementId}
+            onClick={() => setEngagementOpen((open) => !open)}
+          >
+            <BarChart3 size={15} strokeWidth={1.75} aria-hidden="true" />
+            Engagement dashboard
+            <ChevronDown className={styles.liventoInsightChevron} size={15} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      <div id={engagementId} className={styles.liventoEngagement} data-expanded={engagementOpen}>
+        <EngagementDashboardPanel
+          leads={all}
+          activity={scopedActivity.data}
+          visits={siteVisits ?? []}
+          payments={paymentsQuery.data ?? []}
+          isLoading={isLoading || scopedActivity.isLoading || paymentsQuery.isLoading}
+          heading={isMaster ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
+        />
+      </div>
 
       <div className={styles.searchRow}>
-        <input className={styles.search} placeholder="Search by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {useLiventoDesktop && <Search className={styles.liventoSearchGlyph} size={16} strokeWidth={1.75} aria-hidden="true" />}
+        <input className={styles.search} aria-label={useLiventoDesktop ? "Search clients by name or contact" : undefined} placeholder="Search by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
         {isMaster && (
           <select className={styles.staffSelect} value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
             <option value="">All staff</option>
@@ -375,7 +433,8 @@ export function PipelineListScreen() {
           </button>
         ))}
       </div>
-      <button type="button" className={styles.filterToggle} onClick={() => setShowFilters((v) => !v)}>
+      <button type="button" className={styles.filterToggle} aria-expanded={useLiventoDesktop ? showFilters : undefined} onClick={() => setShowFilters((v) => !v)}>
+        {useLiventoDesktop && <ListFilter className={styles.liventoActionGlyph} size={15} aria-hidden="true" />}
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
       </div>
@@ -522,7 +581,7 @@ export function PipelineListScreen() {
               <tr>
                 <th className={styles.th} />
                 <th className={styles.th}>Client</th>
-                <th className={styles.th}>Contact</th>
+                <th className={`${styles.th} ${styles.liventoContactColumn}`}>Contact</th>
                 <th className={styles.th}>Plot</th>
                 <th className={styles.th}>Grand total</th>
                 <th className={styles.th}>Paid</th>
@@ -542,9 +601,21 @@ export function PipelineListScreen() {
                       <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />
                     </td>
                     <td className={`${styles.td} ${styles.tdName}`} onClick={() => navigate(`${basePath}/${l.id}`)}>
-                      {l.name}
+                      {useLiventoDesktop && (
+                        <div className={styles.liventoContactIdentity}>
+                          <button
+                            type="button"
+                            aria-describedby={l.contact ? `register-contact-${l.id}` : undefined}
+                            onClick={(event) => { event.stopPropagation(); navigate(`${basePath}/${l.id}`); }}
+                          >
+                            {l.name}
+                          </button>
+                          {l.contact && <span id={`register-contact-${l.id}`}>{l.contact}</span>}
+                        </div>
+                      )}
+                      {useLiventoDesktop ? <span className={styles.liventoLegacyName}>{l.name}</span> : l.name}
                     </td>
-                    <td className={styles.td}>{l.contact}</td>
+                    <td className={`${styles.td} ${styles.liventoContactColumn}`}>{l.contact}</td>
                     <td className={styles.td}>
                       {l.plotType}
                       {qtyOfType(l.plotType, l.noPlots) > 1 ? ` ×${qtyOfType(l.plotType, l.noPlots)}` : ''}
