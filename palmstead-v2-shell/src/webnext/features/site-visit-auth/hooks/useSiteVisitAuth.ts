@@ -49,17 +49,34 @@ export function useSaveWeeklyVisitCosts() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: WeeklyVisitFormCostPatch }) => getDataSource(demoMode).weeklyVisitForms.saveCosts(id, patch),
+    mutationFn: ({ id, patch, expectedUpdatedAt }: { id: string; patch: WeeklyVisitFormCostPatch; expectedUpdatedAt: string | null }) => getDataSource(demoMode).weeklyVisitForms.saveCosts(id, patch, expectedUpdatedAt),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
+  });
+}
+
+export function useApproveWeeklyVisitEstimate() {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => getDataSource(demoMode).weeklyVisitForms.approveEstimate(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
+  });
+}
+
+export function useSubmitWeeklyVisitActual() {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, zeroCostReason }: { id: string; zeroCostReason: string | null }) => getDataSource(demoMode).weeklyVisitForms.submitActual(id, zeroCostReason),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
   });
 }
 
 export function useFinalizeWeeklyVisitForm() {
-  const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => getDataSource(demoMode).weeklyVisitForms.finalize(id, profile?.key ?? '', profile?.name ?? '', profile?.signatureData ?? null),
+    mutationFn: (id: string) => getDataSource(demoMode).weeklyVisitForms.finalize(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
   });
 }

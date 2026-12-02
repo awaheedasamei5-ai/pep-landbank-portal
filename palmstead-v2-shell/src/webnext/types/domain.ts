@@ -2332,6 +2332,12 @@ export interface WeeklyVisitForm {
   approvedByName: string | null;
   approvedSignature: string | null;
   finalizedAt: string | null;
+  updatedAt: string | null;
+  estimateApprovedAt: string | null;
+  estimateApprovedByName: string | null;
+  actualSubmittedAt: string | null;
+  actualSubmittedByName: string | null;
+  zeroCostReason: string | null;
 }
 
 export interface WeeklyVisitFormCostPatch {
