@@ -1,0 +1,76 @@
+/* Checklist-like registers inside the two existing Today and next lanes only.
+   Date, data, rows, permissions, and the neighboring finance chart are untouched. */
+.register.register {
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: .7rem;
+  padding: 0;
+  background: var(--card);
+}
+.operations { --source-ink: var(--primary); --source-surface: var(--muted); }
+.visits { --source-ink: var(--accent-foreground); --source-surface: var(--accent); }
+.register .source {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-inline-size: 0;
+  margin: 0;
+  border-radius: .66rem .66rem 0 0;
+  padding: .52rem .72rem;
+  color: var(--source-ink);
+  background: var(--source-surface);
+  font-size: .74rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.register .source svg { inline-size: 1rem; block-size: 1rem; flex: none; }
+.register .header {
+  margin: 0;
+  padding: .28rem .72rem;
+  border-block-end: 1px solid var(--border);
+  align-items: baseline;
+}
+.register .header a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: .3rem;
+}
+.register .header h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+.register .header + div { padding-block: .15rem .28rem; }
+.register .header + div > div > p { padding-inline: .72rem; }
+.register .header + div > div > div { margin-inline: .72rem; }
+
+.register .entry {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: .25rem .65rem;
+  min-block-size: 44px;
+  margin-inline: .35rem;
+  padding: .5rem .37rem;
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  border-radius: .18rem;
+}
+.register li:last-child .entry { border-block-end-color: transparent; }
+.register .entry :is(span, time) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.register .entry :global(.truncate) {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+}
+.register :is(.entry, .header a):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (max-width: 34rem) {
+  .register .entry { grid-template-columns: minmax(0, 1fr); }
+  .register .entry > span:last-child { text-align: start; }
+}
