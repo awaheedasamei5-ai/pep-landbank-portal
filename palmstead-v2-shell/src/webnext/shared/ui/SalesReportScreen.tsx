@@ -382,6 +382,11 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
               ["Approved at zero cost", report.approvedZeroCostVisits.toLocaleString(), "Management approved no spending for these visits"],
               ["Allocation exceptions", report.missingVisitCostAllocations.toLocaleString(), "Approved positive cost with no client allocation"],
               [
+                "Attended, not linked to a lead",
+                report.unlinkedAttendedVisits.toLocaleString(),
+                `${report.unlinkedVisitCostCoverage.awaitingVisitCostApproval} awaiting cost approval · ${report.unlinkedVisitCostCoverage.approvedZeroCostVisits} approved at zero · ${report.unlinkedVisitCostCoverage.missingVisitCostAllocations} allocation exceptions. Link these visits before using client acquisition cost or conversion figures.`,
+              ],
+              [
                 "Data gaps",
                 report.qualityIssues.length.toLocaleString(),
                 "Call outcomes, visit links, company handlers and payment plans needing attention",
@@ -502,6 +507,7 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
                       <TableHead>Reached</TableHead>
                       <TableHead>Reached rate</TableHead>
                       <TableHead>Visit requests</TableHead>
+                      <TableHead>Unlinked attended</TableHead>
                       <TableHead>Approved receipts</TableHead>
                       <TableHead>Clients</TableHead>
                       <TableHead>Need contact</TableHead>
@@ -521,6 +527,7 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
                         <TableCell>{row.reached}</TableCell>
                         <TableCell>{pct(row.reachedRate)}</TableCell>
                         <TableCell>{row.visitRequests}</TableCell>
+                        <TableCell>{row.unlinkedAttendedVisits}</TableCell>
                         <TableCell>{ghs(row.approvedCash)}</TableCell>
                         <TableCell>{row.clients}</TableCell>
                         <TableCell>{row.needingContact}</TableCell>

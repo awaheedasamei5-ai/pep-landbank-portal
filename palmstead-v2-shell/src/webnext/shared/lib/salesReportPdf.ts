@@ -169,6 +169,13 @@ export async function buildSalesReportPdf(
     y = table(doc, y, ["Awaiting approval", "Approved at zero", "Allocation exception"], [[
       report.awaitingVisitCostApproval, report.approvedZeroCostVisits, report.missingVisitCostAllocations,
     ]]);
+    y = continuingSection(doc, y, "Attended visits without a lead", "Separate from pipeline conversion and attributed client cost", 34);
+    y = table(doc, y, ["Attended", "Awaiting cost approval", "Approved at zero", "Allocation exception"], [[
+      report.unlinkedAttendedVisits,
+      report.unlinkedVisitCostCoverage.awaitingVisitCostApproval,
+      report.unlinkedVisitCostCoverage.approvedZeroCostVisits,
+      report.unlinkedVisitCostCoverage.missingVisitCostAllocations,
+    ]]);
     y = continuingSection(doc, y, "Contact follow-up", "Current snapshot from all visible calls and timestamped discussions", 30);
     y = table(doc, y, ["Open clients needing contact", "Definition"], [
       [report.needingContact, "No recorded call or discussion for 14 or more days"],
@@ -319,6 +326,7 @@ export async function buildSalesReportPdf(
         ["Visit requests", row.visitRequests, "Requests created in period for linked clients"],
         ["Scheduled visits", row.scheduledVisits, "Scheduled date in period; attendance may be unknown"],
         ["Attended visits", row.attendedVisits, "Explicit attendance confirmation in period"],
+        ["Unlinked attended visits", row.unlinkedAttendedVisits, "Confirmed visits without a lead; excluded from client conversion and attributed cost"],
         ["Discussions", row.conversations, "Timestamped conversations in period"],
         ["Paying clients", row.payingClients, "Approved payment recorded by report load time"],
         ["Attended to paying", percent(row.visitToPayingRate), "Attended clients in period with an approved payment to date"],
@@ -404,6 +412,7 @@ export async function buildSalesReportPdf(
       [
         ["Calls without outcome", report.callsWithoutOutcome],
         ["Unlinked visit requests", report.visitRequestWithoutLead],
+        ["Unlinked attended visits", report.unlinkedAttendedVisits],
         ["Company leads without handler", report.unassignedCompanyLeads],
         ["Unverified payment plans", report.qualityIssues.filter((issue) => issue.kind === "Unverified payment plan").length],
         ["Reached denominator", `${report.reached} reached / ${report.calls.length} genuine calls`],
