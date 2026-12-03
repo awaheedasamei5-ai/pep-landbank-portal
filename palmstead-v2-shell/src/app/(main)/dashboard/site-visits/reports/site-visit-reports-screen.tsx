@@ -316,13 +316,23 @@ export function SiteVisitReportsScreen(){
   const activeBookings=counts.records-counts.cancelled;
   const recordedOutcomes=counts.attended+counts.noShow;
   const staffRows=useMemo(()=>{
-    const keys=[...new Set(filtered.map((v)=>v.agent_key))];
+    // A visit-only grouping hides staff who booked nothing in the selected period.
+    // Seed Management's comparison from the directory, then retain any historical
+    // visit owner who is no longer in that directory.
+    const roster=new Map((report.data?.staff??[]).map((staff)=>[staff.agent_key,staff]));
+    const keys=[...new Set([
+      ...(manager?(staffKey?[staffKey]:(report.data?.staff??[]).map((staff)=>staff.agent_key)):[]),
+      ...filtered.map((visit)=>visit.agent_key),
+    ])];
     return keys.map((key)=>{
       const rows=filtered.filter((v)=>v.agent_key===key);
       const summary=evidence(rows,report.data);
-      return {key,name:rows[0]?agentName(rows[0]):key,visits:rows.length,attended:rows.filter((v)=>outcome(v)==='attended').length,unknown:rows.filter((v)=>outcome(v)==='pending').length,linked:rows.filter((v)=>!!v.lead_id).length,...summary};
+      const staff=roster.get(key);
+      const name=staff?.name??(rows[0]?agentName(rows[0]):key);
+      return {key,name:staff&&!staff.active?`${name} (former)`:name,active:staff?.active??false,visits:rows.length,attended:rows.filter((v)=>outcome(v)==='attended').length,unknown:rows.filter((v)=>outcome(v)==='pending').length,linked:rows.filter((v)=>!!v.lead_id).length,...summary};
     }).sort((a,b)=>b.visits-a.visits||a.name.localeCompare(b.name));
-  },[filtered,report.data]);
+  },[filtered,report.data,manager,staffKey]);
+  const activeStaffWithoutVisits=manager?staffRows.filter((row)=>row.active&&row.visits===0).length:0;
   const siteRows=useMemo(()=>{
     const groups=new Map<string,Visit[]>();
     for(const visit of filtered){
@@ -379,6 +389,7 @@ export function SiteVisitReportsScreen(){
         ['Outcome recording coverage',percent(recordedOutcomes,activeBookings)],['Attended among recorded outcomes',percent(counts.attended,recordedOutcomes)],
         ['Staff follow-up text recorded',counts.withFeedback],['Linked to staff pipeline',poolCounts.personal],['Linked to Company Leads',poolCounts.company],
         ['Unlinked to pipeline lead',poolCounts.unlinked],['Linked lead unavailable',poolCounts.unknown],['Rescheduled',counts.rescheduled],
+        ...(manager?[['Active staff with no visits',activeStaffWithoutVisits]]:[]),
       ].map(([label,value])=>[String(label),String(value)]),theme:'striped',styles:{fontSize:9,cellPadding:2},columnStyles:{0:{fontStyle:'bold'}}});
       if(compare||pdfSections.trend||pdfSections.evidence||pdfSections.actions||(manager&&pdfSections.logistics)||pdfSections.cohorts||pdfSections.register)y=nextY(doc,y);
       if(compare&&priorPeriod){
@@ -563,6 +574,7 @@ export function SiteVisitReportsScreen(){
         ['Past visits still unconfirmed',counts.pastUnconfirmed],['Did not attend',counts.noShow],['Cancelled',counts.cancelled],
         ['Outcome recording coverage',percent(recordedOutcomes,activeBookings)],['Attended among recorded outcomes',percent(counts.attended,recordedOutcomes)],
         ['Staff follow-up text',counts.withFeedback],['Staff pipeline visits',poolCounts.personal],['Company Leads visits',poolCounts.company],['Unlinked visits',poolCounts.unlinked],['Linked lead unavailable',poolCounts.unknown],['Rescheduled',counts.rescheduled],
+        ...(manager?[['Active staff with no visits',activeStaffWithoutVisits]]:[]),
       ].map(([label,value])=><Card key={label}><CardContent className="pt-5"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></CardContent></Card>)}</div>
       <Card><CardHeader><CardTitle>Client response and commercial follow-through</CardTitle></CardHeader><CardContent>
         <p className="mb-4 text-sm text-muted-foreground">Surveys join by visit invitation. Later payments require an exact pipeline lead; reviewed costs are split across all confirmed attended visitors, including unlinked visitors.</p>
