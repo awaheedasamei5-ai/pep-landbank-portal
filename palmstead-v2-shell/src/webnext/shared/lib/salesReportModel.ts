@@ -85,6 +85,7 @@ export interface SalesStaffRow {
   needingContact: number;
   conversations: number;
   attendedVisits: number;
+  unlinkedAttendedVisits: number;
   payingClients: number;
   pipelineValue: number;
   outstanding: number;
@@ -159,6 +160,12 @@ export interface SalesReport {
   newLeadToVisitRate: number | null;
   newLeadToPaidRate: number | null;
   visitRequestWithoutLead: number;
+  unlinkedAttendedVisits: number;
+  unlinkedVisitCostCoverage: {
+    awaitingVisitCostApproval: number;
+    approvedZeroCostVisits: number;
+    missingVisitCostAllocations: number;
+  };
   callsWithoutOutcome: number;
   unassignedCompanyLeads: number;
   qualityIssues: SalesQualityIssue[];
@@ -319,7 +326,7 @@ export function buildSalesReport(
     };
   };
   const unlinkedVisits = data.visits.filter((visit) => {
-    if (visit.leadId || !within(visit.createdAt, filters)) return false;
+    if (visit.leadId || (!within(visit.createdAt, filters) && !within(visit.visitDate, filters))) return false;
     if (filters.clientId || filters.source || filters.stage || filters.paymentPlan) return false;
     if (filters.site && visit.site !== filters.site) return false;
     if (scope === "master")
@@ -343,7 +350,7 @@ export function buildSalesReport(
     ...unlinkedVisits.map((visit) => ({
       id: visit.id,
       kind: "Unlinked visit" as const,
-      date: ghanaDate(visit.createdAt),
+      date: within(visit.createdAt, filters) ? ghanaDate(visit.createdAt) : ghanaDate(visit.visitDate),
       client: visit.name,
       owner: visit.agentName ?? names[visit.agentKey] ?? visit.agentKey,
       recordUrl: `/dashboard/site-visits/${visit.id}`,
@@ -424,7 +431,11 @@ export function buildSalesReport(
       };
     })
     .sort((a, b) => a.lead.name.localeCompare(b.lead.name) || a.lead.id.localeCompare(b.lead.id));
-  const keys = new Set(leads.map((lead) => lead.agent));
+  const unlinkedAttended = unlinkedVisits.filter((visit) => visit.attended === true && within(visit.visitDate, filters));
+  const keys = new Set([
+    ...leads.map((lead) => lead.agent),
+    ...unlinkedAttended.map((visit) => visit.agentKey),
+  ]);
   const staff = [...keys]
     .filter(Boolean)
     .map((key) => {
@@ -458,6 +469,7 @@ export function buildSalesReport(
         needingContact: ownClients.filter((client) => client.needsContact).length,
         conversations: conversations.filter((entry) => ownerByLead.get(entry.leadId) === key).length,
         attendedVisits: ownVisits.filter((visit) => visit.attended === true && within(visit.visitDate, filters)).length,
+        unlinkedAttendedVisits: unlinkedAttended.filter((visit) => visit.agentKey === key).length,
         payingClients: payingClients.length,
         pipelineValue: ownClients.reduce((sum, client) => sum + client.lead.grandTotal, 0),
         outstanding: ownClients.reduce((sum, client) => sum + client.outstanding, 0),
@@ -508,7 +520,9 @@ export function buildSalesReport(
     reachedRate: rate(reached, calls.length),
     newLeadToVisitRate: rate(newLeadsVisited, newLeads.length),
     newLeadToPaidRate: rate(newLeadsPaid, newLeads.length),
-    visitRequestWithoutLead: unlinkedVisits.length,
+    visitRequestWithoutLead: unlinkedVisits.filter((visit) => within(visit.createdAt, filters)).length,
+    unlinkedAttendedVisits: unlinkedAttended.length,
+    unlinkedVisitCostCoverage: costCounts(unlinkedAttended),
     callsWithoutOutcome: qualityIssues.filter((entry) => entry.kind === "Missing call outcome").length,
     unassignedCompanyLeads: leads.filter((lead) => lead.agent === "company" && !lead.assignedAgentKey).length,
     qualityIssues,

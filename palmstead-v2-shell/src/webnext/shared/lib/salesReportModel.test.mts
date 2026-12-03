@@ -238,6 +238,30 @@ test("sales cost coverage separates pending, approved zero, missing allocation a
   assert.equal(buildSalesReport(fixture, "mine", "adams", false, { ...filters, to: "2026-11-10" }).approvedZeroCostVisits, 0);
 });
 
+test("attended unlinked visits remain visible by visit date without changing lead conversion or attributed cost", () => {
+  const fixture = {
+    ...data,
+    visits: [{
+      ...data.visits[1],
+      createdAt: "2026-10-25T08:00:00Z",
+      attended: true,
+    }],
+    approvedVisitDays: [{ visitDate: "2026-11-11", actualTotal: 50 }],
+  } as SalesReportData;
+  const master = buildSalesReport(fixture, "master", "manager", true, filters);
+  assert.equal(master.unlinkedAttendedVisits, 1);
+  assert.equal(master.unlinkedVisitCostCoverage.missingVisitCostAllocations, 1);
+  assert.equal(master.visitRequestWithoutLead, 0);
+  assert.equal(master.newLeadToVisitRate, 0);
+  assert.equal(master.attributedVisitCost, 25); // Existing lead cost remains separate.
+  assert.equal(master.staff.find((row) => row.key === "elias")?.unlinkedAttendedVisits, 1);
+  assert.equal(buildSalesReport(fixture, "mine", "adams", false, filters).unlinkedAttendedVisits, 0);
+  assert.equal(buildSalesReport(fixture, "mine", "elias", false, filters).unlinkedAttendedVisits, 1);
+  assert.equal(buildSalesReport(fixture, "company", "manager", true, filters).unlinkedAttendedVisits, 0);
+  assert.equal(buildSalesReport(fixture, "master", "manager", true, { ...filters, staffKey: "adams" }).unlinkedAttendedVisits, 0);
+  assert.equal(buildSalesReport(fixture, "master", "manager", true, { ...filters, to: "2026-11-10" }).unlinkedAttendedVisits, 0);
+});
+
 test("personal and company cohorts stay separate and staff cannot widen to master", () => {
   assert.deepEqual(
     buildSalesReport(data, "mine", "adams", false, filters).leads.map((lead) => lead.id),
