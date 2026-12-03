@@ -51,7 +51,7 @@ async function allRows(
     let query = client
       .from(table)
       .select(columns)
-      .order("id", { ascending: true })
+      .order(table === "site_visit_cost_allocations" ? "visit_id" : "id", { ascending: true })
       .range(start, start + PAGE_SIZE - 1);
     if (table === "leads" || table === "site_visits") query = query.is("deleted_at", null);
     if (table === "activity_log") query = query.not("lead_id", "is", null);
@@ -86,7 +86,7 @@ export async function loadSalesReportData(): Promise<SalesReportData> {
     ),
     allRows("lead_conversations", "id,lead_id,author_key,channel,body,next_action,next_action_date,created_at"),
     allRows("client_cost_attributions", "id,lead_id,source_type,amount,note,created_at"),
-    allRows("site_visit_cost_allocations", "id,visit_id,amount"),
+    allRows("site_visit_cost_allocations", "visit_id,amount"),
     allRows("weekly_visit_forms", "id,visit_date,status,approved_by,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act"),
   ]);
   return {
