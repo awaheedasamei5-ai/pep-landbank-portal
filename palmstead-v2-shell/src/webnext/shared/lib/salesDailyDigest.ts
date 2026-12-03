@@ -5,6 +5,14 @@ export interface DigestStaff {
   key: string;
   name: string;
   tasks: DigestItem[];
+  pipeline?: {
+    leads: number;
+    value: number;
+    paid: number;
+    outstanding: number;
+    stages: { stage: string; count: number }[];
+  };
+  companyLeadsAssigned?: number;
   followUps: DigestItem[];
   leadNextActions: DigestItem[];
   visitsScheduled: DigestItem[];

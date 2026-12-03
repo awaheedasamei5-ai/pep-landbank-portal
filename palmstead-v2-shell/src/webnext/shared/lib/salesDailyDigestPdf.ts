@@ -120,12 +120,28 @@ export async function buildSalesDailyDigestPdf(run: DigestRun, author: string, l
   if (run.kind === "morning") {
     section(
       doc,
-      "Scheduled tasks",
-      ["Staff", "Task", "Start", "Status"],
+      "Pipeline position by staff",
+      ["Staff", "Personal leads", "Personal pipeline value", "Paid", "Outstanding", "Stage mix", "Company leads assigned"],
+      run.snapshot.staff.map((person) => [
+        person.name,
+        String(person.pipeline?.leads ?? 0),
+        money(Number(person.pipeline?.value ?? 0)),
+        money(Number(person.pipeline?.paid ?? 0)),
+        money(Number(person.pipeline?.outstanding ?? 0)),
+        person.pipeline?.stages?.map((stage) => `${stage.stage}: ${stage.count}`).join("; ") || "—",
+        String(person.companyLeadsAssigned ?? 0),
+      ]),
+    );
+    section(
+      doc,
+      "Scheduled tasks and instructions",
+      ["Staff", "Task", "Description and client", "Time", "Assigned by", "Status"],
       rows(run.snapshot.staff, "tasks", (person, item) => [
         person.name,
         text(item, "title"),
-        text(item, "start"),
+        [item.notes, item.contact && `Related: ${item.contact}`].filter(Boolean).join("\n") || "—",
+        item.start ? `${item.start}${item.end ? `–${item.end}` : ""}` : "All day",
+        text(item, "assignedBy"),
         text(item, "status"),
       ]),
     );

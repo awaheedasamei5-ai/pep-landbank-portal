@@ -64,6 +64,7 @@ import {
   type RecurFreq,
   type Todo,
   useCreateRecurringTodo,
+  useCreateSharedTodo,
   useCreateTodo,
   useDeleteTodo,
   useEscalateTodo,
@@ -522,8 +523,8 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
 function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (assignedTo?: string) => void }) {
   const profile = useAuthStore((s) => s.profile);
   const createTodo = useCreateTodo(profile?.key, profile?.name);
+  const createSharedTodo = useCreateSharedTodo();
   const createRecurring = useCreateRecurringTodo(profile?.key, profile?.name);
-  const reassignTodo = useEscalateTodo(profile?.key, profile?.name);
   const staffQuery = useActiveMeetingStaff();
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
@@ -534,7 +535,8 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const [repeat, setRepeat] = useState(false);
   const [freq, setFreq] = useState<RecurFreq>("weekly");
   const [until, setUntil] = useState("");
-  const [assignee, setAssignee] = useState(profile?.key ?? "");
+  const [assignees, setAssignees] = useState<string[] | null>(null);
+  const selectedAssignees = assignees ?? (profile?.key ? [profile.key] : []);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [conflict, setConflict] = useState<{
     title: string;
@@ -564,13 +566,12 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     setConflictCheckError(null);
     const timer = setTimeout(async () => {
       try {
-        const hits = await checkScheduleConflicts(
-          repeat ? profile.key : assignee || profile.key,
-          date,
-          startTime || "",
-          endTime || "",
+        const checks = await Promise.all(
+          (repeat ? [profile.key] : selectedAssignees).map((key) =>
+            checkScheduleConflicts(key, date, startTime || "", endTime || ""),
+          ),
         );
-        if (!cancelled) setConflict(hits[0] ?? null);
+        if (!cancelled) setConflict(checks.flat()[0] ?? null);
       } catch {
         if (!cancelled) {
           setConflict(null);
@@ -584,7 +585,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [profile?.key, assignee, repeat, date, startTime, endTime]);
+  }, [profile?.key, assignees, repeat, date, startTime, endTime]);
 
   async function submit() {
     setFormError(null);
@@ -595,11 +596,12 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     if (startTime && endTime && endTime <= startTime) return setFormError("The end time must be after the start time.");
     if (repeat && until && until < date)
       return setFormError("The repeat end date must be on or after the first task date.");
+    if (!repeat && selectedAssignees.length === 0) return setFormError("Choose at least one colleague.");
     if (checkingConflicts) return setFormError("Wait for the schedule conflict check to finish.");
     if (conflictCheckError) return setFormError(conflictCheckError);
     if (conflict) return setFormError(`This overlaps with “${conflict.title}”. Choose another time.`);
-    if (profile?.role === "manager" && !repeat && !staffQuery.data?.some((person) => person.key === assignee))
-      return setFormError("Choose an active staff member for this task.");
+    if (!repeat && selectedAssignees.some((key) => !staffQuery.data?.some((person) => person.key === key)))
+      return setFormError("Choose active colleagues for this task.");
     const input = {
       title: title.trim(),
       notes: notes.trim() || null,
@@ -611,28 +613,9 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     setIsSubmitting(true);
     try {
       if (repeat) await createRecurring.mutateAsync({ ...input, recur: { freq, interval: 1, until: until || null } });
-      else {
-        const created = await createTodo.mutateAsync(input);
-        if (profile?.role === "manager" && assignee && assignee !== profile.key) {
-          const target = staffQuery.data?.find((person) => person.key === assignee);
-          if (!target)
-            throw new Error(
-              "The task was created for you, but the selected staff member is no longer active. Open the task to assign it.",
-            );
-          try {
-            await reassignTodo.mutateAsync({
-              id: created.id,
-              toKey: target.key,
-              toName: target.name,
-              note: "Assigned by management",
-            });
-          } catch (error) {
-            throw new Error(
-              `The task was created in your schedule, but could not be assigned to ${target.name}. Open it from your schedule and retry. ${error instanceof Error ? error.message : ""}`,
-            );
-          }
-        }
-      }
+      else if (selectedAssignees.length === 1 && selectedAssignees[0] === profile?.key)
+        await createTodo.mutateAsync(input);
+      else await createSharedTodo.mutateAsync({ ...input, assignees: selectedAssignees });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Could not create this task. Try again.");
       setIsSubmitting(false);
@@ -645,9 +628,9 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     setEndTime("");
     setRepeat(false);
     setUntil("");
-    setAssignee(profile?.key ?? "");
+    setAssignees(null);
     setIsSubmitting(false);
-    onDone(repeat ? profile?.key : assignee || profile?.key);
+    onDone(profile?.key);
   }
 
   return (
@@ -669,28 +652,32 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
             maxLength={160}
           />
         </div>
-        {profile?.role === "manager" && !repeat && (
+        {!repeat && (
           <div className="grid gap-1.5 text-sm font-medium">
-            <label htmlFor="todo-new-assignee">Assign to</label>
-            <Select value={assignee} onValueChange={setAssignee}>
-              <SelectTrigger id="todo-new-assignee">
-                <SelectValue placeholder="Choose active staff" />
-              </SelectTrigger>
-              <SelectContent>
-                {(staffQuery.data ?? []).map((person) => (
-                  <SelectItem key={person.key} value={person.key}>
-                    {person.name}
-                    {person.department ? ` · ${person.department}` : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <span>Assign to</span>
+            <div className="grid max-h-40 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2" role="group" aria-label="Task assignees">
+              {(staffQuery.data ?? []).map((person) => (
+                <label key={person.key} className="flex min-w-0 items-center gap-2 rounded-md p-1.5 hover:bg-muted">
+                  <input
+                    type="checkbox"
+                    checked={selectedAssignees.includes(person.key)}
+                    onChange={() => {
+                      const next = selectedAssignees.includes(person.key)
+                        ? selectedAssignees.filter((key) => key !== person.key)
+                        : [...selectedAssignees, person.key];
+                      setAssignees(next);
+                    }}
+                  />
+                  <span className="min-w-0 truncate">{person.name}{person.department ? ` · ${person.department}` : ""}</span>
+                </label>
+              ))}
+            </div>
             {staffQuery.error && (
               <p role="alert" className="text-xs text-destructive">
                 Could not load staff. Refresh before assigning this task.
               </p>
             )}
-            <p className="text-xs text-muted-foreground">Assigned tasks appear in that person’s schedule after sync.</p>
+            <p className="text-xs text-muted-foreground">Choose one or more colleagues. Each can complete their own assignment and receive reminders.</p>
           </div>
         )}
         <div className="grid gap-3 sm:grid-cols-3">
@@ -786,7 +773,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         <SubmitButton
           type="button"
           disabled={checkingConflicts || Boolean(conflictCheckError)}
-          loading={isSubmitting || createTodo.isPending || createRecurring.isPending || reassignTodo.isPending}
+          loading={isSubmitting || createTodo.isPending || createSharedTodo.isPending || createRecurring.isPending}
           onClick={submit}
           className="ml-auto"
         >
