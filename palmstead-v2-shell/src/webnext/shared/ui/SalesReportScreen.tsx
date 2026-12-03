@@ -378,6 +378,9 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
               ["Outstanding", ghs(report.outstanding), "Current deal balance snapshot"],
               ["Needs contact", report.needingContact.toLocaleString(), "Open clients with no recorded call or discussion for 14+ days; current snapshot"],
               ["Attributed visit cost", ghs(report.attributedVisitCost), "Recorded attended-visit cost only"],
+              ["Visit costs awaiting approval", report.awaitingVisitCostApproval.toLocaleString(), "Confirmed visits in the selected dates; excluded from approved cost"],
+              ["Approved at zero cost", report.approvedZeroCostVisits.toLocaleString(), "Management approved no spending for these visits"],
+              ["Allocation exceptions", report.missingVisitCostAllocations.toLocaleString(), "Approved positive cost with no client allocation"],
               [
                 "Data gaps",
                 report.qualityIssues.length.toLocaleString(),
@@ -689,6 +692,11 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
                     {client.calls.length} calls · {client.conversations.length} conversations · {client.visits.length}{" "}
                     scheduled visits · {client.approvedPayments.length} approved receipts in period
                   </p>
+                  {(client.awaitingVisitCostApproval > 0 || client.approvedZeroCostVisits > 0 || client.missingVisitCostAllocations > 0) && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Visit cost review: {client.awaitingVisitCostApproval} awaiting approval · {client.approvedZeroCostVisits} approved at zero · {client.missingVisitCostAllocations} allocation exceptions
+                    </p>
+                  )}
                   <p className="mt-2 text-sm">
                     Next action: {client.lead.nextAction || "Not recorded"}
                     {client.lead.nextActionDate ? ` · Due ${client.lead.nextActionDate}` : ""}

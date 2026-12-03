@@ -99,6 +99,7 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
   const profile = useSessionStore((state) => state.profile);
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [morning, setMorning] = useState("08:00");
   const [evening, setEvening] = useState("18:00");
@@ -177,6 +178,19 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     }
   }
 
+  async function revokePdfLinks() {
+    if (!runId || !window.confirm("Stop all SMS PDF links for this report? Saved dashboard access will remain.")) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const { error: revokeError } = await client.rpc("revoke_sales_daily_digest_pdf_links", { p_run: runId });
+    if (revokeError) setError(revokeError.message);
+    else setNotice("SMS PDF links for this report were revoked. Saved dashboard access remains available.");
+    setBusy(false);
+  }
+
   if (profile?.role !== "manager") return <p className="p-4">Management access is required for daily reports.</p>;
   if ((!runId && runs.isLoading) || (runId && (detail.isLoading || deliveries.isLoading)))
     return <p className="p-4">Loading daily reports…</p>;
@@ -199,8 +213,8 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
         <div>
           <h1 className="font-semibold text-2xl">Daily Management reports</h1>
           <p className="text-muted-foreground">
-            Morning plans and evening results are saved as dated snapshots. SMS contains a sign-in link, never client
-            details.
+            Morning plans and evening results are saved as dated snapshots. SMS opens a private printable PDF link
+            for 90 days; the message itself contains no client details.
           </p>
         </div>
         <Card>
@@ -269,7 +283,7 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
         <Card>
           <CardHeader>
             <CardTitle>Saved reports</CardTitle>
-            <CardDescription>Each link requires an active Management sign-in.</CardDescription>
+            <CardDescription>Saved dashboard reports require Management sign-in. SMS PDF links expire after 90 days.</CardDescription>
           </CardHeader>
           <CardContent>
             {(runs.data ?? []).length === 0 ? (
@@ -337,6 +351,9 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
         </div>
         <Button onClick={download} disabled={busy}>
           <Download /> Download PDF
+        </Button>
+        <Button variant="outline" onClick={revokePdfLinks} disabled={busy}>
+          Revoke SMS PDF links
         </Button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -484,6 +501,7 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
           {error}
         </p>
       )}
+      {notice && <p role="status" className="text-sm">{notice}</p>}
     </div>
   );
 }

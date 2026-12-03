@@ -210,6 +210,34 @@ test("staff visit conversion uses confirmed attendance within the selected dates
   assert.equal(beforeVisit.staff.find((row) => row.key === "elias")?.knownCostPerPayingClient, null);
 });
 
+test("sales cost coverage separates pending, approved zero, missing allocation and scoped staff", () => {
+  const first = data.visits[0];
+  const priced = [
+    { ...first, id: "pending", visitDate: "2026-11-10", attended: true },
+    { ...first, id: "zero", visitDate: "2026-11-11", attended: true },
+    { ...first, id: "missing", visitDate: "2026-11-12", attended: true },
+    { ...first, id: "allocated", visitDate: "2026-11-13", attended: true },
+  ];
+  const fixture = {
+    ...data,
+    visits: [...priced, data.visits[1]],
+    visitAllocations: [{ visitId: "allocated", amount: 25 }],
+    approvedVisitDays: [
+      { visitDate: "2026-11-11", actualTotal: 0 },
+      { visitDate: "2026-11-12", actualTotal: 25 },
+      { visitDate: "2026-11-13", actualTotal: 25 },
+    ],
+  } as SalesReportData;
+  const mine = buildSalesReport(fixture, "mine", "adams", false, filters);
+  assert.equal(mine.awaitingVisitCostApproval, 1);
+  assert.equal(mine.approvedZeroCostVisits, 1);
+  assert.equal(mine.missingVisitCostAllocations, 1);
+  assert.deepEqual(mine.clients[0].visitCostStates.map((entry) => entry.status),
+    ["awaiting-approval", "approved-zero", "allocation-missing", "allocated"]);
+  assert.equal(buildSalesReport(fixture, "mine", "elias", false, filters).awaitingVisitCostApproval, 0);
+  assert.equal(buildSalesReport(fixture, "mine", "adams", false, { ...filters, to: "2026-11-10" }).approvedZeroCostVisits, 0);
+});
+
 test("personal and company cohorts stay separate and staff cannot widen to master", () => {
   assert.deepEqual(
     buildSalesReport(data, "mine", "adams", false, filters).leads.map((lead) => lead.id),

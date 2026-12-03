@@ -169,6 +169,18 @@ export function useCreateTodo(ownerKey: string | undefined, ownerName: string | 
   });
 }
 
+export function useCreateSharedTodo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: NewTodoInput & { assignees: string[] }) => {
+      const { data, error } = await requireSupabase().rpc("operations_create_shared_todo", { p_payload: input });
+      if (error) throw error;
+      return data as { groupId: string; todoIds: string[]; assignees: string[] };
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["myTodos"] }),
+  });
+}
+
 // Keep recurrence generation in sync with the displayed simple daily/weekly/monthly rule.
 function generateRecurrenceDates(startDate: string, freq: RecurFreq, interval: number, until: string | null, cap: number): string[] {
   const dates = [startDate];

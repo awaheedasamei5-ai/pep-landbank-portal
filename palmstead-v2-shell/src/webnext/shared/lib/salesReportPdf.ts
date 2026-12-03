@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { visitCostStatusLabel } from "../../features/sve-management/lib/visitCostStatus";
 
 import { loadImageAsDataUri } from "./image";
 import {
@@ -164,6 +165,10 @@ export async function buildSalesReportPdf(
       { label: "Recorded visit cost", value: money(report.attributedVisitCost) },
       { label: "Conversations", value: report.conversations.length },
     ]);
+    y = continuingSection(doc, y, "Visit cost approval coverage", "Confirmed visits in selected dates", 36);
+    y = table(doc, y, ["Awaiting approval", "Approved at zero", "Allocation exception"], [[
+      report.awaitingVisitCostApproval, report.approvedZeroCostVisits, report.missingVisitCostAllocations,
+    ]]);
     y = continuingSection(doc, y, "Contact follow-up", "Current snapshot from all visible calls and timestamped discussions", 30);
     y = table(doc, y, ["Open clients needing contact", "Definition"], [
       [report.needingContact, "No recorded call or discussion for 14 or more days"],
@@ -281,7 +286,7 @@ export async function buildSalesReportPdf(
         money(row.pipelineValue),
         money(row.approvedCash),
         money(row.outstanding),
-        row.knownCostRecords ? money(row.attributedVisitCost) : "N/A",
+        row.knownCostRecords || row.approvedZeroCostVisits ? money(row.attributedVisitCost) : "N/A",
         percent(row.visitToPayingRate),
         row.knownCostPerPayingClient === null ? "N/A" : money(row.knownCostPerPayingClient),
       ]),
@@ -323,7 +328,10 @@ export async function buildSalesReportPdf(
         ["Pipeline value", money(row.pipelineValue), "Current deal value; not a dated sale"],
         ["Approved receipts", money(row.approvedCash), "Approved client payments dated in period"],
         ["Outstanding", money(row.outstanding), "Current client balances; not a prior-period figure"],
-        ["Known visit cost", row.knownCostRecords ? money(row.attributedVisitCost) : "N/A", "Recorded client cost attribution; incomplete coverage possible"],
+        ["Known visit cost", row.knownCostRecords || row.approvedZeroCostVisits ? money(row.attributedVisitCost) : "N/A", "Approved client cost attribution; incomplete coverage possible"],
+        ["Visit costs awaiting approval", row.awaitingVisitCostApproval, "Confirmed visits in period without approved actual spending"],
+        ["Approved zero-cost visits", row.approvedZeroCostVisits, "Management confirmed no actual spending"],
+        ["Allocation exceptions", row.missingVisitCostAllocations, "Positive approved daily spending without this visit's allocation"],
         ["Known cost per payer", row.knownCostPerPayingClient === null ? "N/A" : money(row.knownCostPerPayingClient), "Known visit cost divided by paying clients"],
         ["Needs contact", row.needingContact, "Open clients without contact for 14+ days"],
       ], { 0: 45, 1: 42 });
@@ -579,7 +587,7 @@ export async function buildSalesReportPdf(
           ["Date / site", "Status", "Visit discussion and next steps"],
           client.visits.map((visit) => [
             `${visit.visitDate} / ${safe(visit.site)}`,
-            `${visit.status}; ${visit.attended === true ? "attended" : visit.attended === false ? "did not attend" : "attendance unconfirmed"}`,
+            `${visit.status}; ${visit.attended === true ? "attended" : visit.attended === false ? "did not attend" : "attendance unconfirmed"}\n${visitCostStatusLabel[client.visitCostStates.find((item) => item.visitId === visit.id)?.status ?? "not-applicable"]}`,
             [visit.discussionSoFar, visit.feedbackAfter, visit.keyNextSteps].filter(Boolean).map(safe).join("\n") ||
               "Not recorded",
           ]),

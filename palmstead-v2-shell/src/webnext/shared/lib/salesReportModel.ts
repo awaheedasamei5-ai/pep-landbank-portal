@@ -1,5 +1,6 @@
 import type { ActivityLogEntry, Lead, Payment, SiteVisit } from "../../types/domain";
 import { isPaymentPlan } from "../../types/domain.ts";
+import { visitCostStatus, type VisitCostStatus } from "../../features/sve-management/lib/visitCostStatus.ts";
 import type { SalesClientCost, SalesConversation, SalesReportData } from "./salesReportData";
 
 export type SalesReportScope = "mine" | "master" | "company";
@@ -89,6 +90,9 @@ export interface SalesStaffRow {
   outstanding: number;
   attributedVisitCost: number;
   knownCostRecords: number;
+  awaitingVisitCostApproval: number;
+  approvedZeroCostVisits: number;
+  missingVisitCostAllocations: number;
   visitToPayingRate: number | null;
   knownCostPerPayingClient: number | null;
 }
@@ -100,12 +104,16 @@ export interface SalesClientRow {
   activities: ActivityLogEntry[];
   conversations: SalesConversation[];
   visits: SiteVisit[];
+  visitCostStates: { visitId: string; status: VisitCostStatus; amount: number | null }[];
   approvedPayments: Payment[];
   paidInPeriod: number;
   paidToDate: number;
   outstanding: number;
   costs: SalesClientCost[];
   attributedVisitCost: number;
+  awaitingVisitCostApproval: number;
+  approvedZeroCostVisits: number;
+  missingVisitCostAllocations: number;
   lastContactAt: string | null;
   daysSinceContact: number | null;
   needsContact: boolean;
@@ -160,6 +168,9 @@ export interface SalesReport {
   pipelineValue: number;
   outstanding: number;
   attributedVisitCost: number;
+  awaitingVisitCostApproval: number;
+  approvedZeroCostVisits: number;
+  missingVisitCostAllocations: number;
   sourceCounts: { name: string; count: number }[];
   stageCounts: { name: string; count: number }[];
   outcomeCounts: { name: string; count: number }[];
@@ -292,6 +303,21 @@ export function buildSalesReport(
     (entry) => leadIds.has(entry.leadId) && within(entry.createdAt, filters),
   );
   const costs = data.costs.filter((entry) => leadIds.has(entry.leadId) && entry.sourceType === "site_visit");
+  const allocationByVisit = new Map((data.visitAllocations ?? []).map((row) => [row.visitId, row.amount]));
+  const approvedByDate = new Map((data.approvedVisitDays ?? []).map((row) => [row.visitDate, row.actualTotal]));
+  const costState = (visit: SiteVisit): VisitCostStatus => {
+    const approvedTotal = approvedByDate.get(visit.visitDate);
+    return visitCostStatus(visit.attended === true, allocationByVisit.get(visit.id), approvedTotal === undefined
+      ? undefined : { status: "Finalized", approvedBy: "Management", actualTotal: approvedTotal });
+  };
+  const costCounts = (records: SiteVisit[]) => {
+    const attended = records.filter((visit) => visit.attended === true && within(visit.visitDate, filters));
+    return {
+      awaitingVisitCostApproval: attended.filter((visit) => costState(visit) === "awaiting-approval").length,
+      approvedZeroCostVisits: attended.filter((visit) => costState(visit) === "approved-zero").length,
+      missingVisitCostAllocations: attended.filter((visit) => costState(visit) === "allocation-missing").length,
+    };
+  };
   const unlinkedVisits = data.visits.filter((visit) => {
     if (visit.leadId || !within(visit.createdAt, filters)) return false;
     if (filters.clientId || filters.source || filters.stage || filters.paymentPlan) return false;
@@ -381,6 +407,8 @@ export function buildSalesReport(
         activities: leadActivities,
         conversations: conversations.filter((entry) => entry.leadId === lead.id),
         visits: visits.filter((visit) => visit.leadId === lead.id && within(visit.visitDate, filters)),
+        visitCostStates: visits.filter((visit) => visit.leadId === lead.id && within(visit.visitDate, filters))
+          .map((visit) => ({ visitId: visit.id, status: costState(visit), amount: allocationByVisit.get(visit.id) ?? null })),
         approvedPayments: leadPayments.filter((payment) => within(payment.date, filters)),
         paidInPeriod: leadPayments
           .filter((payment) => within(payment.date, filters))
@@ -389,6 +417,7 @@ export function buildSalesReport(
         outstanding: Math.max(lead.grandTotal - lead.amtPaid, 0),
         costs: leadCosts,
         attributedVisitCost: leadCosts.reduce((sum, entry) => sum + entry.amount, 0),
+        ...costCounts(visits.filter((visit) => visit.leadId === lead.id)),
         lastContactAt,
         daysSinceContact,
         needsContact: openDeal && (daysSinceContact ?? daysSince(lead.date) ?? 0) >= 14,
@@ -412,6 +441,7 @@ export function buildSalesReport(
       const payingClients = ownClients.filter((client) => client.paidToDate > 0);
       const attributedVisitCost = ownClients.reduce((sum, client) => sum + client.attributedVisitCost, 0);
       const knownCostRecords = ownClients.reduce((sum, client) => sum + client.costs.length, 0);
+      const approvalCoverage = costCounts(ownVisits);
       return {
         key,
         name: names[key] ?? (key === "company" ? "Company pool" : key),
@@ -433,11 +463,13 @@ export function buildSalesReport(
         outstanding: ownClients.reduce((sum, client) => sum + client.outstanding, 0),
         attributedVisitCost,
         knownCostRecords,
+        ...approvalCoverage,
         visitToPayingRate: rate(
           payingClients.filter((client) => visitedIds.has(client.lead.id)).length,
           visitedIds.size,
         ),
-        knownCostPerPayingClient: payingClients.length && knownCostRecords ? attributedVisitCost / payingClients.length : null,
+        knownCostPerPayingClient: payingClients.length && (knownCostRecords || approvalCoverage.approvedZeroCostVisits)
+          ? attributedVisitCost / payingClients.length : null,
       };
     })
     .sort((a, b) => b.approvedCash - a.approvedCash || b.calls - a.calls || a.name.localeCompare(b.name));
@@ -486,6 +518,7 @@ export function buildSalesReport(
     pipelineValue: clients.reduce((sum, client) => sum + client.lead.grandTotal, 0),
     outstanding: clients.reduce((sum, client) => sum + client.outstanding, 0),
     attributedVisitCost: clients.reduce((sum, client) => sum + client.attributedVisitCost, 0),
+    ...costCounts(visits),
     sourceCounts: countBy(newLeads.map((lead) => lead.leadSource ?? "")),
     stageCounts: countBy(leads.map((lead) => lead.stage)),
     outcomeCounts: countBy(calls.map((entry) => entry.outcome ?? "")),
