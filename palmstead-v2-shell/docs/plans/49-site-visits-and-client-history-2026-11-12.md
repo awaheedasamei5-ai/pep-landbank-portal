@@ -53,3 +53,11 @@ Documents:
 
 Each phase uses a V2 feature branch and preview, clean typecheck, role tests, responsive check, rendered PDF if changed, then merge to `rebuild`, wait for READY and refresh production. Never touch V1 `main` or create fake client visits/payments. Real handset/SMS delivery is a separate live-device gate.
 
+## 3 December 2026 — historical lead-link review
+
+The V2 read-only check found 13 confirmed attended visits with no `lead_id` and two with one. None of the 13 had an exact name-and-phone match among active leads in the visit owner's pipeline or Company Leads. Searching every lead owner found one name-only match and no phone match. No historical visit was linked automatically: a shared name alone is insufficient proof of identity or deal ownership.
+
+The visit detail remains the explicit review point. Management can open each record from the Site Visits report, search an existing eligible lead, or create one in the visit recorder's personal pipeline or Company Leads. The Management creation path must carry the visit's `agent_key`; using the signed-in manager's key would put another staff member's client into Management's personal pipeline. The create screen must name the actual destination, and the newly created staff lead should create that staff member's follow-up task. The report review queue links straight to this section.
+
+The V2 database also needs a guard on `site_visits.lead_id` changes. Existing row-level access permits the visit owner or Management to update a visit but does not check the selected lead's owner. A link may point to the visit recorder's personal lead or a Company Lead visible to the caller. A cancelled visit, archived lead, replacement or removal of an existing link is rejected. This is checked inside the database so a direct API call cannot bypass the picker. Historical cross-owner links were zero before the guard. Validation uses rollback-only allowed/denied link updates, then Management and Staff browser checks; no test lead, visit, payment or SMS is retained.
+

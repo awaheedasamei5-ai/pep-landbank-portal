@@ -103,6 +103,7 @@ export function AddLeadScreen() {
     contact?: string;
     returnTo?: string;
     agentKeyOverride?: string;
+    agentNameOverride?: string;
     siteVisitIdToLink?: string;
     plotType?: FormInput['plotType'];
     noPlots?: number;
@@ -116,7 +117,7 @@ export function AddLeadScreen() {
   useEffect(() => {
     if (quotationDraft) clearQuotationLeadDraft();
   }, [quotationDraft]);
-  const createLead = useCreateLead(prefill?.agentKeyOverride);
+  const createLead = useCreateLead(prefill?.agentKeyOverride, prefill?.agentNameOverride);
   const linkSiteVisitToLead = useLinkSiteVisitToLead();
   const { data: leads } = useLeads();
   const { data: clients } = useClients();
@@ -344,7 +345,7 @@ export function AddLeadScreen() {
         leadPath: prefill?.agentKeyOverride === 'company' ? `/dashboard/company-leads/${lead.id}` : `/dashboard/pipeline/${lead.id}`,
         siteVisitId: linkFailed ? prefill?.siteVisitIdToLink : undefined,
         depositMessage: depositError ?? undefined,
-        message: linkFailed ? `Lead saved in ${prefill?.agentKeyOverride === 'company' ? 'Company Leads' : 'your pipeline'}, but the visit could not be linked. Retry the link before leaving this page.${depositError ? ` ${depositError}` : ''}` : depositError!,
+        message: linkFailed ? `Lead saved in ${prefill?.agentKeyOverride === 'company' ? 'Company Leads' : prefill?.agentNameOverride ? `${prefill.agentNameOverride}’s pipeline` : 'your pipeline'}, but the visit could not be linked. Retry the link before leaving this page.${depositError ? ` ${depositError}` : ''}` : depositError!,
       });
       return;
     }
@@ -386,7 +387,7 @@ export function AddLeadScreen() {
         <ArrowLeft className="size-4" aria-hidden="true" /> Back
       </button>
       <h1 className={styles.title}>{prefill?.agentKeyOverride === 'company' ? 'Add to Company Leads' : 'Add to pipeline'}</h1>
-      <p className={styles.sub}>{prefill?.agentKeyOverride === 'company' ? 'This lead belongs to the company pool and will not appear in your personal pipeline.' : 'This lead will be saved in your pipeline.'}</p>
+      <p className={styles.sub}>{prefill?.agentKeyOverride === 'company' ? 'This lead belongs to the company pool and will not appear in a personal pipeline.' : prefill?.agentNameOverride && prefill.agentKeyOverride !== profile?.key ? `This lead will be saved in ${prefill.agentNameOverride}’s pipeline.` : 'This lead will be saved in your pipeline.'}</p>
       <form onSubmit={handleSubmit(onSubmit)}>
         <div className={styles.grid}>
           <div className={styles.mainCol}>
