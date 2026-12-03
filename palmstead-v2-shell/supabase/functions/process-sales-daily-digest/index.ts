@@ -11,9 +11,14 @@ function phoneNumber(value: string | null): string | null {
   return /^233\d{9}$/.test(digits) ? digits : null;
 }
 
-function renderTemplate(template: string | null | undefined, fallback: string, vars: Record<string, string>): string {
-  const base = template && template.trim() ? template : fallback;
-  return base.replace(/\{(\w+)\}/g, (_match, key: string) => (key in vars ? vars[key] : `{${key}}`));
+async function newPdfLink(supabase: ReturnType<typeof createClient>, runId: string, recipientId: string): Promise<string> {
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const { error } = await supabase.from("sales_daily_digest_pdf_links")
+    .insert({ run_id: runId, recipient_id: recipientId, token_hash: hash });
+  if (error) throw new Error("Could not prepare the private PDF link.");
+  return `https://palmstead-v2-shell.vercel.app/daily-report/${token}`;
 }
 
 // Real Arkesel segment-counting rules (SMS Length and Unicode,
@@ -80,21 +85,7 @@ Deno.serve(async (request: Request) => {
   if (!settings.enabled) return Response.json({ accepted: 0, disabled: true });
   const { data: claimed, error: claimError } = await supabase.rpc("claim_sales_daily_digest_deliveries", { p_limit: 10 });
   if (claimError) return Response.json({ error: "Could not claim digest deliveries" }, { status: 500 });
-  const { data: templateRow } = await supabase
-    .from("sms_templates")
-    .select("body_template")
-    .eq("kind", "sales_daily_digest")
-    .maybeSingle();
-  const template = templateRow?.body_template as string | null | undefined;
   const apiKey = Deno.env.get("ARKESEL_API_KEY");
-  // Temporary QA backloop (user request, 2026-11-06): also send a copy of
-  // every real Management digest to this real phone, so wording/data can
-  // be refined by watching real reports land. Set
-  // app_config.sms_qa_backloop_phone back to null to remove.
-  const { data: qaConfigRow } = await supabase.from("app_config").select("sms_qa_backloop_phone").limit(1).maybeSingle();
-  const qaPhoneRaw = (qaConfigRow as { sms_qa_backloop_phone?: string | null } | null)?.sms_qa_backloop_phone ?? null;
-  const qaDigits = (qaPhoneRaw ?? "").replace(/\D/g, "");
-  const qaPhone = /^0\d{9}$/.test(qaDigits) ? `233${qaDigits.slice(1)}` : /^233\d{9}$/.test(qaDigits) ? qaDigits : null;
   let accepted = 0;
   let blocked = 0;
   let failed = 0;
@@ -114,16 +105,14 @@ Deno.serve(async (request: Request) => {
     } else if (!apiKey) {
       outcome = { status: "failed", reference: null, error: "Arkesel is not configured on the server." };
     } else {
-      const origin = "https://palmstead-v2-shell.vercel.app";
       const kind = run.kind === "morning" ? "morning plan" : "evening results";
-      const link = `${origin}/dashboard/pipeline/daily-reports/${run.id}`;
-      const message = renderTemplate(
-        template,
-        `Palmstead {date} {kind} report: {link} Sign in as Management to view and download the PDF.`,
-        { date: String(run.local_date), kind, link },
-      );
+      let sendStarted = false;
       try {
+        const link = await newPdfLink(supabase, run.id, row.recipient_id);
+        const message = `Palmstead ${String(run.local_date)} ${kind}: view and print your private PDF at ${link} (available for 90 days).`;
+        sendStarted = true;
         const response = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
+          // A timeout after this point has an unknown provider outcome.
           method: "POST",
           headers: { "api-key": apiKey, "Content-Type": "application/json" },
           body: JSON.stringify({ sender: "Palmstead", message, recipients: [phone] }),
@@ -131,16 +120,10 @@ Deno.serve(async (request: Request) => {
         });
         outcome = providerOutcome(response.status, await response.json().catch(() => null), phone);
         await logSmsSend(supabase, "sales_daily_digest", phone, outcome.reference, message);
-        if (qaPhone && qaPhone !== phone && outcome.status === "accepted") {
-          fetch("https://sms.arkesel.com/api/v2/sms/send", {
-            method: "POST",
-            headers: { "api-key": apiKey, "Content-Type": "application/json" },
-            body: JSON.stringify({ sender: "Palmstead", message, recipients: [qaPhone] }),
-            signal: AbortSignal.timeout(12_000),
-          }).catch(() => {});
-        }
       } catch {
-        outcome = { status: "needs_review", reference: null, error: "SMS outcome uncertain; check Arkesel history before retrying." };
+        outcome = sendStarted
+          ? { status: "needs_review", reference: null, error: "SMS outcome uncertain; check Arkesel history before retrying." }
+          : { status: "failed", reference: null, error: "Could not prepare or send the PDF link." };
       }
     }
     if (outcome.status === "queued" && row.attempt_count >= 5)

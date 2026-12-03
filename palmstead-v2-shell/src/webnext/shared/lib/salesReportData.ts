@@ -9,6 +9,8 @@ export interface SalesReportData {
   payments: Payment[];
   conversations: SalesConversation[];
   costs: SalesClientCost[];
+  visitAllocations: { visitId: string; amount: number }[];
+  approvedVisitDays: { visitDate: string; actualTotal: number }[];
   loadedAt: string;
 }
 
@@ -39,7 +41,7 @@ const MAX_ROWS = 50000;
 // activity loader explicitly stops at 1,000). Reports must either read all
 // authorized rows or fail, never silently publish a partial company total.
 async function allRows(
-  table: "leads" | "activity_log" | "site_visits" | "payments" | "lead_conversations" | "client_cost_attributions",
+  table: "leads" | "activity_log" | "site_visits" | "payments" | "lead_conversations" | "client_cost_attributions" | "site_visit_cost_allocations" | "weekly_visit_forms",
   columns: string,
 ): Promise<Record<string, unknown>[]> {
   const client = getSupabaseClient();
@@ -65,7 +67,7 @@ async function allRows(
 export async function loadSalesReportData(): Promise<SalesReportData> {
   // PostgREST/RLS scopes each source to the signed-in user. The report model
   // applies the narrower My Pipeline and Company Leads cohorts afterward.
-  const [leadRows, activityRows, visitRows, paymentRows, conversationRows, costRows] = await Promise.all([
+  const [leadRows, activityRows, visitRows, paymentRows, conversationRows, costRows, allocationRows, approvedDayRows] = await Promise.all([
     allRows(
       "leads",
       "id,agent_key,name,contact,date_added,plot_type,no_plots,unit_price,payment_plan,amt_paid,grand_total,stage,lead_source,assigned_agent_key,priority,next_action,next_action_date,notes,deleted_at",
@@ -84,6 +86,8 @@ export async function loadSalesReportData(): Promise<SalesReportData> {
     ),
     allRows("lead_conversations", "id,lead_id,author_key,channel,body,next_action,next_action_date,created_at"),
     allRows("client_cost_attributions", "id,lead_id,source_type,amount,note,created_at"),
+    allRows("site_visit_cost_allocations", "id,visit_id,amount"),
+    allRows("weekly_visit_forms", "id,visit_date,status,approved_by,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act"),
   ]);
   return {
     leads: leadRows.map(mapLeadRow),
@@ -102,6 +106,14 @@ export async function loadSalesReportData(): Promise<SalesReportData> {
       amount: Number(row.amount), note: row.note == null ? null : String(row.note),
       createdAt: String(row.created_at),
     })),
+    visitAllocations: allocationRows.map((row) => ({ visitId: String(row.visit_id), amount: Number(row.amount) })),
+    approvedVisitDays: approvedDayRows
+      .filter((row) => row.visit_date && row.status === "Finalized" && row.approved_by)
+      .map((row) => ({
+        visitDate: String(row.visit_date),
+        actualTotal: ["vehicle_rental_act", "drivers_tip_act", "fuel_act", "refreshment_act", "tnt_act"]
+          .reduce((sum, field) => sum + Number(row[field] ?? 0), 0),
+      })),
     loadedAt: new Date().toISOString(),
   };
 }

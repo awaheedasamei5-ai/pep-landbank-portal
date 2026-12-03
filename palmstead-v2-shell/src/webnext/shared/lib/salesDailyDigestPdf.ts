@@ -49,13 +49,15 @@ const rows = (
   render: (person: DigestStaff, item: DigestItem) => string[],
 ) => staff.flatMap((person) => (person[field] as DigestItem[]).map((item) => render(person, item)));
 
-export async function buildSalesDailyDigestPdf(run: DigestRun, author: string): Promise<jsPDF> {
+export async function buildSalesDailyDigestPdf(run: DigestRun, author: string, logoOverride?: string | null): Promise<jsPDF> {
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
-  let logo: string | null = null;
-  try {
-    logo = await loadImageAsDataUri("/trulander-logo.png");
-  } catch {
-    /* Text brand remains. */
+  let logo: string | null = logoOverride ?? null;
+  if (logoOverride === undefined) {
+    try {
+      logo = await loadImageAsDataUri("/trulander-logo.png");
+    } catch {
+      /* Text brand remains. */
+    }
   }
   let y = pdfBrandedHeader(
     doc,
