@@ -124,12 +124,12 @@ export async function buildSalesDailyDigestPdf(run: DigestRun, author: string, l
       ["Staff", "Personal leads", "Personal pipeline value", "Paid", "Outstanding", "Stage mix", "Company leads assigned"],
       run.snapshot.staff.map((person) => [
         person.name,
-        String(person.pipeline?.leads ?? 0),
-        money(Number(person.pipeline?.value ?? 0)),
-        money(Number(person.pipeline?.paid ?? 0)),
-        money(Number(person.pipeline?.outstanding ?? 0)),
+        person.pipeline ? String(person.pipeline.leads) : "Not captured",
+        person.pipeline ? money(Number(person.pipeline.value)) : "—",
+        person.pipeline ? money(Number(person.pipeline.paid)) : "—",
+        person.pipeline ? money(Number(person.pipeline.outstanding)) : "—",
         person.pipeline?.stages?.map((stage) => `${stage.stage}: ${stage.count}`).join("; ") || "—",
-        String(person.companyLeadsAssigned ?? 0),
+        person.companyLeadsAssigned === undefined ? "Not captured" : String(person.companyLeadsAssigned),
       ]),
     );
     section(
