@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Calendar, Download, X } from 'lucide-react';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
-import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
+import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useStartWeeklyVisitForm, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
 import { useCancelSiteVisit, useRescheduleSiteVisit } from '../../site-visits/hooks/useSiteVisits';
 import { useDownloadSiteVisitAuthPdf } from '../hooks/useSiteVisitAuthPdf';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -43,10 +43,12 @@ export function SiteVisitAuthScreen() {
   }, []);
 
   const days = allowedDayIsos(weekStart);
-  const { data: weekVisits } = useWeekSiteVisits(weekStart);
+  const { data: weekVisits, isLoading: visitsLoading, error: visitsError } = useWeekSiteVisits(weekStart);
   const activeDay = selectedDay && days.includes(selectedDay) ? selectedDay : days.find((d) => (weekVisits ?? []).some((v) => v.visitDate === d)) ?? days[0] ?? weekStart;
 
-  const { data: form, isLoading: formLoading } = useWeeklyVisitForm(weekStart, activeDay);
+  const { data: form, isLoading: formLoading, error: formError } = useWeeklyVisitForm(weekStart, activeDay);
+  const startForm = useStartWeeklyVisitForm();
+  const [startError, setStartError] = useState<string | null>(null);
   const visits = (weekVisits ?? []).filter((v) => v.visitDate === activeDay);
 
   if (!canView) {
@@ -108,7 +110,23 @@ export function SiteVisitAuthScreen() {
         </label>
       </div>
 
-      {formLoading && <p className={styles.emptyMsg}>Loading…</p>}
+      {(formLoading || visitsLoading) && <p className={styles.emptyMsg}>Loading…</p>}
+      {visitsError && <p role="alert" className={styles.errorMsg}>Could not load this week&apos;s visits: {friendlyError(visitsError, 'Try again')}</p>}
+      {formError && <p role="alert" className={styles.errorMsg}>Could not load this day&apos;s authorization: {friendlyError(formError, 'Try again')}</p>}
+      {!formLoading && !visitsLoading && !formError && !visitsError && !form && <section className={styles.weekCard} aria-label="Authorization not started">
+        <div className={styles.sectitle}>No cost authorization started for {fmtLongDate(activeDay)}</div>
+        <p className={styles.sectionIntro}>{visits.length === 0
+          ? 'No visits are booked for this day. Choose a booked day to prepare an estimate.'
+          : `${visits.length} visit${visits.length === 1 ? ' is' : 's are'} booked. Start one shared authorization form for the day before entering an estimate.`}</p>
+        {visits.length > 0 && <button type="button" className={styles.finalizeBtn} disabled={startForm.isPending}
+          onClick={() => { setStartError(null); void startForm.mutateAsync({ weekStart, visitDate: activeDay }).catch((cause) => setStartError(friendlyError(cause, 'Could not start cost authorization'))); }}>
+          {startForm.isPending ? 'Starting…' : 'Start cost authorization'}
+        </button>}
+        {startError && <p role="alert" className={styles.errorMsg}>{startError}</p>}
+        {visits.length > 0 && <div className={styles.visitList}>{visits.map((visit) =>
+          <VisitCard key={visit.id} visit={visit} canCancel />
+        )}</div>}
+      </section>}
       {form && <FormBody key={`${activeDay}:${form.id}`} form={form} visits={visits} activeDay={activeDay} isManager={profile?.role === 'manager'} />}
     </div>
   );
