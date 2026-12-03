@@ -30,13 +30,10 @@ export function useLeads() {
 // didn't -- the lead is real and should not be discarded/retried into a
 // duplicate just because the second step failed; the caller can log the
 // deposit as a normal payment afterward.
-// `agentKeyOverride` lets Company Leads' own Add Lead create with
-// agent_key='company' instead of the signed-in staff member's own key --
-// everything else about creation (pricing, deposit handling) is identical;
-// the only side effect this also has to change is the auto follow-up
-// task, which is skipped entirely when overridden (there's no real staff
-// member's My Day for a task assigned to 'company' to ever show up in).
-export function useCreateLead(agentKeyOverride?: string) {
+// `agentKeyOverride` preserves the chosen company pool or visit owner's
+// personal pipeline. Company Leads have no personal follow-up task; a
+// Management-created staff lead gets a task assigned to that staff member.
+export function useCreateLead(agentKeyOverride?: string, agentNameOverride?: string) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const agentKey = agentKeyOverride ?? profile?.key ?? '';
@@ -51,14 +48,14 @@ export function useCreateLead(agentKeyOverride?: string) {
       // every other real workflow in this app. Fire-and-forget -- a real
       // but non-fatal miss, same discipline as useLogDownload/logActivity,
       // so it never blocks or fails the lead creation itself.
-      if (!agentKeyOverride) {
+      if (agentKey !== 'company') {
         ds.scheduleItems
-          .createTask(agentKey, profile?.name ?? '', {
+          .createTask(agentKey, agentNameOverride ?? profile?.name ?? '', {
             title: `Follow up with ${input.name}`,
             category: 'Follow-up',
             priority: 'Medium',
             assignedTo: agentKey,
-            assignedToName: profile?.name ?? '',
+            assignedToName: agentNameOverride ?? profile?.name ?? '',
             dueDate: isoPlusDays(today(), 3),
           })
           .catch(() => {});
