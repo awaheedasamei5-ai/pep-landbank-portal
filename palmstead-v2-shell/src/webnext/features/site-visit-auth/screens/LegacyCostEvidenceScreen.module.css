@@ -17,6 +17,14 @@
 .days { display: flex; flex-wrap: wrap; gap: 8px; }
 .days a { padding: 8px 10px; border: 1px solid var(--c-line); border-radius: 9px; color: var(--c-accent); text-decoration: none; font-size: 12px; }
 .days p { margin: 0; color: var(--c-muted); font-size: 13px; }
+.dayGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.dayCard { min-width: 0; padding: 13px; border: 1px solid var(--c-line); border-radius: 10px; background: var(--c-paper); }
+.dayHead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.dayHead strong { font-size: 13px; }
+.dayHead span, .dayCard p { color: var(--c-muted); font-size: 12px; }
+.dayCard p { margin: 9px 0; line-height: 1.4; }
+.dayCard .caution { color: var(--c-text); padding: 8px; border-radius: 8px; background: var(--c-warn-bg); }
+.dayCard a { display: inline-block; margin-top: 5px; color: var(--c-accent); font-size: 12px; font-weight: 700; text-decoration: none; }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; }
 .panel form { display: flex; flex-direction: column; gap: 13px; }
 .panel label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 700; }

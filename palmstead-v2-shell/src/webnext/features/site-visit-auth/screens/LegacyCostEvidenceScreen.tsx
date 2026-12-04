@@ -49,7 +49,8 @@ async function load(formId: string) {
   const weekEnd = weekEndIso(form.weekStart);
   const bookingDays = [...new Set(visits.filter((visit) => !visit.deletedAt && visit.visitDate >= form.weekStart &&
     visit.visitDate <= weekEnd).map((visit) => visit.visitDate))].sort();
-  return { form, visits, bookingDays, evidence: (saved.data ?? []) as Evidence[] };
+  const datedForms = forms.filter((item) => item.visitDate && bookingDays.includes(item.visitDate));
+  return { form, visits, bookingDays, datedForms, evidence: (saved.data ?? []) as Evidence[] };
 }
 
 function bookingCount(visits: SiteVisit[], date: string) {
@@ -156,11 +157,23 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
           </section>
           <p className={styles.notice}>An old estimate or uploaded document does not confirm cash paid. Proposed amounts below do not change Site Visit reports, client acquisition cost, or Finance.</p>
           <section className={styles.panel}>
-            <h2>Booked days in this week</h2>
-            <div className={styles.days}>{data.bookingDays.length ? data.bookingDays.map((date) =>
-              <Link key={date} href={`/dashboard/site-visit-authorization?date=${date}`}>
-                {fmtLongDate(date)} · {bookingCount(data.visits, date)} booking(s)
-              </Link>) : <p>No active bookings were found for this week.</p>}</div>
+            <h2>Reconciliation by visit day</h2>
+            <p>Each booked day needs its own confirmed amount. Review the dated authorization before using a document again.</p>
+            {data.bookingDays.length ? <div className={styles.dayGrid}>{data.bookingDays.map((date) => {
+              const dayForms = data.datedForms.filter((item) => item.visitDate === date);
+              const approved = dayForms.filter((item) => item.status === 'Finalized' && item.actualSubmittedAt);
+              const proposals = currentEvidence.filter((item) => item.visit_date === date && item.proposed_amount !== null);
+              const documents = currentEvidence.filter((item) => item.visit_date === date);
+              const duplicateRisk = approved.length > 0 && proposals.length > 0;
+              return <article key={date} className={styles.dayCard}>
+                <div className={styles.dayHead}><strong>{fmtLongDate(date)}</strong><span>{bookingCount(data.visits, date)} booking(s)</span></div>
+                <p>{documents.length} current source document(s) · {proposals.length} proposed amount(s)</p>
+                <p>{approved.length ? `${approved.length} approved dated actual(s) · GHS ${approved.reduce((sum, item) => sum + costTotal(item, 'Act'), 0).toLocaleString('en-GH')}` : dayForms.length ? 'Dated form exists; actual still unapproved' : 'No dated authorization yet; actual unknown'}</p>
+                {duplicateRisk && <p className={styles.caution}>Possible duplicate: a dated actual is already approved. Match source references before posting another cost.</p>}
+                {proposals.length > 1 && <p className={styles.caution}>Several proposed amounts: check whether the documents describe the same expense.</p>}
+                <Link href={`/dashboard/site-visit-authorization?date=${date}`}>Review dated authorization</Link>
+              </article>;
+            })}</div> : <p>No active bookings were found for this week.</p>}
           </section>
           <div className={styles.columns}>
             <section className={styles.panel}>
