@@ -37,3 +37,71 @@
     display: none;
   }
 }
+
+@media (width < 768px) {
+  /* Match the actual top chrome even at large root text; the page
+   * editors use this variable to reserve space below the header. */
+  .shell {
+    --dashboard-header-height: 48px;
+  }
+
+  .dock {
+    container: palmstead-dock / inline-size;
+    padding: 4px max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .dockGrid {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 4px;
+  }
+
+  .dockTarget {
+    display: flex;
+    min-width: 0;
+    min-height: 48px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.15;
+  }
+
+  .dockIcon {
+    display: grid;
+    width: 36px;
+    max-width: 100%;
+    height: 24px;
+    place-items: center;
+    flex: none;
+    border-radius: 99px;
+  }
+
+  .dockLabel {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  /* This is relative to the rendered text, not the phone viewport
+   * alone. Grow labels normally and switch to two short rows before
+   * the 4-up labels would have to overlap, truncate or be shrunken. */
+  @container palmstead-dock (width < 17em) {
+    .dockGrid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-flow: row;
+    }
+
+    .dockTarget {
+      flex-direction: row;
+      justify-content: flex-start;
+      text-align: start;
+      gap: 4px;
+    }
+  }
+}

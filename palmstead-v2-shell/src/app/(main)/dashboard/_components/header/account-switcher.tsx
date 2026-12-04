@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+
+import { cn } from "cn";
 import { useRouter } from "next/navigation";
 
 import { LogOut, Settings } from "lucide-react";
@@ -15,6 +17,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { getInitials } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth/auth-store";
+
+import styles from "./header-shell.module.css";
 
 // Was a fake multi-account switcher (a hardcoded list of two demo
 // users). Palmstead has exactly one real signed-in staff member per
@@ -46,7 +50,12 @@ export function AccountSwitcher() {
           </Avatar>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="min-w-56 space-y-1 rounded-lg" side="bottom" align="end" sideOffset={4}>
+      <DropdownMenuContent
+        className={cn("min-w-56 space-y-1 rounded-lg", styles.accountMenu)}
+        side="bottom"
+        align="end"
+        sideOffset={4}
+      >
         <div className="flex w-full items-center gap-2 px-2 py-1.5">
           <Avatar className="size-9 rounded-lg">
             <AvatarFallback>{getInitials(profile.name)}</AvatarFallback>
