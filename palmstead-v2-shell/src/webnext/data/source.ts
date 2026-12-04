@@ -1210,6 +1210,7 @@ export interface DataSource {
   // same as SVE Management (canViewClientDatabase(): manager/elias/
   // emmanuel/elizabeth, confirmed live via wvf_staff_sel/ins/upd RLS).
   weeklyVisitForms: {
+    get(weekStart: string, visitDate: string): Promise<WeeklyVisitForm | null>;
     getOrCreate(weekStart: string, visitDate: string): Promise<WeeklyVisitForm>;
     saveCosts(id: string, patch: WeeklyVisitFormCostPatch, expectedUpdatedAt: string | null): Promise<WeeklyVisitForm>;
     approveEstimate(id: string): Promise<WeeklyVisitForm>;
@@ -4257,6 +4258,16 @@ function createLiveDataSource(): DataSource {
       },
     },
     weeklyVisitForms: {
+      async get(weekStart, visitDate) {
+        const { data, error } = await requireClient()
+          .from("weekly_visit_forms")
+          .select("*")
+          .eq("week_start", weekStart)
+          .eq("visit_date", visitDate)
+          .maybeSingle();
+        if (error) throw error;
+        return data ? mapWeeklyVisitFormRow(data) : null;
+      },
       async getOrCreate(weekStart, visitDate) {
         const client = requireClient();
         const { data, error } = await client

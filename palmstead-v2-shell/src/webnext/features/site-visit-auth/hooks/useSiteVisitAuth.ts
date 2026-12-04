@@ -22,7 +22,17 @@ export function useWeeklyVisitForm(weekStart: string, visitDate: string) {
   const demoMode = useSessionStore((s) => s.demoMode);
   return useQuery({
     queryKey: ['weeklyVisitForm', weekStart, visitDate],
-    queryFn: () => getDataSource(demoMode).weeklyVisitForms.getOrCreate(weekStart, visitDate),
+    queryFn: () => getDataSource(demoMode).weeklyVisitForms.get(weekStart, visitDate),
+  });
+}
+
+export function useStartWeeklyVisitForm() {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ weekStart, visitDate }: { weekStart: string; visitDate: string }) =>
+      getDataSource(demoMode).weeklyVisitForms.getOrCreate(weekStart, visitDate),
+    onSuccess: (form) => qc.setQueryData(['weeklyVisitForm', form.weekStart, form.visitDate], form),
   });
 }
 
