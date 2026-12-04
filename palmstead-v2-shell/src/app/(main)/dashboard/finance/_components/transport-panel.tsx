@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Pencil } from "lucide-react";
+import { CalendarDays, Pencil, ShieldCheck } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +28,14 @@ type Target = {
   created_at: string;
 };
 type Row = { staff: Staff; target: Target | null; weeks: TransportWeek[]; warning: string | null };
+type TransportRun = {
+  id: string; month: string; version: number; status: "draft" | "submitted" | "approved" | "rejected";
+  total_pesewas: number; staff_count: number; week_count: number; created_by: string;
+  created_at: string; submitted_at: string | null; reviewed_by: string | null;
+  reviewed_at: string | null; review_note: string;
+};
+type Allocation = { profile_id: string; payout_date: string; amount_pesewas: number };
+type RunEvent = { id: string; from_status: string | null; to_status: string; actor_id: string; note: string; created_at: string };
 
 function money(pesewas: number): string {
   return `GHS ${(pesewas / 100).toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -63,12 +71,34 @@ async function loadTransport(): Promise<{ staff: Staff[]; targets: Target[] }> {
   return { staff: (staffResult.data ?? []) as Staff[], targets: (targetResult.data ?? []) as Target[] };
 }
 
+async function loadRun(month: string): Promise<{ run: TransportRun | null; allocations: Allocation[]; events: RunEvent[]; actor: string }> {
+  const client = requireSupabase();
+  const user = await client.auth.getUser();
+  if (!user.data.user) throw new Error("Sign in to review transportation schedules.");
+  const { data: runs, error } = await client.from("finance_transport_runs").select("*")
+    .eq("month", `${month}-01`).order("version", { ascending: false }).limit(1);
+  if (error) throw error;
+  const run = (runs?.[0] ?? null) as TransportRun | null;
+  if (!run) return { run: null, allocations: [], events: [], actor: user.data.user.id };
+  const [allocations, events] = await Promise.all([
+    client.from("finance_transport_allocations").select("profile_id,payout_date,amount_pesewas")
+      .eq("run_id", run.id).order("payout_date"),
+    client.from("finance_transport_run_events").select("id,from_status,to_status,actor_id,note,created_at")
+      .eq("run_id", run.id).order("created_at"),
+  ]);
+  if (allocations.error) throw allocations.error;
+  if (events.error) throw events.error;
+  return { run, allocations: (allocations.data ?? []) as Allocation[],
+    events: (events.data ?? []) as RunEvent[], actor: user.data.user.id };
+}
+
 export function TransportPanel() {
   const [month, setMonth] = useState(currentMonth);
   const [editing, setEditing] = useState<Staff | null>(null);
   const [cedis, setCedis] = useState("");
   const [reason, setReason] = useState("");
   const [notice, setNotice] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
   const queryClient = useQueryClient();
   const access = useQuery({
     queryKey: ["finance-transport-manage-access"],
@@ -82,6 +112,20 @@ export function TransportPanel() {
     queryKey: ["finance-transport-targets"],
     queryFn: loadTransport,
     enabled: access.data === true,
+  });
+  const runQuery = useQuery({
+    queryKey: ["finance-transport-run", month],
+    queryFn: () => loadRun(month),
+    enabled: access.data === true,
+  });
+  const mySchedule = useQuery({
+    queryKey: ["finance-my-transport", month],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc("finance_my_transport_schedule", { p_month: `${month}-01` });
+      if (error) throw error;
+      return (data ?? []) as Array<{ payout_date: string; amount_pesewas: number; run_status: string }>;
+    },
+    enabled: access.data === false,
   });
   const save = useMutation({
     mutationFn: async () => {
@@ -121,12 +165,55 @@ export function TransportPanel() {
   }));
   const maxWeek = Math.max(1, ...weekTotals.map((week) => week.amount));
   const selectedHistory = (transport.data?.targets ?? []).filter((item) => item.profile_id === editing?.id);
+  const activeRun = runQuery.data?.run ?? null;
+  const canCreate = !runQuery.isLoading && !runQuery.error && rows.length > 0 && configured === rows.length && !rows.some((row) => row.warning)
+    && (!activeRun || activeRun.status === "rejected");
+  const createRun = useMutation({
+    mutationFn: async () => {
+      if (!canCreate) throw new Error("Set valid targets for every active staff member first.");
+      const allocations = rows.flatMap((row) => row.weeks.map((week) => ({
+        profile_id: row.staff.id, payout_date: week.date, amount_pesewas: week.amountPesewas,
+      })));
+      const { error } = await requireSupabase().rpc("finance_create_transport_run", {
+        p_month: `${month}-01`, p_allocations: allocations,
+      });
+      if (error) throw error;
+    },
+    onSuccess: async () => {
+      setNotice("Schedule draft saved. A separate reviewer must approve it before it can be issued.");
+      await queryClient.invalidateQueries({ queryKey: ["finance-transport-run", month] });
+    },
+  });
+  const advanceRun = useMutation({
+    mutationFn: async (action: "submit" | "approve" | "reject") => {
+      if (!activeRun) throw new Error("Choose a saved schedule.");
+      const { error } = await requireSupabase().rpc("finance_advance_transport_run", {
+        p_run_id: activeRun.id, p_action: action, p_note: reviewNote.trim(),
+      });
+      if (error) throw error;
+      return action;
+    },
+    onSuccess: async (action) => {
+      setReviewNote("");
+      setNotice(`Schedule ${action === "submit" ? "submitted for independent review" : action === "approve" ? "approved and issued" : "rejected for revision"}. No payment was made.`);
+      await queryClient.invalidateQueries({ queryKey: ["finance-transport-run", month] });
+    },
+  });
 
   if (access.isLoading) return <p role="status">Checking transportation access…</p>;
   if (access.error) return <p role="alert">Transportation access could not be checked. Try reloading this page.</p>;
-  if (!access.data) return <Alert><AlertTitle>Transportation</AlertTitle><AlertDescription>
-    Management is preparing the company schedule. Issued personal schedules will appear here after the approval and payment workflow is released.
-  </AlertDescription></Alert>;
+  if (!access.data) return <section className="space-y-4" aria-label="My transportation">
+    <div><h2 className="text-2xl font-semibold">My transportation</h2><p className="text-muted-foreground text-sm">Only your approved schedule is shown here. A scheduled amount does not mean it has been paid.</p></div>
+    <Field className="max-w-44"><FieldLabel htmlFor="my-transport-month">Month</FieldLabel>
+      <Input id="my-transport-month" type="month" min="2020-01" value={month} onChange={(event) => setMonth(event.target.value)} /></Field>
+    {mySchedule.isLoading && <p role="status">Checking your issued schedule…</p>}
+    {mySchedule.error && <p role="alert" className="text-destructive">Could not load your schedule. Please reload.</p>}
+    {mySchedule.data?.length === 0 && <Alert><AlertTitle>No issued schedule</AlertTitle><AlertDescription>Management has not approved a transportation schedule for this month.</AlertDescription></Alert>}
+    {!!mySchedule.data?.length && <Card><CardHeader><CardTitle>Approved weekly schedule</CardTitle><CardDescription>These are planned amounts, not payment confirmations.</CardDescription></CardHeader>
+      <CardContent><div className="space-y-2">{mySchedule.data.map((week) => <div key={week.payout_date} className="flex justify-between gap-3 border-b py-2 text-sm"><span>{week.payout_date}</span><strong>{money(Number(week.amount_pesewas))}</strong></div>)}</div>
+        <p className="pt-4 font-semibold">Monthly total: {money(mySchedule.data.reduce((sum, week) => sum + Number(week.amount_pesewas), 0))}</p>
+      </CardContent></Card>}
+  </section>;
 
   return <section className="flex min-w-0 flex-col gap-5 pb-8" aria-label="Staff transportation">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -154,6 +241,34 @@ export function TransportPanel() {
         <Card><CardHeader><CardDescription>Targets set</CardDescription><CardTitle>{configured} / {rows.length}</CardTitle></CardHeader></Card>
         <Card><CardHeader><CardDescription>Monthly draft total</CardDescription><CardTitle>{money(planned)}</CardTitle></CardHeader></Card>
       </div>
+      <Card><CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5" /> Schedule review</CardTitle>
+        <CardDescription>Save a draft, submit it, then have another authorized finance reviewer approve it. Approval issues the schedule; payment remains a separate future step.</CardDescription></CardHeader>
+        <CardContent className="space-y-3">
+          {runQuery.isLoading && <p role="status">Loading schedule review…</p>}
+          {runQuery.error && <p role="alert" className="text-destructive">Could not load the saved schedule. Please reload.</p>}
+          {!activeRun && <p className="text-muted-foreground text-sm">No saved schedule for {month}.</p>}
+          {activeRun && <div className="space-y-2 text-sm">
+            <p><Badge variant="outline">Version {activeRun.version} · {activeRun.status}</Badge> <strong>{money(Number(activeRun.total_pesewas))}</strong> across {activeRun.staff_count} staff and {activeRun.week_count} Fridays.</p>
+            <p className="text-muted-foreground">Created {new Date(activeRun.created_at).toLocaleString("en-GB")} by {transport.data.staff.find((staff) => staff.id === activeRun.created_by)?.name ?? "Finance reviewer"}.</p>
+            {activeRun.reviewed_at && <p className="text-muted-foreground">Reviewed {new Date(activeRun.reviewed_at).toLocaleString("en-GB")}: {activeRun.review_note || activeRun.status}.</p>}
+            <details><summary className="cursor-pointer">Review weekly allocations</summary><div className="mt-2 max-h-60 overflow-auto rounded-md border p-3">
+              {activeRun && runQuery.data?.allocations.map((item, index) => <p key={`${item.profile_id}-${item.payout_date}`} className={index ? "border-t py-1" : "py-1"}>
+                {transport.data.staff.find((staff) => staff.id === item.profile_id)?.name ?? "Staff"} · {item.payout_date} · {money(Number(item.amount_pesewas))}</p>)}</div></details>
+            <details><summary className="cursor-pointer">Approval history</summary><div className="mt-2 space-y-1 text-muted-foreground">
+              {runQuery.data?.events.map((event) => <p key={event.id}>{new Date(event.created_at).toLocaleString("en-GB")} · {event.to_status} · {transport.data.staff.find((staff) => staff.id === event.actor_id)?.name ?? "Finance reviewer"}{event.note ? ` · ${event.note}` : ""}</p>)}</div></details>
+          </div>}
+          {canCreate && <Button disabled={createRun.isPending} onClick={() => createRun.mutate()}>Save this schedule as draft</Button>}
+          {activeRun?.status === "draft" && activeRun.created_by === runQuery.data?.actor && <Button disabled={advanceRun.isPending} onClick={() => advanceRun.mutate("submit")}>Submit for review</Button>}
+          {activeRun?.status === "submitted" && activeRun.created_by !== runQuery.data?.actor && <Button disabled={advanceRun.isPending} onClick={() => advanceRun.mutate("approve")}>Approve and issue schedule</Button>}
+          {activeRun?.status === "submitted" && activeRun.created_by === runQuery.data?.actor && <p className="text-muted-foreground text-sm">Waiting for another authorized finance reviewer. Assign a finance head or payroll administrator in Accounting Settings if needed.</p>}
+          {activeRun && (activeRun.status === "draft" || activeRun.status === "submitted") && <div className="flex flex-wrap items-end gap-2">
+            <Field className="max-w-sm"><FieldLabel htmlFor="transport-review-note">Reason to reject</FieldLabel><Input id="transport-review-note" maxLength={1000} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Explain the revision needed" /></Field>
+            <Button variant="outline" disabled={advanceRun.isPending || reviewNote.trim().length < 8} onClick={() => advanceRun.mutate("reject")}>Reject draft</Button>
+          </div>}
+          {(createRun.error || advanceRun.error) && <p role="alert" className="text-destructive text-sm">{String(createRun.error ?? advanceRun.error)}</p>}
+          {!canCreate && !activeRun && <p className="text-muted-foreground text-sm">Set a valid target for every active staff member before saving a schedule.</p>}
+        </CardContent>
+      </Card>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.8fr)_minmax(260px,1fr)]">
         <Card className="min-w-0">
           <CardHeader>
