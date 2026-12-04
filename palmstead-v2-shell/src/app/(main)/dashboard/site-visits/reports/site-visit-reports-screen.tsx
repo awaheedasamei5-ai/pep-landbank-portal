@@ -32,7 +32,7 @@ type VisitAllocation = {visit_id:string;agent_key:string;lead_id:string|null;amo
 type LeadOwner = {id:string;agent_key:string};
 type PipelinePool = 'personal'|'company'|'unlinked'|'unknown';
 type DayForm = {
-  id:string;visit_date:string|null;status:string;approved_by:string|null;finalized_at:string|null;actual_submitted_at:string|null;
+  id:string;week_start:string;visit_date:string|null;status:string;approved_by:string|null;finalized_at:string|null;actual_submitted_at:string|null;
   vehicle_rental_est:number|null;drivers_tip_est:number|null;fuel_est:number|null;refreshment_est:number|null;tnt_est:number|null;
   vehicle_rental_act:number|null;drivers_tip_act:number|null;fuel_act:number|null;refreshment_act:number|null;tnt_act:number|null;
 };
@@ -51,15 +51,17 @@ async function allPages<T>(make:(from:number,to:number)=>PromiseLike<{data:T[]|n
 async function loadVisits(key:string,manager:boolean,from:string,to:string,staffKey:string):Promise<VisitData>{
   const db=requireSupabase();
   const scope=manager?staffKey:key;
-  const [visits,staff,forms]=await Promise.all([
+  const [visits,staff,datedForms,legacyForms]=await Promise.all([
     allPages<Visit>((a,b)=>{
       let q=db.from('site_visits').select('id,agent_key,agent_name,name,site,visit_date,visit_time,status,source,attended,deleted_at,feedback_after,lead_id,rescheduled_at,created_at').gte('visit_date',from).lte('visit_date',to).order('visit_date',{ascending:false});
       if(scope) q=q.eq('agent_key',scope);
       return q.range(a,b);
     }),
     manager?db.from('profiles').select('agent_key,name,active').neq('role','manager').order('name').then(({data,error})=>{if(error)throw new Error(error.message);return(data??[]) as Staff[]}):Promise.resolve([] as Staff[]),
-    manager?allPages<DayForm>((a,b)=>db.from('weekly_visit_forms').select('id,visit_date,status,approved_by,finalized_at,actual_submitted_at,vehicle_rental_est,drivers_tip_est,fuel_est,refreshment_est,tnt_est,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act').gte('visit_date',from).lte('visit_date',to).order('visit_date',{ascending:false}).order('id').range(a,b)):Promise.resolve([] as DayForm[]),
+    manager?allPages<DayForm>((a,b)=>db.from('weekly_visit_forms').select('id,week_start,visit_date,status,approved_by,finalized_at,actual_submitted_at,vehicle_rental_est,drivers_tip_est,fuel_est,refreshment_est,tnt_est,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act').gte('visit_date',from).lte('visit_date',to).order('visit_date',{ascending:false}).order('id').range(a,b)):Promise.resolve([] as DayForm[]),
+    manager?allPages<DayForm>((a,b)=>db.from('weekly_visit_forms').select('id,week_start,visit_date,status,approved_by,finalized_at,actual_submitted_at,vehicle_rental_est,drivers_tip_est,fuel_est,refreshment_est,tnt_est,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act').is('visit_date',null).gte('week_start',weekOf(from)).lte('week_start',to).order('week_start',{ascending:false}).order('id').range(a,b)):Promise.resolve([] as DayForm[]),
   ]);
+  const forms=[...datedForms,...legacyForms];
   const inviteRows:Invite[]=[];
   const allocations:VisitAllocation[]=[];
   const paymentRows:ApprovedPayment[]=[];
@@ -142,6 +144,8 @@ const COST_CATEGORIES=[
 ] as const;
 function logisticsFor(visits:Visit[],forms:DayForm[]){
   const activeDays=new Set(visits.filter((visit)=>!visit.deleted_at).map((visit)=>visit.visit_date));
+  const activeWeeks=new Set([...activeDays].map(weekOf));
+  const legacyForms=forms.filter((form)=>!form.visit_date&&activeWeeks.has(form.week_start));
   const matching=forms.filter((form)=>form.visit_date&&activeDays.has(form.visit_date));
   const coveredDays=new Set(matching.map((form)=>form.visit_date));
   const isApprovedActual=(form:DayForm)=>form.status==='Finalized'&&!!form.approved_by&&!!form.actual_submitted_at;
@@ -157,6 +161,7 @@ function logisticsFor(visits:Visit[],forms:DayForm[]){
   return {
     activeDays:activeDays.size,coveredDays:coveredDays.size,missingDays:activeDays.size-coveredDays.size,
     approvedDays:approvedDays.size,unconfirmedActualDays:activeDays.size-approvedDays.size,legacyUnconfirmedDays:legacyUnconfirmedDays.size,
+    undatedLegacyForms:legacyForms.length,undatedLegacyEstimates:legacyForms.reduce((sum,form)=>sum+COST_CATEGORIES.reduce((part,[,estimatedKey])=>part+Number(form[estimatedKey]??0),0),0),
     categories,
     estimated:categories.reduce((sum,row)=>sum+row.estimated,0),
     enteredActual:categories.reduce((sum,row)=>sum+row.enteredActual,0),
@@ -494,6 +499,7 @@ export function SiteVisitReportsScreen(){
           ['Scheduled days with active visits',logistics.activeDays],['Days with an authorization form',logistics.coveredDays],
           ['Days without a dated form',logistics.missingDays],['Days with approved actual costs',logistics.approvedDays],
           ['Days with actual cost unconfirmed',logistics.unconfirmedActualDays],['Legacy finalized days without submitted actuals',logistics.legacyUnconfirmedDays],
+          ['Undated legacy weekly forms — actual unknown',logistics.undatedLegacyForms],['Their old estimates — not approved costs','GHS '+logistics.undatedLegacyEstimates.toLocaleString('en-GH')],
           ['Estimated day costs','GHS '+logistics.estimated.toLocaleString('en-GH')],
           ['Actual amounts entered','GHS '+logistics.enteredActual.toLocaleString('en-GH')],
           ['Approved actual costs','GHS '+logistics.approvedActual.toLocaleString('en-GH')],
@@ -505,7 +511,7 @@ export function SiteVisitReportsScreen(){
         y=nextY(doc,y);
         if(y>250){doc.addPage();y=20}
         doc.setFontSize(8);
-        const note='These are whole-day form amounts, even when a staff or site filter is selected. Approved actual requires a submitted actual and Management finalization. Unconfirmed actual spending is unknown, not zero. Amounts are not per-client costs or proof of payment. Older forms without a visit date cannot be matched.';
+        const note='These are whole-day form amounts, even when a staff or site filter is selected. Approved actual requires a submitted actual and Management finalization. Undated legacy weekly forms are counted separately when their week contains a filtered visit; their estimates are not actual spending. Unconfirmed actual spending is unknown, not zero. Amounts are not per-client costs or proof of payment.';
         const lines=doc.splitTextToSize(note,180) as string[];
         doc.text(lines,14,y);y+=lines.length*5+8;
       }
@@ -602,11 +608,12 @@ export function SiteVisitReportsScreen(){
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{([
           ['Scheduled days with active visits',logistics.activeDays],['Days with a dated authorization form',logistics.coveredDays],
           ['Days missing a dated form',logistics.missingDays],['Days with approved actual costs',logistics.approvedDays],
-          ['Days with actual cost unconfirmed',logistics.unconfirmedActualDays],['Legacy finalized days without submitted actuals',logistics.legacyUnconfirmedDays],['Estimated day costs',ghs(logistics.estimated)],
+          ['Days with actual cost unconfirmed',logistics.unconfirmedActualDays],['Legacy finalized days without submitted actuals',logistics.legacyUnconfirmedDays],
+          ['Undated legacy weekly forms — actual unknown',logistics.undatedLegacyForms],['Their old estimates — not approved costs',ghs(logistics.undatedLegacyEstimates)],['Estimated day costs',ghs(logistics.estimated)],
           ['Actual amounts entered',ghs(logistics.enteredActual)],['Approved actual costs',ghs(logistics.approvedActual)],
         ] as const).map(([label,value])=><div key={label} className="min-w-0 rounded-lg border bg-background p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 break-words text-xl font-semibold">{value}</p></div>)}</div>
         <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead><tr className="border-b"><th className="py-2 pr-3">Cost category</th><th>Estimate</th><th>Actual entered</th><th>Approved actual</th></tr></thead><tbody>{logistics.categories.map((row)=><tr key={row.label} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{row.label}</td><td>{ghs(row.estimated)}</td><td>{ghs(row.enteredActual)}</td><td>{ghs(row.approvedActual)}</td></tr>)}</tbody></table></div>
-        <p className="mt-4 text-xs text-muted-foreground">Approved actuals require submitted spending and Management finalization. Unconfirmed days have unknown actual cost, not GHS 0. Entered actuals are form entries, not proof of payment. These whole-day amounts are not attributed to an individual staff member or client. Older forms without a visit date cannot be matched here.</p>
+        <p className="mt-4 text-xs text-muted-foreground">Approved actuals require submitted spending and Management finalization. Unconfirmed days have unknown actual cost, not GHS 0. Entered actuals are form entries, not proof of payment. These whole-day amounts are not attributed to an individual staff member or client. Undated legacy forms are shown separately when their week contains a filtered visit; their estimates do not enter approved actual or client cost totals.</p>
       </CardContent></Card>}
       <Card><CardHeader><CardTitle>Visits needing review</CardTitle></CardHeader><CardContent>
         <p className="mb-3 text-sm text-muted-foreground">Past visits with attendance, lead links, client feedback or reviewed cost evidence to check. Open a visit to review its record.</p>
