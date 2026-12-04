@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
+import { ManagementSettingsConsole, ManagementSettingsHeading, managementConsoleStyles, MANAGEMENT_SETTINGS_CONSOLE } from "../../_components/management-settings-console";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { accessDirectory, accessGroups, appBadge, capabilityLabel, supportedKeys } from "./access-directory";
@@ -125,9 +126,14 @@ export function AccessSettings() {
     }
   }
 
+  const showConsole = MANAGEMENT_SETTINGS_CONSOLE && authorized && !loading;
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5 pb-8">
-      <header className="rounded-xl border bg-muted/35 p-4 sm:p-6">
+    <div className={showConsole ? managementConsoleStyles.workspace : undefined}>
+      <div className={showConsole ? managementConsoleStyles.columns : undefined}>
+        {showConsole && <ManagementSettingsConsole current="apps" navigationPaused={!!busy || !!pending} />}
+        <div className={`mx-auto w-full min-w-0 max-w-5xl space-y-5 pb-8 ${showConsole ? managementConsoleStyles.pane : ""}`}>
+          {showConsole && <ManagementSettingsHeading current="apps" />}
+      <header className={`rounded-xl border bg-muted/35 p-4 sm:p-6 ${showConsole ? managementConsoleStyles.legacyTitle : ""}`}>
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground"><ShieldCheck className="size-4" aria-hidden="true" /> PALMSTEAD · MANAGEMENT</div>
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Staff access</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Review who can use each app or capability. Existing role and record rules stay in place unless an available override is deliberately changed.</p>
@@ -146,7 +152,7 @@ export function AccessSettings() {
             <div><dt className="text-sm font-medium">Full operational access</dt><dd className="text-xs text-muted-foreground">Can view and manage within existing scope. Not a separate approval or admin grant.</dd></div>
           </dl>
         </section>
-        <section aria-label="App directory filters" className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3 sm:p-5">
+        <section aria-label="App directory filters" className={`grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3 sm:p-5 ${showConsole ? managementConsoleStyles.filters : ""}`}>
           <div className="min-w-0 space-y-1.5">
             <label htmlFor="access-staff" className="text-sm font-medium">Staff member</label>
             <Select value={selected} onValueChange={setSelected} disabled={!!busy || !!pending}>
@@ -175,7 +181,7 @@ export function AccessSettings() {
         {accessGroups.map(area => {
           const apps = results.filter(app => app.group === area);
           if (!apps.length) return null;
-          return <section key={area} aria-label={area} className="overflow-hidden rounded-xl border bg-card">
+          return <section key={area} aria-label={area} className={`overflow-hidden rounded-xl border bg-card ${showConsole ? managementConsoleStyles.group : ""}`}>
             <h2 className="border-b bg-muted/35 px-4 py-3 text-sm font-semibold sm:px-5">{area}</h2>
             <ul className="divide-y">{apps.map(app => (
               <li key={app.id} className="min-w-0 space-y-2 px-4 py-3 sm:px-5">
@@ -232,6 +238,8 @@ export function AccessSettings() {
           </DialogContent>
         </Dialog>
       </>}
+        </div>
+      </div>
     </div>
   );
 }

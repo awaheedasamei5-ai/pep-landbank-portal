@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { ManagementSettingsConsole, ManagementSettingsHeading, managementConsoleStyles, MANAGEMENT_SETTINGS_CONSOLE } from "../../_components/management-settings-console";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -159,9 +160,14 @@ export function TeamSettings() {
     setReviewBusy("");
   }
 
+  const showConsole = MANAGEMENT_SETTINGS_CONSOLE && !!managerKey && !loading;
   return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <div className="flex flex-col gap-1">
+    <div className={showConsole ? managementConsoleStyles.workspace : undefined}>
+      <div className={showConsole ? managementConsoleStyles.columns : undefined}>
+        {showConsole && <ManagementSettingsConsole current="people" navigationPaused={busy || !!resetBusy || !!reviewBusy} />}
+        <div className={`flex min-w-0 flex-col gap-5 ${showConsole ? managementConsoleStyles.pane : ""}`}>
+          {showConsole && <ManagementSettingsHeading current="people" />}
+      <div className={`flex flex-col gap-1 ${showConsole ? managementConsoleStyles.legacyTitle : ""}`}>
         <h1 className="font-semibold text-2xl tracking-tight">Team roster</h1>
         <p className="text-muted-foreground text-sm">
           Invite staff and review the roster. Each person maintains their biodata in My settings.
@@ -327,6 +333,8 @@ export function TeamSettings() {
           </div>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }
