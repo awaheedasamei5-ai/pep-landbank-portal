@@ -10,7 +10,7 @@ import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { costTotal, fmtLongDate, weekEndIso } from '../lib/siteVisitAuthLogic';
 import styles from './SiteVisitCostReviewScreen.module.css';
 
-type ReviewKind = 'missing' | 'estimate' | 'upcoming' | 'actual' | 'approval' | 'legacy' | 'orphan' | 'complete';
+type ReviewKind = 'missing' | 'estimateDraft' | 'estimate' | 'upcoming' | 'actual' | 'approval' | 'legacy' | 'orphan' | 'complete';
 type ReviewRow = { date: string; visits: SiteVisit[]; form: WeeklyVisitForm | null; kind: ReviewKind };
 type UndatedForm = { form: WeeklyVisitForm; bookingDays: { date: string; count: number; hasDatedForm: boolean }[] };
 
@@ -24,12 +24,12 @@ function classify(form: WeeklyVisitForm | null, date: string, today: string, boo
   if (form.status === 'Finalized') return form.actualSubmittedAt ? 'complete' : 'legacy';
   if (bookings === 0) return 'orphan';
   if (form.actualSubmittedAt) return 'approval';
-  if (!form.estimateApprovedAt) return 'estimate';
+  if (!form.estimateApprovedAt) return amount(form, 'estimate') > 0 ? 'estimate' : 'estimateDraft';
   return date > today ? 'upcoming' : 'actual';
 }
 
 const labels: Record<ReviewKind, string> = {
-  missing: 'Estimate not started', estimate: 'Estimate needs review', upcoming: 'Approved · visit upcoming',
+  missing: 'Estimate not started', estimateDraft: 'Estimate to prepare', estimate: 'Estimate awaiting approval', upcoming: 'Approved · visit upcoming',
   actual: 'Actual spending needed', approval: 'Actual awaiting approval',
   legacy: 'Legacy actual unconfirmed', orphan: 'No active booking · inspect', complete: 'Actual approved',
 };
@@ -74,7 +74,7 @@ export function SiteVisitCostReviewScreen() {
   const today = new Date().toISOString().slice(0, 10);
   const { rows, undatedForms, emptyHistoricalCount } = useMemo(() => buildRows(data?.forms ?? [], data?.visits ?? [], today), [data, today]);
   const legacyFinalizedCount = undatedForms.filter(({ form }) => form.status === 'Finalized' && !form.actualSubmittedAt).length;
-  const needsAction = rows.filter((row) => row.kind === 'missing' || row.kind === 'estimate' || row.kind === 'actual' || row.kind === 'approval' || row.kind === 'legacy' || row.kind === 'orphan');
+  const needsAction = rows.filter((row) => row.kind === 'missing' || row.kind === 'estimateDraft' || row.kind === 'estimate' || row.kind === 'actual' || row.kind === 'approval' || row.kind === 'legacy' || row.kind === 'orphan');
   const visible = filter === 'all' ? rows : filter === 'exceptions' ? rows.filter((row) => row.kind === 'legacy' || row.kind === 'orphan') : needsAction;
 
   return <main className={styles.wrap}>
@@ -88,7 +88,7 @@ export function SiteVisitCostReviewScreen() {
       {error && <section role="alert" className={styles.notice}>Could not load the review queue. <button type="button" onClick={() => void refetch()}>Try again</button></section>}
       {data && <>
         <div className={styles.metrics}>
-          <div><strong>{needsAction.length}</strong><span>Dated visits needing action</span></div>
+          <div><strong>{needsAction.length}</strong><span>Dated records needing action</span></div>
           <div><strong>{rows.filter((row) => row.kind === 'approval').length}</strong><span>Actuals awaiting approval</span></div>
           <div><strong>{undatedForms.length}</strong><span>Undated forms to reconcile</span></div>
         </div>
