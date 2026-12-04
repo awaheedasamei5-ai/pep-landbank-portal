@@ -1,0 +1,69 @@
+.footprint {
+  container: banner-footprint / inline-size;
+  border-radius: .75rem;
+  background: var(--card);
+}
+.title {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin-block-end: .3rem;
+  font-weight: 650;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.title svg { flex: none; color: var(--primary); }
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: .45rem;
+}
+.summary > div {
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+  padding: .55rem .65rem;
+  overflow-wrap: anywhere;
+}
+.summary dt { font-size: .7rem; color: var(--muted-foreground); }
+.summary dd { font-size: 1.125rem; line-height: 1.25; font-weight: 650; font-variant-numeric: tabular-nums; }
+.filters { gap: .3rem; }
+.filters > button[aria-pressed="true"] { border: 1px solid var(--border); }
+.preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .65rem;
+  align-items: start;
+  min-inline-size: 0;
+}
+.map { isolation: isolate; }
+.register {
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.register h3 { padding: .6rem .65rem; font-size: .8rem; font-weight: 650; border-block-end: 1px solid var(--border); }
+.register ul {
+  max-block-size: 12.6rem;
+  overflow: auto;
+}
+.register li + li { border-block-start: 1px solid var(--border); }
+.register a {
+  position: relative;
+  display: grid;
+  gap: .12rem;
+  min-inline-size: 0;
+  padding: .52rem 1.55rem .52rem .65rem;
+  color: var(--muted-foreground);
+  font-size: .7rem;
+  line-height: 1.25;
+}
+.register a:hover { background: var(--muted); }
+.register a svg { position: absolute; inset: .51rem .4rem auto auto; color: var(--foreground); }
+.recordName { font-size: .8rem; color: var(--foreground); font-weight: 650; }
+.register p { padding: .65rem; font-size: .78rem; color: var(--muted-foreground); }
+.footprint :is(a, button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@container banner-footprint (width >= 31rem) {
+  .preview { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+}
