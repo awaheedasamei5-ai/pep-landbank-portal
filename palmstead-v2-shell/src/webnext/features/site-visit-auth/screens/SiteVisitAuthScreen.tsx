@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Calendar, Download, X } from 'lucide-react';
+import Link from 'next/link';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
 import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useStartWeeklyVisitForm, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
@@ -71,6 +72,7 @@ export function SiteVisitAuthScreen() {
     <div className={styles.wrap}>
       <h1 className={styles.title}>Site Visit Authorization</h1>
       <p className={styles.sub}>Pick a day, estimate and reconcile that day&apos;s site-visit costs, then get Management&apos;s approval.</p>
+      {profile?.role === 'manager' && <Link className={styles.reviewLink} href="/dashboard/site-visit-authorization/review">Open Management cost review →</Link>}
 
       <div className={styles.weekCard}>
         <div className={styles.weekTop}>
