@@ -15,6 +15,7 @@ const tabs = [
   "expenses",
   "commission",
   "payroll",
+  "transportation",
   "vaults",
   "budgets",
   "requests",
@@ -46,4 +47,5 @@ export function AccountingTabs({ children }: { children: ReactNode }) {
     </Tabs>
   );
 }
+
 

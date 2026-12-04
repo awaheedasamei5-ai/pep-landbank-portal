@@ -13,6 +13,7 @@ import { PayrollPanel } from "./_components/payroll-panel";
 import { ReportsPanel } from "./_components/reports-panel";
 import { RequestsPanel } from "./_components/requests-panel";
 import { SettingsPanel } from "./_components/settings-panel";
+import { TransportPanel } from "./_components/transport-panel";
 import { VaultsPanel } from "./_components/vaults-panel";
 import { VendorsPanel } from "./_components/vendors-panel";
 
@@ -57,6 +58,10 @@ export default function Page() {
           <PayrollPanel />
         </TabsContent>
 
+        <TabsContent value="transportation">
+          <TransportPanel />
+        </TabsContent>
+
         <TabsContent value="vaults">
           <VaultsPanel />
         </TabsContent>
@@ -84,4 +89,5 @@ export default function Page() {
     </div>
   );
 }
+
 
