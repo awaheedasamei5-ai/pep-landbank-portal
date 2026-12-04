@@ -61,6 +61,11 @@ function timeInGhana(value: string | null) {
   }).format(new Date(value));
 }
 
+function hasUsableGhanaMobile(value: string | null) {
+  const digits = (value ?? "").replace(/\D/g, "");
+  return /^0\d{9}$/.test(digits) || /^233\d{9}$/.test(digits);
+}
+
 export function OperationsReminderHealthScreen() {
   const profile = useAuthStore((state) => state.profile);
   const isManager = profile?.role === "manager" && profile.active;
@@ -72,6 +77,21 @@ export function OperationsReminderHealthScreen() {
       const { data, error } = await requireSupabase().rpc("get_operations_task_reminder_health");
       if (error) throw error;
       return data as ReminderHealth;
+    },
+  });
+  const phoneReadiness = useQuery({
+    queryKey: ["operationsTaskReminderPhoneReadiness"],
+    enabled: isManager,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from("profiles")
+        .select("name,phone").eq("active", true).eq("role", "agent").order("name");
+      if (error) throw error;
+      const staff = data ?? [];
+      return {
+        total: staff.length,
+        missing: staff.filter((person) => !hasUsableGhanaMobile(person.phone)).map((person) => person.name),
+      };
     },
   });
 
@@ -124,6 +144,23 @@ export function OperationsReminderHealthScreen() {
           <AlertTitle>Reminder records could not be loaded</AlertTitle>
           <AlertDescription>
             {health.error instanceof Error ? health.error.message : "Check your connection and refresh."}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {phoneReadiness.isError && (
+        <Alert variant="destructive">
+          <AlertTitle>Staff mobile readiness could not be checked</AlertTitle>
+          <AlertDescription>Refresh this page before relying on SMS reminders for a new assignment.</AlertDescription>
+        </Alert>
+      )}
+
+      {phoneReadiness.data && phoneReadiness.data.missing.length > 0 && (
+        <Alert variant="destructive">
+          <AlertTitle>{phoneReadiness.data.missing.length} of {phoneReadiness.data.total} active staff cannot receive task SMS</AlertTitle>
+          <AlertDescription>
+            Missing or invalid Ghana mobile numbers: {phoneReadiness.data.missing.join(", ")}. Ask each person to add
+            their number in My settings. The reminder worker checks the latest profile number when it sends a text.
           </AlertDescription>
         </Alert>
       )}
@@ -230,3 +267,4 @@ export function OperationsReminderHealthScreen() {
     </div>
   );
 }
+
