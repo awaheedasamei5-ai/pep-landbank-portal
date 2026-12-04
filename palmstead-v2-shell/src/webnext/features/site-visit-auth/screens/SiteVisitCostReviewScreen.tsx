@@ -107,6 +107,9 @@ export function SiteVisitCostReviewScreen() {
                 <Link key={day.date} href={`/dashboard/site-visit-authorization?date=${day.date}`}>
                   {fmtLongDate(day.date)} · {day.count} booking{day.count === 1 ? '' : 's'} · {day.hasDatedForm ? 'dated form exists' : 'dated form not started'} <ArrowUpRight size={13} aria-hidden="true" />
                 </Link>) : <span>No active bookings in this week.</span>}</div>
+              <Link href={`/dashboard/site-visit-authorization/review/${form.id}`} className={styles.evidenceLink}>
+                Review source evidence <ArrowUpRight size={14} aria-hidden="true" />
+              </Link>
             </div>)}
           </section>}
           {visible.map((row) => <Link key={row.date} className={styles.row} href={`/dashboard/site-visit-authorization?date=${row.date}`}>
