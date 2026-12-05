@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { EventInput } from '@fullcalendar/react';
 import { MiniEventCalendar } from '@/components/mini-event-calendar';
+import { classifyAttendanceDay, siteVisitLeaveLabel } from '../lib/siteVisitAttendanceLeave';
 import type { DayCell } from '../hooks/useAttendanceMonth';
 
 const STATUS_COLOR: Record<string, string> = {
@@ -10,6 +11,7 @@ const STATUS_COLOR: Record<string, string> = {
   late: 'var(--destructive)',
   absent: 'var(--muted-foreground)',
   leave: 'var(--primary)',
+  siteVisitLeave: 'var(--color-violet-500)',
   weekend: 'var(--muted)',
 };
 
@@ -25,11 +27,12 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
   if (!cells.length) return null;
 
   const events: EventInput[] = cells
-    .filter((cell) => !cell.isFuture)
+    .filter((cell) => !cell.isFuture || cell.isOnSiteVisitLeave)
     .map((cell) => {
-      const status = cell.isOnLeave ? 'leave' : !cell.isWorkday ? 'weekend' : cell.record?.signInAt ? (cell.isLate ? 'late' : 'onTime') : 'absent';
+      const status = classifyAttendanceDay({...cell,hasCheckIn:!!cell.record?.signInAt});
       return { start: cell.date, allDay: true, display: 'background', color: STATUS_COLOR[status] };
     });
+  const approvedDays = cells.filter((cell) => cell.isOnSiteVisitLeave).map((cell) => cell.dayOfMonth);
   const monthStart = cells[0].date;
   const monthEndExclusive = new Date(`${cells[cells.length - 1].date}T00:00:00`);
   monthEndExclusive.setDate(monthEndExclusive.getDate() + 1);
@@ -58,7 +61,11 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
         <span className="flex items-center gap-1.5">
           <i className="inline-block size-2 rounded-full bg-primary" /> Leave
         </span>
+        {approvedDays.length > 0 && <span className="flex items-center gap-1.5">
+          <i className="inline-block size-2 rounded-full bg-violet-500" /> {siteVisitLeaveLabel}
+        </span>}
       </div>
+      {approvedDays.length > 0 && <p className="mt-2 text-center text-xs text-muted-foreground">{siteVisitLeaveLabel} {approvedDays.length === 1 ? 'day' : 'days'}: {approvedDays.join(', ')}</p>}
     </div>
   );
 }

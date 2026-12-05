@@ -1,6 +1,7 @@
 "use client";
 
 import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
 import { ClipboardEdit, ClipboardList, Settings, Siren } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,6 +9,10 @@ import { PageHeader } from '@/components/page-header';
 import { StatCard } from '@/components/stat-card';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
 import { TeamTodayCard } from '../components/TeamTodayCard';
+import { useSessionStore } from '../../../auth/useSessionStore';
+import { loadSiteVisitAttendanceLeave } from '../lib/loadSiteVisitAttendanceLeave';
+import { detectAttendancePatterns } from '../lib/attendanceRosterLogic';
+import { accraDay, siteVisitLeaveKey } from '../lib/siteVisitAttendanceLeave';
 import { AttendanceSuggestions } from '../components/AttendanceSuggestions';
 
 // Attendance plan Part 4 -- "Management's real question is almost never
@@ -19,6 +24,20 @@ import { AttendanceSuggestions } from '../components/AttendanceSuggestions';
 // same treatment Leave's Management screens already got.
 export function AttendanceManagementScreen() {
   const mgmt = useAttendanceManagement();
+  const profile = useSessionStore((state) => state.profile);
+  const demoMode = useSessionStore((state) => state.demoMode);
+  const today = accraDay(new Date());
+  const from = accraDay(new Date(Date.now() - 31 * 86_400_000));
+  const approvedLeave = useQuery({
+    queryKey: ['attendanceSiteVisitLeave',profile?.key,'team',from,today],
+    enabled: !!profile?.key && profile.role === 'manager' && !demoMode,
+    queryFn: () => loadSiteVisitAttendanceLeave(from,today,null),
+  });
+  const validLeave = !demoMode && approvedLeave.isSuccess ? approvedLeave.data : [];
+  const excused = new Set(validLeave.map((day) => siteVisitLeaveKey(day.staff_key, day.leave_date)));
+  const suggestions = demoMode ? mgmt.suggestions : approvedLeave.isSuccess
+    ? detectAttendancePatterns(mgmt.recent30.filter((row) => !excused.has(siteVisitLeaveKey(row.staffKey,row.workDate))),mgmt.notes,mgmt.policy)
+    : null;
   const signedIn = mgmt.today.filter((r) => r.signInAt).length;
 
   return (
@@ -63,15 +82,19 @@ export function AttendanceManagementScreen() {
       </div>
 
       <div className="mb-6">
-        <TeamTodayCard records={mgmt.today} isLoading={mgmt.isLoadingToday} />
+        <TeamTodayCard records={mgmt.today} isLoading={mgmt.isLoadingToday}
+          approvedLeave={validLeave.filter((day) => day.leave_date === today)}
+          leaveUnavailable={!demoMode && approvedLeave.isError}
+          leaveLoading={!demoMode && approvedLeave.isPending}
+          retryLeave={() => void approvedLeave.refetch()} />
       </div>
 
-      <AttendanceSuggestions
-        suggestions={mgmt.suggestions}
+      {suggestions ? <AttendanceSuggestions
+        suggestions={suggestions}
         onIssue={async (s, reason) => {
           await mgmt.issueNote(s.staffKey, s.staffName, s.kind, reason, s.workDate);
         }}
-      />
+      /> : <p className="text-sm text-muted-foreground">Attendance suggestions are hidden until approved leave is verified.</p>}
     </div>
   );
 }

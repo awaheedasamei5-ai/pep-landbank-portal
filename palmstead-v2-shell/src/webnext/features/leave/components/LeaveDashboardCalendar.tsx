@@ -17,6 +17,7 @@ export function LeaveDashboardCalendar({
   month,
   onNavMonth,
   approvedRequests,
+  siteVisitDates = [],
   config,
   companyClosures = [],
 }: {
@@ -24,6 +25,7 @@ export function LeaveDashboardCalendar({
   month: number;
   onNavMonth: (delta: number) => void;
   approvedRequests: LeaveRequest[];
+  siteVisitDates?: string[];
   config: Config;
   companyClosures?: LeaveHoliday[];
 }) {
@@ -34,6 +36,9 @@ export function LeaveDashboardCalendar({
   const events: EventInput[] = [
     ...new Set(approvedRequests.flatMap((r) => r.dates || [])),
   ].map((d) => ({ start: d, allDay: true, display: 'background', color: 'var(--destructive)' }));
+  for (const date of new Set(siteVisitDates)) {
+    events.push({ start: date, allDay: true, title: 'Site Visit leave', color: '#6d45ac' });
+  }
   for (const [date, holiday] of holidays) {
     events.push({ start: date, allDay: true, display: 'background', color: 'var(--color-amber-500)', title: holiday.name });
   }
@@ -50,8 +55,9 @@ export function LeaveDashboardCalendar({
       />
       <div className="mt-3 flex flex-wrap justify-center gap-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
-          <i className="inline-block size-2 rounded-full bg-destructive" /> Approved leave
+          <i className="inline-block size-2 rounded-full bg-destructive" /> Approved regular leave
         </span>
+        <span className="flex items-center gap-1.5"><i className="inline-block size-2 rounded-full bg-[#6d45ac]" /> Approved Site Visit leave</span>
         <span className="flex items-center gap-1.5">
           <i className="inline-block size-2 rounded-full bg-amber-500" /> Public holiday
         </span>
