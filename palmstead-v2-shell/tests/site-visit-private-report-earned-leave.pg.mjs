@@ -24,7 +24,7 @@ try {
   create table public.sve_day_reports(id uuid primary key, visit_date date unique, site text, prepared_by text,
    status text, sent_at timestamptz, report_pdf_path text, entries jsonb);
   create table public.sve_report_links(day_report_id uuid,storage_path text,created_by text);
-  create table public.site_visits(id uuid primary key,visit_date date,site text,attended boolean,deleted_at timestamptz,visit_time text);
+  create table public.site_visits(id uuid primary key,visit_date date,site text,attended boolean,deleted_at timestamptz,visit_time text,status text default 'Pending');
   create table public.site_visit_experience_invites(id uuid primary key,site_visit_id uuid);
   create table public.site_visit_experience_submissions(id uuid primary key,invite_id uuid,overall_rating int,created_at timestamptz);
   create table storage.buckets(id text primary key,public boolean);
@@ -38,13 +38,15 @@ try {
  await ap('20261205195600_site_visit_comp_leave_notice_queue.sql');
  await db.query("insert into public.profiles values ($1,'a','A',true,'agent'),($2,'b','B',true,'agent'),($3,'m','M',true,'manager')",[A,B,M]);
  await db.query('insert into public.site_visit_duty_managers(profile_id,assigned_by) values($1,$3),($2,$3)',[A,B,M]);
+ await ap('20261205195700_site_visit_booking_roster_base.sql');
+ await ap('20261205201500_site_visit_automatic_duty_assignment.sql');
  await ap('20261205211000_site_visit_assigned_private_reports.sql');
  await ap('20261205212000_site_visit_private_reports_for_earned_leave.sql');
  async function archived(n,day){
    const [d,s,i,r]=[n,n+1,n+2,n+3].map(uid);
    await db.query(`insert into public.site_visit_manager_duties(id,duty_date,site,manager_id,manager_key,manager_name,status,created_by,submitted_at,reviewed_by,reviewed_at)
      values($1,$2,'Palm Site',$3,'a','Assignee','completed',$4,now(),$4,now())`,[d,day,A,M]);
-   await db.query("insert into public.site_visits values($1,$2,'Palm Site',true,null,'09:00')",[s,day]);
+   await db.query("insert into public.site_visits(id,visit_date,site,attended,deleted_at,visit_time) values($1,$2,'Palm Site',true,null,'09:00')",[s,day]);
    await db.query("insert into public.site_visit_experience_invites values($1,$2)",[i,s]);
    await db.query("insert into public.site_visit_experience_submissions values($1,$2,5,now())",[r,i]);
    await db.exec('set role authenticated'); await at(A);
@@ -73,6 +75,23 @@ try {
  assert.equal(await count("select count(*) from public.site_visit_comp_leave_units where request_id=$1 and used_at is not null",[request]),2);
  await db.exec('reset role');
  assert.equal(await count("select count(*) from public.site_visit_comp_leave_notice_queue where request_id=$1",[request]),2);
+ await ap('20261205230000_site_visit_sms_launch_cutoff.sql');
+ await db.query("update public.site_visit_comp_leave_notice_queue set created_at=now()-interval '2 days' where notice_kind='approved'");
+ await db.exec('set role service_role');
+ await yes("select * from public.site_visit_comp_claim_leave_notices(4)",[],'42501');
+ assert.equal(await count("select count(*) from public.site_visit_comp_claim_leave_notices_since(null,4)"),0);
+ assert.equal(await count("select count(*) from public.site_visit_comp_claim_leave_notices_since(now()-interval '1 day',4)"),0);
+ await db.exec('reset role');
+ await db.query("update public.site_visit_comp_leave_notice_queue set created_at=now() where notice_kind='approved'");
+ await db.query("update public.site_visit_comp_leave_requests set leave_date='2000-01-01'");
+ await db.exec('set role service_role');
+ assert.equal(await count("select count(*) from public.site_visit_comp_claim_leave_notices_since(now()-interval '1 day',4)"),0);
+ await db.exec('reset role');
+ await db.query("update public.site_visit_comp_leave_requests set leave_date='2099-01-06'");
+ await db.exec('set role service_role');
+ assert.equal(await count("select count(*) from public.site_visit_comp_claim_leave_notices_since(now()-interval '1 day',4)"),1);
+ assert.equal(await count("select count(*) from public.site_visit_comp_claim_leave_notices_since(now()-interval '1 day',4)"),0);
+ console.log('SMS launch cutoff, expired leave rejection, and single claim passed.');
  console.log('Private reports → exact evidence → Management approval: isolated end-to-end fixture passed.');
 } finally {
  await db.close();
