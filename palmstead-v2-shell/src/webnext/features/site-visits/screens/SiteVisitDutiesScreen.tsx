@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Plus, UserRoundCheck } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, CalendarCheck, CalendarDays, CalendarRange, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, FileCheck2, Palmtree, Plus, UserRoundCheck } from 'lucide-react';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { CompLeaveReportPicker, readCompLeaveSelection, useCompLeaveReportOptions } from '../components/CompLeaveReportPicker';
@@ -50,7 +50,7 @@ export function SiteVisitDutiesScreen() {
   useEffect(() => {
     if (!canAccess) return;
     const target = window.location.hash.slice(1);
-    if (['site-visit-roster', 'site-visit-leave', 'site-visit-duty-reports'].includes(target)) {
+    if (['site-visit-roster', 'site-visit-provisional-rota', 'site-visit-leave', 'site-visit-duty-reports'].includes(target)) {
       document.getElementById(target)?.scrollIntoView({ block: 'start' });
     }
   }, [canAccess]);
@@ -133,7 +133,8 @@ export function SiteVisitDutiesScreen() {
     if (!compAction || !canDecide || busy) return; setBusy(true); setMessage('');
     try { const { error } = await requireSupabase().rpc(compAction.request.report_evidence_required ? 'site_visit_decide_report_backed_comp_leave' : 'site_visit_decide_comp_leave',
       { p_request_id: compAction.request.id, p_approve: compAction.approve, p_note: compDecisionNote }); if (error) throw error;
-      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompUnits']}),queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']})]);
+      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompUnits']}),queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}),
+        queryClient.invalidateQueries({queryKey:['attendanceSiteVisitLeave']}), queryClient.invalidateQueries({queryKey:['attendance-report']})]);
       setCompAction(null); setCompDecisionNote(''); setMessage('Site Visit leave decision saved.');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not decide Site Visit leave.'); }
     finally { setBusy(false); }
@@ -160,26 +161,46 @@ export function SiteVisitDutiesScreen() {
   if (!profile) return <p className={styles.muted}>Sign in to see the Site Visit schedule.</p>;
   return <main className={styles.wrap}>
     <SiteVisitBackLink />
-    <header className={styles.header}><div><p className={styles.eyebrow}>Site Visit operations</p><h1>Manager duty schedule</h1><p>Plan coverage for the year, confirm completed visits, and track weekend duty evidence.</p></div><CalendarDays size={32} aria-hidden="true" /></header>
+    <header className={styles.header}>
+      <div className={styles.heroCopy}>
+        <p className={styles.eyebrow}><span /> Palmstead / Site Visits</p>
+        <h1>Manager duty schedule</h1>
+        <p>See who is covering confirmed visits, plan the next rotation, and turn verified weekend duty into time off.</p>
+      </div>
+      <div className={styles.heroSteps} aria-label="Site Visit duty workflow">
+        <div><CalendarCheck size={17} aria-hidden="true"/><span>Confirm visit</span></div>
+        <div><FileCheck2 size={17} aria-hidden="true"/><span>Complete report</span></div>
+        <div><Palmtree size={17} aria-hidden="true"/><span>Request leave</span></div>
+      </div>
+    </header>
     {accessPending && <p role="status" className={styles.muted}>Checking Site Visit duty access…</p>}
     {accessFailed && <p role="alert" className={styles.panel}>Could not check duty access. <button type="button" onClick={() => void retryAccess()}>Retry</button></p>}
     {canAccess === false && <p role="alert" className={styles.panel}>Only designated Site Visit managers and Management can view this schedule.</p>}
     {canAccess && <>
       <nav aria-label="Site Visit duty actions" className={styles.jumpLinks}>
-        <a href="/dashboard/site-visits/new">Log a site visit request</a>
-        <a href="#site-visit-roster">Duty roster</a>
-        <a href="#site-visit-duty-reports">{isManagement ? 'Duty calendar & reports' : 'My duties & reports'}</a>
-        <a href="#site-visit-leave">{isManagement && !designatedForDuty ? 'Review Site Visit leave' : 'Request Site Visit leave'}</a>
+        <a href="/dashboard/site-visits/new" className={styles.newRequest}><Plus size={18} aria-hidden="true"/><span>Log a site visit request</span><ArrowUpRight size={15} aria-hidden="true"/></a>
+        <a href="#site-visit-roster"><CalendarCheck size={18} aria-hidden="true"/><span>Confirmed roster</span><ArrowDownRight size={15} aria-hidden="true"/></a>
+        <a href="#site-visit-provisional-rota"><CalendarRange size={18} aria-hidden="true"/><span>Provisional rota</span><ArrowDownRight size={15} aria-hidden="true"/></a>
+        <a href="#site-visit-duty-reports"><FileCheck2 size={18} aria-hidden="true"/><span>{isManagement ? 'Duty calendar & reports' : 'My duties & reports'}</span><ArrowDownRight size={15} aria-hidden="true"/></a>
+        <a href="#site-visit-leave"><Palmtree size={18} aria-hidden="true"/><span>{isManagement && !designatedForDuty ? 'Review Site Visit leave' : 'Request Site Visit leave'}</span><ArrowDownRight size={15} aria-hidden="true"/></a>
       </nav>
-      <DutyRosterPreview key={`${profile.key}:${profile.role}`} isManagement={isManagement} profileScope={`${profile.key}:${profile.role}`} />
       {message && <p role="status" className={styles.message}>{message}</p>}
       <section className={styles.summary} aria-label="Duty summary">
-        <div><small>Scheduled this month</small><strong>{visible.filter((row) => row.status === 'scheduled').length}</strong></div>
-        <div><small>Awaiting review</small><strong>{(duties.data?.rows ?? []).filter((row) => row.status === 'submitted').length}</strong></div>
-        <div><small>Verified weekend duties this year</small><strong>{isManagement ? completedThisYear.length : myWeekendCompleted}</strong></div>
-        {!isManagement && <div><small>Site Visit leave days available</small><strong>{Math.floor(availableUnits / 2)}</strong></div>}
+        <div><CalendarDays size={17} aria-hidden="true"/><small>Scheduled · {monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</small><strong>{duties.data?.complete && !duties.isError ? visible.filter((row) => row.status === 'scheduled').length : '—'}</strong></div>
+        <div><Clock3 size={17} aria-hidden="true"/><small>Awaiting review · {year}</small><strong>{duties.data?.complete && !duties.isError ? duties.data.rows.filter((row) => row.status === 'submitted').length : '—'}</strong></div>
+        <div><ClipboardCheck size={17} aria-hidden="true"/><small>Verified weekend duties · {year}</small><strong>{duties.data?.complete && !duties.isError ? (isManagement ? completedThisYear.length : myWeekendCompleted) : '—'}</strong></div>
+        {!isManagement && <div><Palmtree size={17} aria-hidden="true"/><small>Site Visit leave days available</small><strong>{compUnits.isSuccess ? Math.floor(availableUnits / 2) : '—'}</strong></div>}
       </section>
-      <section id="site-visit-leave" className={styles.panel} aria-label="Site Visit compensatory leave"><div className={styles.sectionHead}><div><h2>Weekend duty leave</h2><p>Two verified Saturday or Sunday duties earn one separate working day. Dates can come from different weekends; annual leave is unaffected.</p></div></div>
+      <DutyRosterPreview key={`${profile.key}:${profile.role}`} isManagement={isManagement} profileScope={`${profile.key}:${profile.role}`} />
+      <section id="site-visit-duty-reports" className={styles.panel}><div className={styles.sectionHead}><div><h2><FileCheck2 size={19} aria-hidden="true"/>{isManagement ? 'Duty calendar & reports' : 'My duties & reports'}</h2><p>Open a duty to submit completion. Its Experience report is available after you submit completion.</p></div><div className={styles.monthNav}><button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft size={18}/></button><strong>{monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</strong><button type="button" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight size={18}/></button></div></div>
+        <div className={styles.actions}><button type="button" onClick={downloadSchedule}
+          disabled={!duties.isSuccess || duties.isFetching || !duties.data?.complete || !visible.length}>
+          Download {monthFormat.format(new Date(`${month}-01T12:00:00Z`))} schedule (CSV)
+        </button></div>
+        {duties.isSuccess && !duties.data.complete && <p role="alert">The schedule is incomplete. Download is unavailable.</p>}
+        {duties.isLoading ? <p className={styles.muted}>Loading duties…</p> : duties.error ? <p role="alert">Could not load duties. Refresh this page.</p> : visible.length === 0 ? (duties.data?.complete ? <p className={styles.muted}>No assigned duties for this month. Provisional coverage does not count as a visit.</p> : null) : <div className={styles.dutyList}>{visible.map((row) => <article className={styles.duty} key={row.id}><div className={styles.date}><strong>{dateLabel(row.duty_date)}</strong><small>{isWeekend(row.duty_date) ? 'Weekend' : 'Weekday'}</small></div><div><strong>{row.manager_name}</strong><p>{row.site}</p>{row.completion_note && <small>{row.completion_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span><div className={styles.actions}>{(row.status === 'submitted' || row.status === 'completed') && row.manager_id === myId && <a className="text-sm text-primary underline" href={`/dashboard/site-visits/duties/report?duty=${encodeURIComponent(row.id)}`}>Private Experience report</a>}{row.status === 'scheduled' && row.manager_id === myId && <button type="button" onClick={() => {setAction({duty:row,kind:'submit'});setActionNote('');}}>Submit completion</button>}{row.status === 'submitted' && isManagement && <><button type="button" onClick={() => {setAction({duty:row,kind:'verify'});setActionNote('');}}>Verify</button><button type="button" onClick={() => {setAction({duty:row,kind:'return'});setActionNote('');}}>Return</button></>}{isManagement && ['scheduled','submitted'].includes(row.status) && <button type="button" onClick={() => {setAction({duty:row,kind:'cancel'});setActionNote('');}}>Cancel</button>}</div></div></article>)}</div>}
+      </section>
+      <section id="site-visit-leave" className={styles.panel} aria-label="Site Visit compensatory leave"><div className={styles.sectionHead}><div><h2><Palmtree size={19} aria-hidden="true"/> Weekend duty leave</h2><p>Two verified Saturday or Sunday duties earn one separate working day. Dates can come from different weekends; annual leave is unaffected.</p></div></div>
         {compUnits.isLoading || compRequests.isLoading ? <p className={styles.muted}>Loading leave balance…</p> : compUnits.error || compRequests.error ? <p role="alert">Could not load the leave balance. Refresh this page.</p> : <>
           {isManagement ? <div className={styles.compList}><p className={styles.muted}>{pendingCompRequests.length} awaiting Management review</p>{pendingCompRequests.map((row) => <article className={styles.compRow} key={row.id}><div><strong>{(people.data ?? []).find((p) => p.id===row.manager_id)?.name ?? 'Site manager'}</strong><p>{dateLabel(row.leave_date)} · {row.reason}</p></div><div className={styles.actions}><button type="button" onClick={() => {setCompAction({request:row,approve:true});setCompDecisionNote('');}}>Approve</button><button type="button" onClick={() => {setCompAction({request:row,approve:false});setCompDecisionNote('');}}>Decline</button></div></article>)}{pendingCompRequests.length===0 && <p className={styles.muted}>No pending Site Visit leave requests.</p>}</div> : null}
           {(!isManagement || designatedForDuty) && <><p className={styles.muted}>{availableUnits} verified, unused duty credit{availableUnits===1?'':'s'} · {Math.floor(availableUnits/2)} day{availableUnits<4?'':'s'} available. Credits are reserved while a request awaits review.</p>
@@ -190,14 +211,6 @@ export function SiteVisitDutiesScreen() {
           <button type="submit" disabled={busy || availableUnits<2 || !reportSelection}>Submit leave request to Management</button></form><div className={styles.compList}><h3>My requests</h3>{(compRequests.data ?? []).filter((row) => row.manager_id === myId).map((row) => <article className={styles.compRow} key={row.id}><div><strong>{dateLabel(row.leave_date)}</strong><p>{row.reason}</p>{row.decision_note && <small>{row.decision_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span>{row.status==='pending' && <button type="button" disabled={busy} onClick={() => void cancelCompLeave(row)}>Cancel</button>}</div></article>)}{!(compRequests.data ?? []).some((row) => row.manager_id === myId) && <p className={styles.muted}>No requests yet.</p>}</div></>}
         </>}
         {isManagement && myId && <CompLeaveReportVerification scope={myId} />}
-      </section>
-      <section id="site-visit-duty-reports" className={styles.panel}><div className={styles.sectionHead}><div><h2>{isManagement ? 'Duty calendar & reports' : 'My duties & reports'}</h2><p>Open a duty to submit completion. Its Experience report is available after you submit completion.</p></div><div className={styles.monthNav}><button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft size={18}/></button><strong>{monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</strong><button type="button" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight size={18}/></button></div></div>
-        <div className={styles.actions}><button type="button" onClick={downloadSchedule}
-          disabled={!duties.isSuccess || duties.isFetching || !duties.data?.complete || !visible.length}>
-          Download {monthFormat.format(new Date(`${month}-01T12:00:00Z`))} schedule (CSV)
-        </button></div>
-        {duties.isSuccess && !duties.data.complete && <p role="alert">The schedule is incomplete. Download is unavailable.</p>}
-        {duties.isLoading ? <p className={styles.muted}>Loading duties…</p> : duties.error ? <p role="alert">Could not load duties. Refresh this page.</p> : visible.length === 0 ? <p className={styles.muted}>No assigned duties for this month. Provisional coverage does not count as a visit.</p> : <div className={styles.dutyList}>{visible.map((row) => <article className={styles.duty} key={row.id}><div className={styles.date}><strong>{dateLabel(row.duty_date)}</strong><small>{isWeekend(row.duty_date) ? 'Weekend' : 'Weekday'}</small></div><div><strong>{row.manager_name}</strong><p>{row.site}</p>{row.completion_note && <small>{row.completion_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span><div className={styles.actions}>{(row.status === 'submitted' || row.status === 'completed') && row.manager_id === myId && <a className="text-sm text-primary underline" href={`/dashboard/site-visits/duties/report?duty=${encodeURIComponent(row.id)}`}>Private Experience report</a>}{row.status === 'scheduled' && row.manager_id === myId && <button type="button" onClick={() => {setAction({duty:row,kind:'submit'});setActionNote('');}}>Submit completion</button>}{row.status === 'submitted' && isManagement && <><button type="button" onClick={() => {setAction({duty:row,kind:'verify'});setActionNote('');}}>Verify</button><button type="button" onClick={() => {setAction({duty:row,kind:'return'});setActionNote('');}}>Return</button></>}{isManagement && ['scheduled','submitted'].includes(row.status) && <button type="button" onClick={() => {setAction({duty:row,kind:'cancel'});setActionNote('');}}>Cancel</button>}</div></div></article>)}</div>}
       </section>
       {isManagement && <div className={styles.manageGrid}><section className={styles.panel}><div className={styles.sectionHead}><h2><UserRoundCheck size={18}/> Site Visit managers</h2></div><p className={styles.muted}>Designate staff who can be assigned a visit day. Existing assignments remain in the audit history if access changes.</p><div className={styles.memberList}>{(people.data ?? []).map((person) => <label key={person.id}><span>{person.name}</span><input type="checkbox" checked={activeIds.has(person.id)} disabled={busy} onChange={(event) => void setMember(person,event.target.checked)} /></label>)}</div></section>
         <section className={styles.panel}><h2><Plus size={18}/> Assign a duty</h2><form className={styles.form} onSubmit={(event) => {event.preventDefault();setMessage('');assign.mutate();}}><label>Site manager<select required value={managerKey} onChange={(event) => setManagerKey(event.target.value)}><option value="">Choose a manager</option>{managers.map((person) => <option value={person.agent_key} key={person.id}>{person.name}</option>)}</select></label><label>Visit date<input required type="date" min={new Date().toISOString().slice(0,10)} value={dutyDate} onChange={(event) => setDutyDate(event.target.value)}/></label><label>Site<input required value={site} onChange={(event) => setSite(event.target.value)}/></label><label>Note (optional)<textarea value={note} onChange={(event) => setNote(event.target.value)}/></label><button type="submit" disabled={assign.isPending || !managerKey}>Assign duty</button>{assign.error && <p role="alert">{assign.error.message}</p>}</form></section></div>}

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Download, MapPin, RotateCw, UserRound } from "lucide-react";
 import { requireSupabase } from "@/lib/supabase.client";
 import { decodeRosterForecast, decodeRosterRows, forecastWeekEnd, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange } from "../lib/dutyRosterPreview";
 
@@ -9,6 +10,9 @@ const alwaysAccra = new Intl.DateTimeFormat("en-GH", {
   weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Accra",
 });
 const dateLabel = (value: string) => alwaysAccra.format(new Date(`${value}T12:00:00Z`));
+const quietButton = "inline-flex min-h-[44px] min-w-0 max-w-full items-center justify-center gap-[6px] rounded-xl border border-border bg-background px-[10px] py-[8px] text-left text-sm [overflow-wrap:anywhere] font-semibold text-foreground shadow-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-55 motion-safe:transition-colors";
+const softStatus = "inline-flex w-fit max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold leading-snug";
+const weekDays = ["M", "T", "W", "T", "F", "S", "S"];
 
 export function DutyRosterPreview({ profileScope, isManagement }: { profileScope: string; isManagement: boolean }) {
   const [offset, setOffset] = useState(0);
@@ -59,57 +63,129 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
     }
   }
 
-  return <section id="site-visit-roster" aria-label="Upcoming Site Visit duty roster" className="grid gap-3 rounded-xl border p-4">
-    <div>
-      <h2 className="text-lg font-semibold">Upcoming Site Visit duty roster</h2>
-      <p className="text-sm text-muted-foreground">Confirmed outings show their actual date and time. Visits can be booked Monday through Sunday.</p>
-    </div>
-    <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={offset === 0} onClick={() => setOffset((n) => n - 4)}>Previous four weeks</button>
-      <p aria-live="polite" className="text-sm">{dateLabel(from)} to {dateLabel(through)}</p>
-      <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={offset >= 48} onClick={() => setOffset((n) => n + 4)}>Next four weeks</button>
-      <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={!preview.isSuccess || preview.isFetching || !preview.data.length} onClick={download}>Download roster (CSV)</button>
-    </div>
-    {preview.isPending ? <p role="status">Loading duty roster…</p>
-      : preview.isError ? <div role="alert">Could not verify this roster. <button type="button" className="underline" onClick={() => void preview.refetch()}>Retry</button></div>
-      : !preview.data.length ? <p>No confirmed outings in these four weeks.</p>
-      : <ul className="grid gap-2">{preview.data.map((row) => <li key={JSON.stringify([row.duty_date, row.site, row.slot_time, row.status === "manual" ? row.manager_name : null])}
-        className="grid gap-1 rounded-md border p-3 sm:grid-cols-[minmax(9rem,auto)_1fr_1fr_auto]">
-        <time dateTime={row.duty_date}>{dateLabel(row.duty_date)}{row.slot_time && ` · ${row.slot_time.slice(0, 5)}`}</time>
-        <span className="break-words">{row.site}</span>
-        <span className="break-words">{row.manager_name ?? "Unassigned"}</span>
-        <span className="text-sm font-medium">{rosterLabel[row.status]}</span>
-      </li>)}</ul>}
-    <section aria-label="Provisional weekly rota" className="grid gap-2 rounded-md border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Provisional weekly rota</h3>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="rounded border px-3 py-2 disabled:opacity-40"
-            disabled={!forecast.isSuccess || forecast.isFetching || !forecast.data.length}
-            onClick={() => saveRosterCsv(`site-visit-duty-forecast-${from}-to-${through}.csv`, rosterForecastCsv(forecast.data ?? [], new Date(forecast.dataUpdatedAt)))}>
-            Download four-week forecast (CSV)
+  return (
+    <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
+      <nav aria-label="Duty roster four-week window" className="grid min-w-0 grid-cols-2 items-stretch gap-[6px] rounded-2xl border border-border bg-muted/35 p-[8px] lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <p aria-live="polite" aria-atomic="true" className="col-span-2 grid content-center rounded-xl border border-border bg-card px-[8px] py-[8px] text-center text-sm leading-snug lg:order-2 lg:col-span-1">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Viewing four weeks</span>
+          <span className="mt-0.5 font-semibold text-foreground"><time dateTime={from}>{dateLabel(from)}</time> to <time dateTime={through}>{dateLabel(through)}</time></span>
+        </p>
+        <button type="button" className={`${quietButton} min-w-0 lg:order-1 lg:justify-start`} disabled={offset === 0}
+          onClick={() => setOffset((n) => Math.max(0, n - 4))}>
+          <ChevronLeft className="size-[16px] shrink-0" aria-hidden="true" /><span>Previous four weeks</span>
+        </button>
+        <button type="button" className={`${quietButton} min-w-0 lg:order-3 lg:justify-end`} disabled={offset >= 48}
+          onClick={() => setOffset((n) => Math.min(48, n + 4))}>
+          <span>Next four weeks</span><ChevronRight className="size-[16px] shrink-0" aria-hidden="true" />
+        </button>
+      </nav>
+
+      <section id="site-visit-roster" aria-labelledby="duty-confirmed-heading" className="min-w-0 scroll-mt-24 overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border bg-emerald-50/75 p-[12px] sm:p-5 dark:bg-emerald-950/35">
+          <div className="flex min-w-0 items-start gap-[9px]">
+            <span className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
+              <CalendarDays className="size-[19px]" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[0.7rem] font-bold uppercase tracking-[0.15em] text-emerald-800 dark:text-emerald-200">Booking calendar</p>
+              <h2 id="duty-confirmed-heading" className="mt-1 text-lg font-semibold tracking-tight text-foreground">Upcoming Site Visit duty roster</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Confirmed outings show their actual date and time. Visits can be booked Monday through Sunday.</p>
+            </div>
+          </div>
+          <button type="button" className={quietButton} disabled={!preview.isSuccess || preview.isFetching || !preview.data.length} onClick={download}>
+            <Download className="size-[16px] shrink-0" aria-hidden="true" /> Download roster (CSV)
           </button>
-          <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={yearExport === "loading"} onClick={() => void downloadYearForecast()}>
-            {yearExport === "loading" ? "Preparing forecast…" : "Download 52-week forecast (CSV)"}
-          </button>
+        </header>
+        <div className="min-w-0 p-[12px] sm:p-5">
+          {preview.isPending ? <RosterState role="status">Loading duty roster…</RosterState>
+            : preview.isError ? <RosterState role="alert">Could not verify this roster. <RetryRoster onClick={() => void preview.refetch()} /></RosterState>
+            : !preview.data.length ? <RosterState>No confirmed outings in these four weeks.</RosterState>
+            : <ul className="grid min-w-0 gap-2.5">{preview.data.map((row) => (
+              <li key={JSON.stringify([row.duty_date, row.site, row.slot_time, row.status === "manual" ? row.manager_name : null])}
+                className="grid min-w-0 items-center gap-2.5 rounded-xl border border-border bg-background p-3.5 text-sm sm:grid-cols-2 xl:grid-cols-[minmax(10rem,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,auto)]">
+                <time dateTime={row.slot_time ? `${row.duty_date}T${row.slot_time.slice(0, 5)}Z` : row.duty_date} className="flex min-w-0 items-center gap-2 font-semibold">
+                  <Clock3 className="size-[16px] shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span>{dateLabel(row.duty_date)}{row.slot_time && ` · ${row.slot_time.slice(0, 5)}`}</span>
+                </time>
+                <span className="flex min-w-0 items-start gap-2"><MapPin className="mt-0.5 size-[16px] shrink-0 text-muted-foreground" aria-hidden="true" /><span className="[overflow-wrap:anywhere]">{row.site}</span></span>
+                <span className="flex min-w-0 items-start gap-2"><UserRound className="mt-0.5 size-[16px] shrink-0 text-muted-foreground" aria-hidden="true" /><span className="[overflow-wrap:anywhere]">{row.manager_name ?? "Unassigned"}</span></span>
+                <span className={`${softStatus} ${row.status === "assigned" || row.status === "manual" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-muted text-foreground"}`}>
+                  {(row.status === "assigned" || row.status === "manual") && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
+                  {rosterLabel[row.status]}
+                </span>
+              </li>
+            ))}</ul>}
         </div>
-      </div>
-      <p className="text-sm text-muted-foreground">These Monday-to-Sunday ranges show how weekly cover could rotate if outings take place. They are not booking dates. Skipped weeks do not use up a real turn, so coverage can change when a visit is confirmed.</p>
-      {yearExport === "error" && <p role="alert">Could not export the 52-week forecast. Try downloading again.</p>}
-      {yearExport === "empty" && <p role="status">No forecast rows are available in the next 52 weeks.</p>}
-      {forecast.isPending ? <p role="status">Loading provisional weeks…</p>
-        : forecast.isError ? <p role="alert">Could not load the provisional weeks. <button type="button" className="underline" onClick={() => void forecast.refetch()}>Retry</button></p>
-        : !forecast.data.length ? <p>No provisional weeks in this window.</p>
-        : <ul className="grid gap-2">{forecast.data.map((row) => (
-          <li key={row.week_start} className="grid gap-1 rounded-md border p-3 sm:grid-cols-3">
-            <span><time dateTime={row.week_start}>{dateLabel(row.week_start)}</time> to <time dateTime={forecastWeekEnd(row.week_start)}>{dateLabel(forecastWeekEnd(row.week_start))}</time></span>
-            <span className="break-words">{row.manager_name ?? "No manager available all week"}</span>
-            <span className="text-sm">{row.state === "projected" ? "Projected only" : "Needs cover"}</span>
-          </li>
-        ))}</ul>}
-    </section>
-    {isManagement && <RosterConfirmationQueue key={`${from}:${through}`} profileScope={profileScope} from={from} through={through} />}
-  </section>;
+      </section>
+
+      <section id="site-visit-provisional-rota" aria-labelledby="duty-forecast-heading" className="min-w-0 scroll-mt-24 overflow-hidden rounded-2xl border border-violet-200 bg-card shadow-sm dark:border-violet-900/70">
+        <header className="grid gap-4 border-b border-violet-200/80 bg-violet-50/75 p-[12px] sm:p-5 dark:border-violet-900/70 dark:bg-violet-950/25">
+          <div className="flex min-w-0 items-start gap-[9px]">
+            <span className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-violet-100 text-violet-800 dark:bg-violet-900/60 dark:text-violet-200"><CalendarRange className="size-[19px]" aria-hidden="true" /></span>
+            <div className="min-w-0">
+              <p className="text-[0.7rem] font-bold uppercase tracking-[0.15em] text-violet-800 dark:text-violet-200">Planning forecast</p>
+              <h2 id="duty-forecast-heading" className="mt-1 text-lg font-semibold tracking-tight text-foreground">Provisional weekly rota</h2>
+              <p className="mt-1 max-w-[66ch] text-sm text-muted-foreground">
+                Monday-to-Sunday cover for planning, not booked outings. A week without a visit does not use up a turn, so cover can change when a visit is confirmed.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={quietButton}
+              disabled={!forecast.isSuccess || forecast.isFetching || !forecast.data.length}
+              onClick={() => saveRosterCsv(`site-visit-duty-forecast-${from}-to-${through}.csv`, rosterForecastCsv(forecast.data ?? [], new Date(forecast.dataUpdatedAt)))}>
+              <Download className="size-[16px] shrink-0" aria-hidden="true" /> Download four-week forecast (CSV)
+            </button>
+            <button type="button" className={quietButton} disabled={yearExport === "loading"} onClick={() => void downloadYearForecast()}>
+              <Download className="size-[16px] shrink-0" aria-hidden="true" />
+              {yearExport === "loading" ? "Preparing forecast…" : "Download 52-week forecast (CSV)"}
+            </button>
+          </div>
+        </header>
+        <div className="grid min-w-0 gap-3 p-[12px] sm:p-5">
+          {yearExport === "error" && <RosterState role="alert">Could not export the 52-week forecast. Try downloading again.</RosterState>}
+          {yearExport === "empty" && <RosterState role="status">No forecast rows are available in the next 52 weeks.</RosterState>}
+          {forecast.isPending ? <RosterState role="status">Loading provisional weeks…</RosterState>
+            : forecast.isError ? <RosterState role="alert">Could not load the provisional weeks. <RetryRoster onClick={() => void forecast.refetch()} /></RosterState>
+            : !forecast.data.length ? <RosterState>No provisional weeks in this window.</RosterState>
+            : <ul className="grid min-w-0 gap-3 md:grid-cols-2">{forecast.data.map((row) => (
+              <li key={row.week_start} className="grid min-w-0 content-start gap-3 rounded-2xl border border-violet-200/85 bg-background p-[11px] dark:border-violet-900/60">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm font-semibold">
+                    <time dateTime={row.week_start}>{dateLabel(row.week_start)}</time>
+                    <span className="text-muted-foreground">to</span>
+                    <time dateTime={forecastWeekEnd(row.week_start)}>{dateLabel(forecastWeekEnd(row.week_start))}</time>
+                  </span>
+                  <span className={`${softStatus} ${row.state === "projected" ? "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200" : "bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-200"}`}>
+                    {row.state === "projected" ? "Projected only" : "Needs cover"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-[2px]" aria-hidden="true">{weekDays.map((day, i) => (
+                  <span key={`${day}-${i}`} className="grid min-w-0 place-items-center rounded-md bg-violet-50 px-0.5 py-1 text-[0.65rem] font-semibold text-violet-800 dark:bg-violet-950/50 dark:text-violet-200">{day}</span>
+                ))}</div>
+                <div className="flex min-w-0 items-start gap-2">
+                  <UserRound className="mt-0.5 size-[16px] shrink-0 text-violet-700 dark:text-violet-300" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground">Provisional duty manager</p>
+                    <p className="text-sm font-semibold [overflow-wrap:anywhere]">{row.manager_name ?? "No manager available all week"}</p>
+                  </div>
+                </div>
+              </li>
+            ))}</ul>}
+        </div>
+      </section>
+
+      {isManagement && <RosterConfirmationQueue key={`${from}:${through}`} profileScope={profileScope} from={from} through={through} />}
+    </div>
+  );
+}
+
+function RosterState({ children, role }: { children: ReactNode; role?: "status" | "alert" }) {
+  return <div role={role} className="flex min-h-14 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-dashed border-border bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground">{children}</div>;
+}
+
+function RetryRoster({ onClick }: { onClick: () => void }) {
+  return <button type="button" className={quietButton} onClick={onClick}><RotateCw className="size-[16px] shrink-0" aria-hidden="true" /> Retry</button>;
 }
 
 async function loadForecast(from: string, through: string, signal: AbortSignal) {
@@ -169,26 +245,32 @@ function RosterConfirmationQueue({ profileScope, from, through }: {
     }
   }
 
-  return <section aria-label="Confirm booked outings" className="grid gap-2 rounded-md border p-3">
-    <h3 className="font-medium">Booked outings awaiting confirmation</h3>
-    <p className="text-sm text-muted-foreground">Confirm the current bookings for this exact outing. The roster chooses the duty manager and does not message clients.</p>
-    {message && <p role="status">{message}</p>}
-    {queue.isPending ? <p role="status">Checking bookings…</p>
-      : queue.isError ? <p role="alert">Could not load booked outings. <button type="button" onClick={() => void queue.refetch()} className="underline">Retry</button></p>
-      : !queue.data.length ? <p>No booked outings awaiting confirmation in this window.</p>
+  return <section aria-label="Confirm booked outings" className="grid min-w-0 gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
+    <header className="flex min-w-0 items-start gap-3 border-b border-border pb-4">
+      <span className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-muted text-foreground"><ClipboardCheck className="size-[19px]" aria-hidden="true" /></span>
+      <div className="min-w-0">
+        <p className="text-[0.7rem] font-bold uppercase tracking-[0.15em] text-muted-foreground">Management queue</p>
+        <h3 className="mt-1 text-lg font-semibold tracking-tight">Booked outings awaiting confirmation</h3>
+        <p className="mt-1 text-sm text-muted-foreground">Confirm the current bookings for this exact outing. The roster chooses the duty manager and does not message clients.</p>
+      </div>
+    </header>
+    {message && <RosterState role="status">{message}</RosterState>}
+    {queue.isPending ? <RosterState role="status">Checking bookings…</RosterState>
+      : queue.isError ? <RosterState role="alert">Could not load booked outings. <RetryRoster onClick={() => void queue.refetch()} /></RosterState>
+      : !queue.data.length ? <RosterState>No booked outings awaiting confirmation in this window.</RosterState>
       : <ul className="grid gap-2">{queue.data.map((row) =>
-        <li key={row.visit_id} className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2">
-          <span>{dateLabel(row.duty_date)} · {row.slot_time} · {row.site}</span>
-          <button type="button" className="text-primary underline" disabled={saving}
+        <li key={row.visit_id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-sm">
+          <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{dateLabel(row.duty_date)} · {row.slot_time} · {row.site}</span>
+          <button type="button" className={quietButton} disabled={saving}
             onClick={() => { setSelected(row); setMessage(""); }}>Select outing</button>
         </li>)}</ul>}
-    {selected && <div className="grid gap-2 rounded-md border p-3" role="group" aria-label="Confirm selected outing">
-      <p>{dateLabel(selected.duty_date)} · {selected.slot_time} · {selected.site}</p>
+    {selected && <div className="grid min-w-0 gap-2 rounded-xl border border-border bg-muted/35 p-3" role="group" aria-label="Confirm selected outing">
+      <p className="min-w-0 [overflow-wrap:anywhere]">{dateLabel(selected.duty_date)} · {selected.slot_time} · {selected.site}</p>
       <div className="flex flex-wrap gap-3">
-        <button type="button" disabled={saving} className="text-primary underline" onClick={() => void confirm()}>
+        <button type="button" disabled={saving} className={quietButton} onClick={() => void confirm()}>
           {saving ? "Confirming…" : "Confirm and assign duty"}
         </button>
-        <button type="button" disabled={saving} className="underline" onClick={() => setSelected(null)}>Cancel</button>
+        <button type="button" disabled={saving} className={quietButton} onClick={() => setSelected(null)}>Cancel</button>
       </div>
     </div>}
   </section>;
