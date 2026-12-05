@@ -211,8 +211,10 @@
 
 .statusPill { align-self: flex-start; font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 100px; }
 .status_approved { background: var(--c-success-bg); color: var(--c-success); }
-.status_pending { background: var(--c-warn-bg); color: var(--c-warn); }
+.status_pending, .status_needs_correction { background: var(--c-warn-bg); color: var(--c-warn); }
 .status_declined { background: var(--c-danger-bg); color: var(--c-danger); }
+
+.status_voided, .status_unknown { border: 1px solid var(--c-line); color: var(--c-text); }
 
 .historyRight { display: flex; align-items: center; gap: 10px; }
 
