@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
+import { useSessionStore } from "@/webnext/auth/useSessionStore";
 
 type Request = {
   id: string;
@@ -21,6 +22,7 @@ type Request = {
   needed_by: string;
   status: string;
   revision: number;
+  workflow_version: number;
   created_at: string;
   approved_budget_revision: number | null;
   approved_at: string | null;
@@ -42,6 +44,7 @@ const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) &&
 
 export function RequestsPanel() {
   const qc = useQueryClient();
+  const profileKey = useSessionStore((state) => state.profile?.key);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [category, setCategory] = useState("");
   const [purpose, setPurpose] = useState("");
@@ -52,16 +55,17 @@ export function RequestsPanel() {
   const [decisionNote, setDecisionNote] = useState("");
   const [message, setMessage] = useState("");
   const query = useQuery({
-    queryKey: ["finance-requests"],
+    queryKey: ["finance-requests", profileKey],
+    enabled: Boolean(profileKey),
     queryFn: async () => {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [requests, people, departments, roles, memberships, direct] = await Promise.all([
+      const [requests, people, departments, roles, memberships, direct, ownProfile] = await Promise.all([
         sb
           .from("finance_requests")
           .select(
-            "id,requester_id,department_id,route,category,purpose,amount,needed_by,status,revision,created_at,approved_budget_revision,approved_at",
+            "id,requester_id,department_id,route,category,purpose,amount,needed_by,status,revision,workflow_version,created_at,approved_budget_revision,approved_at",
           )
           .order("created_at", { ascending: false })
           .limit(200),
@@ -78,8 +82,9 @@ export function RequestsPanel() {
           .eq("profile_id", auth.data.user.id)
           .is("ended_at", null),
         sb.from("finance_direct_routes").select("profile_id").eq("profile_id", auth.data.user.id),
+        sb.from("profiles").select("role").eq("id", auth.data.user.id).single(),
       ]);
-      for (const result of [requests, people, departments, roles, memberships, direct])
+      for (const result of [requests, people, departments, roles, memberships, direct, ownProfile])
         if (result.error) throw result.error;
       return {
         requests: (requests.data ?? []) as Request[],
@@ -88,6 +93,7 @@ export function RequestsPanel() {
         roles: roles.data ?? [],
         memberDepartment: memberships.data?.[0]?.department_id ?? null,
         direct: Boolean(direct.data?.length),
+        isManagement: ownProfile.data?.role === "manager",
         userId: auth.data.user.id,
       };
     },
@@ -165,6 +171,7 @@ export function RequestsPanel() {
     (r) => r.finance_role === "department_head" && r.department_id === selected?.department_id,
   );
   const financeHead = data?.roles.some((r) => r.finance_role === "finance_head");
+  const management = data?.isManagement === true;
   const startEdit = (request: Request) => {
     setSelectedId(request.id);
     setEditingId(request.id);
@@ -200,11 +207,9 @@ export function RequestsPanel() {
           <CardHeader>
             <CardTitle>New staff request</CardTitle>
             <CardDescription>
-              {data?.direct
-                ? "Your approved route goes directly to Finance."
-                : data?.memberDepartment
-                  ? `Your route goes through ${department(data.memberDepartment)}.`
-                  : "Management must assign your department or direct Finance route before you can submit."}
+              {data?.memberDepartment && !data.direct
+                ? `Your route goes through ${department(data.memberDepartment)}, then Management and Finance.`
+                : "Your request goes to Management, then Finance. A department assignment is optional."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -267,7 +272,6 @@ export function RequestsPanel() {
                   type="submit"
                   disabled={
                     mutation.isPending ||
-                    (!data?.direct && !data?.memberDepartment) ||
                     !validAmount(amount) ||
                     purpose.trim().length < 8
                   }
@@ -332,7 +336,7 @@ export function RequestsPanel() {
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle>Request detail</CardTitle>
-          <CardDescription>Draft, screening, Finance decision and the full event trail.</CardDescription>
+          <CardDescription>Draft, department screening, Management and Finance decisions, and the full event trail.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           {message && (
@@ -393,15 +397,18 @@ export function RequestsPanel() {
                     </Button>
                   </>
                 )}
-                {owned && ["draft", "returned", "hod_review", "finance_review"].includes(selected.status) && (
+                {owned && ["draft", "returned", "hod_review", "management_review", "finance_review"].includes(selected.status) && (
                   <Button variant="outline" disabled={mutation.isPending} onClick={() => act("cancel")}>
                     Cancel request
                   </Button>
                 )}
                 {!owned && hod && selected.status === "hod_review" && (
                   <Button disabled={mutation.isPending} onClick={() => act("forward")}>
-                    Forward to Finance
+                    Forward to {selected.workflow_version === 2 ? "Management" : "Finance"}
                   </Button>
+                )}
+                {!owned && management && selected.status === "management_review" && (
+                  <Button disabled={mutation.isPending} onClick={() => act("forward")}>Forward to Finance</Button>
                 )}
                 {!owned && financeHead && selected.status === "finance_review" && (
                   <Button disabled={mutation.isPending} onClick={() => act("approve")}>
@@ -411,7 +418,8 @@ export function RequestsPanel() {
               </div>
               {!owned &&
                 ((hod && selected.status === "hod_review") ||
-                  (financeHead && selected.status === "finance_review")) && (
+                  (financeHead && selected.status === "finance_review") ||
+                  (management && selected.status === "management_review")) && (
                   <div className="flex flex-col gap-2 rounded-lg border p-4">
                     <Label htmlFor="request-decision-note">Decision note</Label>
                     <Input
