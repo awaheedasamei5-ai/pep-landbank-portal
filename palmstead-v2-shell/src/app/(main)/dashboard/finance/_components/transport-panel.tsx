@@ -17,6 +17,8 @@ import { requireSupabase } from "@/lib/supabase.client";
 
 import { payoutFridays, splitTransportTarget, type TransportWeek } from "./transport-split";
 import { TransportSettlementPanel } from "./transport-settlement-panel";
+import { buildTransportCsv, previousTransportMonth } from "./transport-export";
+import type { TransportPdfInput, TransportPdfRow } from "./transport-pdf";
 
 type Staff = { id: string; agent_key: string; name: string };
 type Target = {
@@ -174,6 +176,11 @@ export function TransportPanel() {
   }), [transport.data, dates, month]);
   const configured = rows.filter((row) => row.target !== null).length;
   const planned = rows.reduce((sum, row) => sum + Number(row.target?.amount_pesewas ?? 0), 0);
+  const priorMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? previousTransportMonth(month) : "";
+  const previousTargets = Object.fromEntries(rows.map((row) => [row.staff.id,
+    transport.data?.targets.find((item) => item.profile_id === row.staff.id && item.effective_month <= `${priorMonth}-01`)?.amount_pesewas ?? null])) as Record<string, number | null>;
+  const previousConfigured = Object.values(previousTargets).filter((value) => value !== null).length;
+  const previousPlanned = Object.values(previousTargets).reduce<number>((sum, value) => sum + Number(value ?? 0), 0);
   const weekTotals = dates.map((date, index) => ({
     date, amount: rows.reduce((sum, row) => sum + (row.weeks[index]?.amountPesewas ?? 0), 0),
   }));
@@ -213,42 +220,29 @@ export function TransportPanel() {
       await queryClient.invalidateQueries({ queryKey: ["finance-transport-run", month] });
     },
   });
-  async function downloadReport() {
-    try {
-      const { buildTransportPdf } = await import("./transport-pdf");
-      if (!access.data) {
-        const weeks = mySchedule.data?.weeks ?? [];
-        if (!weeks.length) return;
-        buildTransportPdf({ month, dates: weeks.map((week) => week.payout_date),
-          rows: [{ name: mySchedule.data?.name || "Staff member",
-            targetPesewas: weeks.reduce((sum, week) => sum + Number(week.amount_pesewas), 0),
-            weeklyPesewas: weeks.map((week) => Number(week.amount_pesewas)),
-            paidWeeklyPesewas: weeks.map((week) => Number(week.paid_pesewas)) }],
-          status: "approved", generatedBy: mySchedule.data?.name || "Staff member", scope: "staff" })
-          .save(`Transport-statement-${month}.pdf`);
-        return;
-      }
+  async function prepareManagerReport(): Promise<{ report: TransportPdfInput; previous: Record<string, number | null> }> {
       const saved = runQuery.data?.run;
       if (!transport.data || !runQuery.data || runQuery.error) throw new Error("Wait for the transport schedule to finish loading, then try again.");
+      if (!dates.length) throw new Error("Choose a valid transport month.");
+      const runData = runQuery.data;
       const reportDates = saved
-        ? [...new Set(runQuery.data.allocations.map((item) => item.payout_date))].sort()
+        ? [...new Set(runData.allocations.map((item) => item.payout_date))].sort()
         : dates;
-      type ReportRow = { profileId?: string; name: string; targetPesewas: number | null;
-        weeklyPesewas: number[]; paidWeeklyPesewas?: number[]; exception?: string | null };
-      const reportRows: ReportRow[] = saved
-        ? [...new Set((runQuery.data?.allocations ?? []).map((item) => item.profile_id))].map((profileId) => {
-          const amounts = reportDates.map((date) => Number(runQuery.data?.allocations.find((item) =>
+      const reportRows: TransportPdfRow[] = saved
+        ? [...new Set(runData.allocations.map((item) => item.profile_id))].map((profileId) => {
+          const amounts = reportDates.map((date) => Number(runData.allocations.find((item) =>
             item.profile_id === profileId && item.payout_date === date)?.amount_pesewas ?? 0));
-          return { profileId, name: runQuery.data?.names[profileId] ?? `Staff ${profileId.slice(0, 8)}`,
+          return { profileId, name: runData.names[profileId] ?? `Staff ${profileId.slice(0, 8)}`,
             targetPesewas: amounts.reduce((sum, amount) => sum + amount, 0), weeklyPesewas: amounts };
         }).sort((a, b) => a.name.localeCompare(b.name))
-        : rows.map((row) => ({ name: row.staff.name,
+        : rows.map((row) => ({ profileId: row.staff.id, name: row.staff.name,
           targetPesewas: row.target ? Number(row.target.amount_pesewas) : null,
           weeklyPesewas: dates.map((_, index) => row.weeks[index]?.amountPesewas ?? 0),
           exception: row.warning }));
       if (saved?.status === "approved") {
         const client = requireSupabase();
-        const allocationIds = runQuery.data.allocations.map((item) => item.id);
+        const allocationIds = runData.allocations.map((item) => item.id);
+        if (!allocationIds.length) throw new Error("The approved schedule has no allocations.");
         const payments = await client.from("finance_transport_payments")
           .select("id,allocation_id,amount_pesewas").in("allocation_id", allocationIds);
         if (payments.error) throw payments.error;
@@ -265,20 +259,60 @@ export function TransportPanel() {
         for (const row of reportRows) {
           if (!row.profileId) continue;
           row.paidWeeklyPesewas = reportDates.map((date) => {
-            const allocation = runQuery.data.allocations.find((item) => item.profile_id === row.profileId && item.payout_date === date);
+            const allocation = runData.allocations.find((item) => item.profile_id === row.profileId && item.payout_date === date);
             return allocation ? paidByAllocation.get(allocation.id) ?? 0 : 0;
           });
         }
       }
-      buildTransportPdf({ month, dates: reportDates, rows: reportRows, status: saved?.status ?? "planning",
-        reference: saved?.id, generatedBy: runQuery.data?.names[runQuery.data.actor] ?? rows.find((row) => row.staff.id === runQuery.data?.actor)?.staff.name ?? "Finance",
-        scope: "management", events: runQuery.data?.events.map((event) => ({
+      const previous = Object.fromEntries(reportRows.map((row) => [row.profileId ?? "", row.profileId
+        ? transport.data.targets.find((item) => item.profile_id === row.profileId && item.effective_month <= `${priorMonth}-01`)?.amount_pesewas ?? null
+        : null])) as Record<string, number | null>;
+      const priorValues = Object.values(previous);
+      const report: TransportPdfInput = { month, dates: reportDates, rows: reportRows, status: saved?.status ?? "planning",
+        reference: saved?.id, generatedBy: runData.names[runData.actor] ?? rows.find((row) => row.staff.id === runData.actor)?.staff.name ?? "Finance",
+        scope: "management", comparison: { month: priorMonth, totalPesewas: priorValues.reduce<number>((sum, value) => sum + Number(value ?? 0), 0),
+          configured: priorValues.filter((value) => value !== null).length, roster: reportRows.length },
+        events: runData.events.map((event) => ({
           at: event.created_at,
-          actor: runQuery.data?.names[event.actor_id] ?? "Finance reviewer",
+          actor: runData.names[event.actor_id] ?? "Finance reviewer",
           action: event.to_status, note: event.note,
-        })) }).save(`Transportation-control-${month}.pdf`);
+        })) };
+      return { report, previous };
+  }
+  async function downloadReport() {
+    try {
+      const { buildTransportPdf } = await import("./transport-pdf");
+      if (!access.data) {
+        const weeks = mySchedule.data?.weeks ?? [];
+        if (!weeks.length) return;
+        buildTransportPdf({ month, dates: weeks.map((week) => week.payout_date),
+          rows: [{ name: mySchedule.data?.name || "Staff member",
+            targetPesewas: weeks.reduce((sum, week) => sum + Number(week.amount_pesewas), 0),
+            weeklyPesewas: weeks.map((week) => Number(week.amount_pesewas)),
+            paidWeeklyPesewas: weeks.map((week) => Number(week.paid_pesewas)) }],
+          status: "approved", generatedBy: mySchedule.data?.name || "Staff member", scope: "staff" })
+          .save(`Transport-statement-${month}.pdf`);
+        return;
+      }
+      const { report } = await prepareManagerReport();
+      buildTransportPdf(report).save(`Transportation-control-${month}.pdf`);
     } catch (error) {
       setNotice(`Could not create the transport PDF: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  async function downloadCsv() {
+    try {
+      if (!access.data) return;
+      const { report, previous } = await prepareManagerReport();
+      const content = buildTransportCsv(report, previous);
+      const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Transportation-control-${month}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setNotice(`Could not create the transport CSV: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -325,8 +359,10 @@ export function TransportPanel() {
         <Card><CardHeader><CardDescription>Targets set</CardDescription><CardTitle>{configured} / {rows.length}</CardTitle></CardHeader></Card>
         <Card><CardHeader><CardDescription>Monthly draft total</CardDescription><CardTitle>{money(planned)}</CardTitle></CardHeader></Card>
       </div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={runQuery.isLoading || !!runQuery.error} onClick={downloadReport}><Download data-icon="inline-start" /> Download transport report</Button>
-        <span className="self-center text-muted-foreground text-xs">The PDF is labelled as a plan or approved schedule. It is not a payment receipt.</span></div>
+      {priorMonth && <p className="text-muted-foreground text-sm">Compared with {priorMonth} for the current roster: {money(previousPlanned)} across {previousConfigured}/{rows.length} targets. Change in planned total: {planned >= previousPlanned ? "+" : "−"}{money(Math.abs(planned - previousPlanned))}.</p>}
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={runQuery.isLoading || !!runQuery.error || !dates.length} onClick={downloadReport}><Download data-icon="inline-start" /> Download transport report</Button>
+        <Button variant="outline" disabled={runQuery.isLoading || !!runQuery.error || !dates.length} onClick={downloadCsv}><Download data-icon="inline-start" /> Export CSV</Button>
+        <span className="self-center text-muted-foreground text-xs">Exports distinguish planning from an approved schedule and recorded payments. Neither is a bank receipt.</span></div>
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5" /> Schedule review</CardTitle>
         <CardDescription>Save a draft, submit it, then have another authorized finance reviewer approve it. Approval issues the schedule; payment remains a separate future step.</CardDescription></CardHeader>
         <CardContent className="space-y-3">
