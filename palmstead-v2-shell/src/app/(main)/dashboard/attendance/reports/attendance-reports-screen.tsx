@@ -98,7 +98,7 @@ export function AttendanceReportsScreen(){
   const [pdfBusy,setPdfBusy]=useState(false);
   const [pdfError,setPdfError]=useState('');
   const valid=!!from&&!!to&&from<=to;
-  const report=useQuery({queryKey:['attendance-report',profile?.key,manager,from,to,staffKey],queryFn:()=>loadAttendance(profile!.key,manager,from,to,staffKey),enabled:!!profile&&valid});
+  const report=useQuery({queryKey:['attendance-report',profile?.key,manager,from,to,staffKey],queryFn:()=>loadAttendance(profile!.key,manager,from,to,staffKey),enabled:!!profile&&valid,staleTime:0,retry:false});
   const rows=report.data?.rows??[];
   const policies=report.data?.policies??[];
   const register=useMemo(()=>buildSiteVisitAwareRegister(rows,report.data?.siteVisitLeave??[]),[rows,report.data?.siteVisitLeave]);
@@ -152,10 +152,10 @@ export function AttendanceReportsScreen(){
       <Button onClick={download} disabled={!report.data||report.isError||report.isFetching||pdfBusy}><Download className="size-4"/>{pdfBusy?'Preparing…':'Download PDF'}</Button>
     </CardContent></Card>
     {!valid&&<p role="alert" className="text-destructive">Choose a valid date range.</p>}
-    {report.isLoading&&<p>Loading attendance…</p>}
+    {report.isFetching&&<p role="status">Checking attendance and approved leave…</p>}
     {report.error&&<div role="alert" className="flex flex-wrap items-center gap-3 text-destructive">Could not verify the attendance register and approved leave. <Button variant="outline" onClick={()=>void report.refetch()}>Retry</Button></div>}
     {pdfError&&<p role="alert" className="text-destructive">{pdfError}</p>}
-    {report.data&&!report.isError&&<><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[
+    {report.data&&!report.isError&&!report.isFetching&&<><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[
       ['Recorded days',summary.recorded],['Worked hours',hours(summary.minutes)],['Late check-ins',summary.late],['Open shifts',summary.open],['Complete shifts',summary.complete],['Off-site records',summary.offSite],['Exception requests',summary.exceptions],['Approved Site Visit leave days',report.data.siteVisitLeave.length]
     ].map(([label,value])=><Card key={label}><CardContent className="pt-5"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></CardContent></Card>)}</div>
     <Card><CardHeader><CardTitle>Recorded days by week</CardTitle></CardHeader><CardContent>{trend.length ? <div className="h-56 w-full"><ResponsiveContainer width="100%" height="100%"><BarChart data={trend}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="week" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="days" fill="#14305d" name="Recorded days" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer></div>:<p className="text-sm text-muted-foreground">No check-ins in this period.</p>}</CardContent></Card>

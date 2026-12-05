@@ -29,13 +29,15 @@ export function AttendanceManagementScreen() {
   const today = accraDay(new Date());
   const from = accraDay(new Date(Date.now() - 31 * 86_400_000));
   const approvedLeave = useQuery({
+    staleTime: 0,
+    retry: false,
     queryKey: ['attendanceSiteVisitLeave',profile?.key,'team',from,today],
     enabled: !!profile?.key && profile.role === 'manager' && !demoMode,
     queryFn: () => loadSiteVisitAttendanceLeave(from,today,null),
   });
   const validLeave = !demoMode && approvedLeave.isSuccess ? approvedLeave.data : [];
   const excused = new Set(validLeave.map((day) => siteVisitLeaveKey(day.staff_key, day.leave_date)));
-  const suggestions = demoMode ? mgmt.suggestions : approvedLeave.isSuccess
+  const suggestions = demoMode ? mgmt.suggestions : approvedLeave.isSuccess && !approvedLeave.isFetching
     ? detectAttendancePatterns(mgmt.recent30.filter((row) => !excused.has(siteVisitLeaveKey(row.staffKey,row.workDate))),mgmt.notes,mgmt.policy)
     : null;
   const signedIn = mgmt.today.filter((r) => r.signInAt).length;

@@ -92,6 +92,8 @@ export function useAttendanceMonth(monthOffset = 0) {
 
   const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const siteVisitLeave = useQuery({
+    staleTime: 0,
+    retry: false,
     queryKey: ['attendanceSiteVisitLeave', staffKey, monthKey],
     enabled: !!staffKey && !demoMode,
     queryFn: () => loadSiteVisitAttendanceLeave(`${monthKey}-01`, `${monthKey}-${lastDay}`, staffKey),
@@ -99,7 +101,7 @@ export function useAttendanceMonth(monthOffset = 0) {
   const { data: leaveRequests } = regularLeave;
   const { data: records } = recordsRead;
   const { data: policy } = policyRead;
-  const isMonthLoading = recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && siteVisitLeave.isPending);
+  const isMonthLoading = recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && (siteVisitLeave.isPending || siteVisitLeave.isFetching));
   const monthHasError = recordsRead.isError || policyRead.isError || regularLeave.isError || (!demoMode && siteVisitLeave.isError);
   const retryMonth = () => {
     void Promise.all([recordsRead.refetch(),policyRead.refetch(),regularLeave.refetch(),...(demoMode ? [] : [siteVisitLeave.refetch()])]);
