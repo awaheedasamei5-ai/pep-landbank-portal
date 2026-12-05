@@ -19,6 +19,12 @@ try{
     create table public.profiles(id uuid primary key,agent_key text,name text,active boolean,role text);
     create table public.site_visits(id uuid primary key,visit_date date,site text,visit_time text,
       deleted_at timestamptz,status text default 'Pending',attended boolean);
+    create schema storage;
+    create table storage.buckets(id text primary key,public boolean);
+    create table storage.objects(id uuid primary key,name text,bucket_id text,version text,updated_at timestamptz);
+    create table public.sve_day_reports(id uuid primary key,visit_date date,site text,prepared_by text,
+      status text,sent_at timestamptz,report_pdf_path text,entries jsonb);
+    create table public.sve_report_links(day_report_id uuid,storage_path text,created_by text);
     create table public.leave_holidays(holiday_date date primary key);
     create table public.leave_requests(agent_key text,status text,dates jsonb);
   `);
@@ -72,5 +78,20 @@ try{
   await db.exec("set role authenticated"); await auth(b);
   await assert.rejects(scalar("select public.site_visit_apply_roster_changes(50)"),{code:"42501"});
   await assert.rejects(scalar("select public.site_visit_claim_auto_duty_notices(4)"),{code:"42501"});
+  await db.exec("reset role");
+  await migrate("20261205195500_site_visit_comp_report_evidence.sql");
+  await migrate("20261205195600_site_visit_comp_leave_notice_queue.sql");
+  await migrate("20261205230000_site_visit_sms_launch_cutoff.sql");
+  await db.query("update public.site_visit_auto_duty_notice_queue set created_at=now()-interval '2 days' where duty_id=$1",[afterCancel]);
+  await db.query("update public.site_visit_automatic_duty_slots set duty_date=(now() at time zone 'Africa/Accra')::date-1 where duty_id=$1",[leaveSkipped]);
+  await db.exec("set role service_role");
+  await assert.rejects(scalar("select count(*) from public.site_visit_claim_auto_duty_notices(4)"),{code:"42501"});
+  assert.equal(await scalar("select count(*) from public.site_visit_claim_duty_notices_since(null,4)"),0);
+  assert.equal(await scalar("select count(*) from public.site_visit_claim_duty_notices_since(now()-interval '1 day',4)"),0);
+  await db.exec("reset role");
+  await db.query("update public.site_visit_auto_duty_notice_queue set created_at=now() where duty_id=$1",[afterCancel]);
+  await db.exec("set role service_role");
+  assert.equal(await scalar("select duty_id from public.site_visit_claim_duty_notices_since(now()-interval '1 day',4)"),afterCancel);
+  assert.equal(await scalar("select count(*) from public.site_visit_claim_duty_notices_since(now()-interval '1 day',4)"),0);
   console.log("Automatic duty passed: explicit confirmation, weekly lead continuity, rotation, clearance, leave conflict, notice dedupe, no credit, and role isolation.");
 } finally { await db.close(); }

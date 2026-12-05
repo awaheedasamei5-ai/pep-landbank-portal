@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { buildCompLeaveNotifications, type CompLeaveNotificationEvent } from "../_shared/siteVisitCompLeaveNotification.ts";
+import { smsLaunchCutoff, accraToday } from "../_shared/siteVisitSmsLaunch.ts";
 import { classifyProviderResponse } from "../process-leave-sms-outbox/delivery.ts";
 
 type Notice = {
@@ -26,10 +27,11 @@ Deno.serve(async (request) => {
   if (auth.error || auth.data !== true) return Response.json({ error: "Unauthorized" }, { status: 401 });
   // An explicit launch setting is required; deployment alone cannot send.
   const providerKey = Deno.env.get("ARKESEL_API_KEY");
-  if (Deno.env.get("SITE_VISIT_COMP_LEAVE_SMS_ENABLED") !== "true" || !providerKey) {
+  const cutoff = smsLaunchCutoff(Deno.env.get("SITE_VISIT_SMS_NOT_BEFORE"));
+  if (Deno.env.get("SITE_VISIT_COMP_LEAVE_SMS_ENABLED") !== "true" || !providerKey || !cutoff) {
     return Response.json({ claimed: 0, smsEnabled: false });
   }
-  const claim = await client.rpc("site_visit_comp_claim_leave_notices", { p_limit: 4 });
+  const claim = await client.rpc("site_visit_comp_claim_leave_notices_since", { p_not_before: cutoff, p_limit: 4 });
   if (claim.error) return Response.json({ error: "Could not claim notices" }, { status: 500 });
   const notices = (claim.data ?? []) as Notice[];
   let updateFailures = 0;
@@ -58,7 +60,7 @@ Deno.serve(async (request) => {
           };
           const message = buildCompLeaveNotifications(event, people).find((row) => row.recipientId === notice.recipient_id);
           const phone = mobileNumber(people.find((p) => p.id === notice.recipient_id)?.phone ?? null);
-          if (!message) status = "cancelled";
+          if (!message || event.leaveDate < accraToday()) status = "cancelled";
           else if (!phone) status = "failed";
           else {
             const res = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
@@ -68,8 +70,10 @@ Deno.serve(async (request) => {
               signal: AbortSignal.timeout(12_000),
             });
             const outcome = classifyProviderResponse(res.status, await res.json().catch(() => null), phone);
+            // A bare 429 without a matching receipt is not proof of nonacceptance.
+            // Keep it for reconciliation rather than sending a duplicate.
             status = outcome.status === "accepted" ? "accepted" :
-              outcome.status === "failed" || outcome.status === "queued" ? "failed" : "uncertain";
+              outcome.status === "failed" ? "failed" : "uncertain";
             reference = outcome.providerReference;
           }
         }

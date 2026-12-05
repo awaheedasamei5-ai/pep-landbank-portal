@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { smsLaunchCutoff } from "../supabase/functions/_shared/siteVisitSmsLaunch.ts";
 import test from "node:test";
 
 // Exercise the actual Edge entrypoints without a Supabase client, runtime
@@ -19,19 +20,29 @@ const cases = [
   {
     name: "roster", worker: "process-site-visit-duty-roster", queue: "site_visit_auto_duty_notice_queue",
     flags: { SITE_VISIT_AUTO_ROSTER_ENABLED:"true", SITE_VISIT_AUTO_DUTY_SMS_ENABLED:"true" },
-    claim: "site_visit_claim_auto_duty_notices",
-    notice: { duty_id:id(1), recipient_id:staffId, notice_kind:"assigned", duty_date:"2026-12-09", slot_time:"08:00" },
-    expected: /on Site Visit duty 2026-12-09 at 08:00/,
+    claim: "site_visit_claim_duty_notices_since",
+    notice: { duty_id:id(1), recipient_id:staffId, notice_kind:"assigned", duty_date:"2099-12-09", slot_time:"08:00" },
+    expected: /on Site Visit duty 2099-12-09 at 08:00/,
   },
   {
     name: "leave", worker: "process-site-visit-comp-leave-notices", queue: "site_visit_comp_leave_notice_queue",
     flags: { SITE_VISIT_COMP_LEAVE_SMS_ENABLED:"true" },
-    claim: "site_visit_comp_claim_leave_notices",
+    claim: "site_visit_comp_claim_leave_notices_since",
     notice: { id:id(2), request_id:id(1), recipient_id:staffId, notice_kind:"approved" },
-    expected: /Congratulations! Your Site Visit leave is approved for 9 Dec 2026/,
+    expected: /Congratulations! Your Site Visit leave is approved for 9 Dec 2099/,
   },
 ];
+const upcoming = "2099-12-09";
+const expired = "2000-12-09";
+const cutoff = "2026-01-01T00:00:00Z";
 let runCount = 0;
+test("launch cutoff requires a valid, explicit UTC timestamp that is not in the future", () => {
+  const now = new Date("2026-01-01T00:00:00Z");
+  assert.equal(smsLaunchCutoff(cutoff, now), cutoff);
+  for (const raw of [undefined, "", "2026-02-30T00:00:00Z", "2026-01-01T00:00:01Z", "2026-01-01T00:00:00+00:00"]) {
+    assert.equal(smsLaunchCutoff(raw, now), null);
+  }
+});
 const data = x => ({ data:x, error:null });
 
 async function run(fixture, overrides={}) {
@@ -39,7 +50,7 @@ async function run(fixture, overrides={}) {
   const previousDeno = globalThis.Deno;
   const trace = { rpc:[], sends:[], saves:[] };
   const requests = {
-    site_visit_comp_leave_requests: data({manager_id:staffId,status:overrides.stale?"pending":"approved",leave_date:"2026-12-09",report_evidence_required:true}),
+    site_visit_comp_leave_requests: data({manager_id:staffId,status:overrides.stale?"pending":"approved",leave_date:overrides.expired?expired:upcoming,report_evidence_required:true}),
     site_visit_comp_leave_events: data({event_id:"9007199254740998",actor_id:reviewerId,event_type:"approved"}),
     site_visit_manager_duties: data({manager_id:staffId,status:overrides.stale?"cancelled":"scheduled"}),
   };
@@ -50,7 +61,10 @@ async function run(fixture, overrides={}) {
       trace.rpc.push([name,args]);
       if(name==="verify_leave_sms_worker_token") return data(args.p_token === "fixture-worker");
       if(name==="site_visit_apply_roster_changes") return data(1);
-      if(name===fixture.claim) return data([{...fixture.notice}]);
+      if(name===fixture.claim) {
+        assert.deepEqual(args,{p_not_before:cutoff,p_limit:4});
+        return data([{...fixture.notice,...(overrides.expired?{duty_date:expired}:{})}]);
+      }
       throw new Error("Unexpected RPC");
     },
     from(table) {
@@ -67,6 +81,7 @@ async function run(fixture, overrides={}) {
     },
   };
   const env = {SUPABASE_URL:"https://fixture.invalid",SUPABASE_SERVICE_ROLE_KEY:"fixture-service",ARKESEL_API_KEY:"fixture-provider",
+    SITE_VISIT_SMS_NOT_BEFORE:overrides.missingCutoff?undefined:cutoff,
     ...(overrides.disabled ? {} : fixture.flags)};
   let handle;
   globalThis.Deno = { env:{ get:key=>env[key] }, serve:fn=>{ handle=fn; } };
@@ -77,6 +92,7 @@ async function run(fixture, overrides={}) {
     assert.deepEqual(body.recipients,["233550000000"]);
     assert.match(body.message,fixture.expected);
     assert.ok(body.message.length<=160);
+    if(overrides.rateLimited) return Response.json({status:"error"},{status:429});
     if(overrides.uncertain) throw new Error("fixture timeout");
     return Response.json({status:"success",data:[{recipient:"233550000000",id:"fake-provider-reference"}]});
   };
@@ -99,6 +115,9 @@ for (const fixture of cases) {
     assert.equal(off.body.smsEnabled,false);
     assert.equal(off.rpc.length,1);
     assert.equal(off.sends.length,0);
+    const blockedLaunch=await run(fixture,{missingCutoff:true});
+    assert.equal(blockedLaunch.sends.length,0);
+    assert.ok(!blockedLaunch.rpc.some(([name])=>name===fixture.claim));
     const unauthorized=await run(fixture,{intruder:true});
     assert.equal(unauthorized.status,401);
     assert.equal(unauthorized.sends.length,0);
@@ -110,7 +129,7 @@ for (const fixture of cases) {
     assert.equal(accepted.sends.length,1);
     assert.deepEqual(accepted.saves[0].value,{status:"accepted",provider_reference:"fake-provider-reference"});
     assert.ok(accepted.saves[0].filters.some(([name,value])=>name==="status"&&value==="sending"));
-    for (const override of [{stale:true},{inactive:true}]) {
+    for (const override of [{stale:true},{inactive:true},{expired:true}]) {
       const blocked=await run(fixture,override);
       assert.equal(blocked.sends.length,0);
       assert.equal(blocked.saves[0].value.status,"cancelled");
@@ -118,9 +137,11 @@ for (const fixture of cases) {
   });
 
   test(`${fixture.name} worker preserves uncertainty rather than making a second SMS attempt`, async () => {
-    const result=await run(fixture,{uncertain:true});
-    assert.equal(result.sends.length,1);
-    assert.equal(result.body.providerAccepted,0);
-    assert.deepEqual(result.saves[0].value,{status:"uncertain",provider_reference:null});
+    for (const override of [{uncertain:true},{rateLimited:true}]) {
+      const result=await run(fixture,override);
+      assert.equal(result.sends.length,1);
+      assert.equal(result.body.providerAccepted,0);
+      assert.deepEqual(result.saves[0].value,{status:"uncertain",provider_reference:null});
+    }
   });
 }
