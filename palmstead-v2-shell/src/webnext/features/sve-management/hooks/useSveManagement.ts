@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
-import { mapSveSubmissionRow } from '../../../data/mappers';
+import { mapSiteVisitRow, mapSveSubmissionRow } from '../../../data/mappers';
 import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
@@ -15,6 +15,7 @@ import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { conversionReadState } from '../lib/conversionReadState';
+import { readSveConversionVisits, sveConversionVisitsKey } from '../lib/sveVisitReadPlan';
 import { visitCostStatus, type ApprovedDayCost, type VisitCostStatus } from '../lib/visitCostStatus';
 import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
@@ -106,9 +107,26 @@ async function sveFeedbackThankYouTemplate(): Promise<string | null> {
   }
 }
 
-export function useSveVisits() {
+export function useSveVisits({ enabled = true }: { enabled?: boolean } = {}) {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['sveVisits'], queryFn: () => getDataSource(demoMode).sve.listVisitsWithStatus() });
+  return useQuery({ queryKey: ['sveVisits'], enabled, queryFn: () => getDataSource(demoMode).sve.listVisitsWithStatus() });
+}
+
+function useSveConversionVisits() {
+  const profile = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
+  return useQuery({
+    // Keep the existing prefix so attendance edits and realtime events
+    // continue to refresh Performance, without sharing incompatible data.
+    queryKey: sveConversionVisitsKey(profile?.key, profile?.role, demoMode),
+    enabled: !!profile?.key,
+    queryFn: async () => {
+      if (demoMode) return (await getDataSource(true).sve.listVisitsWithStatus()).map(({ siteVisit }) => siteVisit);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Site visits are unavailable.');
+      return (await readSveConversionVisits(client)).map(mapSiteVisitRow);
+    },
+  });
 }
 
 // Real user ask (2026-09-06): "one of the requirements for all the apps
@@ -548,7 +566,7 @@ function useApprovedDayCosts() {
 }
 
 export function useConversionAnalytics(range: PeriodRange | null) {
-  const visitRead = useSveVisits();
+  const visitRead = useSveConversionVisits();
   const leadRead = useAllLeadsForConversion();
   const staffRead = useStaffDirectory();
   const allocationRead = useApprovedVisitAllocations();
@@ -565,7 +583,6 @@ export function useConversionAnalytics(range: PeriodRange | null) {
     if (readState !== 'ready' || !visitStatuses || !leads || !staff || !allocations || !approvedDays) return [];
 
     const visitsInPeriod = visitStatuses
-      .map((v) => v.siteVisit)
       .filter((v) => !v.deletedAt && inPeriodRange(v.visitDate, range));
 
     const leadsById = new Map<string, Lead>(leads.map((l) => [l.id, l]));
