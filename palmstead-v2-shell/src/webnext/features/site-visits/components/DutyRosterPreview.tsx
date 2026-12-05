@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
-import { decodeRosterForecast, decodeRosterRows, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange } from "../lib/dutyRosterPreview";
+import { decodeRosterForecast, decodeRosterRows, forecastWeekEnd, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange } from "../lib/dutyRosterPreview";
 
 const alwaysAccra = new Intl.DateTimeFormat("en-GH", {
   weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Accra",
@@ -59,15 +59,15 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
     }
   }
 
-  return <section aria-label="Upcoming Site Visit duty roster" className="grid gap-3 rounded-xl border p-4">
+  return <section id="site-visit-roster" aria-label="Upcoming Site Visit duty roster" className="grid gap-3 rounded-xl border p-4">
     <div>
       <h2 className="text-lg font-semibold">Upcoming Site Visit duty roster</h2>
-      <p className="text-sm text-muted-foreground">Projected names are not assignments. Weeks without confirmed outings do not use up anyone’s turn.</p>
+      <p className="text-sm text-muted-foreground">Confirmed outings show their actual date and time. Visits can be booked Monday through Sunday.</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={offset === 0} onClick={() => setOffset((n) => n - 4)}>Previous four weeks</button>
       <p aria-live="polite" className="text-sm">{dateLabel(from)} to {dateLabel(through)}</p>
-      <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={offset >= 40} onClick={() => setOffset((n) => n + 4)}>Next four weeks</button>
+      <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={offset >= 48} onClick={() => setOffset((n) => n + 4)}>Next four weeks</button>
       <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={!preview.isSuccess || preview.isFetching || !preview.data.length} onClick={download}>Download roster (CSV)</button>
     </div>
     {preview.isPending ? <p role="status">Loading duty roster…</p>
@@ -94,7 +94,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
           </button>
         </div>
       </div>
-      <p className="text-sm text-muted-foreground">Only weeks without a firm duty are shown. The same name may carry forward until an outing is confirmed. A forecast does not create an assignment.</p>
+      <p className="text-sm text-muted-foreground">These Monday-to-Sunday ranges show how weekly cover could rotate if outings take place. They are not booking dates. Skipped weeks do not use up a real turn, so coverage can change when a visit is confirmed.</p>
       {yearExport === "error" && <p role="alert">Could not export the 52-week forecast. Try downloading again.</p>}
       {yearExport === "empty" && <p role="status">No forecast rows are available in the next 52 weeks.</p>}
       {forecast.isPending ? <p role="status">Loading provisional weeks…</p>
@@ -102,7 +102,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
         : !forecast.data.length ? <p>No provisional weeks in this window.</p>
         : <ul className="grid gap-2">{forecast.data.map((row) => (
           <li key={row.week_start} className="grid gap-1 rounded-md border p-3 sm:grid-cols-3">
-            <time dateTime={row.week_start}>Week of {dateLabel(row.week_start)}</time>
+            <span><time dateTime={row.week_start}>{dateLabel(row.week_start)}</time> to <time dateTime={forecastWeekEnd(row.week_start)}>{dateLabel(forecastWeekEnd(row.week_start))}</time></span>
             <span className="break-words">{row.manager_name ?? "No manager available all week"}</span>
             <span className="text-sm">{row.state === "projected" ? "Projected only" : "Needs cover"}</span>
           </li>

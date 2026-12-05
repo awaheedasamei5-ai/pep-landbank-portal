@@ -78,7 +78,21 @@ try {
  const newYear=await forecast('2098-12-31','2099-01-06');
  assert.equal(newYear.length,2);
  assert.ok(newYear.every(row=>Object.keys(row).join()==='week_start,manager_name,state'));
- console.log('Roster forecast fixture passed: authorization, empty roll-forward, reserved leave, firm/confirmed coverage, stale cancellation, allocator fairness, year boundary, and zero writes.');
+ await ap('20261205220000_site_visit_balanced_roster_forecast.sql');
+ const rangeStart=await day(77), rangeEnd=await day(126), nextPage=await day(105);
+ const longer=await forecast(rangeStart,rangeEnd);
+ assert.equal(longer.length,8);
+ assert.deepEqual([...new Set(longer.map(row=>row.manager_name))].sort(),['Fixture A','Fixture B']);
+ for(let i=1;i<longer.length;i++) assert.notEqual(longer[i].manager_name,longer[i-1].manager_name);
+ assert.deepEqual(await forecast(nextPage,rangeEnd),longer.slice(4));
+ assert.deepEqual(await forecast(fourth,fourth),[expected(fourth,null,'needs_cover')]);
+ assert.deepEqual(await forecast(fifth,fifth),[]);
+ assert.deepEqual(await forecast(sixth,sixth),[]);
+ assert.equal((await forecast(seventh,seventh)).length,1);
+ assert.equal(await scalar(counters),before);
+ await db.exec('set role authenticated'); await at(U);
+ await assert.rejects(forecast(rangeStart,rangeEnd),{code:'42501'});
+ console.log('Roster forecast passed: both managers rotate, subranges agree, leave and firm bookings respected, stale and empty weeks do not write real duties or consume actual turns.');
 } finally {
  await db.close();
 }

@@ -210,7 +210,7 @@ export function SiteVisitsScreen() {
         </SiteVisitRouteLink>
         <SiteVisitRouteLink className={styles.quickAction} href="/dashboard/site-visits/duties">
           <span className={styles.quickActionIcon}><CalendarDays size={20} aria-hidden="true" /></span>
-          <span className={styles.quickActionCopy}><strong>Manager duties</strong><small>Yearly coverage and verified weekend work</small></span>
+          <span className={styles.quickActionCopy}><strong>Manager duties, reports & leave</strong><small>Duty schedule, visit closeout and earned leave requests</small></span>
           <ArrowUpRight size={18} className={styles.quickActionArrow} aria-hidden="true" />
         </SiteVisitRouteLink>
       </nav>

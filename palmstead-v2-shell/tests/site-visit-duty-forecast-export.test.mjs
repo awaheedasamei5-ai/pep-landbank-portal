@@ -14,8 +14,8 @@ test("52 Ghana weeks begin on Monday and cover exactly 364 inclusive days across
 test("projected rows stay provisional and exportable without any confirmed roster rows", () => {
   const rows = decode([row,{week_start:"2026-12-28",manager_name:null,state:"needs_cover",visit_id:"never export"}]);
   const csv = rosterForecastCsv(rows,new Date("2026-12-31T10:00:00Z"));
-  assert.match(csv, /"2026-12-28","","Needs cover - no assignment"/);
-  assert.match(csv, /"2027-01-11","'=Fictional Manager","Projected only - no assignment"/);
+  assert.match(csv, /"2026-12-28","2027-01-03","","Needs cover - no assignment"/);
+  assert.match(csv, /"2027-01-11","2027-01-17","'=Fictional Manager","Projected only - no assignment"/);
   assert.match(csv, /2026-12-31T10:00:00.000Z/);
   assert.doesNotMatch(csv, /never export|visit_id/);
 });
