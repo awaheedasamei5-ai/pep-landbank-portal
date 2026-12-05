@@ -28,6 +28,7 @@ import {
 } from '../hooks/useSveManagement';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { reviewDigest, reviewIsAnswered } from '../lib/sveReviewDigest';
+import { needsSveFeedbackRecords, type SveExperienceView } from '../lib/sveVisitReadPlan';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { SVE_REVIEW_QUESTIONS } from '../../../types/domain';
 import type { SveDayReportEntry, SveDayReview } from '../../../types/domain';
@@ -87,7 +88,7 @@ function validVisitDate(value: string | null): value is string {
 // Two tabs -- the feedback inbox (per-client invites/ratings, unchanged)
 // and Day reports (new: one report per real site-visit day, covering
 // every client who visited that day).
-export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' | 'reports' | 'conversion' }) {
+export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienceView }) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   // Real user ask (2026-09-11): "give all staff full access to the site
@@ -115,7 +116,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: 'feedback' |
   const canViewReports = demoMode || reportAccess.data?.view === true;
   const canManageReports = demoMode || (canViewReports && reportAccess.data?.manage === true);
   useSveRealtime();
-  const { data: visits, isLoading } = useSveVisits();
+  const { data: visits, isLoading } = useSveVisits({ enabled: needsSveFeedbackRecords(view, hasAccess, canViewReports) });
   const sendInvite = useSendSveInvite();
   const setAttendance = useSetSiteVisitAttendance();
   const downloadSubmission = useDownloadSveSubmissionPdf();
