@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 
 export const DOSSIER_SECTIONS = [
   { id: 'identity', label: 'Identity and address', help: 'Client name, contact and recorded address' },
@@ -221,8 +222,8 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     payments: () => [
       { title: 'Payment ledger and existing receipt references',
         detail: [fields([['Recorded lead total', money(lead.grand_total)], ['Recorded paid amount', money(lead.amt_paid)]]),
-          'Shown entries are limited to your access. Pending or rejected payments are not approved receipts. Receipt PDFs, links and proof attachments are not included.'].join('\n') },
-      ...(payments.length ? ascending(payments, 'payment_date').map((row) => ({ title: `${money(row.amount) ?? 'Amount not recorded'} | ${value(row.status) ?? 'Status not recorded'}`,
+          'Shown entries are limited to your access. Only approved payments can have receipt references. Receipt PDFs, links and proof attachments are not included.'].join('\n') },
+      ...(payments.length ? ascending(payments, 'payment_date').map((row) => ({ title: `${money(row.amount) ?? 'Amount not recorded'} | ${describePaymentStatus(row.status).label}`,
         detail: fields([['Payment date', date(row.payment_date)], ['Method', row.payment_method],
           ...(row.status === 'approved' ? [['Existing receipt number', row.receipt_number]] as Array<[string, unknown]> : [])]) })) : [noRows('payments')]),
     ],

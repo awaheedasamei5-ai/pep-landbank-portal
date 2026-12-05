@@ -9,6 +9,7 @@ import { ghs, today } from '../../../shared/lib/format';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useCanLogPayments, useCreatePayment } from '../../payments/hooks/useLogPayment';
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
+import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import { usePlots, useUpdatePlot } from '../../plots/hooks/usePlots';
 import { useAllocationRequests, useCreateAllocationRequest } from '../../allocations/hooks/useAllocationRequests';
 import { isPaymentPlan, PAYMENT_PLANS, type Lead, type Payment } from '../../../types/domain';
@@ -387,13 +388,12 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
         <div className={styles.history}>
           {payments.length === 0 && <p className={styles.emptyMsg}>No individual payments logged yet — only a starting total.</p>}
           {payments.map((p) => {
-            const status = p.status ?? 'approved';
-            const isApproved = status === 'approved';
+            const { status, label, isApproved } = describePaymentStatus(p.status ?? 'approved');
             return (
               <div className={styles.historyRow} key={p.id}>
                 <div className={styles.historyMain}>
                   <div className={styles.historyDate}>{p.date}</div>
-                  <span className={`${styles.statusPill} ${styles[`status_${status}`]}`}>{status === 'approved' ? 'Successful' : status === 'pending' ? 'Awaiting approval' : 'Declined'}</span>
+                  <span className={`${styles.statusPill} ${styles[`status_${status}`]}`}>{label}</span>
                 </div>
                 <div className={styles.historyRight}>
                   {isApproved && (
@@ -412,7 +412,7 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
                       {copiedId === p.id ? <Check className="size-3.5" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
                     </button>
                   )}
-                  <span className={`${styles.historyAmt} ${!isApproved ? styles.historyAmtMuted : ''}`}>+{ghs(p.amount)}</span>
+                  <span className={`${styles.historyAmt} ${!isApproved ? styles.historyAmtMuted : ''}`}>{isApproved ? '+' : ''}{ghs(p.amount)}</span>
                 </div>
               </div>
             );
