@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { registerTransitionKey } from "@/lib/palmstead/register-transition";
 
 import styles from "./page-transition.module.css";
 
@@ -21,7 +22,7 @@ export function PageTransition({ children }: { children: React.ReactNode }) {
   const siteVisits = pathname === "/dashboard/site-visit-authorization" ||
     pathname === "/dashboard/site-visits" || pathname.startsWith("/dashboard/site-visits/");
   return (
-    <div key={pathname} className={styles.page} data-site-visit-transition={siteVisits || undefined}>
+    <div key={registerTransitionKey(pathname)} className={styles.page} data-site-visit-transition={siteVisits || undefined}>
       {children}
     </div>
   );

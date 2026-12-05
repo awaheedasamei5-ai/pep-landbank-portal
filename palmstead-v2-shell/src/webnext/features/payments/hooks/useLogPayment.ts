@@ -15,7 +15,9 @@ export function useCanLogPayments(): boolean {
 
 export function useAllLeads() {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['leadsAll'], queryFn: () => getDataSource(demoMode).leads.listAll() });
+  const profileKey = useSessionStore((s) => s.profile?.key ?? '');
+  return useQuery({ queryKey: ['leadsAll', profileKey, demoMode], enabled: !!profileKey,
+    queryFn: () => getDataSource(demoMode).leads.listAll() });
 }
 
 export function usePendingPayments() {

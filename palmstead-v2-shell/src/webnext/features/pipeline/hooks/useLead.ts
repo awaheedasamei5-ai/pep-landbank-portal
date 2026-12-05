@@ -3,25 +3,33 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import type { LeadUpdate } from '../../../types/domain';
+import type { Lead, LeadUpdate } from '../../../types/domain';
 
-// Real bug found while testing the payment-receipt feature: leads.get()
-// is agent-scoped (both demo and live), so a manager opening a lead from
-// Manager Home's stage/agent drill-down or Master Pipeline -- which
-// correctly show every agent's leads -- got "Lead not found" the moment
-// they actually clicked in, since the lookup was always keyed to the
-// viewer's own agentKey, not the lead's real owner. Same fix pattern
-// already used for useAllLeadsForLinking/useAllLeads: staff with
-// company-wide visibility fetch via listAll() and find by id instead.
+// Fetch one RLS-visible lead by ID. The prior manager path fetched the
+// entire company pipeline on each detail click; the regular staff path
+// could make a second request for company leads. A scoped cached register
+// row fills the first frame while the one-record query refreshes it.
 export function useLead(id: string) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const agentKey = profile?.key ?? '';
   const viewAll = !!profile && (profile.role === 'manager' || ['elias', 'emmanuel', 'elizabeth'].includes(profile.key));
+  const queryClient = useQueryClient();
+  const listKeys = profile?.role === 'manager'
+    ? [['leadsAll', agentKey, demoMode]]
+    : [['leads', agentKey, demoMode], ['companyLeads', agentKey, demoMode]];
+  const cachedLead = () => listKeys.map((key) => ({
+    key, lead: queryClient.getQueryData<Lead[]>(key)?.find((item) => item.id === id),
+  })).find((entry) => entry.lead);
 
   return useQuery({
-    queryKey: ['lead', agentKey, id, viewAll],
+    queryKey: ['lead', agentKey, id, viewAll, demoMode],
     enabled: !!agentKey && !!id,
+    initialData: () => cachedLead()?.lead,
+    initialDataUpdatedAt: () => {
+      const source = cachedLead();
+      return source ? queryClient.getQueryState(source.key)?.dataUpdatedAt : undefined;
+    },
     queryFn: async () => {
       // React Query disallows a queryFn resolving to undefined (logs
       // "Query data cannot be undefined") -- surfaced for real by the
@@ -29,17 +37,10 @@ export function useLead(id: string) {
       // vanish from a subsequent refetch instead of erroring, and this
       // screen's own `if (!lead) return <div>Lead not found.</div>` guard
       // needs a real null, not undefined, to satisfy that contract.
-      const ds = getDataSource(demoMode);
-      if (viewAll) {
-        const all = await ds.leads.listAll();
-        return all.find((l) => l.id === id) ?? null;
-      }
-      const own = await ds.leads.get(agentKey, id);
-      if (own) return own;
-      // A staff member may have Company Leads view access without the
-      // privileged listAll grant. The shared lead is still not their own
-      // agent_key, so the personal lookup above cannot find it.
-      return (await ds.leads.listCompany()).find((lead) => lead.id === id) ?? null;
+      // The single-record lookup applies the same database RLS as the list.
+      // Fetching listAll here made every lead click download the entire
+      // company pipeline again, while own + listCompany made two requests.
+      return (await getDataSource(demoMode).leads.getVisible(id)) ?? null;
     },
   });
 }
