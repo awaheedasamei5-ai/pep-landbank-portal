@@ -164,4 +164,3 @@ end;
 $$;
 revoke all on function public.site_visit_cancel_duty(uuid,text) from public,anon;
 grant execute on function public.site_visit_cancel_duty(uuid,text) to authenticated;
-

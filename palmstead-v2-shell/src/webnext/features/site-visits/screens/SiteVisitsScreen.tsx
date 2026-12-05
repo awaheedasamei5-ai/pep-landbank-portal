@@ -423,4 +423,3 @@ export function SiteVisitsScreen() {
     </div>
   );
 }
-

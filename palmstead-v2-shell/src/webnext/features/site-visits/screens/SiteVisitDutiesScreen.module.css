@@ -45,4 +45,3 @@
 @media (width >= 1024px) { .wrap { padding: 28px 32px 54px; } }
 @media (width < 700px) { .header { padding: 18px; } .header svg { width: 22px; } .manageGrid { grid-template-columns: 1fr; } .panel { padding: 17px; } .duty { grid-template-columns: 1fr; gap: 9px; } .dutyEnd { justify-items: start; } .actions { justify-content: flex-start; } }
 @media (prefers-reduced-motion: reduce) { .wrap * { scroll-behavior: auto; } }
-
