@@ -155,7 +155,7 @@ export function SiteVisitDutiesScreen() {
     <header className={styles.header}><div><p className={styles.eyebrow}>Site Visit operations</p><h1>Manager duty schedule</h1><p>Plan coverage for the year, confirm completed visits, and track weekend duty evidence.</p></div><CalendarDays size={32} aria-hidden="true" /></header>
     {canAccess === false && <p role="alert" className={styles.panel}>Only designated Site Visit managers and Management can view this schedule.</p>}
     {canAccess && <>
-      <DutyRosterPreview isManagement={isManagement} profileScope={`${profile.key}:${profile.role}`} />
+      <DutyRosterPreview key={`${profile.key}:${profile.role}`} isManagement={isManagement} profileScope={`${profile.key}:${profile.role}`} />
       {message && <p role="status" className={styles.message}>{message}</p>}
       <section className={styles.summary} aria-label="Duty summary">
         <div><small>Scheduled this month</small><strong>{visible.filter((row) => row.status === 'scheduled').length}</strong></div>

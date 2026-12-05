@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
-import { decodeRosterRows, rosterLabel, rosterPreviewCsv, rosterRange } from "../lib/dutyRosterPreview";
+import { decodeRosterForecast, decodeRosterRows, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange } from "../lib/dutyRosterPreview";
 
 const alwaysAccra = new Intl.DateTimeFormat("en-GH", {
   weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Accra",
@@ -23,16 +23,40 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
     retry: 1,
   });
 
+  const forecast = useQuery({
+    queryKey: ["siteDuties", "rosterForecast", profileScope, from, through],
+    queryFn: ({ signal }) => loadForecast(from, through, signal),
+    retry: 1,
+  });
+  const [yearExport, setYearExport] = useState<"idle" | "loading" | "error" | "empty">("idle");
+  const exportController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => { exportController.current?.abort(); };
+  }, []);
+
   function download() {
     if (!preview.isSuccess || preview.isFetching || !preview.data.length) return;
-    const url = URL.createObjectURL(new Blob(["\uFEFF", rosterPreviewCsv(preview.data)], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `site-visit-duty-roster-${from}-to-${through}.csv`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveRosterCsv(`site-visit-duty-roster-${from}-to-${through}.csv`, rosterPreviewCsv(preview.data));
+  }
+
+  async function downloadYearForecast() {
+    if (exportController.current) return;
+    const controller = new AbortController();
+    exportController.current = controller;
+    setYearExport("loading");
+    const generatedAt = new Date();
+    const year = forecastYearRange(generatedAt);
+    try {
+      const data = await loadForecast(year.from, year.through, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!data.length) { setYearExport("empty"); return; }
+      saveRosterCsv(`site-visit-52-week-forecast-${year.from}.csv`, rosterForecastCsv(data, generatedAt));
+      setYearExport("idle");
+    } catch {
+      if (!controller.signal.aborted) setYearExport("error");
+    } finally {
+      if (exportController.current === controller) exportController.current = null;
+    }
   }
 
   return <section aria-label="Upcoming Site Visit duty roster" className="grid gap-3 rounded-xl border p-4">
@@ -56,8 +80,53 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
         <span className="break-words">{row.manager_name ?? "Unassigned"}</span>
         <span className="text-sm font-medium">{rosterLabel[row.status]}</span>
       </li>)}</ul>}
+    <section aria-label="Provisional weekly rota" className="grid gap-2 rounded-md border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">Provisional weekly rota</h3>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded border px-3 py-2 disabled:opacity-40"
+            disabled={!forecast.isSuccess || forecast.isFetching || !forecast.data.length}
+            onClick={() => saveRosterCsv(`site-visit-duty-forecast-${from}-to-${through}.csv`, rosterForecastCsv(forecast.data ?? [], new Date(forecast.dataUpdatedAt)))}>
+            Download four-week forecast (CSV)
+          </button>
+          <button type="button" className="rounded border px-3 py-2 disabled:opacity-40" disabled={yearExport === "loading"} onClick={() => void downloadYearForecast()}>
+            {yearExport === "loading" ? "Preparing forecast…" : "Download 52-week forecast (CSV)"}
+          </button>
+        </div>
+      </div>
+      <p className="text-sm text-muted-foreground">Only weeks without a firm duty are shown. The same name may carry forward until an outing is confirmed. A forecast does not create an assignment.</p>
+      {yearExport === "error" && <p role="alert">Could not export the 52-week forecast. Try downloading again.</p>}
+      {yearExport === "empty" && <p role="status">No forecast rows are available in the next 52 weeks.</p>}
+      {forecast.isPending ? <p role="status">Loading provisional weeks…</p>
+        : forecast.isError ? <p role="alert">Could not load the provisional weeks. <button type="button" className="underline" onClick={() => void forecast.refetch()}>Retry</button></p>
+        : !forecast.data.length ? <p>No provisional weeks in this window.</p>
+        : <ul className="grid gap-2">{forecast.data.map((row) => (
+          <li key={row.week_start} className="grid gap-1 rounded-md border p-3 sm:grid-cols-3">
+            <time dateTime={row.week_start}>Week of {dateLabel(row.week_start)}</time>
+            <span className="break-words">{row.manager_name ?? "No manager available all week"}</span>
+            <span className="text-sm">{row.state === "projected" ? "Projected only" : "Needs cover"}</span>
+          </li>
+        ))}</ul>}
+    </section>
     {isManagement && <RosterConfirmationQueue key={`${from}:${through}`} profileScope={profileScope} from={from} through={through} />}
   </section>;
+}
+
+async function loadForecast(from: string, through: string, signal: AbortSignal) {
+  const { data, error } = await requireSupabase().rpc("list_site_visit_roster_forecast", { p_from: from, p_through: through }).abortSignal(signal);
+  if (error) throw new Error("The provisional weeks could not be loaded.");
+  return decodeRosterForecast(data, from, through);
+}
+
+function saveRosterCsv(filename: string, csv: string) {
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 type ConfirmableOuting = { visit_id: string; duty_date: string; site: string; slot_time: string };
