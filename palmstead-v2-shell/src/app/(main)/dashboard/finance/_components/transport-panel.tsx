@@ -222,7 +222,8 @@ export function TransportPanel() {
         buildTransportPdf({ month, dates: weeks.map((week) => week.payout_date),
           rows: [{ name: mySchedule.data?.name || "Staff member",
             targetPesewas: weeks.reduce((sum, week) => sum + Number(week.amount_pesewas), 0),
-            weeklyPesewas: weeks.map((week) => Number(week.amount_pesewas)) }],
+            weeklyPesewas: weeks.map((week) => Number(week.amount_pesewas)),
+            paidWeeklyPesewas: weeks.map((week) => Number(week.paid_pesewas)) }],
           status: "approved", generatedBy: mySchedule.data?.name || "Staff member", scope: "staff" })
           .save(`Transport-statement-${month}.pdf`);
         return;
@@ -232,17 +233,43 @@ export function TransportPanel() {
       const reportDates = saved
         ? [...new Set(runQuery.data.allocations.map((item) => item.payout_date))].sort()
         : dates;
-      const reportRows = saved
+      type ReportRow = { profileId?: string; name: string; targetPesewas: number | null;
+        weeklyPesewas: number[]; paidWeeklyPesewas?: number[]; exception?: string | null };
+      const reportRows: ReportRow[] = saved
         ? [...new Set((runQuery.data?.allocations ?? []).map((item) => item.profile_id))].map((profileId) => {
           const amounts = reportDates.map((date) => Number(runQuery.data?.allocations.find((item) =>
             item.profile_id === profileId && item.payout_date === date)?.amount_pesewas ?? 0));
-          return { name: runQuery.data?.names[profileId] ?? `Staff ${profileId.slice(0, 8)}`,
+          return { profileId, name: runQuery.data?.names[profileId] ?? `Staff ${profileId.slice(0, 8)}`,
             targetPesewas: amounts.reduce((sum, amount) => sum + amount, 0), weeklyPesewas: amounts };
         }).sort((a, b) => a.name.localeCompare(b.name))
         : rows.map((row) => ({ name: row.staff.name,
           targetPesewas: row.target ? Number(row.target.amount_pesewas) : null,
           weeklyPesewas: dates.map((_, index) => row.weeks[index]?.amountPesewas ?? 0),
           exception: row.warning }));
+      if (saved?.status === "approved") {
+        const client = requireSupabase();
+        const allocationIds = runQuery.data.allocations.map((item) => item.id);
+        const payments = await client.from("finance_transport_payments")
+          .select("id,allocation_id,amount_pesewas").in("allocation_id", allocationIds);
+        if (payments.error) throw payments.error;
+        const paymentIds = (payments.data ?? []).map((item) => item.id);
+        const reversals = paymentIds.length ? await client.from("finance_transport_payment_reversals")
+          .select("payment_id").in("payment_id", paymentIds) : null;
+        if (reversals?.error) throw reversals.error;
+        const reversed = new Set((reversals?.data ?? []).map((item) => item.payment_id));
+        const paidByAllocation = new Map<string, number>();
+        for (const payment of payments.data ?? []) {
+          if (!reversed.has(payment.id)) paidByAllocation.set(payment.allocation_id,
+            (paidByAllocation.get(payment.allocation_id) ?? 0) + Number(payment.amount_pesewas));
+        }
+        for (const row of reportRows) {
+          if (!row.profileId) continue;
+          row.paidWeeklyPesewas = reportDates.map((date) => {
+            const allocation = runQuery.data.allocations.find((item) => item.profile_id === row.profileId && item.payout_date === date);
+            return allocation ? paidByAllocation.get(allocation.id) ?? 0 : 0;
+          });
+        }
+      }
       buildTransportPdf({ month, dates: reportDates, rows: reportRows, status: saved?.status ?? "planning",
         reference: saved?.id, generatedBy: runQuery.data?.names[runQuery.data.actor] ?? rows.find((row) => row.staff.id === runQuery.data?.actor)?.staff.name ?? "Finance",
         scope: "management", events: runQuery.data?.events.map((event) => ({
