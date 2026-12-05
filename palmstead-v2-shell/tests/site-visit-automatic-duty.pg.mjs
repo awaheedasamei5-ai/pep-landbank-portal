@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+const { PGlite } = await import(pathToFileURL(process.env.PGLITE_MODULE));
+const db = new PGlite();
+const uuid = (id) => "00000000-0000-4000-8000-"+String(id).padStart(12,"0");
+const [a,b,m] = [1,2,3].map(uuid);
+const scalar = async (sql,params=[])=>Object.values((await db.query(sql,params)).rows[0])[0];
+const auth = (id)=>scalar("select set_config('request.jwt.claim.sub',$1,false)",[id]);
+const migrate = async (path)=>db.exec(await readFile(new URL("../supabase/migrations/"+path,import.meta.url),"utf8"));
+const add = (id,date,site="Fixture Site",time="08:00")=>db.query("insert into public.site_visits(id,visit_date,site,visit_time) values($1,$2,$3,$4)",[id,date,site,time]);
+const confirm = (id,date,site="Fixture Site",time="08:00")=>scalar("select public.site_visit_confirm_and_roster_booking($1,$2,$3,$4)",[id,date,site,time]);
+try{
+  await db.exec(`
+    create role anon; create role authenticated; create role service_role;
+    create schema auth; grant usage on schema auth to authenticated,anon,service_role;
+    create function auth.uid() returns uuid language sql stable as
+      'select nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
+    create table public.profiles(id uuid primary key,agent_key text,name text,active boolean,role text);
+    create table public.site_visits(id uuid primary key,visit_date date,site text,visit_time text,
+      deleted_at timestamptz,status text default 'Pending',attended boolean);
+    create table public.leave_holidays(holiday_date date primary key);
+    create table public.leave_requests(agent_key text,status text,dates jsonb);
+  `);
+  await migrate("20261205150000_site_visit_manager_duties.sql");
+  await migrate("20261205170000_site_visit_duty_leave_conflicts.sql");
+  await migrate("20261205180000_site_visit_compensatory_leave.sql");
+  await migrate("20261205195700_site_visit_booking_roster_base.sql");
+  await migrate("20261205201500_site_visit_automatic_duty_assignment.sql");
+  await db.query("insert into public.profiles values($1,'a','Fixture A',true,'agent'),($2,'b','Fixture B',true,'agent'),($3,'m','Fixture Management',true,'manager')",[a,b,m]);
+  await db.query("insert into public.site_visit_duty_managers(profile_id,assigned_by) values($1,$3),($2,$3)",[a,b,m]);
+  const date = (n)=>scalar("select (date_trunc('week',now() at time zone 'Africa/Accra')::date+$1::int)::text",[n]);
+  const [wed,sun,week2,week3,week4] = await Promise.all([9,13,16,23,30].map(date));
+  await add(uuid(11),wed); await add(uuid(17),wed,"Fixture Site","8:00 AM"); await add(uuid(12),sun); await add(uuid(13),week2); await add(uuid(14),week3);
+  assert.equal(await scalar("select count(*) from public.site_visit_manager_duties"),0);
+  await db.exec("set role authenticated"); await auth(a);
+  await assert.rejects(confirm(uuid(11),wed),{code:"42501"});
+  await auth(m);
+  const first=await confirm(uuid(11),wed);
+  assert.ok(first); assert.equal(await confirm(uuid(11),wed),first);
+  await db.exec("reset role");
+  assert.equal(await scalar("select manager_id from public.site_visit_manager_duties where id=$1",[first]),a);
+  assert.equal(await scalar("select count(*) from public.site_visit_roster_booking_marks where duty_date=$1",[wed]),2);
+  await add(uuid(18),wed);
+  assert.equal(await scalar("select count(*) from public.list_site_visit_roster_confirmation_candidates($1,$1)",[wed]),1);
+  assert.equal(await confirm(uuid(18),wed),first);
+  assert.equal(await scalar("select count(*) from public.site_visit_roster_booking_marks where duty_date=$1",[wed]),3);
+  assert.equal(await scalar("select created_by from public.site_visit_manager_duties where id=$1",[first]),null);
+  const sibling=await confirm(uuid(12),sun);
+  assert.equal(await scalar("select manager_id from public.site_visit_manager_duties where id=$1",[sibling]),a);
+  const next=await confirm(uuid(13),week2);
+  assert.equal(await scalar("select manager_id from public.site_visit_manager_duties where id=$1",[next]),b);
+  assert.equal(await scalar("select count(*) from public.site_visit_claim_auto_duty_notices(4)"),3);
+  assert.equal(await scalar("select count(*) from public.site_visit_claim_auto_duty_notices(4)"),0);
+  await db.query("update public.site_visit_auto_duty_notice_queue set status='accepted' where notice_kind='assigned'");
+  // Cancellation releases the automatic duty and leaves audit history; it does not earn credit.
+  await db.query("update public.site_visits set deleted_at=now() where id=$1",[uuid(13)]);
+  await scalar("select public.site_visit_apply_roster_changes(50)");
+  assert.equal(await scalar("select status from public.site_visit_manager_duties where id=$1",[next]),"cancelled");
+  assert.equal(await scalar("select notice_kind from public.site_visit_claim_auto_duty_notices(4)"),"cancelled");
+  const afterCancel=await confirm(uuid(14),week3);
+  assert.equal(await scalar("select manager_id from public.site_visit_manager_duties where id=$1",[afterCancel]),b);
+  await db.query("insert into public.leave_requests(agent_key,status,dates) values('a','approved',$1)",[JSON.stringify([week4])]);
+  await add(uuid(15),week4);
+  const leaveSkipped=await confirm(uuid(15),week4);
+  assert.equal(await scalar("select manager_id from public.site_visit_manager_duties where id=$1",[leaveSkipped]),b);
+  assert.equal(await scalar("select count(*) from public.site_visit_comp_leave_units"),0);
+  assert.equal(await scalar("select count(*) from public.site_visit_auto_duty_notice_queue"),6);
+  const roster=(await db.query("select * from public.list_site_visit_roster_preview($1,$2)",[wed,week4])).rows;
+  assert.equal(roster.filter((row)=>row.status==="assigned").length,4);
+  assert.ok(roster.every((row)=>Object.keys(row).length===5));
+  await db.exec("set role authenticated"); await auth(b);
+  await assert.rejects(scalar("select public.site_visit_apply_roster_changes(50)"),{code:"42501"});
+  await assert.rejects(scalar("select public.site_visit_claim_auto_duty_notices(4)"),{code:"42501"});
+  console.log("Automatic duty passed: explicit confirmation, weekly lead continuity, rotation, clearance, leave conflict, notice dedupe, no credit, and role isolation.");
+} finally { await db.close(); }
