@@ -5,13 +5,15 @@ import Link from "next/link";
 import { ListChecks } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { isoDateOnly } from "@/lib/palmstead/format";
-import { useOperationsOverview } from "./use-operations-overview";
+import { useOperationsWorkQueue } from "./use-operations-work-queue";
+import { filterWorkQueue } from "./work-queue-data";
 
 // Real standalone "Work Queue" page -- the reference dashboard treats
 // this as its own primary nav item, not just a dashboard widget, so it
@@ -40,7 +42,7 @@ function dueLabel(targetDate: string | null): { text: string; overdue: boolean }
 }
 
 export function OperationsWorkQueuePage() {
-  const { data, isLoading } = useOperationsOverview();
+  const { data, isLoading, isDenied, isError, isFetching, retry } = useOperationsWorkQueue();
   const [search, setSearch] = useState("");
   const [projectFilter, setProjectFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -48,31 +50,22 @@ export function OperationsWorkQueuePage() {
 
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const i of data?.allOpenIssues ?? []) seen.set(i.projectId, i.projectIdentifier);
+    for (const i of data ?? []) seen.set(i.projectId, i.projectIdentifier);
     return [...seen.entries()];
-  }, [data?.allOpenIssues]);
+  }, [data]);
 
-  const filtered = useMemo(() => {
-    const all = data?.allOpenIssues ?? [];
-    return all.filter((issue) => {
-      if (projectFilter !== "all" && issue.projectId !== projectFilter) return false;
-      if (statusFilter !== "all" && issue.stateGroup !== statusFilter) return false;
-      if (priorityFilter !== "all" && issue.priority !== priorityFilter) return false;
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const haystack = `${issue.projectIdentifier}-${issue.sequence_id} ${issue.name} ${issue.assignees.join(" ")}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [data?.allOpenIssues, search, projectFilter, statusFilter, priorityFilter]);
+  const filtered = useMemo(
+    () => filterWorkQueue(data ?? [], { query: search, project: projectFilter, status: statusFilter, priority: priorityFilter }),
+    [data, search, projectFilter, statusFilter, priorityFilter],
+  );
+  const ready = !isLoading && !isDenied && !isError && data !== undefined;
 
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2 text-base leading-none">
           <ListChecks className="size-4" />
-          Work queue -- {filtered.length} open issue{filtered.length === 1 ? "" : "s"}
+          Work queue{ready ? ` · ${filtered.length} open issue${filtered.length === 1 ? "" : "s"}` : ""}
         </CardTitle>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -128,10 +121,19 @@ export function OperationsWorkQueuePage() {
             ))}
           </div>
         )}
-        {!isLoading && filtered.length === 0 && (
+        {isDenied && (
+          <p role="status" className="py-6 text-center text-sm text-muted-foreground">Project access is restricted for this account.</p>
+        )}
+        {isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 py-4 text-sm text-destructive">
+            Work Queue could not load.
+            <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={retry}>Try again</Button>
+          </div>
+        )}
+        {ready && filtered.length === 0 && (
           <p className="py-6 text-center text-sm text-muted-foreground">No issues match the current filters.</p>
         )}
-        {!isLoading && filtered.length > 0 && (
+        {ready && filtered.length > 0 && (
           <Table>
             <TableHeader>
               <TableRow>
