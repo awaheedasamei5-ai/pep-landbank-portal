@@ -5,7 +5,7 @@ export type DutyScheduleExportRow = {
   status: "scheduled" | "submitted" | "completed" | "cancelled";
 };
 
-function cell(value: string): string {
+export function dutyScheduleCsvCell(value: string): string {
   // Spreadsheet software can interpret a leading formula character after whitespace.
   const safe = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value;
   return `"${safe.replaceAll('"', '""')}"`;
@@ -21,5 +21,5 @@ export function dutyScheduleCsv(rows: readonly DutyScheduleExportRow[]): string 
   return [
     ["Duty date (Ghana)", "Site manager", "Site", "Status"],
     ...rows.map((row) => [row.duty_date, row.manager_name, row.site, statusLabel[row.status]]),
-  ].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
+  ].map((row) => row.map(dutyScheduleCsvCell).join(",")).join("\r\n") + "\r\n";
 }

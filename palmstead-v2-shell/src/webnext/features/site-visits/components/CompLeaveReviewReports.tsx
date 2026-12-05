@@ -4,7 +4,14 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
 
-type ReviewReport = { duty_date: string; site: string; storage_path: string };
+type ReviewReport = {
+  duty_date: string;
+  site: string;
+  storage_path: string | null;
+  private_duty_id?: string | null;
+  private_archive_id?: string | null;
+};
+const reportKey = (report: ReviewReport) => report.private_archive_id ?? report.storage_path ?? "";
 
 export function useCompLeaveReviewReports(scope: string | undefined, requestId: string | undefined) {
   return useQuery({
@@ -33,12 +40,24 @@ export function CompLeaveReviewReports({
   const [error, setError] = useState(false);
   async function download(report: ReviewReport) {
     if (downloading) return;
-    setDownloading(report.storage_path);
+    setDownloading(reportKey(report));
     setError(false);
     try {
-      const { data, error: failure } = await requireSupabase().storage.from("sve-reports").download(report.storage_path);
-      if (failure || !data?.size) throw new Error("Report unavailable");
-      const url = URL.createObjectURL(data);
+      let pdf: Blob;
+      if (report.private_duty_id && report.private_archive_id) {
+        const { data, error: failure } = await requireSupabase().rpc("site_visit_get_assigned_report", {
+          p_duty_id: report.private_duty_id,
+        });
+        if (failure || !data || data.archiveId !== report.private_archive_id) throw new Error("Report unavailable");
+        const { makeAssignedDutyReportPdf } = await import("../lib/assignedDutyReport");
+        pdf = makeAssignedDutyReportPdf(data).output("blob");
+      } else {
+        if (!report.storage_path) throw new Error("Report unavailable");
+        const { data, error: failure } = await requireSupabase().storage.from("sve-reports").download(report.storage_path);
+        if (failure || !data?.size) throw new Error("Report unavailable");
+        pdf = data;
+      }
+      const url = URL.createObjectURL(pdf);
       const link = document.createElement("a");
       link.href = url;
       link.download = `site-visit-experience-${report.duty_date}.pdf`;
@@ -58,10 +77,10 @@ export function CompLeaveReviewReports({
       <p>Review both reports before approving.</p>
       <ul className="mt-2 grid gap-2">
         {reports.map((report) => (
-          <li key={report.storage_path} className="grid gap-1 rounded-md border px-3 py-2">
+          <li key={reportKey(report)} className="grid gap-1 rounded-md border px-3 py-2">
             <span>{report.duty_date} · {report.site}</span>
             <button type="button" className="justify-self-start text-primary underline" disabled={!!downloading} onClick={() => void download(report)}>
-              {downloading === report.storage_path ? "Downloading…" : `Download report for ${report.duty_date}`}
+              {downloading === reportKey(report) ? "Downloading…" : `Download report for ${report.duty_date}`}
             </button>
           </li>
         ))}
