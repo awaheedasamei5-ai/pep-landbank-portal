@@ -7,14 +7,14 @@ import type { Lead, NewLead } from '../../../types/domain';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { isoPlusDays, today } from '../../../shared/lib/format';
 
-export function useLeads() {
+export function useLeads(enabled = true) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const agentKey = profile?.key ?? '';
 
   return useQuery({
     queryKey: ['leads', agentKey, demoMode],
-    enabled: !!agentKey,
+    enabled: enabled && !!agentKey,
     queryFn: () => getDataSource(demoMode).leads.listForAgent(agentKey),
   });
 }

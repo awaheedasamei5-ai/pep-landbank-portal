@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPinned } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -36,7 +36,7 @@ export function WorkspaceHome() {
   const start = today();
   const schedule = useMySchedule(canViewSchedule ? profile?.key : undefined, start, weekEnd(start));
   const announcements = useAnnouncements(canViewAnnouncements ? profile?.key : undefined);
-  const myVisits = useSiteVisits();
+  const myVisits = useSiteVisits({ enabled: !isManager });
   const demoMode = useSessionStore((state) => state.demoMode);
   const teamVisits = useQuery({
     queryKey: ["siteVisitsAll"],

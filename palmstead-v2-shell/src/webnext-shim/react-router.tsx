@@ -2,7 +2,8 @@
 
 import { type ComponentPropsWithoutRef, createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
-import NextLink from "next/link";
+import NextLink from "@/app/(main)/dashboard/_components/portal-route-link";
+import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
 import {
   useParams as useNextParams,
   useSearchParams as useNextSearchParams,
@@ -47,6 +48,7 @@ export function useNavigate() {
     pendingState = opts?.state === undefined ? null : { pathname: new URL(to, window.location.href).pathname, value: opts.state };
     const targetPath = new URL(to, window.location.href).pathname;
     const keepScroll = preserveRegisterScroll(pathname, targetPath, window.matchMedia("(min-width: 1024px)").matches);
+    announceDashboardNavigation(to);
     if (opts?.replace) router.replace(to, { scroll: !keepScroll });
     else router.push(to, { scroll: !keepScroll });
   };

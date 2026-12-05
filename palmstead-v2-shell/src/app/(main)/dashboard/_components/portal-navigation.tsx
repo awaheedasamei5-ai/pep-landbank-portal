@@ -13,7 +13,8 @@ import {
   useState,
 } from "react";
 
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
+import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { ArrowLeft } from "lucide-react";
@@ -157,6 +158,7 @@ function NavigationSession({ children, role }: { children: ReactNode; role: Port
       const target = resolvePortalReturn(raw, trail, fallback, role);
       setTrail((previous) => applyPortalReturn(previous, target));
       restore.current = { href: target.href, top: positions.current.get(target.href) ?? 0 };
+      announceDashboardNavigation(target.href);
       router.push(target.href, { scroll: false });
     },
     [role, router, trail],
@@ -235,7 +237,9 @@ export function usePortalTab<const T extends readonly string[]>(key: "tab" | "vi
     const query = new URLSearchParams(params.toString());
     query.delete("returnTo");
     query.set(key, next);
-    router.push(`${pathname}?${query.toString()}`, { scroll: false });
+    const href = `${pathname}?${query.toString()}`;
+    announceDashboardNavigation(href);
+    router.push(href, { scroll: false });
   };
   return [value, select] as const;
 }

@@ -13,10 +13,10 @@ export function useCanLogPayments(): boolean {
   return !!profile && (profile.role === 'manager' || profile.key === 'elias');
 }
 
-export function useAllLeads() {
+export function useAllLeads(enabled = true) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profileKey = useSessionStore((s) => s.profile?.key ?? '');
-  return useQuery({ queryKey: ['leadsAll', profileKey, demoMode], enabled: !!profileKey,
+  return useQuery({ queryKey: ['leadsAll', profileKey, demoMode], enabled: enabled && !!profileKey,
     queryFn: () => getDataSource(demoMode).leads.listAll() });
 }
 

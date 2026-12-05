@@ -4,7 +4,7 @@ import { Area, AreaChart, CartesianGrid, XAxis } from "recharts";
 
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { ghs } from "@/lib/palmstead/format";
-import { useManagerOverview } from "@/lib/palmstead/use-manager-overview";
+import { useOverviewCollections } from "@/lib/palmstead/use-manager-overview";
 
 // Approved payments only, grouped by month from the role-scoped overview.
 function trailingMonthLabels(): string[] {
@@ -20,8 +20,8 @@ const chartConfig = {
 } satisfies ChartConfig;
 
 export function PerformanceOverview() {
-  const { data, isLoading } = useManagerOverview();
-  const trend = data?.collectedTrend ?? [];
+  const { data, isLoading, isError } = useOverviewCollections();
+  const trend = data ?? [];
   const labels = trailingMonthLabels();
   const chartData = labels.map((label, i) => ({ month: label, collected: trend[i] ?? 0 }));
   const currentMonth = trend[trend.length - 1] ?? 0;
@@ -33,10 +33,10 @@ export function PerformanceOverview() {
     <section className="flex min-w-0 flex-col gap-2" aria-label="Approved collections trend">
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">Collected this month</h2>
-        <span className="text-sm font-semibold tabular-nums">{isLoading ? "Loading…" : ghs(currentMonth)}</span>
+        <span className="text-sm font-semibold tabular-nums">{isLoading ? "Loading…" : isError || !data ? "Unavailable" : ghs(currentMonth)}</span>
       </div>
-      {delta !== 0 && !isLoading && <p className="text-xs text-muted-foreground">{delta > 0 ? "▲" : "▼"} {ghs(Math.abs(delta))} vs last month</p>}
-      {!isLoading && !hasCollections ? <p className="flex min-h-28 items-center text-sm text-muted-foreground">No approved payments in the last six months.</p> : <ChartContainer config={chartConfig} className="aspect-auto h-32 w-full sm:h-36 lg:h-28">
+      {delta !== 0 && !isLoading && !isError && <p className="text-xs text-muted-foreground">{delta > 0 ? "▲" : "▼"} {ghs(Math.abs(delta))} vs last month</p>}
+      {isLoading ? <div className="h-32 w-full rounded-md bg-muted/35 sm:h-36 lg:h-28" aria-hidden="true" /> : isError ? <p className="flex min-h-28 items-center text-sm text-destructive" role="alert">Collections could not load.</p> : !hasCollections ? <p className="flex min-h-28 items-center text-sm text-muted-foreground">No approved payments in the last six months.</p> : <ChartContainer config={chartConfig} className="aspect-auto h-32 w-full sm:h-36 lg:h-28">
           <AreaChart data={chartData} margin={{ top: 5, right: 0, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id="fillCollected" x1="0" y1="0" x2="0" y2="1">

@@ -6,12 +6,6 @@ import { monthKey, shiftMonth, today } from "@/lib/palmstead/format";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
-// Direct port of web-next's src/data/source.ts manager.overview() (the
-// real Supabase branch) -- same 5 real queries, same real aggregation.
-// Confirmed live in web-next (2026-08-29 research) that a real
-// manager-role session gets unrestricted SELECT on leads/payments/
-// complaints via RLS itself, so this is a real unfiltered company-wide
-// aggregation, not a client-side illusion.
 const STAGES = ["1", "2A", "2B", "3", "4", "Lost"] as const;
 
 export interface ManagerOverview {
@@ -27,84 +21,163 @@ export interface ManagerOverview {
   collectedTrend: number[];
 }
 
-function computeMonthlyTrend(payments: { date: string; amount: number }[]): number[] {
-  const months = Array.from({ length: 6 }, (_, i) => shiftMonth(today().slice(0, 7), i - 5));
-  return months.map((mk) => payments.filter((p) => monthKey(p.date) === mk).reduce((s, p) => s + p.amount, 0));
+type LeadRow = { agent_key: string; grand_total: number | null; amt_paid: number | null; stage: string };
+type StaffRow = { agent_key: string; name: string };
+
+function useOverviewScope() {
+  const profile = useAuthStore((state) => state.profile);
+  return { staffKey: profile?.key, isManager: profile?.role === "manager" };
 }
 
-async function fetchManagerOverview(staffKey: string, isManager: boolean): Promise<ManagerOverview> {
-  const client = requireSupabase();
-  const sixMonthsAgo = `${shiftMonth(today().slice(0, 7), -5)}-01`;
-  const leadsQuery = client.from("leads").select("agent_key,grand_total,amt_paid,stage").is("deleted_at", null);
-  const complaintsQuery = client.from("complaints").select("status");
-  const visitsQuery = client.from("site_visits").select("id").is("deleted_at", null);
-  const staffQuery = client.from("profiles").select("agent_key,name").eq("active", true);
-  const paymentsQuery = client.from("payments").select("amount,payment_date").eq("status", "approved").gte("payment_date", sixMonthsAgo);
-  const [leadsRes, complaintsRes, visitsRes, staffRes, paymentsRes] = await Promise.all([
-    isManager ? leadsQuery : leadsQuery.eq("agent_key", staffKey),
-    isManager ? complaintsQuery : complaintsQuery.eq("agent_key", staffKey),
-    isManager ? visitsQuery : visitsQuery.eq("agent_key", staffKey),
-    isManager ? staffQuery : staffQuery.eq("agent_key", staffKey),
-    isManager ? paymentsQuery : paymentsQuery.eq("agent_key", staffKey),
-  ]);
-  if (leadsRes.error) throw leadsRes.error;
-  if (complaintsRes.error) throw complaintsRes.error;
-  if (visitsRes.error) throw visitsRes.error;
-  if (staffRes.error) throw staffRes.error;
-  if (paymentsRes.error) throw paymentsRes.error;
-
-  const leads = (leadsRes.data ?? []) as {
-    agent_key: string;
-    grand_total: number | null;
-    amt_paid: number | null;
-    stage: string;
-  }[];
-  const staff = (staffRes.data ?? []) as { agent_key: string; name: string }[];
-  const pipelineValue = leads.reduce((s, l) => s + Number(l.grand_total ?? 0), 0);
-  const collected = leads.reduce((s, l) => s + Number(l.amt_paid ?? 0), 0);
-  const stageFunnel = STAGES.map((stage) => ({ stage, count: leads.filter((l) => l.stage === stage).length }));
-
-  const byAgentMap = new Map<string, { key: string; name: string; leadCount: number; value: number }>();
-  for (const l of leads) {
-    const match = staff.find((s) => s.agent_key === l.agent_key);
-    const name = l.agent_key === "company" ? "Company Leads" : (match?.name ?? l.agent_key);
-    const existing = byAgentMap.get(l.agent_key);
-    if (existing) {
-      existing.leadCount += 1;
-      existing.value += Number(l.grand_total ?? 0);
+function collectLeads(leads: LeadRow[]) {
+  let pipelineValue = 0, collected = 0, outstanding = 0, fullyPaidCount = 0;
+  const stages = new Map<string, number>();
+  const byAgent = new Map<string, { key: string; leadCount: number; value: number }>();
+  for (const lead of leads) {
+    const value = Number(lead.grand_total ?? 0);
+    const paid = Number(lead.amt_paid ?? 0);
+    pipelineValue += value;
+    collected += paid;
+    outstanding += Math.max(value - paid, 0);
+    if (value > 0 && paid >= value) fullyPaidCount += 1;
+    stages.set(lead.stage, (stages.get(lead.stage) ?? 0) + 1);
+    const current = byAgent.get(lead.agent_key);
+    if (current) {
+      current.leadCount += 1;
+      current.value += value;
     } else {
-      byAgentMap.set(l.agent_key, { key: l.agent_key, name, leadCount: 1, value: Number(l.grand_total ?? 0) });
+      byAgent.set(lead.agent_key, { key: lead.agent_key, leadCount: 1, value });
     }
   }
-
   return {
     totalLeads: leads.length,
     pipelineValue,
     collected,
-    outstanding: leads.reduce((sum, lead) => sum + Math.max(Number(lead.grand_total ?? 0) - Number(lead.amt_paid ?? 0), 0), 0),
-    fullyPaidCount: leads.filter((l) => Number(l.grand_total) > 0 && Number(l.amt_paid) >= Number(l.grand_total))
-      .length,
-    openComplaints: (complaintsRes.data ?? []).filter((c) => (c as { status: string }).status !== "Resolved").length,
-    siteVisitsCount: (visitsRes.data ?? []).length,
-    stageFunnel,
-    byAgent: [...byAgentMap.values()].sort((a, b) => b.value - a.value),
-    collectedTrend: computeMonthlyTrend(
-      (paymentsRes.data ?? []).map((r) => ({
-        date: (r as { payment_date: string }).payment_date,
-        amount: Number((r as { amount: number | null }).amount ?? 0),
-      })),
-    ),
+    outstanding,
+    fullyPaidCount,
+    stageFunnel: STAGES.map((stage) => ({ stage, count: stages.get(stage) ?? 0 })),
+    byAgent: [...byAgent.values()].sort((a, b) => b.value - a.value),
   };
 }
 
-export function useManagerOverview() {
-  const profile = useAuthStore((state) => state.profile);
-  const staffKey = profile?.key;
-  const isManager = profile?.role === "manager";
+function labelAgentTotals(totals: ReturnType<typeof collectLeads>["byAgent"], staff: StaffRow[]) {
+  const names = new Map<string, string>();
+  for (const row of staff) {
+    if (!names.has(row.agent_key)) names.set(row.agent_key, row.name);
+  }
+  return totals.map((agent) => ({
+    ...agent,
+    name: agent.key === "company" ? "Company Leads" : names.get(agent.key) ?? agent.key,
+  }));
+}
+
+export function useOverviewLeads() {
+  const { staffKey, isManager } = useOverviewScope();
   return useQuery({
-    queryKey: ["homeOverview", staffKey, isManager],
+    queryKey: ["homeOverview", staffKey, isManager, "leads"],
     enabled: Boolean(staffKey),
-    queryFn: () => fetchManagerOverview(staffKey as string, isManager),
+    queryFn: async () => {
+      const query = requireSupabase().from("leads").select("agent_key,grand_total,amt_paid,stage").is("deleted_at", null);
+      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
+      if (error) throw error;
+      return collectLeads((data ?? []) as LeadRow[]);
+    },
   });
 }
 
+function useOverviewStaff(enabled = true) {
+  const { staffKey, isManager } = useOverviewScope();
+  return useQuery({
+    queryKey: ["homeOverview", staffKey, isManager, "staff"],
+    enabled: Boolean(staffKey && enabled),
+    queryFn: async () => {
+      const query = requireSupabase().from("profiles").select("agent_key,name").eq("active", true);
+      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
+      if (error) throw error;
+      return (data ?? []) as StaffRow[];
+    },
+  });
+}
+
+export function useOverviewPipeline(showTeam: boolean) {
+  const leads = useOverviewLeads();
+  const staff = useOverviewStaff(showTeam);
+  return {
+    data: leads.data,
+    byAgent: leads.data && (!showTeam || staff.data)
+      ? labelAgentTotals(leads.data.byAgent, staff.data ?? [])
+      : [],
+    isReady: Boolean(leads.data && (!showTeam || staff.data)),
+    isLoading: leads.isLoading || (showTeam && staff.isLoading),
+    isError: leads.isError || (showTeam && staff.isError),
+  };
+}
+
+export function useOverviewComplaints() {
+  const { staffKey, isManager } = useOverviewScope();
+  return useQuery({
+    queryKey: ["homeOverview", staffKey, isManager, "complaints"],
+    enabled: Boolean(staffKey),
+    queryFn: async () => {
+      const query = requireSupabase().from("complaints").select("status");
+      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
+      if (error) throw error;
+      return (data ?? []).filter((row) => row.status !== "Resolved").length;
+    },
+  });
+}
+
+export function useOverviewCollections() {
+  const { staffKey, isManager } = useOverviewScope();
+  return useQuery({
+    queryKey: ["homeOverview", staffKey, isManager, "collections"],
+    enabled: Boolean(staffKey),
+    queryFn: async () => {
+      const months = Array.from({ length: 6 }, (_, i) => shiftMonth(today().slice(0, 7), i - 5));
+      const query = requireSupabase().from("payments").select("amount,payment_date").eq("status", "approved").gte("payment_date", `${months[0]}-01`);
+      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
+      if (error) throw error;
+      const sums = new Map(months.map((month) => [month, 0]));
+      for (const row of data ?? []) {
+        const month = monthKey(row.payment_date);
+        if (sums.has(month)) sums.set(month, (sums.get(month) ?? 0) + Number(row.amount ?? 0));
+      }
+      return months.map((month) => sums.get(month) ?? 0);
+    },
+  });
+}
+
+/** Analytics still needs the full overview; Home's widgets subscribe independently. */
+export function useManagerOverview() {
+  const { staffKey, isManager } = useOverviewScope();
+  const pipeline = useOverviewPipeline(true);
+  const complaints = useOverviewComplaints();
+  const collections = useOverviewCollections();
+  const visits = useQuery({
+    queryKey: ["homeOverview", staffKey, isManager, "visits"],
+    enabled: Boolean(staffKey),
+    queryFn: async () => {
+      const query = requireSupabase().from("site_visits").select("id").is("deleted_at", null);
+      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
+      if (error) throw error;
+      return (data ?? []).length;
+    },
+  });
+
+  const data: ManagerOverview | undefined =
+    pipeline.data && pipeline.isReady && complaints.data !== undefined &&
+    collections.data !== undefined && visits.data !== undefined
+      ? {
+          ...pipeline.data,
+          byAgent: pipeline.byAgent,
+          openComplaints: complaints.data,
+          collectedTrend: collections.data,
+          siteVisitsCount: visits.data,
+        }
+      : undefined;
+  return {
+    data,
+    isLoading: pipeline.isLoading || complaints.isLoading || collections.isLoading || visits.isLoading,
+    isError: pipeline.isError || complaints.isError || collections.isError || visits.isError,
+  };
+}

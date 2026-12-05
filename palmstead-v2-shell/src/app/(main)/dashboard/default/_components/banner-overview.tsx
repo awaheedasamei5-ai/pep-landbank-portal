@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useRouter } from "next/navigation";
+import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
 import { ArrowUpRight, MapPinned } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,11 @@ function MiniMap({ banners, filter }: { banners: Banner[]; filter: Filter }) {
           weight: 2,
           fillColor: BANNER_STATUS[banner.status].color,
           fillOpacity: 0.95,
-        }).addTo(instance).on("click", () => router.push(`/dashboard/banners/${banner.id}`));
+        }).addTo(instance).on("click", () => {
+          const href = `/dashboard/banners/${banner.id}`;
+          announceDashboardNavigation(href);
+          router.push(href);
+        });
       }
       if (plotted.length > 1) {
         instance.fitBounds(leaflet.latLngBounds(plotted.map((banner) => [banner.lat!, banner.lng!] as [number, number])), { padding: [28, 28], animate: false });

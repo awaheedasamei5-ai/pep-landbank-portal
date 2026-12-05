@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useState } from "react";
 import { Cell, Pie, PieChart } from "recharts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { ghs } from "@/lib/palmstead/format";
-import { useManagerOverview } from "@/lib/palmstead/use-manager-overview";
+import { useOverviewPipeline } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import desktop from "./home-desktop.module.css";
 
@@ -25,12 +25,12 @@ function percentage(value: number, total: number): string {
 }
 
 export function SubscriberOverview() {
-  const { data, isLoading } = useManagerOverview();
   const isManager = useAuthStore((s) => s.profile?.role === "manager");
   const [view, setView] = useState<"team" | "stages">("team");
   const mode = isManager ? view : "stages";
+  const { data, byAgent, isLoading, isError } = useOverviewPipeline(mode === "team");
   const segments = mode === "team"
-    ? (data?.byAgent ?? []).map((agent) => ({ key: agent.key, label: agent.key === "company" ? "Company leads" : agent.name, amount: agent.value }))
+    ? byAgent.map((agent) => ({ key: agent.key, label: agent.key === "company" ? "Company leads" : agent.name, amount: agent.value }))
     : (data?.stageFunnel ?? []).map((stage) => ({ key: stage.stage, label: stageNames[stage.stage] ?? stage.stage, amount: stage.count }));
   const plotted = segments.filter((segment) => segment.amount > 0);
   const total = plotted.reduce((sum, segment) => sum + segment.amount, 0);
@@ -45,7 +45,7 @@ export function SubscriberOverview() {
     </CardHeader>
     <CardContent className={`grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center ${desktop.pipelineChartBody}`}>
       <div className="relative mx-auto w-full max-w-72">
-        {isLoading ? <div className="flex aspect-square items-center justify-center text-sm text-muted-foreground">Loading pipeline…</div> : total === 0 ? <div className="flex aspect-square items-center justify-center rounded-full border border-dashed text-center text-sm text-muted-foreground">No pipeline data yet</div> : <ChartContainer config={config} className="aspect-square w-full">
+        {isLoading ? <div className="flex aspect-square items-center justify-center text-sm text-muted-foreground">Loading pipeline…</div> : isError ? <div className="flex aspect-square items-center justify-center text-sm text-destructive" role="alert">Pipeline could not load.</div> : total === 0 ? <div className="flex aspect-square items-center justify-center rounded-full border border-dashed text-center text-sm text-muted-foreground">No pipeline data yet</div> : <ChartContainer config={config} className="aspect-square w-full">
           <PieChart key={mode} accessibilityLayer>
             <ChartTooltip cursor={false} content={({ active, payload }) => active && payload?.length ? <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md"><p className="font-medium">{payload[0].payload.label}</p><p>{mode === "team" ? ghs(Number(payload[0].value ?? 0)) : `${payload[0].value} leads`}</p></div> : null} />
             <Pie data={plotted} dataKey="amount" nameKey="label" innerRadius="70%" outerRadius="94%" paddingAngle={plotted.length > 1 ? 2 : 0} stroke="none" isAnimationActive="auto" animationDuration={850}>
@@ -53,7 +53,7 @@ export function SubscriberOverview() {
             </Pie>
           </PieChart>
         </ChartContainer>}
-        {!isLoading && total > 0 && <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+        {!isLoading && !isError && total > 0 && <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
           <span className="text-xs text-muted-foreground">Pipeline value</span>
           <strong className="text-lg font-semibold tabular-nums sm:text-xl">{compactMoney(data?.pipelineValue ?? 0)}</strong>
         </div>}
@@ -67,7 +67,7 @@ export function SubscriberOverview() {
           <span className={`w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground ${desktop.pipelineLegendShare}`}>{percentage(segment.amount, total)}</span>
         </li>)}
       </ul>
-      <p className="px-2 text-xs text-muted-foreground">{data?.totalLeads ?? 0} leads · {mode === "team" ? "segments reflect value" : "segments reflect lead count"}</p>
+      <p className="px-2 text-xs text-muted-foreground">{data ? `${data.totalLeads} leads · ${mode === "team" ? "segments reflect value" : "segments reflect lead count"}` : "Lead count not available"}</p>
       <Link href="/dashboard/pipeline" className="inline-flex min-h-10 items-center text-sm font-medium text-primary hover:underline">Explore pipeline →</Link>
       </div>
     </CardContent>

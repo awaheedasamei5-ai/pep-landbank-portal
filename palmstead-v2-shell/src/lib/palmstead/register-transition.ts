@@ -1,5 +1,5 @@
 const nestedRegisters = new Set(["pipeline", "company-leads", "clients", "plots"]);
-const reserved = new Set(["new", "reports", "calls", "analytics", "archived", "daily-reports", "experience"]);
+const reserved = new Set(["new", "reports", "calls", "analytics", "archived", "daily-reports", "experience", "reconciliation"]);
 
 /** Preserve a mounted register while its immediate record detail opens or closes. */
 export function registerTransitionKey(pathname: string): string {
