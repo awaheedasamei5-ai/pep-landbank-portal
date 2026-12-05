@@ -2,9 +2,10 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Download, MapPin, RotateCw, UserRound } from "lucide-react";
+import { ArrowRightLeft, CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Download, MapPin, RotateCw, UserRound } from "lucide-react";
+import { DutyHandoverDialog } from "./DutyHandoverDialog";
 import { requireSupabase } from "@/lib/supabase.client";
-import { decodeRosterForecast, decodeRosterRows, forecastWeekEnd, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange } from "../lib/dutyRosterPreview";
+import { decodeRosterForecast, decodeRosterRows, forecastWeekEnd, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange, type RosterPreviewRow } from "../lib/dutyRosterPreview";
 
 const alwaysAccra = new Intl.DateTimeFormat("en-GH", {
   weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Accra",
@@ -16,6 +17,8 @@ const weekDays = ["M", "T", "W", "T", "F", "S", "S"];
 
 export function DutyRosterPreview({ profileScope, isManagement }: { profileScope: string; isManagement: boolean }) {
   const [offset, setOffset] = useState(0);
+  const [handover, setHandover] = useState<RosterPreviewRow | null>(null);
+  const [transferMessage, setTransferMessage] = useState("");
   const { from, through } = rosterRange(offset, new Date());
   const preview = useQuery({
     queryKey: ["siteDuties", "rosterPreview", profileScope, from, through],
@@ -97,6 +100,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
           </button>
         </header>
         <div className="min-w-0 p-[12px] sm:p-5">
+          {transferMessage && <p role="status" className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">{transferMessage}</p>}
           {preview.isPending ? <RosterState role="status">Loading duty roster…</RosterState>
             : preview.isError ? <RosterState role="alert">Could not verify this roster. <RetryRoster onClick={() => void preview.refetch()} /></RosterState>
             : !preview.data.length ? <RosterState>No confirmed outings in these four weeks.</RosterState>
@@ -113,6 +117,12 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
                   {(row.status === "assigned" || row.status === "manual") && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
                   {rosterLabel[row.status]}
                 </span>
+                {isManagement && row.status === "assigned" && row.slot_time &&
+                  Date.parse(`${row.duty_date}T${row.slot_time.slice(0, 5)}:00Z`) > Date.now() &&
+                  <button type="button" className={`${quietButton} w-fit xl:col-span-4 xl:justify-self-end`}
+                    onClick={() => { setTransferMessage(""); setHandover(row); }}>
+                    <ArrowRightLeft className="size-[16px] shrink-0" aria-hidden="true"/> Hand over duty
+                  </button>}
               </li>
             ))}</ul>}
         </div>
@@ -175,6 +185,10 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
         </div>
       </section>
 
+      {isManagement && handover && <DutyHandoverDialog key={JSON.stringify([handover.duty_date,handover.site,handover.slot_time])}
+        row={handover} profileScope={profileScope} date={dateLabel(handover.duty_date)}
+        onDone={() => { setHandover(null); setTransferMessage("Duty handed over. The visit booking has not changed."); }}
+        onClose={() => setHandover(null)} />}
       {isManagement && <RosterConfirmationQueue key={`${from}:${through}`} profileScope={profileScope} from={from} through={through} />}
     </div>
   );
