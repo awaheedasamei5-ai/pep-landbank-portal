@@ -31,8 +31,8 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
       return { start: cell.date, allDay: true, display: 'background', color: STATUS_COLOR[status] };
     });
   const monthStart = cells[0].date;
-  const monthEndExclusive = new Date(`${cells[cells.length - 1].date}T00:00:00`);
-  monthEndExclusive.setDate(monthEndExclusive.getDate() + 1);
+  const monthEndExclusive = new Date(`${cells[cells.length - 1].date}T00:00:00Z`);
+  monthEndExclusive.setUTCDate(monthEndExclusive.getUTCDate() + 1);
 
   return (
     <div>
@@ -42,6 +42,7 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
         onNext={() => {}}
         events={events}
         initialDate={monthStart}
+        timeZone="UTC"
         validRange={{ start: monthStart, end: monthEndExclusive.toISOString().slice(0, 10) }}
         datesSet={(info) => setTitle(info.view.title)}
       />

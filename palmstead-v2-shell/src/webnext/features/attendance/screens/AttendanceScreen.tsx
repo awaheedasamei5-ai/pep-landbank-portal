@@ -34,9 +34,9 @@ function hoursWorkedStr(signInAt: string | null, signOutAt: string | null): stri
 export function AttendanceScreen() {
   const isManager = useSessionStore((s) => s.profile?.role === 'manager');
   const { today, isLoadingToday, reconcileMessage, dismissReconcileMessage } = useAttendance();
-  const { monthStart, monthKey, cells, stats } = useAttendanceMonth();
+  const { monthStart, monthKey, cells, stats, readState, retry } = useAttendanceMonth();
   const { you, rank, teamCount, teamAvgOnTime, teamAvgAttended } = useAttendanceComparison(monthKey);
-  const monthLabel = monthStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const monthLabel = monthStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Africa/Accra' });
   const [checkingIn, setCheckingIn] = useState(false);
 
   if (checkingIn) return <AttendanceCheckInScreen onFinish={() => setCheckingIn(false)} />;
@@ -129,17 +129,24 @@ export function AttendanceScreen() {
         </CardHeader>
       </Card>
 
-      <div className="mb-6">
-        <AttendanceMonthCard monthLabel={monthLabel} stats={stats} />
-      </div>
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>This month</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <AttendanceCalendar cells={cells} />
-        </CardContent>
-      </Card>
+      {stats ? (
+        <>
+          <div className="mb-6">
+            <AttendanceMonthCard monthLabel={monthLabel} stats={stats} />
+          </div>
+          <Card className="mb-6">
+            <CardHeader><CardTitle>This month</CardTitle></CardHeader>
+            <CardContent><AttendanceCalendar cells={cells} /></CardContent>
+          </Card>
+        </>
+      ) : readState === 'error' ? (
+        <Alert className="mb-6">
+          <AlertDescription>Could not verify this month’s attendance and leave. No absence totals are shown.</AlertDescription>
+          <AlertAction><Button variant="outline" size="sm" onClick={() => void retry()}>Retry</Button></AlertAction>
+        </Alert>
+      ) : (
+        <p className="mb-6 text-sm text-muted-foreground" role="status">Checking this month’s attendance and leave…</p>
+      )}
       <AttendanceComparison you={you} rank={rank} teamCount={teamCount} teamAvgOnTime={teamAvgOnTime} teamAvgAttended={teamAvgAttended} />
     </div>
   );
