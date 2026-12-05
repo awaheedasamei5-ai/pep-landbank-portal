@@ -33,6 +33,8 @@ try {
  await ap('20261205170000_site_visit_duty_leave_conflicts.sql');
  await ap('20261205180000_site_visit_compensatory_leave.sql');
  await ap('20261205195500_site_visit_comp_report_evidence.sql');
+ assert.equal((await one("select has_function_privilege('authenticated','public.site_visit_request_comp_leave(date,text)','EXECUTE') as can")).can,true);
+ await ap('20261205213000_site_visit_comp_report_cutover.sql');
  await ap('20261205195600_site_visit_comp_leave_notice_queue.sql');
  await db.query("insert into public.profiles values ($1,'a','A',true,'agent'),($2,'b','B',true,'agent'),($3,'m','M',true,'manager')",[A,B,M]);
  await db.query('insert into public.site_visit_duty_managers(profile_id,assigned_by) values($1,$3),($2,$3)',[A,B,M]);

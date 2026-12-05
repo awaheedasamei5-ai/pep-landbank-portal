@@ -290,7 +290,3 @@ end;
 $$;
 revoke all on function public.site_visit_decide_report_backed_comp_leave(uuid,boolean,text) from public,anon;
 grant execute on function public.site_visit_decide_report_backed_comp_leave(uuid,boolean,text) to authenticated;
-
--- Apply only with the coordinated evidence-backed UI. No new request can
--- reserve qualifying duties without supplying the two secured reports.
-revoke all on function public.site_visit_request_comp_leave(date,text) from public,anon,authenticated;
