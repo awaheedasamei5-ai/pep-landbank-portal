@@ -2,7 +2,7 @@
 
 ## First review slice
 
-This change contains a side-effect-free weekly rotation model and a CSV download of the existing selected-month assignment register. The model is not yet connected to bookings or staff records. The register is not a forecast. Nothing in this slice publishes an automatic assignment, changes staff leave or sends an SMS.
+This change contains a side-effect-free weekly rotation model and a CSV download of the existing selected-month assignment register. A separate evidence model verifies two completed Site Visit Experience reports against exact earned duties. The models are not yet connected to bookings or staff records. The register is not a forecast. Nothing in this slice publishes an automatic assignment, changes staff leave or sends an SMS.
 
 ## 1. Booking and fair weekly roster
 
@@ -19,17 +19,18 @@ This change contains a side-effect-free weekly rotation model and a CSV download
 - Set configurable advance notice and a cutover for late bookings. A previously sent cancellation gets a single correction. Provider timeout with unknown acceptance requires reconciliation rather than automatic blind resend. Track queued, accepted, delivery-confirmed if independently available, failed and uncertain. Do not turn on an external dispatch during fixture testing.
 - Research: [Google OR-Tools employee scheduling](https://developers.google.com/optimization/scheduling/employee_scheduling), [Supabase Queues](https://supabase.com/docs/guides/queues), [Supabase Cron](https://supabase.com/docs/guides/cron). Palmstead's existing leave outbox is the closest local implementation pattern.
 
-## 3. Complete the duty before earning leave
+## 3. Attach two completed Experience reports before asking for leave
 
-1. Assigned manager records attendance and submits the report for the actual outing.
-2. Archive a versioned report linked to the exact duty and exact booking IDs. A report for a separate outing on the same date is not proof.
-3. Generate a private duty closeout receipt and store an immutable document version, scope, digest, and generation timestamp server-side. A client payment receipt or an unpaid expense request is not proof. If the business means a Finance retirement receipt, integrate the settled Finance workflow instead of silently treating a new document as equivalent.
-4. Independent active Management verifies the report and receipt from authoritative rows. Only this verified transition can earn credit. Repeated PDF download, retry or concurrent verification cannot add another credit.
-5. Preserve already-earned credits and the existing two distinct verified Saturday/Sunday dates for one working day, even across weekends. Wednesday is rostered but not currently a qualifying weekend duty. Annual leave stays unchanged. Reflect approved earned leave in scheduling and attendance, expose neither category's private reasons to roster viewers, and do not count pending earned requests as time already taken. Review the no-show/partially attended rule before issuing credit automatically.
-6. Offer Site Visit reports for authorized date ranges, with assignment and completion status, optional site/manager filters, missing report/receipt, and evidence links only to authorized viewers. Downloads do not send messages or mark anything complete.
+1. After an outing, the assigned site manager gathers client Site Visit Experience feedback, writes what happened on site, and generates the complete report for Management. Existing Day Reports publication and delivery are separate operations. A missing feedback response must be disclosed, not invented.
+2. Bind the private archived Experience report version to the exact duty and related attended booking IDs in its evidence. A different outing on the same calendar day cannot qualify. **There is no separate Finance receipt or duty receipt requirement.** Only Management-verified duties qualify for the existing weekend credits.
+3. In Request Site Visit Leave, require exactly two distinct eligible weekend duties and their generated reports. Let the manager attach existing reports directly; if file upload is supported, treat it as evidence awaiting verification and never let an arbitrary PDF stand in for a completed report. Attach immutable private report versions, not a public URL or a user's claim. On submission, the server reserves the exact two unused credits and records the exact references in the same transaction. Prevent duplicates, cross-staff attachments, self-approval and reuse across requests.
+4. A successful submission queues one private SMS for the authorized Management reviewer or review duty inbox recipient, with link to sign in and review in Palmstead. No client feedback or sensitive details in the text. Management opens both reports and confirms the date in the app; SMS itself does not approve anything. Decline/cancel releases unconsumed credits.
+5. After a separate active Management reviewer approves and the decision commits, queue one SMS congratulating the site manager and confirming their approved date. A duplicate approval cannot issue extra leave or a second SMS. Report provider acceptance separately from delivered. Existing verified benefits and previously approved requests must be preserved; legacy pending requests without evidence need explicit review/cutover, not silently invalidating them.
+6. Preserve two distinct verified Saturday/Sunday dates per one working day, even across weekends. Wednesday is rostered but not currently a qualifying weekend duty. Regular annual leave stays unchanged. Reflect approved earned leave in scheduling and attendance and do not expose private leave reasons to roster viewers or count pending earned requests as taken.
+7. Offer authorized date/site/staff/status reports with missing report indicators. Downloads never send messages, mark duties complete or issue leave.
 
 ## Release gates
 
 - Replay a year of bursty confirmed bookings, empty weeks, reschedules, conflicting leave, different sites on the same day, onboarding and inactive staff, and cross-year load. Compare the forecast with the ledger, not only a balanced mock calendar.
-- Isolated concurrent booking/assignment/leave transactions, exact-slot report mismatch, stale receipt, wrong actor, download without generation, provider retry, late cancellation, migration upgrade preserving owed leave and downgrade flag, plus role-specific signed browser and export tests.
-- Deploy export separately if approved and verified. Keep automatic assignment, the stricter receipt gate and live SMS disabled until their exact signed and transactional checks pass.
+- Isolated concurrent booking/assignment/leave transactions, exact-slot report mismatch, stale report version, wrong actor, download without generation, provider retry, late cancellation, migration upgrade preserving owed leave and downgrade flag, plus role-specific signed browser and export tests.
+- Deploy export separately if approved and verified. Keep automatic assignment, the stricter two-report gate and live SMS disabled until their exact signed and transactional checks pass.
