@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, Suspense } from "react";
 
 import { cookies } from "next/headers";
 
@@ -19,6 +19,7 @@ import { ThemeSwitcher } from "./_components/header/theme-switcher";
 import { CallProvider } from "./_components/call-provider";
 import { MobileDock } from "./_components/mobile-dock";
 import mobileShell from "./_components/mobile-shell.module.css";
+import { NavigationProgress } from "./_components/navigation-progress";
 import { PageTransition } from "./_components/page-transition";
 import { PortalNavigationProvider } from "./_components/portal-navigation";
 import { RealtimeBridge } from "./_components/realtime-bridge";
@@ -55,6 +56,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
             mobileShell.shell,
           )}
         >
+          <Suspense fallback={null}><NavigationProgress /></Suspense>
           <header
             className={cn(
               "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",

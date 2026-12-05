@@ -22,14 +22,14 @@ export type NewVisitLead = {
 
 export type SiteVisitBooking = NewSiteVisit & { newLead?: NewVisitLead; allowDuplicate?: boolean };
 
-export function useSiteVisits() {
+export function useSiteVisits({ enabled = true }: { enabled?: boolean } = {}) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const agentKey = profile?.key ?? '';
 
   return useQuery({
     queryKey: ['siteVisits', agentKey],
-    enabled: !!agentKey,
+    enabled: Boolean(agentKey && enabled),
     queryFn: () => getDataSource(demoMode).siteVisits.listForAgent(agentKey),
   });
 }

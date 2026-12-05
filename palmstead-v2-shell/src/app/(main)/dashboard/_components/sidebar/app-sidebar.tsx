@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
 import { useShallow } from "zustand/react/shallow";
 
@@ -55,7 +55,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
-              <Link prefetch={false} href="/dashboard/default">
+              <Link href="/dashboard/default">
                 {/* eslint-disable-next-line @next/next/no-img-element -- small fixed-size sidebar mark, next/image's optimizer is overkill here */}
                 <img src="/trulander-logo.png" alt="" width={20} height={20} className="rounded-sm object-contain" />
                 <span className="font-semibold text-base">{APP_CONFIG.name}</span>

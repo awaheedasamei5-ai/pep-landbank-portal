@@ -1,48 +1,33 @@
 .page {
   min-width: 0;
   max-width: 100%;
-  animation: page-enter 220ms cubic-bezier(0.23, 1, 0.32, 1);
-  animation-fill-mode: backwards;
+  animation: page-enter 145ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
 }
 
 @keyframes page-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .page {
-    animation: page-enter-reduced 160ms ease;
-  }
-}
-
-@keyframes page-enter-reduced {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* Keep new Site Visits content readable from the first frame. */
-.page[data-site-visit-transition] {
-  animation: site-visit-enter 135ms ease-out;
-}
-
-@keyframes site-visit-enter {
-  from { opacity: 0.95; transform: translateY(3px); }
+  from { opacity: 0.96; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
+.progress {
+  position: fixed;
+  z-index: 70;
+  inset: 0 0 auto;
+  height: 3px;
+  pointer-events: none;
+  background: var(--primary);
+  transform-origin: left;
+  animation: route-progress 650ms cubic-bezier(0.2, 0.75, 0.35, 1) both;
+}
+
+.progress[hidden] { display: none; }
+
+@keyframes route-progress {
+  from { transform: scaleX(0.22); }
+  to { transform: scaleX(0.83); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .page[data-site-visit-transition] {
-    animation: none;
-  }
+  .page { animation: none; }
+  .progress { animation: none; transform: scaleX(0.5); }
 }

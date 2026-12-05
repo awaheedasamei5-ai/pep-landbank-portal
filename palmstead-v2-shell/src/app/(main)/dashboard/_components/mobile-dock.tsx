@@ -3,7 +3,8 @@
 import { useEffect, useRef } from "react";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
+import { shellPrefetch } from "@/lib/palmstead/route-feedback";
 import { usePathname } from "next/navigation";
 
 import { cn } from "cn";
@@ -102,7 +103,7 @@ function LandingDock({ pathname }: { pathname: string }) {
               className={cn(targetClass, current && "font-semibold text-primary")}
               href={item.url}
               key={item.id}
-              prefetch={false}
+              prefetch={shellPrefetch(item.url, !item.newTab && !item.disabled)}
             >
               <span className={cn(iconTray, current && "bg-primary/12")}><MobileWorkspaceIcon name={pin.icon} /></span>
               <span className="truncate">
@@ -149,7 +150,7 @@ function LandingDock({ pathname }: { pathname: string }) {
                                 aria-current={pathname === item.url ? "page" : undefined}
                                 className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:font-semibold aria-[current=page]:text-primary"
                                 href={item.url}
-                                prefetch={false}
+                                prefetch={shellPrefetch(item.url, !item.newTab && !item.disabled)}
                                 rel={item.newTab ? "noreferrer" : undefined}
                                 target={item.newTab ? "_blank" : undefined}
                               >

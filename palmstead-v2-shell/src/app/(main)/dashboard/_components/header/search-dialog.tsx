@@ -23,7 +23,7 @@ import { filterNavigation, useNavigationAccess } from "@/lib/permissions/use-nav
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useLeads } from "@/webnext/features/pipeline/hooks/useLeads";
 import { useAllLeads } from "@/webnext/features/payments/hooks/useLogPayment";
-import { useStaffDirectory } from "@/webnext/features/memos/hooks/useMemos";
+import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
 
 type SearchItem = {
   id: string;
@@ -99,14 +99,16 @@ export function SearchDialog() {
     () => makeSearchItems(filterNavigation(sidebarItems, navigationAccess.data, isManager)),
     [navigationAccess.data, isManager],
   );
-  const mine = useLeads();
-  const master = useAllLeads();
-  const leads = (isManager ? master.data : mine.data) ?? [];
+  const lookingForClient = open && query.trim().length >= 2;
+  const mine = useLeads(lookingForClient && !isManager);
+  const master = useAllLeads(lookingForClient && isManager);
+  const clientSearch = isManager ? master : mine;
+  const leads = clientSearch.data;
 
   const matchedLeads = React.useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q.length < 2) return [];
-    return leads.filter((l) => l.name.toLowerCase().includes(q) || l.contact.toLowerCase().includes(q)).slice(0, 8);
+    return (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.toLowerCase().includes(q)).slice(0, 8);
   }, [leads, query]);
 
   React.useEffect(() => {
@@ -131,6 +133,7 @@ export function SearchDialog() {
     if (item.newTab) {
       window.open(item.url, "_blank", "noopener,noreferrer");
     } else {
+      announceDashboardNavigation(item.url);
       router.push(item.url);
     }
   };
@@ -176,7 +179,11 @@ export function SearchDialog() {
         <Command>
           <CommandInput placeholder="Search dashboards, clients, and more…" value={query} onValueChange={setQuery} />
           <CommandList>
-            <CommandEmpty>No results found.</CommandEmpty>
+            <CommandEmpty>{lookingForClient && clientSearch.isFetching
+              ? "Searching clients…"
+              : lookingForClient && clientSearch.isError
+                ? "Could not load clients. Reopen search to retry."
+                : "No results found."}</CommandEmpty>
             {matchedLeads.length > 0 && (
               <>
                 <CommandGroup heading="Clients">
@@ -186,7 +193,9 @@ export function SearchDialog() {
                       value={`client-${lead.id} ${lead.name} ${lead.contact}`}
                       onSelect={() => {
                         handleOpenChange(false);
-                        router.push(`/dashboard/pipeline/${lead.id}`);
+                        const href = `/dashboard/pipeline/${lead.id}`;
+                        announceDashboardNavigation(href);
+                        router.push(href);
                       }}
                     >
                       <span className="flex min-w-0 flex-col">

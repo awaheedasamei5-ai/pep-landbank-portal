@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useRouter } from "next/navigation";
 
 import { EllipsisVertical, LogOut, Settings } from "lucide-react";
