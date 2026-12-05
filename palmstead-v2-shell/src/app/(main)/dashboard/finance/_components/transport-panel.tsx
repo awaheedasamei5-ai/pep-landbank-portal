@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Pencil, ShieldCheck } from "lucide-react";
+import { CalendarDays, Download, Pencil, ShieldCheck } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -71,7 +71,7 @@ async function loadTransport(): Promise<{ staff: Staff[]; targets: Target[] }> {
   return { staff: (staffResult.data ?? []) as Staff[], targets: (targetResult.data ?? []) as Target[] };
 }
 
-async function loadRun(month: string): Promise<{ run: TransportRun | null; allocations: Allocation[]; events: RunEvent[]; actor: string }> {
+async function loadRun(month: string): Promise<{ run: TransportRun | null; allocations: Allocation[]; events: RunEvent[]; actor: string; names: Record<string, string> }> {
   const client = requireSupabase();
   const user = await client.auth.getUser();
   if (!user.data.user) throw new Error("Sign in to review transportation schedules.");
@@ -79,7 +79,7 @@ async function loadRun(month: string): Promise<{ run: TransportRun | null; alloc
     .eq("month", `${month}-01`).order("version", { ascending: false }).limit(1);
   if (error) throw error;
   const run = (runs?.[0] ?? null) as TransportRun | null;
-  if (!run) return { run: null, allocations: [], events: [], actor: user.data.user.id };
+  if (!run) return { run: null, allocations: [], events: [], actor: user.data.user.id, names: {} };
   const [allocations, events] = await Promise.all([
     client.from("finance_transport_allocations").select("profile_id,payout_date,amount_pesewas")
       .eq("run_id", run.id).order("payout_date"),
@@ -88,8 +88,14 @@ async function loadRun(month: string): Promise<{ run: TransportRun | null; alloc
   ]);
   if (allocations.error) throw allocations.error;
   if (events.error) throw events.error;
+  const ids = [...new Set([run.created_by, run.reviewed_by,
+    ...(allocations.data ?? []).map((item) => item.profile_id),
+    ...(events.data ?? []).map((item) => item.actor_id)].filter((id): id is string => !!id))];
+  const profiles = await client.from("profiles").select("id,name").in("id", ids);
+  if (profiles.error) throw profiles.error;
+  const names = Object.fromEntries((profiles.data ?? []).map((profile) => [profile.id, profile.name as string]));
   return { run, allocations: (allocations.data ?? []) as Allocation[],
-    events: (events.data ?? []) as RunEvent[], actor: user.data.user.id };
+    events: (events.data ?? []) as RunEvent[], actor: user.data.user.id, names };
 }
 
 export function TransportPanel() {
@@ -121,9 +127,16 @@ export function TransportPanel() {
   const mySchedule = useQuery({
     queryKey: ["finance-my-transport", month],
     queryFn: async () => {
-      const { data, error } = await requireSupabase().rpc("finance_my_transport_schedule", { p_month: `${month}-01` });
+      const client = requireSupabase();
+      const { data, error } = await client.rpc("finance_my_transport_schedule", { p_month: `${month}-01` });
       if (error) throw error;
-      return (data ?? []) as Array<{ payout_date: string; amount_pesewas: number; run_status: string }>;
+      const user = await client.auth.getUser();
+      if (!user.data.user) throw new Error("Sign in to view your schedule.");
+      const profile = await client.from("profiles").select("name").eq("id", user.data.user.id).single();
+      if (profile.error) throw profile.error;
+      return { name: profile.data.name as string, weeks: (data ?? []) as Array<{
+        payout_date: string; amount_pesewas: number; run_status: string;
+      }> };
     },
     enabled: access.data === false,
   });
@@ -199,6 +212,47 @@ export function TransportPanel() {
       await queryClient.invalidateQueries({ queryKey: ["finance-transport-run", month] });
     },
   });
+  async function downloadReport() {
+    try {
+      const { buildTransportPdf } = await import("./transport-pdf");
+      if (!access.data) {
+        const weeks = mySchedule.data?.weeks ?? [];
+        if (!weeks.length) return;
+        buildTransportPdf({ month, dates: weeks.map((week) => week.payout_date),
+          rows: [{ name: mySchedule.data?.name || "Staff member",
+            targetPesewas: weeks.reduce((sum, week) => sum + Number(week.amount_pesewas), 0),
+            weeklyPesewas: weeks.map((week) => Number(week.amount_pesewas)) }],
+          status: "approved", generatedBy: mySchedule.data?.name || "Staff member", scope: "staff" })
+          .save(`Transport-statement-${month}.pdf`);
+        return;
+      }
+      const saved = runQuery.data?.run;
+      if (!transport.data || !runQuery.data || runQuery.error) throw new Error("Wait for the transport schedule to finish loading, then try again.");
+      const reportDates = saved
+        ? [...new Set(runQuery.data.allocations.map((item) => item.payout_date))].sort()
+        : dates;
+      const reportRows = saved
+        ? [...new Set((runQuery.data?.allocations ?? []).map((item) => item.profile_id))].map((profileId) => {
+          const amounts = reportDates.map((date) => Number(runQuery.data?.allocations.find((item) =>
+            item.profile_id === profileId && item.payout_date === date)?.amount_pesewas ?? 0));
+          return { name: runQuery.data?.names[profileId] ?? `Staff ${profileId.slice(0, 8)}`,
+            targetPesewas: amounts.reduce((sum, amount) => sum + amount, 0), weeklyPesewas: amounts };
+        }).sort((a, b) => a.name.localeCompare(b.name))
+        : rows.map((row) => ({ name: row.staff.name,
+          targetPesewas: row.target ? Number(row.target.amount_pesewas) : null,
+          weeklyPesewas: dates.map((_, index) => row.weeks[index]?.amountPesewas ?? 0),
+          exception: row.warning }));
+      buildTransportPdf({ month, dates: reportDates, rows: reportRows, status: saved?.status ?? "planning",
+        reference: saved?.id, generatedBy: runQuery.data?.names[runQuery.data.actor] ?? rows.find((row) => row.staff.id === runQuery.data?.actor)?.staff.name ?? "Finance",
+        scope: "management", events: runQuery.data?.events.map((event) => ({
+          at: event.created_at,
+          actor: runQuery.data?.names[event.actor_id] ?? "Finance reviewer",
+          action: event.to_status, note: event.note,
+        })) }).save(`Transportation-control-${month}.pdf`);
+    } catch (error) {
+      setNotice(`Could not create the transport PDF: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   if (access.isLoading) return <p role="status">Checking transportation access…</p>;
   if (access.error) return <p role="alert">Transportation access could not be checked. Try reloading this page.</p>;
@@ -208,10 +262,11 @@ export function TransportPanel() {
       <Input id="my-transport-month" type="month" min="2020-01" value={month} onChange={(event) => setMonth(event.target.value)} /></Field>
     {mySchedule.isLoading && <p role="status">Checking your issued schedule…</p>}
     {mySchedule.error && <p role="alert" className="text-destructive">Could not load your schedule. Please reload.</p>}
-    {mySchedule.data?.length === 0 && <Alert><AlertTitle>No issued schedule</AlertTitle><AlertDescription>Management has not approved a transportation schedule for this month.</AlertDescription></Alert>}
-    {!!mySchedule.data?.length && <Card><CardHeader><CardTitle>Approved weekly schedule</CardTitle><CardDescription>These are planned amounts, not payment confirmations.</CardDescription></CardHeader>
-      <CardContent><div className="space-y-2">{mySchedule.data.map((week) => <div key={week.payout_date} className="flex justify-between gap-3 border-b py-2 text-sm"><span>{week.payout_date}</span><strong>{money(Number(week.amount_pesewas))}</strong></div>)}</div>
-        <p className="pt-4 font-semibold">Monthly total: {money(mySchedule.data.reduce((sum, week) => sum + Number(week.amount_pesewas), 0))}</p>
+    {mySchedule.data?.weeks.length === 0 && <Alert><AlertTitle>No issued schedule</AlertTitle><AlertDescription>Management has not approved a transportation schedule for this month.</AlertDescription></Alert>}
+    {!!mySchedule.data?.weeks.length && <Card><CardHeader><CardTitle>Approved weekly schedule</CardTitle><CardDescription>These are planned amounts, not payment confirmations.</CardDescription></CardHeader>
+      <CardContent><div className="space-y-2">{mySchedule.data.weeks.map((week) => <div key={week.payout_date} className="flex justify-between gap-3 border-b py-2 text-sm"><span>{week.payout_date}</span><strong>{money(Number(week.amount_pesewas))}</strong></div>)}</div>
+        <p className="pt-4 font-semibold">Monthly total: {money(mySchedule.data.weeks.reduce((sum, week) => sum + Number(week.amount_pesewas), 0))}</p>
+        <Button className="mt-3" variant="outline" onClick={downloadReport}><Download data-icon="inline-start" /> Download my statement</Button>
       </CardContent></Card>}
   </section>;
 
@@ -241,6 +296,8 @@ export function TransportPanel() {
         <Card><CardHeader><CardDescription>Targets set</CardDescription><CardTitle>{configured} / {rows.length}</CardTitle></CardHeader></Card>
         <Card><CardHeader><CardDescription>Monthly draft total</CardDescription><CardTitle>{money(planned)}</CardTitle></CardHeader></Card>
       </div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={runQuery.isLoading || !!runQuery.error} onClick={downloadReport}><Download data-icon="inline-start" /> Download transport report</Button>
+        <span className="self-center text-muted-foreground text-xs">The PDF is labelled as a plan or approved schedule. It is not a payment receipt.</span></div>
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5" /> Schedule review</CardTitle>
         <CardDescription>Save a draft, submit it, then have another authorized finance reviewer approve it. Approval issues the schedule; payment remains a separate future step.</CardDescription></CardHeader>
         <CardContent className="space-y-3">
