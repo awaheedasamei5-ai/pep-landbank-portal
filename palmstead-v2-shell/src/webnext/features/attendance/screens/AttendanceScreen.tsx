@@ -16,6 +16,7 @@ import { AttendanceMonthCard } from '../components/AttendanceMonthCard';
 import { AttendanceCalendar } from '../components/AttendanceCalendar';
 import { AttendanceComparison } from '../components/AttendanceComparison';
 import { useState } from 'react';
+import { siteVisitLeaveLabel } from '../lib/siteVisitAttendanceLeave';
 
 function hoursWorkedStr(signInAt: string | null, signOutAt: string | null): string {
   if (!signInAt) return '--:--';
@@ -34,7 +35,7 @@ function hoursWorkedStr(signInAt: string | null, signOutAt: string | null): stri
 export function AttendanceScreen() {
   const isManager = useSessionStore((s) => s.profile?.role === 'manager');
   const { today, isLoadingToday, reconcileMessage, dismissReconcileMessage } = useAttendance();
-  const { monthStart, monthKey, cells, stats } = useAttendanceMonth();
+  const { monthStart, monthKey, cells, stats, isMonthLoading, monthHasError, retryMonth, isOnApprovedSiteVisitLeaveToday } = useAttendanceMonth();
   const { you, rank, teamCount, teamAvgOnTime, teamAvgAttended } = useAttendanceComparison(monthKey);
   const monthLabel = monthStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   const [checkingIn, setCheckingIn] = useState(false);
@@ -75,7 +76,8 @@ export function AttendanceScreen() {
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : (
             <>
-              <Badge variant={!signedIn ? 'outline' : !signedOut ? 'default' : 'secondary'}>{!signedIn ? 'Not signed in yet' : !signedOut ? 'Signed in' : 'Day complete'}</Badge>
+              {isOnApprovedSiteVisitLeaveToday && <Badge variant="secondary">{siteVisitLeaveLabel}</Badge>}
+              {(!isOnApprovedSiteVisitLeaveToday || signedIn) && <Badge variant={!signedIn ? 'outline' : !signedOut ? 'default' : 'secondary'}>{!signedIn ? 'Not signed in yet' : !signedOut ? 'Signed in' : 'Day complete'}</Badge>}
               {signedIn && (
                 <p className="text-sm text-muted-foreground">
                   In {new Date(today!.signInAt!).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
@@ -129,6 +131,10 @@ export function AttendanceScreen() {
         </CardHeader>
       </Card>
 
+      {monthHasError ? <Alert className="mb-6" role="alert">
+        <AlertDescription>Could not verify attendance and leave for this month. Absence counts are hidden until all records can be checked.</AlertDescription>
+        <AlertAction><Button onClick={retryMonth} variant="outline" size="sm">Retry</Button></AlertAction>
+      </Alert> : isMonthLoading ? <p role="status" className="mb-6 text-sm text-muted-foreground">Checking attendance and leave for this month…</p> : <>
       <div className="mb-6">
         <AttendanceMonthCard monthLabel={monthLabel} stats={stats} />
       </div>
@@ -140,6 +146,7 @@ export function AttendanceScreen() {
           <AttendanceCalendar cells={cells} />
         </CardContent>
       </Card>
+      </>}
       <AttendanceComparison you={you} rank={rank} teamCount={teamCount} teamAvgOnTime={teamAvgOnTime} teamAvgAttended={teamAvgAttended} />
     </div>
   );

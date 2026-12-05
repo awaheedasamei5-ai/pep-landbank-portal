@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { MiniEventCalendar } from '@/components/mini-event-calendar';
 import { PageHeader } from '@/components/page-header';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { useApprovedSiteVisitCalendar } from '../hooks/useApprovedSiteVisitCalendar';
 import { useLeaveRequests } from '../hooks/useLeaveRequests';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
@@ -32,6 +33,8 @@ export function LeaveManagementCalendarScreen() {
   const [month, setMonth] = useState(now.getMonth());
   const [title, setTitle] = useState('');
 
+  const siteVisitLeave = useApprovedSiteVisitCalendar(year, month, 'team');
+  const approvedSiteVisits = siteVisitLeave.isSuccess ? siteVisitLeave.data : undefined;
   const all = requests ?? [];
   const relevant = useMemo(() => all.filter((r) => r.status === 'approved' || r.status === 'pending'), [all]);
   const holidays = config ? ghanaHolidayMapForYear(year, config.eidWindows, companyClosuresForYear(companyClosures ?? [], year)) : new Map();
@@ -54,9 +57,12 @@ export function LeaveManagementCalendarScreen() {
         color: r.status === 'pending' ? 'var(--color-amber-500)' : 'var(--primary)',
       });
     }
+    for (const day of approvedSiteVisits ?? []) {
+      out.push({ title: `${day.staff_name} · Site Visit leave`, start: day.leave_date, allDay: true, color: '#6d45ac' });
+    }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- holidays is a Map rebuilt each render, iterated by value above
-  }, [relevant, year, month, companyClosures, config]);
+  }, [relevant, year, month, companyClosures, config, approvedSiteVisits]);
 
   const monthEntries = useMemo(() => {
     const monthStart = `${year}-${String(month + 1).padStart(2, '0')}-01`;
@@ -106,23 +112,32 @@ export function LeaveManagementCalendarScreen() {
           />
           <div className="mt-3 flex flex-wrap justify-center gap-3 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
-              <i className="inline-block size-2 rounded-full bg-primary" /> Approved
+              <i className="inline-block size-2 rounded-full bg-primary" /> Approved regular leave
             </span>
             <span className="flex items-center gap-1.5">
               <i className="inline-block size-2 rounded-full bg-amber-500" /> Pending / holiday
             </span>
+            <span className="flex items-center gap-1.5"><i className="inline-block size-2 rounded-full bg-[#6d45ac]" /> Approved Site Visit leave</span>
           </div>
+          {siteVisitLeave.isLoading && <p role="status" className="mt-2 text-sm text-muted-foreground">Checking approved Site Visit leave…</p>}
+          {siteVisitLeave.isError && <p role="alert" className="mt-2 text-sm">Could not load Site Visit leave. <button type="button" className="underline" onClick={() => void siteVisitLeave.refetch()}>Retry</button></p>}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Out this month</CardTitle>
+          <CardTitle>Regular leave this month</CardTitle>
         </CardHeader>
         <CardContent>
-          <LeaveRequestsDataTable requests={monthEntries} showAgent emptyMessage="Nobody's leave falls in this month." />
+          <LeaveRequestsDataTable requests={monthEntries} showAgent emptyMessage="No regular leave falls in this month." />
         </CardContent>
       </Card>
+      {!!approvedSiteVisits?.length && <Card className="mt-6">
+        <CardHeader><CardTitle>Approved Site Visit leave this month</CardTitle></CardHeader>
+        <CardContent><ul className="divide-y">
+          {approvedSiteVisits.map((day) => <li key={`${day.staff_id}:${day.leave_date}`} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{day.staff_name}</span><time dateTime={day.leave_date}>{day.leave_date}</time></li>)}
+        </ul></CardContent>
+      </Card>}
     </div>
   );
 }

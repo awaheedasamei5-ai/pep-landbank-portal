@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/page-header';
 import { StatCard } from '@/components/stat-card';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { useApprovedSiteVisitCalendar } from '../hooks/useApprovedSiteVisitCalendar';
 import { useLeaveRequests } from '../hooks/useLeaveRequests';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { LeaveBalanceCard } from '../components/LeaveBalanceCard';
@@ -40,6 +41,7 @@ export function LeaveDashboardScreen() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
 
+  const siteVisitLeave = useApprovedSiteVisitCalendar(year, month, 'personal');
   const all = requests ?? [];
   const mine = all.filter((r) => r.agentKey === myKey);
   const visible = mine.filter((r) => r.status !== 'planned').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -130,14 +132,18 @@ export function LeaveDashboardScreen() {
         <Card className="lg:col-span-1">
           <CardHeader>
             <CardTitle>Calendar</CardTitle>
-            <CardDescription>{approvedDaysInView} approved day(s) this month</CardDescription>
+            <CardDescription>{approvedDaysInView} approved regular leave day(s) this month</CardDescription>
           </CardHeader>
           <CardContent>
             {config ? (
-              <LeaveDashboardCalendar year={year} month={month} onNavMonth={navMonth} approvedRequests={myMonthApproved} config={config} companyClosures={companyClosures} />
+              <LeaveDashboardCalendar year={year} month={month} onNavMonth={navMonth} approvedRequests={myMonthApproved} siteVisitDates={siteVisitLeave.isSuccess ? siteVisitLeave.data.map((day) => day.leave_date) : []} config={config} companyClosures={companyClosures} />
             ) : (
               <p className="text-sm text-muted-foreground">Loading…</p>
             )}
+            {siteVisitLeave.isLoading && <p role="status" className="mt-2 text-xs text-muted-foreground">Checking approved Site Visit leave…</p>}
+            {siteVisitLeave.isError && <p role="alert" className="mt-2 text-xs">Could not load Site Visit leave. <button type="button" className="underline" onClick={() => void siteVisitLeave.refetch()}>Retry</button></p>}
+            {siteVisitLeave.isSuccess && siteVisitLeave.data.length > 0 &&
+              <p className="mt-2 text-xs text-muted-foreground">Approved Site Visit leave: {siteVisitLeave.data.map((day) => day.leave_date).join(', ')}. Annual balance unchanged.</p>}
           </CardContent>
         </Card>
 
