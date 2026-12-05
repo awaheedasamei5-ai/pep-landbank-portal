@@ -7,6 +7,7 @@ import { ArrowLeft, Archive, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
+import { AssignedDraftFeedback } from '../components/AssignedDraftFeedback';
 import { dutyReportFeedbackLine, makeAssignedDutyReportPdf, type AssignedDutyReport } from '../lib/assignedDutyReport';
 
 type DutyItem = { duty_id: string; duty_date: string; site: string; state: 'draft' | 'archived' };
@@ -79,6 +80,7 @@ function DutyEditor({ report, queryKey }: { report: AssignedDutyReport; queryKey
         </div>
       ) : (
         <div className="space-y-3">
+          <AssignedDraftFeedback dutyId={facts.dutyId} />
           <label htmlFor="assigned-duty-summary" className="block text-sm font-medium">Site manager closeout</label>
           <textarea id="assigned-duty-summary" value={summary} onChange={(event) => setSummary(event.target.value)}
             disabled={save.isPending} maxLength={3000} rows={7} aria-describedby="assigned-duty-summary-help"

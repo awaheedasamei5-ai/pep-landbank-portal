@@ -66,3 +66,43 @@ export function rosterPreviewCsv(rows: readonly RosterPreviewRow[]) {
       row.manager_name ?? "", rosterLabel[row.status]]),
   ].map((row) => row.map(dutyScheduleCsvCell).join(",")).join("\r\n") + "\r\n";
 }
+
+export type RosterForecastRow = {
+  week_start: string;
+  manager_name: string | null;
+  state: "projected" | "needs_cover";
+};
+
+export function forecastYearRange(now: Date) {
+  const { from } = rosterRange(0, now);
+  const end = new Date(`${from}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 363);
+  return { from, through: end.toISOString().slice(0, 10) };
+}
+
+export function decodeRosterForecast(data: unknown, from: string, through: string): RosterForecastRow[] {
+  if (!Array.isArray(data)) throw new Error("The provisional roster could not be verified.");
+  const seen = new Set<string>();
+  return data.map((value) => {
+    if (value === null || typeof value !== "object") throw new Error("The provisional roster could not be verified.");
+    const row = value as Partial<RosterForecastRow>;
+    if (!validDate(row.week_start) || row.week_start < from || row.week_start > through ||
+        new Date(`${row.week_start}T00:00:00Z`).getUTCDay() !== 1 || seen.has(row.week_start) ||
+        (row.state !== "projected" && row.state !== "needs_cover") ||
+        (row.state === "projected" && (typeof row.manager_name !== "string" || !row.manager_name.trim())) ||
+        (row.state === "needs_cover" && row.manager_name !== null)) {
+      throw new Error("The provisional roster could not be verified.");
+    }
+    seen.add(row.week_start);
+    return { week_start: row.week_start, manager_name: row.manager_name, state: row.state } as RosterForecastRow;
+  }).sort((a,b) => a.week_start.localeCompare(b.week_start));
+}
+
+export function rosterForecastCsv(rows: readonly RosterForecastRow[], generatedAt: Date) {
+  return [
+    ["Week starting (Ghana)", "Provisional duty manager", "Status", "Generated at (UTC)"],
+    ...rows.map((row) => [row.week_start, row.manager_name ?? "",
+      row.state === "projected" ? "Projected only - no assignment" : "Needs cover - no assignment",
+      generatedAt.toISOString()]),
+  ].map((row) => row.map(dutyScheduleCsvCell).join(",")).join("\r\n") + "\r\n";
+}
