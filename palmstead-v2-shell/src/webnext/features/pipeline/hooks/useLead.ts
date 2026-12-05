@@ -25,11 +25,8 @@ export function useLead(id: string) {
   return useQuery({
     queryKey: ['lead', agentKey, id, viewAll, demoMode],
     enabled: !!agentKey && !!id,
-    initialData: () => cachedLead()?.lead,
-    initialDataUpdatedAt: () => {
-      const source = cachedLead();
-      return source ? queryClient.getQueryState(source.key)?.dataUpdatedAt : undefined;
-    },
+    // The register row is a fast read-only first frame, not an edit baseline.
+    placeholderData: () => cachedLead()?.lead,
     queryFn: async () => {
       // React Query disallows a queryFn resolving to undefined (logs
       // "Query data cannot be undefined") -- surfaced for real by the

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, ArrowRight, Check, Download, Link2, Pin, User, X } from 'lucide-react';
 import { useBanners } from '../../banners/hooks/useBanners';
@@ -13,6 +13,7 @@ import { usePlots, useUpdatePlot } from '../../plots/hooks/usePlots';
 import { useAllocationRequests, useCreateAllocationRequest } from '../../allocations/hooks/useAllocationRequests';
 import { isPaymentPlan, PAYMENT_PLANS, type Lead, type Payment } from '../../../types/domain';
 import { computeDepositStatus, computeMonthlySchedule, previewGrandTotal, qtyOfType } from '../lib/pipelineLogic';
+import { clientEditPatch, startClientEdit, type ClientEdit } from '../lib/clientEdit';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { StageBadge } from '../components/StageBadge';
 import { PartialPlotAdder } from '../components/PartialPlotAdder';
@@ -80,11 +81,12 @@ export function PipelineDetailScreen() {
   // here) -- the real two-way branch (Company Leads vs Pipeline) is
   // unchanged.
   const backTo = location.pathname.startsWith('/dashboard/company-leads') ? '/dashboard/company-leads' : '/dashboard/pipeline';
-  const { data: lead, isLoading } = useLead(id ?? '');
+  const { data: lead, isLoading, isPlaceholderData, isFetching, isError, refetch } = useLead(id ?? '');
   const { data: payments } = usePayments(id ?? '');
   const { data: config } = useConfig();
 
   if (isLoading) return <div className={styles.wrap}>Loading…</div>;
+  if (!lead && isError) return <div className={styles.wrap} role="alert">Could not load this client. <button type="button" onClick={() => { void refetch(); }}>Retry</button></div>;
   if (!lead) return <div className={styles.wrap}>Lead not found.</div>;
 
   const balance = Math.max(lead.grandTotal - lead.amtPaid, 0);
@@ -146,7 +148,7 @@ export function PipelineDetailScreen() {
       </div>
 
       <div id="lead-client-section">
-        <ClientSection lead={lead} />
+        <ClientSection key={lead.id} lead={lead} verifying={isPlaceholderData || isFetching} verificationFailed={isError} retry={() => { void refetch(); }} />
       </div>
       <LeadDetailsSection lead={lead} />
       {config && <PlotPricingSection lead={lead} config={config} />}
@@ -205,83 +207,110 @@ function ScrollHelper() {
   );
 }
 
-export function ClientSection({ lead }: { lead: Lead }) {
+export function ClientSection({
+  lead, verifying, verificationFailed, retry,
+}: {
+  lead: Lead;
+  verifying: boolean;
+  verificationFailed: boolean;
+  retry: () => void;
+}) {
   const update = useUpdateLead();
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(lead.name);
-  const [contact, setContact] = useState(lead.contact);
-  const [smsOptOut, setSmsOptOut] = useState(lead.smsOptOut ?? false);
+  const demoMode = useSessionStore((state) => state.demoMode);
+  const controlId = useId();
+  const [draft, setDraft] = useState<ClientEdit | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const unavailable = verifying || verificationFailed || (!demoMode && lead.version == null);
+  const changedElsewhere = draft != null && draft.version !== lead.version;
+  const status = verificationFailed
+    ? 'Could not verify the latest client details.'
+    : verifying
+      ? 'Checking the latest client details…'
+      : unavailable
+        ? 'Client details are not ready to edit.'
+        : null;
 
-  // docs/plans/47 open item 3 -- toggled separately from the name/contact
-  // edit flow below so staff can set it in one tap without opening the
-  // full edit form.
   const toggleOptOut = (next: boolean) => {
-    setSmsOptOut(next);
-    update.mutateAsync({ id: lead.id, patch: { smsOptOut: next, expectedVersion: lead.version ?? undefined } }).catch((e) => {
-      setSmsOptOut(!next);
+    if (unavailable || update.isPending || next === (lead.smsOptOut ?? false)) return;
+    setError(null);
+    void update.mutateAsync({ id: lead.id, patch: { smsOptOut: next, expectedVersion: lead.version ?? undefined } }).catch((e) => {
       setError(friendlyError(e, 'Failed to save'));
+      retry();
     });
   };
 
-  if (!editing) {
-    return (
-      <div className={styles.section}>
-        <div className={styles.sectionHeadRow}>
-          <h2 className={styles.sectionTitle}>Client</h2>
-          <button type="button" className={styles.editLink} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        </div>
-        <div className={styles.readRow}>
-          <span className={styles.readLabel}>Name</span>
-          <span>{lead.name}</span>
-        </div>
-        <div className={styles.readRow}>
-          <span className={styles.readLabel}>Contact</span>
-          <span>{lead.contact || '—'}</span>
-        </div>
-        <label className={styles.readRow} style={{ cursor: 'pointer' }}>
-          <span className={styles.readLabel}>Do not send automated SMS</span>
-          <input type="checkbox" checked={smsOptOut} disabled={update.isPending} onChange={(e) => toggleOptOut(e.target.checked)} />
-        </label>
-        {error && <p className={styles.errorMsg}>{error}</p>}
-      </div>
+  const save = () => {
+    if (!draft || unavailable || changedElsewhere || update.isPending || !draft.name.trim()) return;
+    const patch = clientEditPatch(draft);
+    setError(null);
+    if (!patch) {
+      setDraft(null);
+      return;
+    }
+    void update.mutateAsync({ id: lead.id, patch }).then(
+      () => setDraft(null),
+      (e) => {
+        setError(friendlyError(e, 'Failed to save'));
+        retry();
+      },
     );
-  }
+  };
 
   return (
     <div className={styles.section}>
-      <h2 className={styles.sectionTitle}>Client</h2>
-      <div className={styles.field}>
-        <label className={styles.label}>Full name</label>
-        <input className={styles.input} value={name} onChange={(e) => setName(e.target.value)} />
-      </div>
-      <div className={styles.field}>
-        <label className={styles.label}>Contact</label>
-        <input className={styles.input} value={contact} onChange={(e) => setContact(e.target.value)} />
-      </div>
-      {error && <p className={styles.errorMsg}>{error}</p>}
-      <div className={styles.actionsRow}>
-        <button type="button" className={styles.cancelBtn} onClick={() => setEditing(false)}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className={styles.btn}
-          style={{ flex: 1 }}
-          disabled={update.isPending || !name.trim()}
-          onClick={() => {
+      <div className={styles.sectionHeadRow}>
+        <h2 className={styles.sectionTitle}>Client</h2>
+        {!draft && (
+          <button type="button" className={styles.editLink} disabled={unavailable || update.isPending} onClick={() => {
+            if (unavailable) return;
             setError(null);
-            update.mutateAsync({ id: lead.id, patch: { name: name.trim(), contact: contact.trim(), expectedVersion: lead.version ?? undefined } }).then(
-              () => setEditing(false),
-              (e) => setError(friendlyError(e, 'Failed to save')),
-            );
-          }}
-        >
-          {update.isPending ? 'Saving…' : 'Save'}
-        </button>
+            setDraft(startClientEdit(lead));
+          }}>
+            Edit
+          </button>
+        )}
       </div>
+      {!draft ? (
+        <>
+          <div className={styles.readRow}>
+            <span className={styles.readLabel}>Name</span>
+            <span>{lead.name}</span>
+          </div>
+          <div className={styles.readRow}>
+            <span className={styles.readLabel}>Contact</span>
+            <span>{lead.contact || '—'}</span>
+          </div>
+          <label className={styles.readRow} style={{ cursor: 'pointer' }}>
+            <span className={styles.readLabel}>Do not send automated SMS</span>
+            <input type="checkbox" checked={lead.smsOptOut ?? false} disabled={unavailable || update.isPending} onChange={(e) => toggleOptOut(e.target.checked)} />
+          </label>
+        </>
+      ) : (
+        <>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor={controlId + '-name'}>Full name</label>
+            <input id={controlId + '-name'} className={styles.input} value={draft.name} disabled={update.isPending} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor={controlId + '-contact'}>Contact</label>
+            <input id={controlId + '-contact'} className={styles.input} value={draft.contact} disabled={update.isPending} onChange={(e) => setDraft({ ...draft, contact: e.target.value })} />
+          </div>
+          {changedElsewhere && <p className={styles.errorMsg} role="alert">This client changed while you were editing. Your draft is still here. Copy your changes, then cancel and reopen Edit to review the latest details.</p>}
+          <div className={styles.actionsRow}>
+            <button type="button" className={styles.cancelBtn} disabled={update.isPending} onClick={() => { setDraft(null); setError(null); }}>
+              Cancel
+            </button>
+            <button type="button" className={styles.btn} style={{ flex: 1 }} disabled={unavailable || changedElsewhere || update.isPending || !draft.name.trim()} onClick={save}>
+              {update.isPending ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </>
+      )}
+      {status && <p role="status" className={styles.emptyMsg}>{status}</p>}
+      {!verifying && (verificationFailed || (!demoMode && lead.version == null)) && (
+        <button type="button" className={styles.editLink} onClick={retry}>Retry</button>
+      )}
+      {error && <p className={styles.errorMsg} role="alert">{error}</p>}
     </div>
   );
 }
