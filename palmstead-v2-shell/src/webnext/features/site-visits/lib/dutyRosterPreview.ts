@@ -26,7 +26,7 @@ function validDate(value: unknown): value is string {
 }
 
 export function rosterRange(weekOffset: number, now: Date) {
-  if (!Number.isInteger(weekOffset) || weekOffset < 0 || weekOffset > 42) throw new Error("Invalid roster window");
+  if (!Number.isInteger(weekOffset) || weekOffset < 0 || weekOffset > 48) throw new Error("Invalid roster window");
   const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7) + weekOffset * 7);
   const from = day.toISOString().slice(0, 10);
@@ -98,10 +98,16 @@ export function decodeRosterForecast(data: unknown, from: string, through: strin
   }).sort((a,b) => a.week_start.localeCompare(b.week_start));
 }
 
+export function forecastWeekEnd(weekStart: string) {
+  const date = new Date(`${weekStart}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 6);
+  return date.toISOString().slice(0, 10);
+}
+
 export function rosterForecastCsv(rows: readonly RosterForecastRow[], generatedAt: Date) {
   return [
-    ["Week starting (Ghana)", "Provisional duty manager", "Status", "Generated at (UTC)"],
-    ...rows.map((row) => [row.week_start, row.manager_name ?? "",
+    ["Week starts Monday (Ghana)", "Week ends Sunday (Ghana)", "Provisional duty manager", "Status", "Generated at (UTC)"],
+    ...rows.map((row) => [row.week_start, forecastWeekEnd(row.week_start), row.manager_name ?? "",
       row.state === "projected" ? "Projected only - no assignment" : "Needs cover - no assignment",
       generatedAt.toISOString()]),
   ].map((row) => row.map(dutyScheduleCsvCell).join(",")).join("\r\n") + "\r\n";
