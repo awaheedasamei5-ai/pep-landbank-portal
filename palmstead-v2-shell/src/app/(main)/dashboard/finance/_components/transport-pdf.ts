@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 
 export type TransportPdfRow = {
+  profileId?: string;
   name: string;
   targetPesewas: number | null;
   weeklyPesewas: number[];
@@ -18,6 +19,7 @@ export type TransportPdfInput = {
   generatedBy: string;
   scope: "management" | "staff";
   events?: TransportPdfEvent[];
+  comparison?: { month: string; totalPesewas: number; configured: number; roster: number };
 };
 
 const navy: [number, number, number] = [20, 36, 54];
@@ -71,6 +73,10 @@ export function buildTransportPdf(input: TransportPdfInput): jsPDF {
     doc.setTextColor(...muted); doc.setFontSize(7); doc.setFont("helvetica", "bold"); doc.text(label, x + 5, 65);
     doc.setTextColor(...navy); doc.setFontSize(11); doc.text(value, x + 5, 73);
   });
+  if (input.comparison) {
+    doc.setFont("helvetica", "normal"); doc.setTextColor(...muted); doc.setFontSize(7.5);
+    doc.text(`Prior month ${input.comparison.month}: ${money(input.comparison.totalPesewas)} across ${input.comparison.configured}/${input.comparison.roster} current staff  |  Target change: ${money(total - input.comparison.totalPesewas)}`, 15, 84);
+  }
 
   doc.setFontSize(9); doc.setFont("helvetica", "bold"); doc.text("WEEKLY DISTRIBUTION", 15, 89);
   const max = Math.max(1, ...weeklyTotals);
