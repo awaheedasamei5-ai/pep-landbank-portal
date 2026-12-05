@@ -12,6 +12,7 @@ import {
 
 import { usePortalNavigation } from "@/app/(main)/dashboard/_components/portal-navigation";
 import { emptyPortalTrail, resolvePortalReturn } from "@/lib/palmstead/portal-navigation";
+import { preserveRegisterScroll } from "@/lib/palmstead/register-transition";
 
 // Mechanical routing adapter -- the real web-next screens copied verbatim
 // into src/webnext/ import from the 'react-router' package (aliased to
@@ -44,8 +45,10 @@ export function useNavigate() {
       return;
     }
     pendingState = opts?.state === undefined ? null : { pathname: new URL(to, window.location.href).pathname, value: opts.state };
-    if (opts?.replace) router.replace(to);
-    else router.push(to);
+    const targetPath = new URL(to, window.location.href).pathname;
+    const keepScroll = preserveRegisterScroll(pathname, targetPath, window.matchMedia("(min-width: 1024px)").matches);
+    if (opts?.replace) router.replace(to, { scroll: !keepScroll });
+    else router.push(to, { scroll: !keepScroll });
   };
 }
 

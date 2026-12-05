@@ -13,7 +13,7 @@ export function useLeads() {
   const agentKey = profile?.key ?? '';
 
   return useQuery({
-    queryKey: ['leads', agentKey],
+    queryKey: ['leads', agentKey, demoMode],
     enabled: !!agentKey,
     queryFn: () => getDataSource(demoMode).leads.listForAgent(agentKey),
   });

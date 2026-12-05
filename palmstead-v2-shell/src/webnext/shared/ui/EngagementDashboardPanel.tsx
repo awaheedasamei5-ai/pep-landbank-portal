@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { fmtLongDate, ghs } from "../lib/format";
 import type { ActivityLogEntry, Lead, Payment, SiteVisit } from "../../types/domain";
@@ -41,7 +42,12 @@ export function EngagementDashboardPanel({
   const [openKey, setOpenKey] = useState<EngagementDrillDownKey | null>(null);
 
   if (isLoading) {
-    return <p className={styles.loading}>Loading dashboard…</p>;
+    return <section className={styles.wrap} aria-label={heading} aria-busy="true">
+      <div className={styles.filterRow}><h2 className={styles.heading}>{heading}</h2><span className="text-muted-foreground text-sm">Loading activity…</span></div>
+      <div className={styles.tileGrid}>{Array.from({ length: 12 }, (_, index) =>
+        <div className={styles.tile} key={index}><Skeleton className="mb-2 h-6 w-20" /><Skeleton className="h-3 w-24 max-w-full" /></div>)}</div>
+      <div className={styles.chartGrid}><Skeleton className="h-64 w-full" /><Skeleton className="h-64 w-full" /></div>
+    </section>;
   }
 
   const row1: { label: string; value: string; key: EngagementDrillDownKey }[] = [

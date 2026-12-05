@@ -15,7 +15,9 @@ export function useCanManageCompanyLeads(): boolean {
 
 export function useCompanyLeads() {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['companyLeads'], queryFn: () => getDataSource(demoMode).leads.listCompany() });
+  const profileKey = useSessionStore((s) => s.profile?.key ?? '');
+  return useQuery({ queryKey: ['companyLeads', profileKey, demoMode], enabled: !!profileKey,
+    queryFn: () => getDataSource(demoMode).leads.listCompany() });
 }
 
 // Reuses the existing staff.list() (Memorandum's recipient picker already
