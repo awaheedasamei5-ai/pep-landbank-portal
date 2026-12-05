@@ -50,13 +50,14 @@ function initialsOf(name: string): string {
 export function LeadClientScreen({ backHref, eyebrow = "Client" }: { backHref: string; eyebrow?: string }) {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { data: lead, isLoading } = useLead(id ?? "");
+  const { data: lead, isLoading, isPlaceholderData, isFetching, isError, refetch } = useLead(id ?? "");
   const { data: payments } = usePayments(id ?? "");
   const { data: config } = useConfig();
   const canManageCompanyLeads = useCanManageCompanyLeads();
   const role = useSessionStore((state) => state.profile?.role);
 
   if (isLoading) return <div className={pipelineStyles.wrap}>Loading…</div>;
+  if (!lead && isError) return <div className={pipelineStyles.wrap} role="alert">Could not load this client. <button type="button" onClick={() => { void refetch(); }}>Retry</button></div>;
   if (!lead) return <div className={pipelineStyles.wrap}>Lead not found.</div>;
 
   const leadPayments = (payments ?? []).filter((p) => p.leadId === lead.id).sort((a, b) => b.date.localeCompare(a.date));
@@ -134,7 +135,7 @@ export function LeadClientScreen({ backHref, eyebrow = "Client" }: { backHref: s
                 </div>
               ) : (
                 <>
-                  <ClientSection lead={lead} />
+                  <ClientSection key={lead.id} lead={lead} verifying={isPlaceholderData || isFetching} verificationFailed={isError} retry={() => { void refetch(); }} />
                   <LeadDetailsSection lead={lead} />
                   {config && <PlotPricingSection lead={lead} config={config} />}
                   <FollowUpSection lead={lead} />
