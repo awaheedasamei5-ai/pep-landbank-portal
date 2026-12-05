@@ -1,0 +1,99 @@
+"use client";
+
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Plus, UserRoundCheck } from 'lucide-react';
+import { requireSupabase } from '@/lib/supabase.client';
+import { useSessionStore } from '../../../auth/useSessionStore';
+import { SiteVisitBackLink } from '../components/SiteVisitBackLink';
+import styles from './SiteVisitDutiesScreen.module.css';
+
+type Duty = { id: string; duty_date: string; site: string; manager_id: string; manager_key: string; manager_name: string;
+  status: 'scheduled' | 'submitted' | 'completed' | 'cancelled'; note: string; completion_note: string | null };
+type Person = { id: string; agent_key: string; name: string; active: boolean };
+type Member = { profile_id: string; active: boolean };
+const monthFormat = new Intl.DateTimeFormat('en-GH', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const dayFormat = new Intl.DateTimeFormat('en-GH', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const dateLabel = (iso: string) => dayFormat.format(new Date(`${iso}T12:00:00Z`));
+const isWeekend = (iso: string) => [0, 6].includes(new Date(`${iso}T12:00:00Z`).getUTCDay());
+
+export function SiteVisitDutiesScreen() {
+  const profile = useSessionStore((s) => s.profile);
+  const isManagement = profile?.role === 'manager';
+  const queryClient = useQueryClient();
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [managerKey, setManagerKey] = useState('');
+  const [dutyDate, setDutyDate] = useState('');
+  const [site, setSite] = useState('Royal Palm Enclave');
+  const [note, setNote] = useState('');
+  const [action, setAction] = useState<{ duty: Duty; kind: 'submit' | 'verify' | 'return' | 'cancel' } | null>(null);
+  const [actionNote, setActionNote] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const year = Number(month.slice(0, 4));
+  const { data: canAccess } = useQuery({ queryKey: ['siteDutyAccess', profile?.key], enabled: !!profile?.key,
+    queryFn: async () => { const { data, error } = await requireSupabase().rpc('site_visit_duty_is_manager'); if (error) throw error; return data === true; } });
+  const people = useQuery({ queryKey: ['siteDutyPeople'], enabled: canAccess === true,
+    queryFn: async () => { const { data, error } = await requireSupabase().from('profiles').select('id,agent_key,name,active').eq('active',true).order('name'); if (error) throw error; return (data ?? []) as Person[]; } });
+  const members = useQuery({ queryKey: ['siteDutyMembers'], enabled: canAccess === true,
+    queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_duty_managers').select('profile_id,active'); if (error) throw error; return (data ?? []) as Member[]; } });
+  const duties = useQuery({ queryKey: ['siteDuties', year], enabled: canAccess === true,
+    queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_manager_duties')
+      .select('id,duty_date,site,manager_id,manager_key,manager_name,status,note,completion_note')
+      .gte('duty_date',`${year}-01-01`).lte('duty_date',`${year}-12-31`).order('duty_date');
+      if (error) throw error; return (data ?? []) as Duty[]; } });
+  const activeIds = useMemo(() => new Set((members.data ?? []).filter((row) => row.active).map((row) => row.profile_id)), [members.data]);
+  const managers = useMemo(() => (people.data ?? []).filter((row) => activeIds.has(row.id)), [people.data, activeIds]);
+  const visible = useMemo(() => (duties.data ?? []).filter((row) => row.duty_date.startsWith(month) && row.status !== 'cancelled'), [duties.data, month]);
+  const myId = (people.data ?? []).find((row) => row.agent_key === profile?.key)?.id;
+  const myWeekendCompleted = useMemo(() => new Set((duties.data ?? []).filter((row) => row.manager_id === myId && row.status === 'completed' && isWeekend(row.duty_date)).map((row) => row.duty_date)).size, [duties.data, myId]);
+  const completedThisYear = (duties.data ?? []).filter((row) => row.status === 'completed' && isWeekend(row.duty_date));
+  const assign = useMutation({ mutationFn: async () => { const { error } = await requireSupabase().rpc('site_visit_assign_duty',
+    { p_agent_key: managerKey, p_duty_date: dutyDate, p_site: site, p_note: note }); if (error) throw error; },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['siteDuties'] }); setDutyDate(''); setNote(''); setMessage('Duty assigned.'); } });
+
+  function shiftMonth(delta: number) { const [y, m] = month.split('-').map(Number); const next = new Date(Date.UTC(y, m - 1 + delta, 1)); setMonth(next.toISOString().slice(0, 7)); }
+  async function setMember(person: Person, active: boolean) {
+    setBusy(true); setMessage('');
+    try { const { error } = await requireSupabase().rpc('site_visit_set_duty_manager', { p_agent_key: person.agent_key, p_active: active });
+      if (error) throw error; await queryClient.invalidateQueries({ queryKey: ['siteDutyMembers'] }); setMessage(`${person.name} ${active ? 'can now be scheduled' : 'removed from new assignments'}.`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not change Site Visit manager access.'); }
+    finally { setBusy(false); }
+  }
+  async function submitAction() {
+    if (!action) return;
+    setBusy(true); setMessage('');
+    try {
+      const { error } = action.kind === 'submit'
+        ? await requireSupabase().rpc('site_visit_submit_duty', { p_duty_id: action.duty.id, p_note: actionNote })
+        : action.kind === 'cancel'
+          ? await requireSupabase().rpc('site_visit_cancel_duty', { p_duty_id: action.duty.id, p_reason: actionNote })
+          : await requireSupabase().rpc('site_visit_review_duty', { p_duty_id: action.duty.id, p_complete: action.kind === 'verify', p_note: actionNote });
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ['siteDuties'] }); setAction(null); setActionNote(''); setMessage('Duty updated.');
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not update duty.'); }
+    finally { setBusy(false); }
+  }
+  if (!profile) return <p className={styles.muted}>Sign in to see the Site Visit schedule.</p>;
+  return <main className={styles.wrap}>
+    <SiteVisitBackLink />
+    <header className={styles.header}><div><p className={styles.eyebrow}>Site Visit operations</p><h1>Manager duty schedule</h1><p>Plan coverage for the year, confirm completed visits, and track weekend duty evidence.</p></div><CalendarDays size={32} aria-hidden="true" /></header>
+    {canAccess === false && <p role="alert" className={styles.panel}>Only designated Site Visit managers and Management can view this schedule.</p>}
+    {canAccess && <>
+      {message && <p role="status" className={styles.message}>{message}</p>}
+      <section className={styles.summary} aria-label="Duty summary">
+        <div><small>Scheduled this month</small><strong>{visible.filter((row) => row.status === 'scheduled').length}</strong></div>
+        <div><small>Awaiting review</small><strong>{(duties.data ?? []).filter((row) => row.status === 'submitted').length}</strong></div>
+        <div><small>Verified weekend duties this year</small><strong>{isManagement ? completedThisYear.length : myWeekendCompleted}</strong></div>
+        {!isManagement && <div><small>Days earned from verified duties</small><strong>{Math.floor(myWeekendCompleted / 2)}</strong></div>}
+      </section>
+      <section className={styles.panel}><div className={styles.sectionHead}><div><h2>Duty calendar</h2><p>Every assignment remains linked to a named, active manager.</p></div><div className={styles.monthNav}><button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft size={18}/></button><strong>{monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</strong><button type="button" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight size={18}/></button></div></div>
+        {duties.isLoading ? <p className={styles.muted}>Loading duties…</p> : duties.error ? <p role="alert">Could not load duties. Refresh this page.</p> : visible.length === 0 ? <p className={styles.muted}>No duties assigned for this month.</p> : <div className={styles.dutyList}>{visible.map((row) => <article className={styles.duty} key={row.id}><div className={styles.date}><strong>{dateLabel(row.duty_date)}</strong><small>{isWeekend(row.duty_date) ? 'Weekend' : 'Weekday'}</small></div><div><strong>{row.manager_name}</strong><p>{row.site}</p>{row.completion_note && <small>{row.completion_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span><div className={styles.actions}>{row.status === 'scheduled' && row.manager_id === myId && <button type="button" onClick={() => {setAction({duty:row,kind:'submit'});setActionNote('');}}>Submit completion</button>}{row.status === 'submitted' && isManagement && <><button type="button" onClick={() => {setAction({duty:row,kind:'verify'});setActionNote('');}}>Verify</button><button type="button" onClick={() => {setAction({duty:row,kind:'return'});setActionNote('');}}>Return</button></>}{isManagement && ['scheduled','submitted'].includes(row.status) && <button type="button" onClick={() => {setAction({duty:row,kind:'cancel'});setActionNote('');}}>Cancel</button>}</div></div></article>)}</div>}
+      </section>
+      {isManagement && <div className={styles.manageGrid}><section className={styles.panel}><div className={styles.sectionHead}><h2><UserRoundCheck size={18}/> Site Visit managers</h2></div><p className={styles.muted}>Designate staff who can be assigned a visit day. Existing assignments remain in the audit history if access changes.</p><div className={styles.memberList}>{(people.data ?? []).map((person) => <label key={person.id}><span>{person.name}</span><input type="checkbox" checked={activeIds.has(person.id)} disabled={busy} onChange={(event) => void setMember(person,event.target.checked)} /></label>)}</div></section>
+        <section className={styles.panel}><h2><Plus size={18}/> Assign a duty</h2><form className={styles.form} onSubmit={(event) => {event.preventDefault();setMessage('');assign.mutate();}}><label>Site manager<select required value={managerKey} onChange={(event) => setManagerKey(event.target.value)}><option value="">Choose a manager</option>{managers.map((person) => <option value={person.agent_key} key={person.id}>{person.name}</option>)}</select></label><label>Visit date<input required type="date" min={new Date().toISOString().slice(0,10)} value={dutyDate} onChange={(event) => setDutyDate(event.target.value)}/></label><label>Site<input required value={site} onChange={(event) => setSite(event.target.value)}/></label><label>Note (optional)<textarea value={note} onChange={(event) => setNote(event.target.value)}/></label><button type="submit" disabled={assign.isPending || !managerKey}>Assign duty</button>{assign.error && <p role="alert">{assign.error.message}</p>}</form></section></div>}
+      {action && <div className={styles.modalBackdrop}><section className={styles.modal} role="dialog" aria-modal="true" aria-label={`${action.kind} duty`}><h2><ClipboardCheck size={19}/> {action.kind === 'submit' ? 'Submit completed duty' : action.kind === 'verify' ? 'Verify completed duty' : action.kind === 'return' ? 'Return for correction' : 'Cancel assignment'}</h2><p>{action.duty.manager_name} · {dateLabel(action.duty.duty_date)} · {action.duty.site}</p><label>Reason or completion account<textarea value={actionNote} onChange={(event) => setActionNote(event.target.value)} autoFocus/></label><div className={styles.modalActions}><button type="button" onClick={() => setAction(null)}>Back</button><button type="button" disabled={busy || actionNote.trim().length < (action.kind === 'submit' ? 10 : 5)} onClick={() => void submitAction()}>Confirm</button></div></section></div>}
+    </>}
+  </main>;
+}
+
