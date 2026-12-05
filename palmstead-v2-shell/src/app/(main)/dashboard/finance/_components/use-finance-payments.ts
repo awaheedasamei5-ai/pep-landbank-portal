@@ -47,7 +47,9 @@ export interface Payment {
   clientName: string | null;
   amount: number;
   paymentMethod: string | null;
-  status: "pending" | "approved" | "declined" | "needs_correction";
+  status: "pending" | "approved" | "declined" | "needs_correction" | "voided";
+  loggedBy: string | null;
+  voidReason: string | null;
   receiptNumber: string | null;
   receiptProofPath: string | null;
   referenceNumber: string | null;
@@ -71,6 +73,8 @@ type RawPayment = {
   amount: number;
   payment_method: string | null;
   status: Payment["status"];
+  logged_by: string | null;
+  void_reason: string | null;
   receipt_number: string | null;
   receipt_proof_path: string | null;
   reference_number: string | null;
@@ -103,6 +107,8 @@ function mapPayment(row: RawPayment): Payment {
     amount: Number(row.amount),
     paymentMethod: row.payment_method,
     status: row.status,
+    loggedBy: row.logged_by,
+    voidReason: row.void_reason,
     receiptNumber: row.receipt_number,
     receiptProofPath: row.receipt_proof_path,
     referenceNumber: row.reference_number,
@@ -139,7 +145,7 @@ export function usePayments() {
       const { data, error } = await sb
         .from("payments")
         .select(
-          "id,lead_id,agent_key,client_name,amount,payment_method,status,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
         )
         .order("created_at", { ascending: false })
         .limit(300);
@@ -165,7 +171,7 @@ export function usePendingApprovalQueue(agentKey: string | null, canManage: bool
       let request = sb
         .from("payments")
         .select(
-          "id,lead_id,agent_key,client_name,amount,payment_method,status,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
           { count: "exact" },
         )
         .eq("status", "pending")
@@ -245,6 +251,7 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
       lead: LeadOption;
       amount: number;
       paymentMethod: string;
+      paymentDate: string;
       note: string;
       referenceNumber: string;
     }) => {
@@ -260,7 +267,7 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
           note: input.note || null,
           reference_number: input.referenceNumber || null,
           status: "pending",
-          payment_date: new Date().toISOString().slice(0, 10),
+          payment_date: input.paymentDate,
         })
         .select("id")
         .single();
@@ -313,6 +320,8 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
         amount: input.amount,
         paymentMethod: input.paymentMethod || null,
         status: approved ? "approved" : "pending",
+        loggedBy: (await sb.auth.getUser()).data.user?.id ?? null,
+        voidReason: null,
         receiptNumber: null,
         receiptProofPath: null,
         referenceNumber: input.referenceNumber || null,
@@ -324,7 +333,7 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
         balanceAfterApproval,
         contractTotalAtApproval,
         approvalSnapshotIsLegacy,
-        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentDate: input.paymentDate,
         createdAt: new Date().toISOString(),
       };
       return payment;
@@ -335,6 +344,48 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
         qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
       ]);
     },
+  });
+}
+
+function invalidateClientPaymentEffects(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+    qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
+    qc.invalidateQueries({ queryKey: ["finance-overview"] }),
+    qc.invalidateQueries({ queryKey: ["leads"] }),
+    qc.invalidateQueries({ queryKey: ["lead"] }),
+    qc.invalidateQueries({ queryKey: ["pipelineSummary"] }),
+  ]);
+}
+
+export function useEditClientPayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      id: string; amount: number; paymentDate: string; method: string;
+      reference: string; note: string; reason: string;
+    }) => {
+      const { error } = await requireSupabase().rpc("finance_edit_client_payment", {
+        p_payment_id: input.id, p_amount: input.amount, p_payment_date: input.paymentDate,
+        p_method: input.method, p_reference: input.reference, p_note: input.note,
+        p_reason: input.reason,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => { void invalidateClientPaymentEffects(qc); },
+  });
+}
+
+export function useVoidClientPayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason: string }) => {
+      const { error } = await requireSupabase().rpc("finance_void_client_payment", {
+        p_payment_id: input.id, p_reason: input.reason,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => { void invalidateClientPaymentEffects(qc); },
   });
 }
 
@@ -416,4 +467,5 @@ export function useResubmitPayment() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-payments"] }),
   });
 }
+
 
