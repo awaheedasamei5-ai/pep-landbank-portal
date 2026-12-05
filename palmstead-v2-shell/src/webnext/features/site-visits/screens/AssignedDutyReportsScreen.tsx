@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Archive, Download } from 'lucide-react';
+import { ArrowLeft, Archive, CalendarDays, Download, FileCheck2, FilePenLine, LockKeyhole } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -60,16 +60,21 @@ function DutyEditor({ report, queryKey }: { report: AssignedDutyReport; queryKey
   }
 
   return (
-    <section className="mt-5 space-y-4 rounded-xl border bg-card p-4 sm:p-6" aria-labelledby="selected-duty-report">
-      <div>
-        <h2 id="selected-duty-report" className="text-xl font-semibold">{facts.site}</h2>
-        <p className="text-sm text-muted-foreground">{facts.date} · {facts.visitTime} Ghana time</p>
+    <section className="mt-5 min-w-0 space-y-5 rounded-2xl border bg-card p-4 sm:p-6" aria-labelledby="selected-duty-report">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="selected-duty-report" className="break-words text-xl font-semibold">{facts.site}</h2>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><CalendarDays aria-hidden="true" className="size-4 shrink-0"/> {facts.date} · {facts.visitTime} Ghana time</p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold">
+          {report.state === 'archived' ? <><FileCheck2 aria-hidden="true" className="size-3.5"/> Archived</> : <><FilePenLine aria-hidden="true" className="size-3.5"/> Draft</>}
+        </span>
       </div>
-      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted p-3 sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
           ['Booked', facts.booked], ['Attended', facts.attended],
           ['Did not attend', facts.didNotAttend], ['Attendance unconfirmed', facts.unconfirmed],
-        ].map(([label, value]) => <div key={label}><dt className="text-sm">{label}</dt><dd className="text-xl font-semibold">{value}</dd></div>)}
+        ].map(([label, value]) => <div key={label} className="min-w-0 space-y-1 rounded-xl border bg-muted/35 p-2.5 sm:p-3"><dt className="break-words text-xs text-muted-foreground">{label}</dt><dd className="text-xl font-semibold tabular-nums">{value}</dd></div>)}
       </dl>
       <p className="text-sm">{facts.feedbackReceived} attendee responses; {facts.feedbackMissing} attendees without feedback. {dutyReportFeedbackLine(facts)}</p>
       {report.state === 'archived' ? (
@@ -123,16 +128,19 @@ export function AssignedDutyReportsScreen({ initialDuty = '' }: { initialDuty?: 
       <Link href="/dashboard/site-visits/duties" className="mb-3 inline-flex min-h-10 items-center gap-2 text-sm font-medium">
         <ArrowLeft aria-hidden="true" className="size-4" /> Back to duty schedule
       </Link>
-      <h1 className="text-2xl font-semibold">Site Visit closeout reports</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Assigned site managers can complete their own report. Management can read archived reports. Downloads don’t send messages or approve leave.
-      </p>
+      <header className="rounded-2xl border border-[#20463a] bg-[#112d25] px-4 py-5 text-[#f4fff8] sm:px-7 sm:py-8">
+        <p className="mb-3 inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-[#b4e9c8]"><LockKeyhole aria-hidden="true" className="size-4"/> Private report workspace</p>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Site Visit closeout reports</h1>
+        <p className="mt-2 max-w-prose text-sm leading-relaxed text-[#c2d7cf]">
+          Write the report for an assigned outing. Management can read the archive. Downloading a report doesn’t send messages or approve leave.
+        </p>
+      </header>
       {(list.isPending || !profile) && <p className="mt-4 text-sm" role="status">Loading assigned duties…</p>}
       {list.isError && <div className="mt-4"><p role="alert">{list.error.message}</p><Button type="button" onClick={() => void list.refetch()}>Retry</Button></div>}
       {list.data?.length === 0 && <p className="mt-4 text-sm">No submitted duties or archived reports are available.</p>}
-      {!!list.data?.length && <label className="my-4 grid gap-1 text-sm font-medium">
+      {!!list.data?.length && <label className="my-4 grid min-w-0 gap-2 rounded-xl border bg-card p-3 text-sm font-medium sm:p-4">
         Duty report
-        <select className="min-h-11 rounded-lg border bg-background p-2" value={selected} onChange={(event) => setChosen(event.target.value)}>
+        <select className="min-h-11 w-full min-w-0 rounded-lg border bg-background p-2 focus-visible:outline-2 focus-visible:outline-offset-2" value={selected} onChange={(event) => setChosen(event.target.value)}>
           <option value="">Choose a submitted duty or archive</option>
           {list.data.map((duty) => <option key={duty.duty_id} value={duty.duty_id}>{duty.duty_date} · {duty.site} · {duty.state === 'archived' ? 'Archived' : 'Closeout'}</option>)}
         </select>
