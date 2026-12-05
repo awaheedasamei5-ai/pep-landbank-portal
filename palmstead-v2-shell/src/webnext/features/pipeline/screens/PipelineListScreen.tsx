@@ -107,11 +107,9 @@ export function PipelineListScreen() {
   // aren't lost) and fully visible again once desktop's own CSS takes
   // over.
   const hasDetailOpen = new RegExp(`^${basePath}/[^/]+$`).test(location.pathname);
-  // Both hooks are always called (React hooks rules), the unused one's
-  // result is just discarded -- same pattern as useClients()' own
-  // manager-vs-agent branch.
-  const mine = useLeads();
-  const master = useAllLeads();
+  // Both hooks stay mounted, but only fetch the register this role uses.
+  const mine = useLeads(!isMaster);
+  const master = useAllLeads(isMaster);
   const { data: leads, isLoading } = isMaster ? master : mine;
   const { data: siteVisits } = useSiteVisits();
   const { data: staff } = useStaffDirectory();
