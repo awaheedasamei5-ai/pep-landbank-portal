@@ -33,6 +33,8 @@ import {
   type LeadOption,
   PAYMENT_METHODS,
   type Payment,
+  useEditClientPayment,
+  useVoidClientPayment,
   useApprovePayment,
   useDeclinePayment,
   useFlagPaymentCorrection,
@@ -49,6 +51,7 @@ const STATUS_VARIANT: Record<Payment["status"], "outline" | "default" | "destruc
   approved: "default",
   declined: "destructive",
   needs_correction: "secondary",
+  voided: "secondary",
 };
 
 const STATUS_LABEL: Record<Payment["status"], string> = {
@@ -56,10 +59,91 @@ const STATUS_LABEL: Record<Payment["status"], string> = {
   approved: "Approved",
   declined: "Declined",
   needs_correction: "Needs correction",
+  voided: "Voided",
 };
 
 function money(n: number): string {
   return `GHS ${n.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function PaymentCorrectionDialog({ payment, mode, onClose }: {
+  payment: Payment; mode: "edit" | "void"; onClose: () => void;
+}) {
+  const [amount, setAmount] = useState(String(payment.amount));
+  const [paymentDate, setPaymentDate] = useState(payment.paymentDate);
+  const [method, setMethod] = useState(payment.paymentMethod ?? "Cash");
+  const [reference, setReference] = useState(payment.referenceNumber ?? "");
+  const [note, setNote] = useState(payment.note ?? "");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const edit = useEditClientPayment();
+  const voidPayment = useVoidClientPayment();
+  const pending = edit.isPending || voidPayment.isPending;
+  const submit = async () => {
+    setError("");
+    try {
+      if (mode === "edit") {
+        await edit.mutateAsync({ id: payment.id, amount: Number(amount), paymentDate,
+          method, reference, note, reason });
+      } else {
+        await voidPayment.mutateAsync({ id: payment.id, reason });
+      }
+      onClose();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The correction could not be saved.");
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{mode === "edit" ? "Edit unapproved payment" : "Void payment entry"}</DialogTitle>
+          <DialogDescription>
+            {mode === "edit"
+              ? "The new details return to the pending approval queue. The change is recorded in the audit history."
+              : "This removes the entry from collected totals but keeps the original record and reason. An approved payment may require allocation review first."}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <p className="text-sm font-medium">{payment.leadName} · {money(payment.amount)} · {payment.paymentDate}</p>
+          {mode === "edit" && <>
+            <div><Label htmlFor="edit-payment-date">Date payment was made</Label>
+              <Input id="edit-payment-date" type="date" value={paymentDate}
+                max={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })}
+                onChange={(event) => setPaymentDate(event.target.value)} /></div>
+            <div><Label htmlFor="edit-payment-amount">Amount (GHS)</Label>
+              <Input id="edit-payment-amount" type="number" min="0.01" step="0.01"
+                value={amount} onChange={(event) => setAmount(event.target.value)} /></div>
+            <div><Label htmlFor="edit-payment-method">Method</Label>
+              <select id="edit-payment-method" value={method} onChange={(event) => setMethod(event.target.value)}
+                className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+                {PAYMENT_METHODS.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select></div>
+            <div><Label htmlFor="edit-payment-reference">Reference</Label>
+              <Input id="edit-payment-reference" value={reference}
+                onChange={(event) => setReference(event.target.value)} maxLength={200} /></div>
+            <div><Label htmlFor="edit-payment-note">Note</Label>
+              <Textarea id="edit-payment-note" value={note}
+                onChange={(event) => setNote(event.target.value)} maxLength={2000} /></div>
+          </>}
+          <div><Label htmlFor="payment-correction-reason">Reason for {mode === "edit" ? "change" : "voiding"}</Label>
+            <Textarea id="payment-correction-reason" value={reason}
+              onChange={(event) => setReason(event.target.value)} minLength={8} maxLength={500}
+              placeholder="Explain the mistake for the audit trail" /></div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={pending}>Cancel</Button>
+          <Button variant={mode === "void" ? "destructive" : "default"}
+            disabled={pending || reason.trim().length < 8 ||
+              (mode === "edit" && (!paymentDate || !amount || Number(amount) <= 0))}
+            onClick={() => void submit()}>
+            {pending ? "Saving…" : mode === "edit" ? "Save correction" : "Void entry"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function LogPaymentDialog({
@@ -76,6 +160,7 @@ function LogPaymentDialog({
   const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadOption | null>(null);
   const [amount, setAmount] = useState("");
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" }));
   const [method, setMethod] = useState<string>("Cash");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
@@ -111,6 +196,7 @@ function LogPaymentDialog({
     setSearch("");
     setSelectedLead(null);
     setAmount("");
+    setPaymentDate(new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" }));
     setMethod("Cash");
     setReference("");
     setNote("");
@@ -119,10 +205,11 @@ function LogPaymentDialog({
   async function submit() {
     if (!selectedLead) return;
     const parsed = Number(amount);
-    if (!parsed || parsed <= 0) return;
+    if (!parsed || parsed <= 0 || !paymentDate || paymentDate > new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })) return;
     const result = await logPayment.mutateAsync({
       lead: selectedLead,
       amount: parsed,
+      paymentDate,
       paymentMethod: method,
       note,
       referenceNumber: reference,
@@ -258,6 +345,13 @@ function LogPaymentDialog({
           </div>
 
           <div className="flex flex-col gap-1.5">
+            <Label htmlFor="payment-date">Date payment was made</Label>
+            <Input id="payment-date" type="date" value={paymentDate}
+              max={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })}
+              onChange={(e) => setPaymentDate(e.target.value)} required />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
             <Label>Payment method</Label>
             <Select value={method} onValueChange={setMethod}>
               <SelectTrigger>
@@ -296,7 +390,8 @@ function LogPaymentDialog({
           )}
         </div>
         <DialogFooter>
-          <SubmitButton onClick={submit} loading={logPayment.isPending} disabled={!selectedLead || !amount}>
+          <SubmitButton onClick={submit} loading={logPayment.isPending}
+            disabled={!selectedLead || !amount || !paymentDate}>
             Log payment
           </SubmitButton>
         </DialogFooter>
@@ -475,6 +570,7 @@ export function PaymentsPanel() {
   const payments = ledger.data;
   const approve = useApprovePayment();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [correction, setCorrection] = useState<{ payment: Payment; mode: "edit" | "void" } | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [queueRestarting, setQueueRestarting] = useState(false);
   const queueHeading = useRef<HTMLDivElement>(null);
@@ -675,7 +771,7 @@ export function PaymentsPanel() {
                 <div className="min-w-0">
                   <div id={`pending-name-${p.id}`} className="font-medium">{p.leadName}</div>
                   <div className="text-muted-foreground text-xs">
-                    {money(p.amount)} · {p.paymentMethod ?? "—"} · logged by {p.agentKey}
+                    {money(p.amount)} · {p.paymentMethod ?? "—"} · paid {p.paymentDate} · logged for {p.agentKey}
                   </div>
                   <div id={`pending-id-${p.id}`} className="break-all text-muted-foreground text-xs">Payment ID: {p.id}{!p.createdAt && " · Entry time not recorded"}</div>
                 </div>
@@ -797,11 +893,25 @@ export function PaymentsPanel() {
                       {p.status === "declined" && (
                         <div className="mt-1 text-xs text-muted-foreground">{p.correctionReason}</div>
                       )}
+                      {p.status === "voided" && p.voidReason && (
+                        <div className="mt-1 text-xs text-muted-foreground">{p.voidReason}</div>
+                      )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
                       {new Date(p.paymentDate).toLocaleDateString("en-GB")}
                     </TableCell>
                     <TableCell className="text-right">
+                      <div className="flex flex-wrap justify-end gap-1">
+                      {canManage && ["pending", "needs_correction"].includes(p.status) && (
+                        <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "edit" })}>
+                          Edit
+                        </Button>
+                      )}
+                      {manager && p.status !== "voided" && (
+                        <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "void" })}>
+                          Void
+                        </Button>
+                      )}
                       {p.status === "needs_correction" && (profile?.role === "manager" || profile?.key === "elias") && (
                         <Button size="sm" aria-haspopup="dialog" data-finance-review-trigger={`resubmit:${p.id}`} onClick={(event) => openReview("resubmit", p, event.currentTarget)}>
                           Resubmit
@@ -815,6 +925,7 @@ export function PaymentsPanel() {
                           Receipt
                         </Button>
                       )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -846,7 +957,10 @@ export function PaymentsPanel() {
         onOpenChange={(next) => !next && setReceiptPayment(null)}
         onCloseAutoFocus={(event) => closeFocus(event, receiptTrigger.current)}
       />
+      {correction && <PaymentCorrectionDialog key={`${correction.mode}:${correction.payment.id}`}
+        payment={correction.payment} mode={correction.mode} onClose={() => setCorrection(null)} />}
     </div>
   );
 }
+
 
