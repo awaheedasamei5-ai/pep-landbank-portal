@@ -6,6 +6,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Plus, UserRoun
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { SiteVisitBackLink } from '../components/SiteVisitBackLink';
+import { dutyScheduleCsv } from '../lib/dutyScheduleCsv';
 import styles from './SiteVisitDutiesScreen.module.css';
 
 type Duty = { id: string; duty_date: string; site: string; manager_id: string; manager_key: string; manager_name: string;
@@ -43,11 +44,12 @@ export function SiteVisitDutiesScreen() {
     queryFn: async () => { const { data, error } = await requireSupabase().from('profiles').select('id,agent_key,name,active').eq('active',true).order('name'); if (error) throw error; return (data ?? []) as Person[]; } });
   const members = useQuery({ queryKey: ['siteDutyMembers'], enabled: canAccess === true,
     queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_duty_managers').select('profile_id,active'); if (error) throw error; return (data ?? []) as Member[]; } });
-  const duties = useQuery({ queryKey: ['siteDuties', year], enabled: canAccess === true,
-    queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_manager_duties')
-      .select('id,duty_date,site,manager_id,manager_key,manager_name,status,note,completion_note')
-      .gte('duty_date',`${year}-01-01`).lte('duty_date',`${year}-12-31`).order('duty_date');
-      if (error) throw error; return (data ?? []) as Duty[]; } });
+  const duties = useQuery({ queryKey: ['siteDuties', profile?.key, year], enabled: canAccess === true,
+    queryFn: async () => { const { data, error, count } = await requireSupabase().from('site_visit_manager_duties')
+      .select('id,duty_date,site,manager_id,manager_key,manager_name,status,note,completion_note', { count: 'exact' })
+      .gte('duty_date',`${year}-01-01`).lte('duty_date',`${year}-12-31`).order('duty_date').order('id');
+      if (error) throw error;
+      return { rows: (data ?? []) as Duty[], complete: count !== null && count === (data ?? []).length }; } });
   const compUnits = useQuery({ queryKey: ['siteDutyCompUnits', profile?.key], enabled: canAccess === true,
     queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_comp_leave_units')
       .select('id,manager_id,duty_date,request_id,used_at').order('duty_date'); if (error) throw error; return (data ?? []) as CompUnit[]; } });
@@ -57,10 +59,10 @@ export function SiteVisitDutiesScreen() {
       if (error) throw error; return (data ?? []) as CompRequest[]; } });
   const activeIds = useMemo(() => new Set((members.data ?? []).filter((row) => row.active).map((row) => row.profile_id)), [members.data]);
   const managers = useMemo(() => (people.data ?? []).filter((row) => activeIds.has(row.id)), [people.data, activeIds]);
-  const visible = useMemo(() => (duties.data ?? []).filter((row) => row.duty_date.startsWith(month) && row.status !== 'cancelled'), [duties.data, month]);
+  const visible = useMemo(() => (duties.data?.rows ?? []).filter((row) => row.duty_date.startsWith(month) && row.status !== 'cancelled'), [duties.data, month]);
   const myId = (people.data ?? []).find((row) => row.agent_key === profile?.key)?.id;
-  const myWeekendCompleted = useMemo(() => new Set((duties.data ?? []).filter((row) => row.manager_id === myId && row.status === 'completed' && isWeekend(row.duty_date)).map((row) => row.duty_date)).size, [duties.data, myId]);
-  const completedThisYear = (duties.data ?? []).filter((row) => row.status === 'completed' && isWeekend(row.duty_date));
+  const myWeekendCompleted = useMemo(() => new Set((duties.data?.rows ?? []).filter((row) => row.manager_id === myId && row.status === 'completed' && isWeekend(row.duty_date)).map((row) => row.duty_date)).size, [duties.data, myId]);
+  const completedThisYear = (duties.data?.rows ?? []).filter((row) => row.status === 'completed' && isWeekend(row.duty_date));
   const availableUnits = (compUnits.data ?? []).filter((row) => row.manager_id === myId && !row.request_id).length;
   const pendingCompRequests = (compRequests.data ?? []).filter((row) => row.status === 'pending');
   const assign = useMutation({ mutationFn: async () => { const { error } = await requireSupabase().rpc('site_visit_assign_duty',
@@ -115,6 +117,17 @@ export function SiteVisitDutiesScreen() {
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not cancel request.'); }
     finally { setBusy(false); }
   }
+  function downloadSchedule() {
+    if (canAccess !== true || !duties.isSuccess || duties.isFetching || !duties.data.complete || !visible.length) return;
+    const url = URL.createObjectURL(new Blob(["\uFEFF", dutyScheduleCsv(visible)], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `site-visit-duty-schedule-${month}.csv`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   if (!profile) return <p className={styles.muted}>Sign in to see the Site Visit schedule.</p>;
   return <main className={styles.wrap}>
     <SiteVisitBackLink />
@@ -124,7 +137,7 @@ export function SiteVisitDutiesScreen() {
       {message && <p role="status" className={styles.message}>{message}</p>}
       <section className={styles.summary} aria-label="Duty summary">
         <div><small>Scheduled this month</small><strong>{visible.filter((row) => row.status === 'scheduled').length}</strong></div>
-        <div><small>Awaiting review</small><strong>{(duties.data ?? []).filter((row) => row.status === 'submitted').length}</strong></div>
+        <div><small>Awaiting review</small><strong>{(duties.data?.rows ?? []).filter((row) => row.status === 'submitted').length}</strong></div>
         <div><small>Verified weekend duties this year</small><strong>{isManagement ? completedThisYear.length : myWeekendCompleted}</strong></div>
         {!isManagement && <div><small>Site Visit leave days available</small><strong>{Math.floor(availableUnits / 2)}</strong></div>}
       </section>
@@ -135,6 +148,11 @@ export function SiteVisitDutiesScreen() {
         </>}
       </section>
       <section className={styles.panel}><div className={styles.sectionHead}><div><h2>Duty calendar</h2><p>Every assignment remains linked to a named, active manager.</p></div><div className={styles.monthNav}><button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft size={18}/></button><strong>{monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</strong><button type="button" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight size={18}/></button></div></div>
+        <div className={styles.actions}><button type="button" onClick={downloadSchedule}
+          disabled={!duties.isSuccess || duties.isFetching || !duties.data?.complete || !visible.length}>
+          Download {monthFormat.format(new Date(`${month}-01T12:00:00Z`))} schedule (CSV)
+        </button></div>
+        {duties.isSuccess && !duties.data.complete && <p role="alert">The schedule is incomplete. Download is unavailable.</p>}
         {duties.isLoading ? <p className={styles.muted}>Loading duties…</p> : duties.error ? <p role="alert">Could not load duties. Refresh this page.</p> : visible.length === 0 ? <p className={styles.muted}>No duties assigned for this month.</p> : <div className={styles.dutyList}>{visible.map((row) => <article className={styles.duty} key={row.id}><div className={styles.date}><strong>{dateLabel(row.duty_date)}</strong><small>{isWeekend(row.duty_date) ? 'Weekend' : 'Weekday'}</small></div><div><strong>{row.manager_name}</strong><p>{row.site}</p>{row.completion_note && <small>{row.completion_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span><div className={styles.actions}>{row.status === 'scheduled' && row.manager_id === myId && <button type="button" onClick={() => {setAction({duty:row,kind:'submit'});setActionNote('');}}>Submit completion</button>}{row.status === 'submitted' && isManagement && <><button type="button" onClick={() => {setAction({duty:row,kind:'verify'});setActionNote('');}}>Verify</button><button type="button" onClick={() => {setAction({duty:row,kind:'return'});setActionNote('');}}>Return</button></>}{isManagement && ['scheduled','submitted'].includes(row.status) && <button type="button" onClick={() => {setAction({duty:row,kind:'cancel'});setActionNote('');}}>Cancel</button>}</div></div></article>)}</div>}
       </section>
       {isManagement && <div className={styles.manageGrid}><section className={styles.panel}><div className={styles.sectionHead}><h2><UserRoundCheck size={18}/> Site Visit managers</h2></div><p className={styles.muted}>Designate staff who can be assigned a visit day. Existing assignments remain in the audit history if access changes.</p><div className={styles.memberList}>{(people.data ?? []).map((person) => <label key={person.id}><span>{person.name}</span><input type="checkbox" checked={activeIds.has(person.id)} disabled={busy} onChange={(event) => void setMember(person,event.target.checked)} /></label>)}</div></section>
