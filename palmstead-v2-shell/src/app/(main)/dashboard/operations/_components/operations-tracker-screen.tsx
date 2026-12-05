@@ -5,7 +5,7 @@ import { store } from "@openplane-web/lib/store-context";
 import { Plus } from "lucide-react";
 import { observer } from "mobx-react";
 import { PortalBackLink, PortalForwardLink, usePortalTab } from "../../_components/portal-navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
@@ -21,6 +21,7 @@ import { MyScheduleScreen } from "./my-schedule-screen";
 import { OperationsAuditLog } from "./operations-audit-log";
 import { OperationsArchive } from "./operations-archive";
 import { OperationsCommandCenter } from "./operations-command-center";
+import { bootstrapOperationsProjects } from "./operations-project-bootstrap";
 import { OperationsWorkQueuePage } from "./operations-work-queue-page";
 
 // Home page: a real Command Center (operations-command-center.tsx) built
@@ -41,43 +42,52 @@ export const OperationsTrackerScreen = observer(
 		const [newName, setNewName] = useState("");
 		const [newIdentifier, setNewIdentifier] = useState("");
 		const [creating, setCreating] = useState(false);
-		const [projectAccess, setProjectAccess] = useState({ view: false, manage: false });
+		const [projectGrant, setProjectGrant] = useState<{ scope: string; view: boolean; manage: boolean } | null>(null);
+		const loadedOverview = useRef<string | null>(null);
 		const projectStore = store.projectRoot.project;
+		const profileKey = useAuthStore((state) => state.profile?.key);
+		const profileRole = useAuthStore((state) => state.profile?.role);
 		const canResetData = useAuthStore((state) => state.profile?.role === "manager" && state.profile.active);
+		const profileScope = profileKey ? `${profileKey}:${profileRole}` : null;
+		const projectAccess = projectGrant?.scope === profileScope ? projectGrant : { view: false, manage: false };
 
 		useEffect(() => {
-			store.router.setQuery({ workspaceSlug: WORKSPACE_SLUG });
+			// The schedule, queue, audit and archive use their own data readers.
+			// In particular, do not compete with the first schedule request for
+			// permission, profile, workspace or project reads it cannot use.
+			if (view !== "overview" || !profileScope || loadedOverview.current === profileScope) return;
+			loadedOverview.current = null;
 			let cancelled = false;
-			(async () => {
+			const request = new AbortController();
+			setError(null);
+			setLoading(true);
+			setProjectGrant(null);
+			store.router.setQuery({ workspaceSlug: WORKSPACE_SLUG });
+
+			void (async () => {
 				try {
 					const client = requireSupabase();
-					const [viewGrant, manageGrant] = await Promise.all([
-						client.rpc("has_permission", { p_key: "operations.projects.view" }),
-						client.rpc("has_permission", { p_key: "operations.projects.manage" }),
-					]);
-					if (viewGrant.error || manageGrant.error) throw new Error("Project access could not be checked.");
-					if (!cancelled) setProjectAccess({ view: viewGrant.data === true, manage: viewGrant.data === true && manageGrant.data === true });
-					if (viewGrant.data === true) {
-						await ensureCurrentPlaneUser(client, store.user);
-						await store.workspaceRoot.fetchWorkspaces();
-						await projectStore.fetchProjects(WORKSPACE_SLUG);
-					}
+					await bootstrapOperationsProjects(view, {
+						getPermission: (key) => client.rpc("has_permission", { p_key: key }).abortSignal(request.signal),
+						ensureUser: () => ensureCurrentPlaneUser(client, store.user),
+						loadWorkspaces: () => store.workspaceRoot.fetchWorkspaces(),
+						loadProjects: () => projectStore.fetchProjects(WORKSPACE_SLUG),
+						setAccess: (access) => setProjectGrant({ ...access, scope: profileScope }),
+						isCurrent: () => !cancelled,
+					});
+					if (!cancelled) loadedOverview.current = profileScope;
 				} catch (err) {
 					if (!cancelled)
-						setError(
-							err instanceof Error
-								? err.message
-								: "Failed to load Operations Tracker data.",
-						);
+						setError(err instanceof Error ? err.message : "Failed to load Operations Tracker data.");
 				} finally {
 					if (!cancelled) setLoading(false);
 				}
 			})();
 			return () => {
 				cancelled = true;
+				request.abort();
 			};
-			// eslint-disable-next-line react-hooks/exhaustive-deps
-		}, []);
+		}, [view, profileScope, projectStore]);
 
 		const projectIds = projectStore.workspaceProjectIds ?? [];
 
@@ -123,7 +133,7 @@ export const OperationsTrackerScreen = observer(
 
 				{view === "overview" && (
 					<>
-						{!projectAccess.view && !loading && (
+						{!projectAccess.view && !loading && !error && (
 							<Card className="mb-6"><CardContent className="pt-6 text-sm text-muted-foreground">Project access is restricted for this account. Your schedule remains available.</CardContent></Card>
 						)}
 						{projectAccess.view && <div className="mb-6">
