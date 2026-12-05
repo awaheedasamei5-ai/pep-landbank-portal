@@ -9,6 +9,7 @@ import { CompLeaveReportPicker, readCompLeaveSelection, useCompLeaveReportOption
 import { CompLeaveReportVerification, CompLeaveReviewReports, useCompLeaveReviewReports } from '../components/CompLeaveReviewReports';
 import { DutyRosterPreview } from '../components/DutyRosterPreview';
 import { SiteVisitBackLink } from '../components/SiteVisitBackLink';
+import { eligibleCompLeaveBalance } from '../lib/compLeaveEligibility';
 import { dutyScheduleCsv } from '../lib/dutyScheduleCsv';
 import styles from './SiteVisitDutiesScreen.module.css';
 
@@ -16,7 +17,6 @@ type Duty = { id: string; duty_date: string; site: string; manager_id: string; m
   status: 'scheduled' | 'submitted' | 'completed' | 'cancelled'; note: string; completion_note: string | null };
 type Person = { id: string; agent_key: string; name: string; active: boolean };
 type Member = { profile_id: string; active: boolean };
-type CompUnit = { id: string; manager_id: string; duty_date: string; request_id: string | null; used_at: string | null };
 type CompRequest = { id: string; manager_id: string; leave_date: string; reason: string; report_evidence_required: boolean; status: 'pending' | 'approved' | 'declined' | 'cancelled'; created_at: string; decision_note: string | null };
 const monthFormat = new Intl.DateTimeFormat('en-GH', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const dayFormat = new Intl.DateTimeFormat('en-GH', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -67,9 +67,6 @@ export function SiteVisitDutiesScreen() {
       .gte('duty_date',`${year}-01-01`).lte('duty_date',`${year}-12-31`).order('duty_date').order('id');
       if (error) throw error;
       return { rows: (data ?? []) as Duty[], complete: count !== null && count === (data ?? []).length }; } });
-  const compUnits = useQuery({ queryKey: ['siteDutyCompUnits', profile?.key], enabled: canAccess === true,
-    queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_comp_leave_units')
-      .select('id,manager_id,duty_date,request_id,used_at').order('duty_date'); if (error) throw error; return (data ?? []) as CompUnit[]; } });
   const compRequests = useQuery({ queryKey: ['siteDutyCompRequests', profile?.key], enabled: canAccess === true,
     queryFn: async () => { const { data, error } = await requireSupabase().from('site_visit_comp_leave_requests')
       .select('id,manager_id,leave_date,reason,status,created_at,decision_note,report_evidence_required').order('created_at',{ascending:false});
@@ -80,7 +77,7 @@ export function SiteVisitDutiesScreen() {
   const myId = (people.data ?? []).find((row) => row.agent_key === profile?.key)?.id;
   const myWeekendCompleted = useMemo(() => new Set((duties.data?.rows ?? []).filter((row) => row.manager_id === myId && row.status === 'completed' && isWeekend(row.duty_date)).map((row) => row.duty_date)).size, [duties.data, myId]);
   const completedThisYear = (duties.data?.rows ?? []).filter((row) => row.status === 'completed' && isWeekend(row.duty_date));
-  const availableUnits = (compUnits.data ?? []).filter((row) => row.manager_id === myId && !row.request_id).length;
+  const readyBalance = reportOptions.isSuccess && !reportOptions.isFetching ? eligibleCompLeaveBalance(reportOptions.data) : null;
   const pendingCompRequests = (compRequests.data ?? []).filter((row) => row.status === 'pending' && row.manager_id !== myId);
   const designatedForDuty = !!myId && activeIds.has(myId);
   const assign = useMutation({ mutationFn: async () => { const { error } = await requireSupabase().rpc('site_visit_assign_duty',
@@ -123,8 +120,7 @@ export function SiteVisitDutiesScreen() {
       if (error) throw error;
       setCompDate(''); setCompReason(''); setChosenReports(['', '']);
       setMessage('Site Visit leave request and both reports submitted to Management for review.');
-      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompUnits']}),
-        queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}),
+      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}),
         queryClient.invalidateQueries({queryKey:['siteDutyCompReportOptions']})]);
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not request Site Visit leave.'); }
     finally { setBusy(false); }
@@ -133,7 +129,7 @@ export function SiteVisitDutiesScreen() {
     if (!compAction || !canDecide || busy) return; setBusy(true); setMessage('');
     try { const { error } = await requireSupabase().rpc(compAction.request.report_evidence_required ? 'site_visit_decide_report_backed_comp_leave' : 'site_visit_decide_comp_leave',
       { p_request_id: compAction.request.id, p_approve: compAction.approve, p_note: compDecisionNote }); if (error) throw error;
-      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompUnits']}),queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}),
+      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompReportOptions']}),queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}),
         queryClient.invalidateQueries({queryKey:['attendanceSiteVisitLeave']}), queryClient.invalidateQueries({queryKey:['attendance-report']})]);
       setCompAction(null); setCompDecisionNote(''); setMessage('Site Visit leave decision saved.');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not decide Site Visit leave.'); }
@@ -142,7 +138,7 @@ export function SiteVisitDutiesScreen() {
   async function cancelCompLeave(request: CompRequest) {
     setBusy(true); setMessage('');
     try { const { error } = await requireSupabase().rpc('site_visit_cancel_comp_leave',{p_request_id:request.id}); if (error) throw error;
-      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompUnits']}),queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}), queryClient.invalidateQueries({queryKey:['siteDutyCompReportOptions']})]);
+      await Promise.all([queryClient.invalidateQueries({queryKey:['siteDutyCompRequests']}), queryClient.invalidateQueries({queryKey:['siteDutyCompReportOptions']})]);
       setMessage('Pending leave request cancelled; its two duty credits are available again.');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not cancel request.'); }
     finally { setBusy(false); }
@@ -165,7 +161,7 @@ export function SiteVisitDutiesScreen() {
       <div className={styles.heroCopy}>
         <p className={styles.eyebrow}><span /> Palmstead / Site Visits</p>
         <h1>Manager duty schedule</h1>
-        <p>See who is covering confirmed visits, plan the next rotation, and turn verified weekend duty into time off.</p>
+        <p>See who is covering confirmed visits, plan the next rotation, and turn verified weekend or holiday duty into time off.</p>
       </div>
       <div className={styles.heroSteps} aria-label="Site Visit duty workflow">
         <div><CalendarCheck size={17} aria-hidden="true"/><span>Confirm visit</span></div>
@@ -189,7 +185,7 @@ export function SiteVisitDutiesScreen() {
         <div><CalendarDays size={17} aria-hidden="true"/><small>Scheduled · {monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</small><strong>{duties.data?.complete && !duties.isError ? visible.filter((row) => row.status === 'scheduled').length : '—'}</strong></div>
         <div><Clock3 size={17} aria-hidden="true"/><small>Awaiting review · {year}</small><strong>{duties.data?.complete && !duties.isError ? duties.data.rows.filter((row) => row.status === 'submitted').length : '—'}</strong></div>
         <div><ClipboardCheck size={17} aria-hidden="true"/><small>Verified weekend duties · {year}</small><strong>{duties.data?.complete && !duties.isError ? (isManagement ? completedThisYear.length : myWeekendCompleted) : '—'}</strong></div>
-        {!isManagement && <div><Palmtree size={17} aria-hidden="true"/><small>Site Visit leave days available</small><strong>{compUnits.isSuccess ? Math.floor(availableUnits / 2) : '—'}</strong></div>}
+        {!isManagement && <div><Palmtree size={17} aria-hidden="true"/><small>Site Visit leave days available</small><strong>{readyBalance?.days ?? '—'}</strong></div>}
       </section>
       <DutyRosterPreview key={`${profile.key}:${profile.role}`} isManagement={isManagement} profileScope={`${profile.key}:${profile.role}`} />
       <section id="site-visit-duty-reports" className={styles.panel}><div className={styles.sectionHead}><div><h2><FileCheck2 size={19} aria-hidden="true"/>{isManagement ? 'Duty calendar & reports' : 'My duties & reports'}</h2><p>Open a duty to submit completion. Its Experience report is available after you submit completion.</p></div><div className={styles.monthNav}><button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month"><ChevronLeft size={18}/></button><strong>{monthFormat.format(new Date(`${month}-01T12:00:00Z`))}</strong><button type="button" onClick={() => shiftMonth(1)} aria-label="Next month"><ChevronRight size={18}/></button></div></div>
@@ -200,15 +196,14 @@ export function SiteVisitDutiesScreen() {
         {duties.isSuccess && !duties.data.complete && <p role="alert">The schedule is incomplete. Download is unavailable.</p>}
         {duties.isLoading ? <p className={styles.muted}>Loading duties…</p> : duties.error ? <p role="alert">Could not load duties. Refresh this page.</p> : visible.length === 0 ? (duties.data?.complete ? <p className={styles.muted}>No assigned duties for this month. Provisional coverage does not count as a visit.</p> : null) : <div className={styles.dutyList}>{visible.map((row) => <article className={styles.duty} key={row.id}><div className={styles.date}><strong>{dateLabel(row.duty_date)}</strong><small>{isWeekend(row.duty_date) ? 'Weekend' : 'Weekday'}</small></div><div><strong>{row.manager_name}</strong><p>{row.site}</p>{row.completion_note && <small>{row.completion_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span><div className={styles.actions}>{(row.status === 'submitted' || row.status === 'completed') && row.manager_id === myId && <a className="text-sm text-primary underline" href={`/dashboard/site-visits/duties/report?duty=${encodeURIComponent(row.id)}`}>Private Experience report</a>}{row.status === 'scheduled' && row.manager_id === myId && <button type="button" onClick={() => {setAction({duty:row,kind:'submit'});setActionNote('');}}>Submit completion</button>}{row.status === 'submitted' && isManagement && <><button type="button" onClick={() => {setAction({duty:row,kind:'verify'});setActionNote('');}}>Verify</button><button type="button" onClick={() => {setAction({duty:row,kind:'return'});setActionNote('');}}>Return</button></>}{isManagement && ['scheduled','submitted'].includes(row.status) && <button type="button" onClick={() => {setAction({duty:row,kind:'cancel'});setActionNote('');}}>Cancel</button>}</div></div></article>)}</div>}
       </section>
-      <section id="site-visit-leave" className={styles.panel} aria-label="Site Visit compensatory leave"><div className={styles.sectionHead}><div><h2><Palmtree size={19} aria-hidden="true"/> Weekend duty leave</h2><p>Two verified Saturday or Sunday duties earn one separate working day. Dates can come from different weekends; annual leave is unaffected.</p></div></div>
-        {compUnits.isLoading || compRequests.isLoading ? <p className={styles.muted}>Loading leave balance…</p> : compUnits.error || compRequests.error ? <p role="alert">Could not load the leave balance. Refresh this page.</p> : <>
+      <section id="site-visit-leave" className={styles.panel} aria-label="Site Visit compensatory leave"><div className={styles.sectionHead}><div><h2><Palmtree size={19} aria-hidden="true"/> Earned Site Visit leave</h2><p>Two verified visits on different dates earn one working day off: two weekend visits, or one weekend visit and one observed holiday visit. Ordinary weekdays do not earn leave. Annual leave is unaffected.</p></div></div>
+        {compRequests.isLoading ? <p className={styles.muted}>Loading leave balance…</p> : compRequests.error ? <p role="alert">Could not load the leave balance. Refresh this page.</p> : <>
           {isManagement ? <div className={styles.compList}><p className={styles.muted}>{pendingCompRequests.length} awaiting Management review</p>{pendingCompRequests.map((row) => <article className={styles.compRow} key={row.id}><div><strong>{(people.data ?? []).find((p) => p.id===row.manager_id)?.name ?? 'Site manager'}</strong><p>{dateLabel(row.leave_date)} · {row.reason}</p></div><div className={styles.actions}><button type="button" onClick={() => {setCompAction({request:row,approve:true});setCompDecisionNote('');}}>Approve</button><button type="button" onClick={() => {setCompAction({request:row,approve:false});setCompDecisionNote('');}}>Decline</button></div></article>)}{pendingCompRequests.length===0 && <p className={styles.muted}>No pending Site Visit leave requests.</p>}</div> : null}
-          {(!isManagement || designatedForDuty) && <><p className={styles.muted}>{availableUnits} verified, unused duty credit{availableUnits===1?'':'s'} · {Math.floor(availableUnits/2)} day{availableUnits<4?'':'s'} available. Credits are reserved while a request awaits review.</p>
-          {availableUnits < 2 && <p className={styles.muted}>To request leave, complete your two weekend duties, open the Experience report for each duty, and wait for Management to verify both duties. Then attach both completed reports below.</p>}
+          {(!isManagement || designatedForDuty) && <>{readyBalance && <p className={styles.muted}>{readyBalance.dates} eligible date{readyBalance.dates===1?'':'s'} with completed reports · {readyBalance.days} leave day{readyBalance.days===1?'':'s'} available. Credits are reserved while a request awaits review.</p>}
           <h3>Request Site Visit leave</h3><form className={styles.compForm} onSubmit={(event) => void requestCompLeave(event)}><label>Working day to take<input required type="date" min={new Date(Date.now()+86400000).toISOString().slice(0,10)} value={compDate} onChange={(event) => setCompDate(event.target.value)}/></label><label>Reason<textarea required minLength={5} value={compReason} onChange={(event) => setCompReason(event.target.value)}/></label>{reportOptions.isError ? <div role="alert" className="col-span-full">Eligible reports could not be loaded. <button type="button" onClick={() => void reportOptions.refetch()}>Retry</button></div>
           : reportOptions.isPending || reportOptions.isFetching ? <p role="status" className="col-span-full">Checking completed reports…</p>
           : <CompLeaveReportPicker options={reportOptions.data} selected={chosenReports} setSelected={setChosenReports} disabled={busy} />}
-          <button type="submit" disabled={busy || availableUnits<2 || !reportSelection}>Submit leave request to Management</button></form><div className={styles.compList}><h3>My requests</h3>{(compRequests.data ?? []).filter((row) => row.manager_id === myId).map((row) => <article className={styles.compRow} key={row.id}><div><strong>{dateLabel(row.leave_date)}</strong><p>{row.reason}</p>{row.decision_note && <small>{row.decision_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span>{row.status==='pending' && <button type="button" disabled={busy} onClick={() => void cancelCompLeave(row)}>Cancel</button>}</div></article>)}{!(compRequests.data ?? []).some((row) => row.manager_id === myId) && <p className={styles.muted}>No requests yet.</p>}</div></>}
+          <button type="submit" disabled={busy || !reportSelection}>Submit leave request to Management</button></form><div className={styles.compList}><h3>My requests</h3>{(compRequests.data ?? []).filter((row) => row.manager_id === myId).map((row) => <article className={styles.compRow} key={row.id}><div><strong>{dateLabel(row.leave_date)}</strong><p>{row.reason}</p>{row.decision_note && <small>{row.decision_note}</small>}</div><div className={styles.dutyEnd}><span className={styles.status} data-status={row.status}>{row.status}</span>{row.status==='pending' && <button type="button" disabled={busy} onClick={() => void cancelCompLeave(row)}>Cancel</button>}</div></article>)}{!(compRequests.data ?? []).some((row) => row.manager_id === myId) && <p className={styles.muted}>No requests yet.</p>}</div></>}
         </>}
         {isManagement && myId && <CompLeaveReportVerification scope={myId} />}
       </section>
