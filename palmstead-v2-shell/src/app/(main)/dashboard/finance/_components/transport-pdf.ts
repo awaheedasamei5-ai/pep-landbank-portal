@@ -5,6 +5,7 @@ export type TransportPdfRow = {
   name: string;
   targetPesewas: number | null;
   weeklyPesewas: number[];
+  paidWeeklyPesewas?: number[];
   exception?: string | null;
 };
 export type TransportPdfEvent = { at: string; actor: string; action: string; note: string };
@@ -30,6 +31,8 @@ export function buildTransportPdf(input: TransportPdfInput): jsPDF {
     throw new Error("Choose a valid transport month.");
   if (input.rows.some((row) => row.weeklyPesewas.length !== input.dates.length))
     throw new Error("The transport report has incomplete weekly data.");
+  if (input.rows.some((row) => row.paidWeeklyPesewas && row.paidWeeklyPesewas.length !== input.dates.length))
+    throw new Error("The transport report has incomplete payment data.");
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   const pageWidth = 297;
   const title = input.scope === "staff" ? "PERSONAL TRANSPORT SCHEDULE" : "TRANSPORTATION CONTROL REPORT";
@@ -116,11 +119,50 @@ export function buildTransportPdf(input: TransportPdfInput): jsPDF {
         .map((row) => [row.name, row.exception || "No monthly transport target set"]),
       theme: "striped", headStyles: { fillColor: navy }, styles: { fontSize: 8, cellPadding: 3 } });
   }
+  if (input.status === "approved" && input.rows.every((row) => row.paidWeeklyPesewas)) {
+    doc.addPage();
+    doc.setTextColor(...navy); doc.setFont("helvetica", "bold"); doc.setFontSize(13);
+    doc.text("SCHEDULE AND RECORDED PAYMENT", 15, 23);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(...muted);
+    doc.text("Recorded paid reflects posted vault entries less reversals at generation time. Verify each proof before relying on a payment.", 15, 30);
+    const paid = input.rows.reduce((sum, row) => sum + (row.paidWeeklyPesewas ?? []).reduce((a, b) => a + b, 0), 0);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(...navy);
+    doc.text(`APPROVED  ${money(total)}`, 15, 41);
+    doc.text(`RECORDED PAID  ${money(paid)}`, 105, 41);
+    doc.text(`OUTSTANDING  ${money(total - paid)}`, 205, 41);
+    autoTable(doc, {
+      startY: 48, margin: { left: 15, right: 15, bottom: 23 },
+      head: [["STAFF / PAYEE", "APPROVED", "RECORDED PAID", "OUTSTANDING", "WEEKS PAID / TOTAL"]],
+      body: input.rows.map((row) => {
+        const scheduled = row.weeklyPesewas.reduce((a, b) => a + b, 0);
+        const settled = (row.paidWeeklyPesewas ?? []).reduce((a, b) => a + b, 0);
+        const fullyPaid = row.weeklyPesewas.filter((amount, index) => amount > 0 && (row.paidWeeklyPesewas?.[index] ?? 0) >= amount).length;
+        return [row.name, money(scheduled), money(settled), money(scheduled - settled), `${fullyPaid} / ${row.weeklyPesewas.length}`];
+      }),
+      theme: "grid", headStyles: { fillColor: navy, textColor: [255, 255, 255], fontSize: 8 },
+      styles: { fontSize: 8, cellPadding: 3, textColor: navy }, alternateRowStyles: { fillColor: [247, 249, 250] },
+    });
+    const detailY = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10;
+    if (input.scope === "staff" && detailY < 150) {
+      doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.text("WEEKLY RECONCILIATION", 15, detailY);
+      autoTable(doc, { startY: detailY + 4, margin: { left: 15, right: 15, bottom: 23 },
+        head: [["PAYOUT FRIDAY", "APPROVED", "RECORDED PAID", "OUTSTANDING"]],
+        body: input.dates.map((date, index) => {
+          const scheduled = input.rows[0].weeklyPesewas[index];
+          const settled = input.rows[0].paidWeeklyPesewas?.[index] ?? 0;
+          return [date, money(scheduled), money(settled), money(scheduled - settled)];
+        }),
+        theme: "striped", headStyles: { fillColor: navy, fontSize: 8 }, styles: { fontSize: 8, cellPadding: 3 },
+      });
+    }
+  }
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page); doc.setDrawColor(217, 223, 228); doc.line(15, 191, 282, 191);
     doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...muted);
-    doc.text("Trulander JSF Limited  |  Internal transport schedule  |  No vault posting or payment confirmation", 15, 197);
+    doc.text(input.status === "approved" && input.rows.every((row) => row.paidWeeklyPesewas)
+      ? "Trulander JSF Limited  |  Internal transport reconciliation  |  Not a bank receipt"
+      : "Trulander JSF Limited  |  Internal transport schedule  |  No vault posting or payment confirmation", 15, 197);
     doc.text(`${page} / ${pages}`, 282, 197, { align: "right" });
   }
   return doc;
