@@ -208,6 +208,11 @@ export function SiteVisitsScreen() {
           <span className={styles.quickActionCopy}><strong>Visit reports</strong><small>Attendance, trends and downloadable PDF</small></span>
           <ArrowUpRight size={18} className={styles.quickActionArrow} aria-hidden="true" />
         </SiteVisitRouteLink>
+        <SiteVisitRouteLink className={styles.quickAction} href="/dashboard/site-visits/duties">
+          <span className={styles.quickActionIcon}><CalendarDays size={20} aria-hidden="true" /></span>
+          <span className={styles.quickActionCopy}><strong>Manager duties</strong><small>Yearly coverage and verified weekend work</small></span>
+          <ArrowUpRight size={18} className={styles.quickActionArrow} aria-hidden="true" />
+        </SiteVisitRouteLink>
       </nav>
 
       {!isManager && !demoMode && <section className={styles.mySpend} aria-label="My site visit spending">
