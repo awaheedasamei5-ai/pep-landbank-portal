@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { requireSupabase } from "@/lib/supabase.client";
 
 import { payoutFridays, splitTransportTarget, type TransportWeek } from "./transport-split";
+import { TransportSettlementPanel } from "./transport-settlement-panel";
 
 type Staff = { id: string; agent_key: string; name: string };
 type Target = {
@@ -34,7 +35,7 @@ type TransportRun = {
   created_at: string; submitted_at: string | null; reviewed_by: string | null;
   reviewed_at: string | null; review_note: string;
 };
-type Allocation = { profile_id: string; payout_date: string; amount_pesewas: number };
+type Allocation = { id: string; profile_id: string; payout_date: string; amount_pesewas: number };
 type RunEvent = { id: string; from_status: string | null; to_status: string; actor_id: string; note: string; created_at: string };
 
 function money(pesewas: number): string {
@@ -81,7 +82,7 @@ async function loadRun(month: string): Promise<{ run: TransportRun | null; alloc
   const run = (runs?.[0] ?? null) as TransportRun | null;
   if (!run) return { run: null, allocations: [], events: [], actor: user.data.user.id, names: {} };
   const [allocations, events] = await Promise.all([
-    client.from("finance_transport_allocations").select("profile_id,payout_date,amount_pesewas")
+    client.from("finance_transport_allocations").select("id,profile_id,payout_date,amount_pesewas")
       .eq("run_id", run.id).order("payout_date"),
     client.from("finance_transport_run_events").select("id,from_status,to_status,actor_id,note,created_at")
       .eq("run_id", run.id).order("created_at"),
@@ -128,14 +129,14 @@ export function TransportPanel() {
     queryKey: ["finance-my-transport", month],
     queryFn: async () => {
       const client = requireSupabase();
-      const { data, error } = await client.rpc("finance_my_transport_schedule", { p_month: `${month}-01` });
+      const { data, error } = await client.rpc("finance_my_transport_reconciliation", { p_month: `${month}-01` });
       if (error) throw error;
       const user = await client.auth.getUser();
       if (!user.data.user) throw new Error("Sign in to view your schedule.");
       const profile = await client.from("profiles").select("name").eq("id", user.data.user.id).single();
       if (profile.error) throw profile.error;
       return { name: profile.data.name as string, weeks: (data ?? []) as Array<{
-        payout_date: string; amount_pesewas: number; run_status: string;
+        payout_date: string; amount_pesewas: number; paid_pesewas: number;
       }> };
     },
     enabled: access.data === false,
@@ -264,8 +265,9 @@ export function TransportPanel() {
     {mySchedule.error && <p role="alert" className="text-destructive">Could not load your schedule. Please reload.</p>}
     {mySchedule.data?.weeks.length === 0 && <Alert><AlertTitle>No issued schedule</AlertTitle><AlertDescription>Management has not approved a transportation schedule for this month.</AlertDescription></Alert>}
     {!!mySchedule.data?.weeks.length && <Card><CardHeader><CardTitle>Approved weekly schedule</CardTitle><CardDescription>These are planned amounts, not payment confirmations.</CardDescription></CardHeader>
-      <CardContent><div className="space-y-2">{mySchedule.data.weeks.map((week) => <div key={week.payout_date} className="flex justify-between gap-3 border-b py-2 text-sm"><span>{week.payout_date}</span><strong>{money(Number(week.amount_pesewas))}</strong></div>)}</div>
+      <CardContent><div className="space-y-2">{mySchedule.data.weeks.map((week) => <div key={week.payout_date} className="flex flex-wrap justify-between gap-3 border-b py-2 text-sm"><span>{week.payout_date}</span><span className="text-right"><strong>{money(Number(week.amount_pesewas))} scheduled</strong><br /><span className="text-muted-foreground">{money(Number(week.paid_pesewas))} recorded paid</span></span></div>)}</div>
         <p className="pt-4 font-semibold">Monthly total: {money(mySchedule.data.weeks.reduce((sum, week) => sum + Number(week.amount_pesewas), 0))}</p>
+        <p className="text-sm text-muted-foreground">Recorded paid: {money(mySchedule.data.weeks.reduce((sum, week) => sum + Number(week.paid_pesewas), 0))}. Contact Finance if an external payment is missing.</p>
         <Button className="mt-3" variant="outline" onClick={downloadReport}><Download data-icon="inline-start" /> Download my statement</Button>
       </CardContent></Card>}
   </section>;
@@ -326,6 +328,9 @@ export function TransportPanel() {
           {!canCreate && !activeRun && <p className="text-muted-foreground text-sm">Set a valid target for every active staff member before saving a schedule.</p>}
         </CardContent>
       </Card>
+      {activeRun?.status === "approved" && runQuery.data && <TransportSettlementPanel
+        month={month} run={activeRun} actor={runQuery.data.actor}
+        allocations={runQuery.data.allocations} names={runQuery.data.names} />}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.8fr)_minmax(260px,1fr)]">
         <Card className="min-w-0">
           <CardHeader>
