@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+if (!process.env.PGLITE_MODULE) throw new Error('Set PGLITE_MODULE to an installed @electric-sql/pglite ESM entry point.');
+const {PGlite}=await import(pathToFileURL(process.env.PGLITE_MODULE));
+const db=new PGlite();
+const uid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const [A,B,M,C]=[1,2,3,4].map(uid);
+const at=async who=>db.query("select set_config('request.jwt.claim.sub',$1,false)",[who]);
+const one=async (sql,params=[]) => (await db.query(sql,params)).rows[0];
+const count=async (sql,params=[]) => Number(Object.values(await one(sql,params))[0]);
+const yes=async (sql,params,code) => assert.rejects(db.query(sql,params),error=>error.code===code,sql);
+const ap=async file=>db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+try {
+ await db.exec(`
+  create role anon; create role authenticated; create role service_role;
+  create schema auth; create schema storage;
+  create function auth.uid() returns uuid language sql stable as
+   'select nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
+  grant usage on schema auth to authenticated,anon;
+  create table public.profiles(id uuid primary key, agent_key text, name text, active boolean, role text);
+  create table public.leave_holidays(holiday_date date primary key);
+  create table public.leave_requests(agent_key text,status text,dates jsonb);
+  create table public.sve_day_reports(id uuid primary key, visit_date date unique, site text, prepared_by text,
+   status text, sent_at timestamptz, report_pdf_path text, entries jsonb);
+  create table public.sve_report_links(day_report_id uuid,storage_path text,created_by text);
+  create table public.site_visits(id uuid primary key,visit_date date,site text,attended boolean,deleted_at timestamptz,visit_time text,status text default 'Pending');
+  create table public.site_visit_experience_invites(id uuid primary key,site_visit_id uuid);
+  create table public.site_visit_experience_submissions(id uuid primary key,invite_id uuid,overall_rating int,created_at timestamptz);
+  create table storage.buckets(id text primary key,public boolean);
+  create table storage.objects(id uuid primary key,name text,bucket_id text,version text,updated_at timestamptz);
+  insert into storage.buckets values('sve-reports',false);
+ `);
+ await ap('20261205150000_site_visit_manager_duties.sql');
+ await ap('20261205170000_site_visit_duty_leave_conflicts.sql');
+ await ap('20261205180000_site_visit_compensatory_leave.sql');
+ await ap('20261205195500_site_visit_comp_report_evidence.sql');
+ await ap('20261205195600_site_visit_comp_leave_notice_queue.sql');
+ await db.query("insert into public.profiles values ($1,'a','A',true,'agent'),($2,'b','B',true,'agent'),($3,'m','M',true,'manager')",[A,B,M]);
+ await db.query('insert into public.site_visit_duty_managers(profile_id,assigned_by) values($1,$3),($2,$3)',[A,B,M]);
+ await ap('20261205195700_site_visit_booking_roster_base.sql');
+ await ap('20261205201500_site_visit_automatic_duty_assignment.sql');
+ await ap('20261205211000_site_visit_assigned_private_reports.sql');
+ await ap('20261205212000_site_visit_private_reports_for_earned_leave.sql');
+ await ap('20261205235900_site_visit_holiday_leave_credit.sql');
+ await ap('20261205235200_site_visit_duty_handover.sql');
+ const date=(await one("select ((now() at time zone 'Africa/Accra')::date+10)::text d")).d;
+ const booking=uid(34), otherBooking=uid(35);
+ for(const id of [booking,otherBooking]){
+   await db.query("insert into public.site_visits(id,visit_date,site,status,visit_time) values($1,$2,'Fixture Palm','Pending','09:00')",[id,date]);
+ }
+ await db.exec('set role authenticated'); await at(M);
+ const old=(await one("select public.site_visit_confirm_and_roster_booking($1,$2,'Fixture Palm','09:00') id",[booking,date])).id;
+ assert.ok(old);
+ const options=async()=> (await one("select public.site_visit_get_handover_options($1,'Fixture Palm','09:00') opts",[date])).opts;
+ const send=async (revision,person)=>one("select public.site_visit_handover_duty($1,$2,$3,'Fictional staffing change') id",[old,revision,person]);
+ assert.deepEqual((await options()).options,[{id:B,name:'B'}]);
+ await at(A);
+ await yes("select public.site_visit_get_handover_options($1,'Fixture Palm','09:00')",[date],'42501');
+ await assert.rejects(send(1,B),{code:'42501'});
+ await db.exec('reset role');
+ await db.query("insert into public.leave_requests(agent_key,status,dates) values('b','approved',$1)",[JSON.stringify([date])]);
+ await db.exec('set role authenticated'); await at(M);
+ assert.equal((await options()).options.length,0);
+ await assert.rejects(send(1,B),{code:'23514'});
+ await db.exec('reset role');
+ assert.equal((await one("select status from public.site_visit_manager_duties where id=$1",[old])).status,'scheduled');
+ await db.query("insert into public.profiles values($1,'c','C',true,'agent')",[C]);
+ await db.query("insert into public.site_visit_duty_managers(profile_id,assigned_by) values($1,$2)",[C,M]);
+ // An approved Site Visit leave date is a conflict just like ordinary leave.
+ const earnedLeaveId=uid(36);
+ await db.query("insert into public.site_visit_comp_leave_requests(id,manager_id,leave_date,reason,status,decided_at,decided_by) values($1,$2,$3,'Fictional earned leave','approved',now(),$4)",[earnedLeaveId,C,date,M]);
+ await db.exec('set role authenticated'); await at(M);
+ assert.equal((await options()).options.length,0);
+ await assert.rejects(send(1,C),{code:'23514'});
+ await db.exec('reset role');
+ assert.equal((await one("select status from public.site_visit_manager_duties where id=$1",[old])).status,'scheduled');
+ await db.query("delete from public.site_visit_comp_leave_requests where id=$1",[earnedLeaveId]);
+ await db.exec('set role authenticated'); await at(M);
+ const otherDuty=(await one("select public.site_visit_assign_duty('c',$1,'Another booked site','Fixture conflict') id",[date])).id;
+ assert.equal((await options()).options.length,0);
+ await assert.rejects(send(1,C),{code:'23514'});
+ await one("select public.site_visit_cancel_duty($1,'Remove the independent test duty')",[otherDuty]);
+ await db.exec('reset role');
+
+ await db.query("update public.site_visits set attended=true where id=$1",[booking]);
+ await db.exec('set role authenticated'); await at(M);
+ assert.equal(await options(),null);
+ await assert.rejects(send(1,C),{code:'40001'});
+ await db.exec('reset role');
+ await db.query("update public.site_visits set attended=null where id=$1",[booking]);
+ await db.exec('set role authenticated'); await at(M);
+ assert.deepEqual((await options()).options,[{id:C,name:'C'}]);
+ await assert.rejects(send(7,C),{code:'40001'});
+ const replacement=(await send(1,C)).id;
+ assert.notEqual(replacement,old);
+ await assert.rejects(send(1,C),{code:'40001'});
+ await yes("select public.site_visit_assign_duty('c',$1,'Other fictional site','Do not double book')",[date],"23514");
+ const roster=(await db.query("select manager_name,status from public.list_site_visit_roster_preview($1,$1)",[date])).rows;
+ assert.deepEqual(roster,[{manager_name:'C',status:'assigned'}]);
+ await at(A);
+ assert.equal(await count("select count(*) from public.site_visit_duty_handovers"),0);
+ await db.exec('reset role');
+ assert.equal(await count("select count(*) from public.site_visit_roster_booking_marks where invalidated_at is null"),2);
+ assert.equal(await count("select count(*) from public.site_visits where visit_date=$1 and visit_time='09:00' and deleted_at is null",[date]),2);
+ assert.equal(await count("select count(*) from public.site_visit_automatic_duty_slots where released_at is null"),1);
+ assert.equal((await one("select status from public.site_visit_manager_duties where id=$1",[old])).status,'cancelled');
+ assert.equal(await count("select count(*) from public.site_visit_comp_leave_units"),0);
+ assert.equal(await count("select count(*) from public.site_visit_auto_duty_notice_queue where (duty_id=$1 and notice_kind='cancelled') or (duty_id=$2 and notice_kind='assigned')",[old,replacement]),2);
+ await one("select public.site_visit_apply_roster_changes(20)");
+ assert.equal((await one("select duty_id from public.site_visit_automatic_duty_slots where released_at is null")).duty_id,replacement);
+ console.log('Handover passed: Management only, leave and attendance conflict checks, stale rejection, intact bookings, separate audit, no leave credit, one active replacement and reconciliation stability.');
+} finally {
+ await db.close();
+}
