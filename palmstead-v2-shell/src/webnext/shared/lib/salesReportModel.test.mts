@@ -1,4 +1,4 @@
-import type { SalesReportData } from "./salesReportData.ts";
+import type { SalesReportData, SalesVisitAllocation } from "./salesReportData.ts";
 import {
   buildSalesReport,
   compareSalesPeriods,
@@ -86,6 +86,7 @@ const data = {
   visits: [
     {
       id: "visit-a",
+      clientPool: "personal",
       leadId: "a",
       agentKey: "adams",
       agentName: "Adams",
@@ -142,6 +143,18 @@ const data = {
     },
   ],
 } as unknown as SalesReportData;
+const charge = (
+  visitId: string,
+  formId: string,
+  leadId: string | null,
+  chargePool: string,
+  chargeAgentKey: string | null,
+  amount: number,
+): SalesVisitAllocation => ({
+  visitId, formId, leadId, chargePool, chargeAgentKey, amount,
+  calculatedAt: "2026-11-20T14:30:00Z",
+});
+
 const filters = {
   from: "2026-11-01",
   to: "2026-11-30",
@@ -221,11 +234,11 @@ test("sales cost coverage separates pending, approved zero, missing allocation a
   const fixture = {
     ...data,
     visits: [...priced, data.visits[1]],
-    visitAllocations: [{ visitId: "allocated", amount: 25 }],
+    visitAllocations: [charge("allocated", "form-13", "a", "personal", "adams", 25)],
     approvedVisitDays: [
-      { visitDate: "2026-11-11", actualTotal: 0 },
-      { visitDate: "2026-11-12", actualTotal: 25 },
-      { visitDate: "2026-11-13", actualTotal: 25 },
+      { formId: "form-11", visitDate: "2026-11-11", actualTotal: 0 },
+      { formId: "form-12", visitDate: "2026-11-12", actualTotal: 25 },
+      { formId: "form-13", visitDate: "2026-11-13", actualTotal: 25 },
     ],
   } as SalesReportData;
   const mine = buildSalesReport(fixture, "mine", "adams", false, filters);
@@ -244,16 +257,17 @@ test("attended unlinked visits remain visible by visit date without changing lea
     visits: [{
       ...data.visits[1],
       createdAt: "2026-10-25T08:00:00Z",
+      clientPool: "personal",
       attended: true,
     }],
-    approvedVisitDays: [{ visitDate: "2026-11-11", actualTotal: 50 }],
+    approvedVisitDays: [{ formId: "form-11", visitDate: "2026-11-11", actualTotal: 50 }],
   } as SalesReportData;
   const master = buildSalesReport(fixture, "master", "manager", true, filters);
   assert.equal(master.unlinkedAttendedVisits, 1);
   assert.equal(master.unlinkedVisitCostCoverage.missingVisitCostAllocations, 1);
   assert.equal(master.visitRequestWithoutLead, 0);
   assert.equal(master.newLeadToVisitRate, 0);
-  assert.equal(master.attributedVisitCost, 25); // Existing lead cost remains separate.
+  assert.equal(master.attributedVisitCost, 0); // Historical lead ledger is not proof of an approved visit allocation.
   assert.equal(master.staff.find((row) => row.key === "elias")?.unlinkedAttendedVisits, 1);
   assert.equal(buildSalesReport(fixture, "mine", "adams", false, filters).unlinkedAttendedVisits, 0);
   assert.equal(buildSalesReport(fixture, "mine", "elias", false, filters).unlinkedAttendedVisits, 1);
@@ -295,7 +309,7 @@ test("client evidence stays in its pool and receipts follow deal owner, not paym
     personal.conversations.map((entry) => entry.id),
     ["talk-a"],
   );
-  assert.equal(personal.clients[0].attributedVisitCost, 25);
+  assert.equal(personal.clients[0].attributedVisitCost, 0); // No verified visit allocation.
   assert.equal(personal.staff.find((row) => row.key === "adams")?.approvedCash, 100);
   const master = buildSalesReport(data, "master", "manager", true, filters);
   assert.equal(master.staff.find((row) => row.key === "company")?.clients, 1);
@@ -423,3 +437,98 @@ test("allocation-only names stay out of sales figures until valued or worked", (
 });
 
 
+
+
+test("unlinked Company Leads and unknown visits do not become staff customers or spend", () => {
+  const fixture = {
+    ...data, visits: [
+      {...data.visits[1], id: "company-no-link", leadId: null, clientPool: "company", attended: true},
+      {...data.visits[1], id: "unknown-no-link", leadId: null, clientPool: "unlinked", attended: true},
+    ],
+  } as SalesReportData;
+  const mine = buildSalesReport(fixture, "mine", "elias", false, filters);
+  const company = buildSalesReport(fixture, "company", "manager", true, filters);
+  const master = buildSalesReport(fixture, "master", "manager", true, filters);
+  assert.equal(mine.unlinkedAttendedVisits, 0);
+  assert.equal(company.unlinkedAttendedVisits, 1);
+  assert.equal(master.unlinkedAttendedVisits, 2);
+  assert.equal(master.staff.find(row => row.key === "elias")?.unlinkedAttendedVisits, 0);
+  assert.equal(master.staff.find(row => row.key === "company")?.unlinkedAttendedVisits, 1);
+});
+
+test("Company acquisition visit spending is split from the same recorder's personal visits and reconciles exactly", () => {
+  const base = { ...data.visits[0], attended: true as const, visitDate: "2026-11-17" };
+  const company = { ...base, leadId: "c", clientPool: "company" as const };
+  const fixture: SalesReportData = {
+    ...data,
+    leads: data.leads.map((lead) => lead.id === "c" ? { ...lead, amtPaid: lead.grandTotal } : lead),
+    visits: [
+      { ...base, id: "personal", clientPool: "personal" },
+      { ...company, id: "linked" },
+      { ...company, id: "unlinked-company", leadId: null },
+      { ...company, id: "unlinked-grant", leadId: null, agentKey: "elias" },
+      { ...company, id: "wrong-pool" },
+      { ...company, id: "wrong-form" },
+      { ...company, id: "wrong-link" },
+      { ...company, id: "no-show", attended: false },
+      { ...company, id: "cancelled", deletedAt: "2026-11-17T10:00:00Z" },
+      { ...company, id: "pending", visitDate: "2026-11-22" },
+      { ...company, id: "out-of-period", visitDate: "2026-10-10" },
+      { ...company, id: "wrong-linked-pool", leadId: "a" },
+    ],
+    approvedVisitDays: [
+      { formId: "current", visitDate: "2026-11-17", actualTotal: 130 },
+      { formId: "previous", visitDate: "2026-11-17", actualTotal: 90 },
+      { formId: "october", visitDate: "2026-10-10", actualTotal: 20 },
+    ],
+    visitAllocations: [
+      charge("personal", "current", "a", "personal", "adams", 40.05),
+      charge("linked", "current", "c", "company", null, 60.10),
+      charge("unlinked-company", "current", null, "company", null, 27.10),
+      charge("unlinked-grant", "current", null, "company", null, 2.75),
+      charge("wrong-pool", "current", "c", "personal", "adams", 1),
+      charge("wrong-form", "previous", "c", "company", null, 2),
+      charge("wrong-link", "current", "a", "company", null, 3),
+      charge("no-show", "current", "c", "company", null, 4),
+      charge("cancelled", "current", "c", "company", null, 5),
+      charge("wrong-linked-pool", "current", "a", "company", null, 6),
+      charge("out-of-period", "october", "c", "company", null, 20),
+    ],
+    costs: [...data.costs, { id: "duplicate-lead-rollup", leadId: "c", sourceType: "site_visit",
+      amount: 60.10, note: null, createdAt: "2026-11-17" }],
+  };
+  const master = buildSalesReport(fixture, "master", "manager", true, filters);
+  assert.deepEqual(master.companyVisitCost, {
+    linkedCost: 60.10, withoutClientLinkCost: 29.85, visibleApprovedCost: 89.95, paidInFullLinkedCost: 60.10,
+    awaitingApproval: 1, allocationExceptions: 3,
+  });
+  assert.equal(master.staff.find((row) => row.key === "adams")?.attributedVisitCost, 40.05);
+  assert.equal(master.staff.find((row) => row.key === "company")?.attributedVisitCost, 60.10);
+  assert.equal(buildSalesReport(fixture, "mine", "adams", false, filters).companyVisitCost, null);
+  assert.equal(buildSalesReport(fixture, "company", "manager", true, { ...filters, clientId: "c" })
+    .companyVisitCost?.withoutClientLinkCost, null);
+  assert.equal(buildSalesReport(fixture, "company", "manager", true, { ...filters, staffKey: "adams" })
+    .companyVisitCost?.withoutClientLinkCost, 27.10);
+  assert.equal(buildSalesReport(fixture, "company", "manager", true, { ...filters, to: "2026-11-10" })
+    .companyVisitCost?.visibleApprovedCost, null);
+});
+
+test("Company acquisition summary does not charge unverified allocations or claim a conversion", () => {
+  const visit = { ...data.visits[0], id: "company-zero", leadId: "c", clientPool: "company" as const, attended: true };
+  const fixture: SalesReportData = {
+    ...data,
+    visits: [visit, { ...visit, id: "duplicate", visitDate: "2026-11-12" }],
+    approvedVisitDays: [
+      { formId: "no-spend", visitDate: visit.visitDate, actualTotal: 0 },
+      { formId: "spend", visitDate: "2026-11-12", actualTotal: 60 },
+    ],
+    visitAllocations: [
+      charge("duplicate", "spend", "c", "company", null, 60),
+      charge("duplicate", "spend", "c", "company", null, 60),
+    ],
+  };
+  const summary = buildSalesReport(fixture, "company", "adams", false, filters).companyVisitCost;
+  assert.equal(summary?.linkedCost, 0);
+  assert.equal(summary?.paidInFullLinkedCost, null);
+  assert.equal(summary?.allocationExceptions, 1);
+});

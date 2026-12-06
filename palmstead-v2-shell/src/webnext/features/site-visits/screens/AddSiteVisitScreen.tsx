@@ -5,11 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
-import { ArrowLeft, Check, Download } from 'lucide-react';
-import { useSearchParams } from 'react-router';
+import { ArrowLeft, Building2, Check, CircleHelp, Download, UserRound } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { z } from 'zod';
 import { useCreateSiteVisit, findDuplicateVisit } from '../hooks/useSiteVisits';
-import { canRetryRejectedVisitBooking } from '../lib/bookingOutcome';
+import { canRetryRejectedVisitBooking, recordedClientPool, type BookingClientPool } from '../lib/bookingOutcome';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { DayLockedCalendar } from '../components/DayLockedCalendar';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -92,49 +92,74 @@ const DAY_CHIPS: { label: string; dow: number }[] = [
 ];
 
 export function AddSiteVisitScreen() {
-  const [searchParams] = useSearchParams();
+  const searchParams = useSearchParams();
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  // Optional prefill from Pipeline Detail's "Log a visit" link -- links
-  // this visit to a real lead via the new site_visits.lead_id FK instead
-  // of leaving it to a name/contact guess later (Master Spec Section 4).
-  const leadId = searchParams.get('leadId') ?? undefined;
-  const prefillName = searchParams.get('name') ?? '';
-  const prefillContact = searchParams.get('contact') ?? '';
+  // The URL carries only an immutable lead ID. The signed-in, RLS-scoped
+  // read supplies the contact fields and commercial owner; stale URL values
+  // or loading a broader client list cannot decide ownership.
+  const rawLeadId = searchParams?.get('leadId') ?? null;
+  const leadId = rawLeadId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rawLeadId) ? rawLeadId.toLowerCase() : undefined;
+  const invalidLeadId = rawLeadId !== null && !leadId;
+  const fromGenericBooking = rawLeadId === null;
+  const companyShortcut = fromGenericBooking && searchParams?.get('pool') === 'company';
+  const [poolChoice, setPoolChoice] = useState<{ companyShortcut: boolean; pool: BookingClientPool | null } | null>(null);
   const createSiteVisit = useCreateSiteVisit();
   const queryClient = useQueryClient();
   const { data: config } = useConfig();
   const downloadPdf = useDownloadSiteVisitFormPdf();
   const isManager = profile?.role === 'manager';
-  const ownPipelineLeads = useLeads(!isManager);
-  const allPipelineLeads = useAllLeads(isManager);
+  const exactLead = useQuery({
+    queryKey: ['site-visit-booking-lead', profile?.key, profile?.role, leadId],
+    enabled: !!profile?.key && !!leadId,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Site Visits is not connected.');
+      const { data, error } = await client.from('leads').select('id,name,contact,agent_key')
+        .eq('id', leadId!).is('deleted_at', null).abortSignal(signal).maybeSingle();
+      if (error) throw error;
+      if (!data || data.id !== leadId || !data.agent_key) return null;
+      return { id: data.id as string, name: (data.name ?? '') as string,
+        contact: (data.contact ?? '') as string, agent: data.agent_key as string };
+    },
+  });
+  const companyBookingAccess = useQuery({
+    queryKey: ['site-visit-booking-company-access', profile?.key],
+    enabled: fromGenericBooking && !!profile && !isManager && !demoMode,
+    retry: false,
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Site Visits is not connected.');
+      const [view, create] = await Promise.all([
+        client.rpc('has_permission', { p_key: 'company_leads.view' }),
+        client.rpc('has_permission', { p_key: 'company_leads.create' }),
+      ]);
+      if (view.error) throw view.error;
+      return { view: view.data === true, create: view.data === true && !create.error && create.data === true };
+    },
+  });
+  const canBookCompany = demoMode || isManager || companyBookingAccess.data?.view === true;
+  const canCreateCompanyLead = demoMode || isManager || companyBookingAccess.data?.create === true;
+  const requestedPool = poolChoice?.companyShortcut === companyShortcut ? poolChoice.pool : companyShortcut ? 'company' : null;
+  const newLeadPool = requestedPool === 'company' && !canBookCompany ? null : requestedPool;
+  const lookUpGeneric = fromGenericBooking && !!newLeadPool;
+  const ownPipelineLeads = useLeads(lookUpGeneric && !isManager);
+  const allPipelineLeads = useAllLeads(lookUpGeneric && isManager);
   // Staff search their own and permitted Company Leads, while Managers
   // already read both through Master Pipeline. Reuse the Company Leads
   // cache without starting that redundant third list for Managers.
   const companyLeads = useQuery({
     queryKey: ['companyLeads', profile?.key ?? '', demoMode],
-    enabled: !!profile?.key && !isManager,
+    enabled: lookUpGeneric && !!profile?.key && !isManager && canBookCompany,
     queryFn: () => getDataSource(demoMode).leads.listCompany(),
   });
-  const companyCreateAccess = useQuery({
-    queryKey: ['siteVisitCompanyLeadCreate', profile?.key], enabled: !!profile && !isManager && !demoMode,
-    queryFn: async () => {
-      const client = getSupabaseClient();
-      if (!client) return false;
-      const [view, create] = await Promise.all([
-        client.rpc('has_permission', { p_key: 'company_leads.view' }),
-        client.rpc('has_permission', { p_key: 'company_leads.create' }),
-      ]);
-      if (view.error || create.error) throw view.error ?? create.error;
-      return view.data === true && create.data === true;
-    },
-  });
-  const canCreateCompanyLead = demoMode || profile?.role === 'manager' || companyCreateAccess.data === true;
   const visiblePipelineLeads = useMemo(() => profile?.role === 'manager'
     ? (allPipelineLeads.data ?? [])
-    : [...(ownPipelineLeads.data ?? []), ...(companyLeads.data ?? [])],
-    [profile?.role, allPipelineLeads.data, ownPipelineLeads.data, companyLeads.data]);
-  const leadLookups = isManager ? [allPipelineLeads] : [ownPipelineLeads, companyLeads];
+    : [...(ownPipelineLeads.data ?? []), ...(canBookCompany ? companyLeads.data ?? [] : [])],
+    [profile?.role, allPipelineLeads.data, ownPipelineLeads.data, companyLeads.data, canBookCompany]);
+  const leadLookups = !fromGenericBooking ? [exactLead] : isManager ? [allPipelineLeads]
+    : [...(demoMode ? [] : [companyBookingAccess]), ownPipelineLeads, ...(canBookCompany ? [companyLeads] : [])];
   const leadsReady = leadLookups.every((query) => query.isSuccess);
   const failedLeadLookups = leadLookups.filter((query) => query.isError);
 
@@ -147,13 +172,11 @@ export function AddSiteVisitScreen() {
     if (confirmedVisit) confirmationHeading.current?.focus();
   }, [confirmedVisit]);
   const [confirmedLeadId, setConfirmedLeadId] = useState<string | undefined>(undefined);
-  const [confirmedLeadPool, setConfirmedLeadPool] = useState<'personal' | 'company' | null>(null);
   const [confirmedNewLeadCreated, setConfirmedNewLeadCreated] = useState(false);
   const [interestPreset, setInterestPreset] = useState<string>(PLOT_PRESETS[1]);
   const [interestCustom, setInterestCustom] = useState('');
-  const [addToPipeline, setAddToPipeline] = useState(false);
-  const [newLeadPool, setNewLeadPool] = useState<'personal' | 'company' | null>(null);
-  const [selectedLeadId, setSelectedLeadId] = useState(leadId ?? '');
+  const [newLeadSelection, setNewLeadSelection] = useState<{ identity: string; pool: BookingClientPool } | null>(null);
+  const [leadSelection, setLeadSelection] = useState<{ identity: string; id: string } | null>(null);
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -177,10 +200,17 @@ export function AddSiteVisitScreen() {
       transport: TRANSPORT_OPTIONS[0],
       purpose: PURPOSE_OPTIONS[0],
       people: '0',
-      name: prefillName,
-      contact: prefillContact,
+      name: '',
+      contact: '',
     },
   });
+
+  useEffect(() => {
+    if (!fromGenericBooking) {
+      setValue('name', exactLead.data?.name ?? '');
+      setValue('contact', exactLead.data?.contact ?? '');
+    }
+  }, [fromGenericBooking, exactLead.data, setValue]);
 
   const watchedDate = watch('visitDate');
   const {
@@ -194,7 +224,7 @@ export function AddSiteVisitScreen() {
     // Duplicate checks need only your visits for the chosen date, not the
     // complete historic register and its private notes.
     queryKey: ['siteVisits', profile?.key, 'booking-date-check', demoMode, watchedDate],
-    enabled: !!profile?.key && !!watchedDate,
+    enabled: !!profile?.key && !!watchedDate && (!fromGenericBooking || lookUpGeneric),
     queryFn: async ({ signal }) => {
       if (demoMode) {
         return (await getDataSource(true).siteVisits.listForAgent(profile!.key)).filter((visit) => visit.visitDate === watchedDate);
@@ -215,6 +245,15 @@ export function AddSiteVisitScreen() {
   });
   const watchedName = watch('name') || '';
   const watchedContact = watch('contact') || '';
+  const identity = watchedName.trim() && watchedContact.trim() ? clientKey(watchedName, watchedContact) : '';
+  const addToPipeline = newLeadSelection?.identity === identity && newLeadSelection?.pool === newLeadPool;
+  const selectedLeadId = leadSelection?.identity === identity ? leadSelection.id : '';
+  function choosePool(pool: BookingClientPool) {
+    setPoolChoice({ companyShortcut, pool });
+    setNewLeadSelection(null);
+    setLeadSelection(null);
+    setSaveError(null);
+  }
   // The calendar (below) is the real source of truth -- picking a day
   // chip just jumps the calendar to that weekday's nearest date; time is
   // always re-derived from whichever date ends up selected, whichever
@@ -222,16 +261,23 @@ export function AddSiteVisitScreen() {
   // 9.1's fixed per-day schedule.
   const selectedDow = watchedDate ? new Date(`${watchedDate}T00:00:00`).getDay() : today.getDay();
   const matchingLeads = useMemo(
-    () => watchedName.trim() && watchedContact.trim()
+    () => fromGenericBooking && watchedName.trim() && watchedContact.trim()
       ? visiblePipelineLeads.filter((lead) => clientKey(lead.name, lead.contact) === clientKey(watchedName, watchedContact))
       : [],
-    [visiblePipelineLeads, watchedName, watchedContact]
+    [fromGenericBooking, visiblePipelineLeads, watchedName, watchedContact]
   );
-  const linkedLead = leadId ? visiblePipelineLeads.find((lead) => lead.id === leadId) : undefined;
-  const selectedExistingLeadId = (leadId ? linkedLead?.id : undefined) ??
-    matchingLeads.find((lead) => lead.id === selectedLeadId)?.id ??
-    (matchingLeads.length === 1 ? matchingLeads[0].id : undefined);
-  const selectedExistingLead = visiblePipelineLeads.find((lead) => lead.id === selectedExistingLeadId);
+  const linkedLead = exactLead.data;
+  const sourceMatches = matchingLeads.filter((lead) => recordedClientPool(lead.agent, null) === newLeadPool);
+  const selectedExistingLead = fromGenericBooking
+    ? sourceMatches.find((lead) => lead.id === selectedLeadId)
+    : linkedLead;
+  const selectedExistingLeadId = selectedExistingLead?.id;
+  const bookingPool = recordedClientPool(selectedExistingLead?.agent, newLeadPool);
+  const mayEnterDetails = fromGenericBooking ? !!newLeadPool : !!linkedLead;
+  const linkedLeadIncomplete = !!linkedLead && (!linkedLead.name.trim() || !linkedLead.contact.trim());
+  const linkedLeadUnavailable = invalidLeadId || (!!leadId && exactLead.isSuccess && !linkedLead);
+  const belongsToAnotherStaff = (owner: string) => owner !== 'company' && owner !== profile?.key;
+  const differentStaffOwner = !!selectedExistingLead && belongsToAnotherStaff(selectedExistingLead.agent);
   const newLeadPricing = useMemo(() => {
     if (!config) return null;
     const { plotType, noPlots } = inferPlotTypeAndCount(interestPreset, interestCustom);
@@ -258,7 +304,7 @@ export function AddSiteVisitScreen() {
   );
   const duplicateOverride = !!duplicate && duplicate.id === overriddenVisitId;
   const busy = isSubmitting || createSiteVisit.isPending;
-  const canCheckBooking = leadsReady && visitsReady;
+  const canCheckBooking = !linkedLeadUnavailable && !linkedLeadIncomplete && !differentStaffOwner && leadsReady && visitsReady;
   const hasLookupError = !!failedLeadLookups.length || visitsFailed;
   const checkingLookup = visitsChecking || leadLookups.some((query) => query.isFetching);
   // Master Spec 9.3: "Prefill client from Pipeline where possible; allow
@@ -269,16 +315,16 @@ export function AddSiteVisitScreen() {
   // block, same weight as AddLeadScreen's own duplicate-client hint.
   const isKnownClient = useMemo(() => {
     if (!watchedName.trim() || !watchedContact.trim()) return true;
-    if (leadId) return true;
+    if (!fromGenericBooking) return true;
     return matchingLeads.length > 0;
-  }, [matchingLeads.length, watchedName, watchedContact, leadId]);
+  }, [matchingLeads.length, watchedName, watchedContact, fromGenericBooking]);
 
   async function onSubmit(values: FormValues) {
     if (submissionLock.current || unverifiedSave) return;
     setSaveError(null);
     // The source choice can remain in state after the client details change.
     // Only a booking with no matching lead may create a new pipeline record.
-    const creatingNewLead = addToPipeline && !leadId && !isKnownClient;
+    const creatingNewLead = addToPipeline && fromGenericBooking && !isKnownClient;
     if (!canCheckBooking) {
       setSaveError('Could not verify existing visits and pipeline records. Wait for the checks before submitting.');
       return;
@@ -287,11 +333,17 @@ export function AddSiteVisitScreen() {
       setSaveError('This visit no longer matches the selected pipeline record. Return to that client and start the booking again.');
       return;
     }
-    if (creatingNewLead && !newLeadPool) {
-      setSaveError('Choose Personal client or Company client before adding this client to a pipeline.');
+    if (!bookingPool || (matchingLeads.length > 0 && !selectedExistingLeadId)) {
+      setSaveError(matchingLeads.length
+        ? sourceMatches.length ? 'Choose the exact pipeline record before saving this visit.' : 'Select the booking type that matches the existing client record.'
+        : 'Choose where this client belongs before saving this visit.');
       return;
     }
-    if (creatingNewLead && newLeadPool === 'company' && !canCreateCompanyLead) {
+    if (!selectedExistingLeadId && bookingPool === 'company' && !canBookCompany) {
+      setSaveError('Company Leads access is required. Ask Management to review your access.');
+      return;
+    }
+    if (creatingNewLead && bookingPool === 'company' && !canCreateCompanyLead) {
       setSaveError('Company Leads creation access is required. Choose a personal lead or ask Management to grant access.');
       return;
     }
@@ -304,15 +356,11 @@ export function AddSiteVisitScreen() {
     try {
       // The server commits a new lead and visit in one transaction, using
       // the selected pool. Existing clients must choose the exact deal.
-      if (matchingLeads.length > 1 && !selectedExistingLeadId) {
-        setSaveError('This client has more than one pipeline record. Choose the correct record before saving the visit.');
-        return;
-      }
       let newLead;
-      if (creatingNewLead && config && newLeadPool) {
+      if (creatingNewLead && config && bookingPool !== 'unlinked') {
         const { plotType, noPlots } = inferPlotTypeAndCount(interestPreset, interestCustom);
         const pricing = previewGrandTotal(config, plotType, noPlots, 0, null, 'Full Payment');
-        newLead = { pool: newLeadPool, plotType, noPlots, unitPrice: pricing.listPrice,
+        newLead = { pool: bookingPool, plotType, noPlots, unitPrice: pricing.listPrice,
           discount: pricing.disc, netTotal: pricing.net, grandTotal: pricing.grand };
       }
       const rec = await createSiteVisit.mutateAsync({
@@ -320,6 +368,7 @@ export function AddSiteVisitScreen() {
         plot: plotValue(interestPreset, interestCustom),
         people: values.people ? Number(values.people) : undefined,
         leadId: selectedExistingLeadId,
+        clientPool: bookingPool,
         newLead,
         allowDuplicate: isManager && duplicateOverride,
       });
@@ -327,8 +376,6 @@ export function AddSiteVisitScreen() {
       // logistics" -- stays on this screen with a summary rather than
       // immediately navigating away, so the confirmation is actually seen.
       setConfirmedLeadId(rec.leadId ?? undefined);
-      setConfirmedLeadPool(newLead ? newLead.pool : selectedExistingLeadId
-        ? (selectedExistingLead?.agent === 'company' ? 'company' : 'personal') : null);
       setConfirmedNewLeadCreated(Boolean(newLead));
       setConfirmedVisit(rec);
     } catch (e) {
@@ -359,11 +406,15 @@ export function AddSiteVisitScreen() {
             {' '}Saving does not confirm SMS delivery.
           </p>
           {confirmedNewLeadCreated && confirmedLeadId && (
-            <p className={styles.confirmNote}>{confirmedVisit.name.split(' ')[0]} was added to {confirmedLeadPool === 'company' ? 'Company Leads' : 'your personal pipeline'} and linked to this visit.</p>
+            <p className={styles.confirmNote}>{confirmedVisit.name.split(' ')[0]} was added to {confirmedVisit.clientPool === 'company' ? 'Company Leads' : 'your personal pipeline'} and linked to this visit.</p>
           )}
           {confirmedLeadId && !confirmedNewLeadCreated && (
-            <p className={styles.confirmNote}>This visit is linked to the existing pipeline record and will appear in the client’s Client 360 history.</p>
+            <p className={styles.confirmNote}>Linked to the existing {confirmedVisit.clientPool === 'company' ? 'Company Leads' : 'staff pipeline'} record.</p>
           )}
+          {!confirmedLeadId && <p className={styles.confirmNote}>{confirmedVisit.clientPool === 'company'
+            ? 'Filed under Company Leads. You are recorded as the person who logged the visit, not as the client owner.'
+            : confirmedVisit.clientPool === 'personal' ? 'Filed as a personal-client visit. No pipeline record was created.'
+              : 'No client owner was assigned and no pipeline record was created.'}</p>}
           <button type="button" className={styles.pdfBtn} disabled={downloadPdf.isPending} onClick={() => {
             if (downloadLock.current) return;
             downloadLock.current = true;
@@ -382,19 +433,19 @@ export function AddSiteVisitScreen() {
                 transport: TRANSPORT_OPTIONS[0],
                 purpose: PURPOSE_OPTIONS[0],
                 people: '0',
-                name: prefillName,
-                contact: prefillContact,
+                name: linkedLead?.name ?? '',
+                contact: linkedLead?.contact ?? '',
               });
               setInterestPreset(PLOT_PRESETS[1]);
               setInterestCustom('');
-              setAddToPipeline(false);
-              setNewLeadPool(null);
-              setSelectedLeadId(leadId ?? '');
+              setPoolChoice(null);
+              setNewLeadSelection(null);
+              setLeadSelection(null);
               setOverriddenVisitId(null);
               downloadPdf.reset();
               setConfirmedVisit(null);
             }}>Log another</button>
-            <Link className={styles.save} href={confirmedLeadId ? `/dashboard/${confirmedLeadPool === 'company' ? 'company-leads' : 'pipeline'}/${confirmedLeadId}` : '/dashboard/site-visits'}>
+            <Link className={styles.save} href={confirmedLeadId ? `/dashboard/${confirmedVisit.clientPool === 'company' ? 'company-leads' : 'pipeline'}/${confirmedLeadId}` : '/dashboard/site-visits'}>
               Done
             </Link>
           </div>
@@ -403,7 +454,7 @@ export function AddSiteVisitScreen() {
     );
   }
 
-  const backTo = leadId ? `/dashboard/${linkedLead?.agent === 'company' ? 'company-leads' : 'pipeline'}/${leadId}` : '/dashboard/site-visits';
+  const backTo = linkedLead ? `/dashboard/${linkedLead.agent === 'company' ? 'company-leads' : 'pipeline'}/${linkedLead.id}` : '/dashboard/site-visits';
 
   return (
     <div className={styles.wrap}>
@@ -414,76 +465,80 @@ export function AddSiteVisitScreen() {
         <ArrowLeft className="size-4" aria-hidden="true" /> Back
       </Link>}
       <h1 className={styles.title}>Log a site visit</h1>
-      <p className={styles.sub}>Saved against your own visits.</p>
+      <p className={styles.sub}>Your name is recorded as the person logging the visit. The client source determines where the visit and its costs are reported.</p>
+      {linkedLeadUnavailable && <p role="alert" className={styles.err}>This pipeline record is not available. Return to Site Visits or open the booking from a client record you can access.</p>}
+      {linkedLeadIncomplete && <p role="alert" className={styles.err}>The selected lead needs a client name and contact. Update the lead before booking.</p>}
+      {differentStaffOwner && <p role="alert" className={styles.err}>This client is in another staff member’s pipeline. That staff member can book against their record.</p>}
       <form onSubmit={handleSubmit(onSubmit)} aria-busy={busy}>
         <fieldset className={styles.fields} disabled={busy || unverifiedSave}>
-        <div className={styles.grid}>
+        {fromGenericBooking && <fieldset className={styles.poolChoice}>
+          <legend>1. Booking type</legend>
+          <p className={styles.poolHint}>Choose who the visit is for before entering client details.</p>
+          <div className={styles.poolOptions}>
+            <label className={styles.poolOption} data-selected={newLeadPool === 'personal'}>
+              <input type="radio" name="newLeadPool" checked={newLeadPool === 'personal'} onChange={() => choosePool('personal')} />
+              <UserRound size={17} aria-hidden="true" />
+              <span><strong>Personal client</strong><small>Report under your own pipeline</small></span>
+            </label>
+            <label className={styles.poolOption} data-selected={newLeadPool === 'company'} data-disabled={!canBookCompany}>
+              <input type="radio" name="newLeadPool" checked={newLeadPool === 'company'} disabled={!canBookCompany} onChange={() => choosePool('company')} />
+              <Building2 size={17} aria-hidden="true" />
+              <span><strong>Company client</strong><small>{canBookCompany ? 'Report separately from your personal clients and costs' : companyBookingAccess.isFetching ? 'Checking Company Leads access…' : 'Company Leads access required'}</small></span>
+            </label>
+            <label className={styles.poolOption} data-selected={newLeadPool === 'unlinked'}>
+              <input type="radio" name="newLeadPool" checked={newLeadPool === 'unlinked'} onChange={() => choosePool('unlinked')} />
+              <CircleHelp size={17} aria-hidden="true" />
+              <span><strong>Not assigned</strong><small>Neither pipeline; you can link it later</small></span>
+            </label>
+          </div>
+          {!canBookCompany && companyBookingAccess.isError && <p className={styles.poolHint} role="alert">Could not check Company Leads access. <button type="button" className={styles.cancel} onClick={() => void companyBookingAccess.refetch()}>Retry access check</button></p>}
+          {!canBookCompany && companyShortcut && companyBookingAccess.isSuccess && <p className={styles.poolHint} role="alert">This shortcut requires Company Leads access. Ask Management to review your access, or select another booking type.</p>}
+        </fieldset>}
+        {linkedLead && <div className={styles.verifiedPool} role="status">
+          <strong>Booking type: {linkedLead.agent === 'company' ? 'Company client' : 'Personal client'}</strong>
+          <div>Linked to an existing {linkedLead.agent === 'company' ? 'Company Leads' : 'staff pipeline'} record. This visit will keep that client’s ownership.</div>
+        </div>}
+        {mayEnterDetails && <div className={styles.grid}>
           <div className={styles.mainCol}>
             <div className={styles.section} style={{ marginTop: 0 }}>
-              1.0 Client personal information
+              Client details
             </div>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="site-visit-name">Full name *</label>
-              <input id="site-visit-name" className={styles.input} aria-invalid={!!errors.name} aria-describedby={errors.name ? 'site-visit-name-error' : undefined} placeholder="e.g. Kwame Mensah" {...register('name')} />
+              <input id="site-visit-name" className={styles.input} aria-invalid={!!errors.name} aria-describedby={errors.name ? 'site-visit-name-error' : undefined} readOnly={!fromGenericBooking} placeholder="e.g. Kwame Mensah" {...register('name')} />
               {errors.name && <div id="site-visit-name-error" className={styles.err}>{errors.name.message}</div>}
             </div>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="site-visit-contact">Contact *</label>
-              <input id="site-visit-contact" className={styles.input} type="tel" aria-invalid={!!errors.contact} aria-describedby={errors.contact ? 'site-visit-contact-error' : undefined} placeholder="e.g. 0244 000 000" {...register('contact')} />
+              <input id="site-visit-contact" className={styles.input} type="tel" aria-invalid={!!errors.contact} aria-describedby={errors.contact ? 'site-visit-contact-error' : undefined} readOnly={!fromGenericBooking} placeholder="e.g. 0244 000 000" {...register('contact')} />
               {errors.contact && <div id="site-visit-contact-error" className={styles.err}>{errors.contact.message}</div>}
             </div>
-            {matchingLeads.length === 1 && !leadId && (
-              <div className={styles.newClientNote} role="status">
-                Existing {matchingLeads[0].agent === 'company' ? 'Company Leads' : 'personal pipeline'} record found. This visit will be linked to {matchingLeads[0].plotType} · {matchingLeads[0].stage}; its source cannot be changed here.
-              </div>
-            )}
-            {leadId && selectedExistingLead && (
-              <div className={styles.newClientNote} role="status">
-                Linked to an existing {selectedExistingLead.agent === 'company' ? 'Company Leads' : 'personal pipeline'} record. The visit will keep that client's current pipeline.
-              </div>
-            )}
-            {matchingLeads.length > 1 && !leadId && (
+            {matchingLeads.length > 0 && sourceMatches.length === 0 && <p className={styles.newClientNote} role="status">This name and number match an existing record in a different client source. Select the correct booking type or open that client’s record to book.</p>}
+            {sourceMatches.length > 0 && (
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="site-visit-lead-link">Choose the pipeline record for this visit *</label>
-                <select
-                  id="site-visit-lead-link"
-                  className={styles.select}
-                  value={selectedExistingLeadId ?? ''}
-                  onChange={(event) => setSelectedLeadId(event.target.value)}
-                  required
-                >
+                <select id="site-visit-lead-link" className={styles.select} value={selectedExistingLeadId ?? ''}
+                  onChange={(event) => setLeadSelection({ identity, id: event.target.value })} required>
                   <option value="">Select a record</option>
-                  {matchingLeads.map((lead) => (
-                    <option key={lead.id} value={lead.id}>
-                      {lead.agent === 'company' ? 'Company Leads' : 'Personal pipeline'} · {lead.plotType} · {lead.stage} · {lead.date}
+                  {sourceMatches.map((lead) => (
+                    <option key={lead.id} value={lead.id} disabled={belongsToAnotherStaff(lead.agent)}>
+                      {lead.agent === 'company' ? 'Company Leads' : belongsToAnotherStaff(lead.agent) ? 'Another staff member’s pipeline' : 'Your staff pipeline'} · {lead.plotType} · {lead.stage} · {lead.date}
                     </option>
                   ))}
                 </select>
-                <p className={styles.sub}>Selecting the right record keeps the visit, pipeline, and Client 360 history together.</p>
+                <p className={styles.sub}>{sourceMatches.every((lead) => belongsToAnotherStaff(lead.agent)) ? 'These matches belong to another staff member. Ask the owner to book against their own pipeline record.' : 'Check the client’s pipeline before linking the visit. The selected record controls how the visit is reported.'}</p>
               </div>
             )}
             {leadsReady && !isKnownClient && (
               <>
-                <p className={styles.newClientNote}>No matching record was found. Choose where this client belongs before adding them to a pipeline.</p>
-                <fieldset className={styles.poolChoice}>
-                  <legend>Client source</legend>
-                  <div className={styles.poolOptions}>
-                    <label className={styles.poolOption} data-selected={newLeadPool === 'personal'}>
-                      <input type="radio" name="newLeadPool" checked={newLeadPool === 'personal'} onChange={() => setNewLeadPool('personal')} />
-                      <span><strong>Personal client</strong><small>Only your own staff pipeline</small></span>
-                    </label>
-                    <label className={styles.poolOption} data-selected={newLeadPool === 'company'} data-disabled={!canCreateCompanyLead}>
-                      <input type="radio" name="newLeadPool" checked={newLeadPool === 'company'} disabled={!canCreateCompanyLead} onChange={() => setNewLeadPool('company')} />
-                      <span><strong>Company client</strong><small>{canCreateCompanyLead ? 'Shared Company Leads pool' : 'Company Leads access required'}</small></span>
-                    </label>
-                  </div>
-                </fieldset>
-                <label className={styles.dupOverrideRow}>
-                  <input type="checkbox" checked={addToPipeline} disabled={!newLeadPool} onChange={(e) => setAddToPipeline(e.target.checked)} />
-                  Add {watchedName.trim().split(' ')[0] || 'this client'} to {newLeadPool === 'company' ? 'Company Leads' : 'my personal pipeline'} and link this visit
-                </label>
-                <p className={styles.poolHint}>A booking without this option stays unlinked; it does not create a pipeline record. You can link it later.</p>
-                {addToPipeline && <p className={styles.sub}>{newLeadPricing ? `Opening quote: GHS ${newLeadPricing.grand.toLocaleString('en-GH', { minimumFractionDigits: 2 })} after GHS ${newLeadPricing.disc.toLocaleString('en-GH', { minimumFractionDigits: 2 })} standard discount. No payment is recorded.` : 'Loading the current plot price.'}</p>}
+                {(newLeadPool === 'personal' || (newLeadPool === 'company' && canCreateCompanyLead)) && <>
+                  <label className={styles.dupOverrideRow}>
+                    <input type="checkbox" checked={addToPipeline} onChange={(e) => setNewLeadSelection(e.target.checked ? { identity, pool: newLeadPool } : null)} />
+                    Add {watchedName.trim().split(' ')[0] || 'this client'} to {newLeadPool === 'company' ? 'Company Leads' : 'my personal pipeline'} and link this visit
+                  </label>
+                  {addToPipeline && <p className={styles.sub}>{newLeadPricing ? `Opening quote: GHS ${newLeadPricing.grand.toLocaleString('en-GH', { minimumFractionDigits: 2 })} after GHS ${newLeadPricing.disc.toLocaleString('en-GH', { minimumFractionDigits: 2 })} standard discount. No payment is recorded.` : 'Loading the current plot price.'}</p>}
+                </>}
+                <p className={styles.poolHint}>A booking can be recorded under its selected client source without creating a pipeline record.</p>
               </>
             )}
             <div className={styles.field}>
@@ -505,7 +560,7 @@ export function AddSiteVisitScreen() {
               <input id="site-visit-nationality" className={styles.input} placeholder="e.g. Ghanaian" {...register('nationality')} />
             </div>
 
-            <div className={styles.section}>2.0 Interested in buying</div>
+            <div className={styles.section}>Interested in buying</div>
             <div className={styles.field}>
               <select aria-label="Plot of interest" className={styles.select} value={interestPreset} onChange={(e) => setInterestPreset(e.target.value)}>
                 {PLOT_PRESETS.map((p) => (
@@ -523,7 +578,7 @@ export function AddSiteVisitScreen() {
               </div>
             )}
 
-            <div className={styles.section}>3.0 Visit preferences</div>
+            <div className={styles.section}>Visit preferences</div>
             <div className={styles.grid2}>
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="site-visit-transport">Mode of transportation</label>
@@ -622,11 +677,11 @@ export function AddSiteVisitScreen() {
               <textarea id="site-visit-keyNextSteps" className={styles.textarea} placeholder="What happens next with this client" {...register('keyNextSteps')} />
             </div>
           </div>
-        </div>
+        </div>}
 
         </fieldset>
         {saveError && <p className={styles.err} role="alert">{saveError}</p>}
-        {!unverifiedSave && !canCheckBooking && (hasLookupError ? (
+        {(!fromGenericBooking || mayEnterDetails) && !unverifiedSave && !canCheckBooking && !linkedLeadUnavailable && !linkedLeadIncomplete && !differentStaffOwner && (hasLookupError ? (
           <div className={styles.err} role="alert">
             Could not check for existing visits or matching pipeline records.
             <button type="button" className={styles.cancel} disabled={checkingLookup} onClick={() => {
@@ -641,7 +696,7 @@ export function AddSiteVisitScreen() {
             <Link href="/dashboard/site-visits" className={styles.save}>Check Site Visits</Link>
           ) : <>
             {!busy && <Link href={backTo} className={styles.cancel}>Cancel</Link>}
-            <button type="submit" className={styles.save} disabled={busy || !canCheckBooking || (!!duplicate && !(isManager && duplicateOverride))}>
+            <button type="submit" className={styles.save} disabled={busy || !canCheckBooking || !bookingPool || (matchingLeads.length > 0 && !selectedExistingLeadId) || (!!duplicate && !(isManager && duplicateOverride))}>
               {busy ? 'Saving…' : 'Submit request'}
             </button>
           </>}

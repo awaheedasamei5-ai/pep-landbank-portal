@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useAuthStore } from '@/stores/auth/auth-store';
 import { pdfBrandedHeader, pdfReportFooter, pdfSectionTitle } from '@/webnext/shared/lib/pdfReport';
+import { visitClientPool, visitClientPoolLabels, type VisitClientPool as PipelinePool } from '@/webnext/features/site-visits/lib/visitClientPool';
 import { allPages, readByIds } from '@/webnext/features/site-visits/lib/reportPaging';
 import { visitFollowThrough } from '@/webnext/features/site-visits/lib/visitFollowThrough';
 import { visitReviewQueue } from '@/webnext/features/site-visits/lib/visitReviewQueue';
@@ -22,21 +23,19 @@ type Visit = {
   id:string; agent_key:string; agent_name:string; name:string; site:string|null;
   visit_date:string; visit_time:string|null; status:string|null; source:string|null;
   attended:boolean|null; deleted_at:string|null; feedback_after:string|null;
-  lead_id:string|null; rescheduled_at:string|null; created_at:string;
+  lead_id:string|null; client_pool?:string; rescheduled_at:string|null; created_at:string;
 };
 type Staff = {agent_key:string;name:string;active:boolean};
 type Invite = {id:string;site_visit_id:string;sent_at:string|null;submitted_at:string|null};
 type Survey = {id:string;invite_id:string;created_at:string;overall_rating:number|null;nps_score:number|null;purchase_intent:string|null};
 type ApprovedPayment = {id:string;lead_id:string;amount:number;payment_date:string};
-type VisitAllocation = {visit_id:string;agent_key:string;lead_id:string|null;amount:number};
-type LeadOwner = {id:string;agent_key:string};
-type PipelinePool = 'personal'|'company'|'unlinked'|'unknown';
+type VisitAllocation = {visit_id:string;agent_key:string;lead_id:string|null;amount:number;charge_pool:string;charge_agent_key:string|null};
 type DayForm = {
   id:string;week_start:string;visit_date:string|null;status:string;approved_by:string|null;finalized_at:string|null;actual_submitted_at:string|null;
   vehicle_rental_est:number|null;drivers_tip_est:number|null;fuel_est:number|null;refreshment_est:number|null;tnt_est:number|null;
   vehicle_rental_act:number|null;drivers_tip_act:number|null;fuel_act:number|null;refreshment_act:number|null;tnt_act:number|null;
 };
-type VisitData = {visits:Visit[];staff:Staff[];invites:Invite[];surveys:Survey[];payments:ApprovedPayment[];allocations:VisitAllocation[];forms:DayForm[];leadOwners:Record<string,'personal'|'company'>};
+type VisitData = {visits:Visit[];staff:Staff[];invites:Invite[];surveys:Survey[];payments:ApprovedPayment[];allocations:VisitAllocation[];forms:DayForm[]};
 type Outcome = 'all'|'attended'|'not-attended'|'cancelled'|'pending';
 
 const countOption = (count: boolean) => count ? { count: 'exact' as const } : undefined;
@@ -48,7 +47,7 @@ async function loadVisits(key:string,manager:boolean,from:string,to:string,staff
   const scope=manager?staffKey:key;
   const [visits,staff,datedForms,legacyForms]=await Promise.all([
     allPages<Visit>('visit records',recordId,(a,b,count)=>{
-      let q=db.from('site_visits').select('id,agent_key,agent_name,name,site,visit_date,visit_time,status,source,attended,deleted_at,feedback_after,lead_id,rescheduled_at,created_at',countOption(count)).gte('visit_date',from).lte('visit_date',to).order('visit_date',{ascending:false}).order('id');
+      let q=db.from('site_visits').select('id,agent_key,agent_name,name,site,visit_date,visit_time,status,source,attended,deleted_at,feedback_after,lead_id,client_pool,rescheduled_at,created_at',countOption(count)).gte('visit_date',from).lte('visit_date',to).order('visit_date',{ascending:false}).order('id');
       if(scope) q=q.eq('agent_key',scope);
       return q.range(a,b).abortSignal(signal);
     }),
@@ -66,27 +65,30 @@ async function loadVisits(key:string,manager:boolean,from:string,to:string,staff
       db.from('site_visit_experience_submissions').select('id,invite_id,created_at,overall_rating,nps_score,purchase_intent',countOption(count)).in('invite_id',ids).order('id').range(a,b).abortSignal(signal),
     )),
   }));
-  const [{invites,surveys},allocations,payments,owners]=await Promise.all([
+  const [{invites,surveys},allocations,payments]=await Promise.all([
     invitationsAndSurveys,
     readByIds(visitIds,(ids)=>allPages<VisitAllocation>('cost allocations',(row)=>row.visit_id,(a,b,count)=>
-      db.from('site_visit_cost_allocations').select('visit_id,agent_key,lead_id,amount',countOption(count)).in('visit_id',ids).order('visit_id').range(a,b).abortSignal(signal),
+      db.from('site_visit_cost_allocations').select('visit_id,agent_key,lead_id,amount,charge_pool,charge_agent_key',countOption(count)).in('visit_id',ids).order('visit_id').range(a,b).abortSignal(signal),
     )),
     readByIds(leadIds,(ids)=>allPages<ApprovedPayment>('approved payments',recordId,(a,b,count)=>
       db.from('payments').select('id,lead_id,amount,payment_date',countOption(count)).eq('status','approved').in('lead_id',ids).order('id').range(a,b).abortSignal(signal),
     )),
-    readByIds(leadIds,(ids)=>allPages<LeadOwner>('linked leads',recordId,(a,b,count)=>
-      db.from('leads').select('id,agent_key',countOption(count)).in('id',ids).order('id').range(a,b).abortSignal(signal),
-    )),
   ]);
-  const leadOwners:VisitData['leadOwners']=Object.fromEntries(owners.map((row)=>[row.id,row.agent_key==='company'?'company':'personal']));
-  return {visits,staff,invites,surveys,payments,allocations,forms:[...datedForms,...legacyForms],leadOwners};
+  const byVisit = new Map(visits.map((visit) => [visit.id, visit]));
+  for (const charge of allocations) {
+    const visit = byVisit.get(charge.visit_id);
+    if (!visit || charge.charge_pool !== pipelinePool(visit)
+      || charge.charge_agent_key !== (charge.charge_pool === 'personal' ? visit.agent_key : null)) {
+      throw new Error('Visit ownership and cost records do not match yet. Retry the report.');
+    }
+  }
+  return {visits,staff,invites,surveys,payments,allocations,forms:[...datedForms,...legacyForms]};
 }
-function pipelinePool(visit:Visit,data:VisitData|undefined):PipelinePool{
-  if(!visit.lead_id)return 'unlinked';
-  return data?.leadOwners[visit.lead_id]??'unknown';
+function pipelinePool(visit:Visit):PipelinePool{
+  return visitClientPool(visit.client_pool,visit.lead_id);
 }
 function pipelinePoolLabel(pool:PipelinePool){
-  return {personal:'Staff pipeline',company:'Company Leads',unlinked:'Unlinked',unknown:'Linked lead unavailable'}[pool];
+  return visitClientPoolLabels[pool];
 }
 function outcome(v:Visit):Exclude<Outcome,'all'>{
   if(v.deleted_at) return 'cancelled';
@@ -216,7 +218,8 @@ export function SiteVisitReportsScreen(){
   const [source,setSource]=useState('');
   const [status,setStatus]=useState<Outcome>('all');
   const [linkFilter,setLinkFilter]=useState<'all'|'linked'|'unlinked'>('all');
-  const [poolFilter,setPoolFilter]=useState<'all'|PipelinePool>('all');
+  const [selectedPool,setPoolFilter]=useState<'all'|PipelinePool|null>(null);
+  const poolFilter=selectedPool??(manager?'all':'personal');
   const [surveyFilter,setSurveyFilter]=useState<'all'|'invited'|'submitted'|'missing'>('all');
   const [intentSearch,setIntentSearch]=useState('');
   const [paymentFilter,setPaymentFilter]=useState<'all'|'later'|'none'|'unassessable'>('all');
@@ -284,7 +287,7 @@ export function SiteVisitReportsScreen(){
   const sources=useMemo(()=>[...new Set(visits.map((v)=>v.source?.trim()).filter((v):v is string=>!!v))].sort(),[visits]);
   const reportEvidence=useMemo(()=>indexEvidence(report.data),[report.data]);
   const priorEvidence=useMemo(()=>indexEvidence(priorReport.data),[priorReport.data]);
-  const matches=(v:Visit,data:VisitData|undefined,index:ReturnType<typeof indexEvidence>)=>{
+  const matches=(v:Visit,index:ReturnType<typeof indexEvidence>)=>{
     const invites=index.inviteByVisit.get(v.id)??[];
     const responses=invites.map((invite)=>index.submissions.get(invite.id)).filter((row):row is Survey=>!!row);
     const submitted=responses.length>0;
@@ -292,13 +295,13 @@ export function SiteVisitReportsScreen(){
     const laterPayment=assessable&&(index.paymentByLead.get(v.lead_id!)??[]).some((payment)=>payment.payment_date>=v.visit_date);
     return (!site||v.site?.trim()===site)&&(!source||v.source?.trim()===source)&&(status==='all'||outcome(v)===status)
       &&(linkFilter==='all'||(linkFilter==='linked' ? !!v.lead_id : !v.lead_id))
-      &&(poolFilter==='all'||pipelinePool(v,data)===poolFilter)
+      &&(poolFilter==='all'||pipelinePool(v)===poolFilter)
       &&(surveyFilter==='all'||(surveyFilter==='submitted'?submitted:surveyFilter==='invited'?invites.some((invite)=>!!invite.sent_at):!submitted))
       &&(!intentSearch.trim()||responses.some((response)=>response.purchase_intent?.toLocaleLowerCase().includes(intentSearch.trim().toLocaleLowerCase())))
       &&(paymentFilter==='all'||(paymentFilter==='later'?laterPayment:paymentFilter==='none'?assessable&&!laterPayment:!assessable));
   };
-  const filtered=useMemo(()=>visits.filter((visit)=>matches(visit,report.data,reportEvidence)),[visits,report.data,reportEvidence,site,source,status,linkFilter,poolFilter,surveyFilter,intentSearch,paymentFilter]);
-  const priorFiltered=useMemo(()=>(priorReport.data?.visits??[]).filter((visit)=>matches(visit,priorReport.data,priorEvidence)),[priorReport.data,priorEvidence,site,source,status,linkFilter,poolFilter,surveyFilter,intentSearch,paymentFilter]);
+  const filtered=useMemo(()=>visits.filter((visit)=>matches(visit,reportEvidence)),[visits,report.data,reportEvidence,site,source,status,linkFilter,poolFilter,surveyFilter,intentSearch,paymentFilter]);
+  const priorFiltered=useMemo(()=>(priorReport.data?.visits??[]).filter((visit)=>matches(visit,priorEvidence)),[priorReport.data,priorEvidence,site,source,status,linkFilter,poolFilter,surveyFilter,intentSearch,paymentFilter]);
   const cross=useMemo(()=>evidence(filtered,reportEvidence),[filtered,reportEvidence]);
   const followThrough=useMemo(()=>visitFollowThrough(filtered,report.data),[filtered,report.data]);
   const reviewQueue=useMemo(()=>visitReviewQueue(filtered,today,{
@@ -320,29 +323,37 @@ export function SiteVisitReportsScreen(){
     rescheduled:filtered.filter((v)=>!!v.rescheduled_at).length,
   }),[filtered,today]);
   const poolCounts=useMemo(()=>filtered.reduce((counts,visit)=>{
-    counts[pipelinePool(visit,report.data)]++;
+    counts[pipelinePool(visit)]++;
     return counts;
   },{personal:0,company:0,unlinked:0,unknown:0}),[filtered,report.data]);
   const activeBookings=counts.records-counts.cancelled;
   const recordedOutcomes=counts.attended+counts.noShow;
   const staffRows=useMemo(()=>{
-    // A visit-only grouping hides staff who booked nothing in the selected period.
-    // Seed Management's comparison from the directory, then retain any historical
-    // visit owner who is no longer in that directory.
     const roster=new Map((report.data?.staff??[]).map((staff)=>[staff.agent_key,staff]));
+    const byStaff=groupBy(filtered.filter((visit)=>pipelinePool(visit)==='personal'),(visit)=>visit.agent_key);
     const keys=[...new Set([
-      ...(manager?(staffKey?[staffKey]:(report.data?.staff??[]).map((staff)=>staff.agent_key)):[]),
-      ...filtered.map((visit)=>visit.agent_key),
+      ...(manager&&(poolFilter==='all'||poolFilter==='personal')?(staffKey?[staffKey]:(report.data?.staff??[]).map((staff)=>staff.agent_key)):[]),
+      ...byStaff.keys(),
     ])];
-    const byStaff=groupBy(filtered,(visit)=>visit.agent_key);
     return keys.map((key)=>{
       const rows=byStaff.get(key)??[];
-      const summary=evidence(rows,reportEvidence);
       const staff=roster.get(key);
       const name=staff?.name??(rows[0]?agentName(rows[0]):key);
-      return {key,name:staff&&!staff.active?`${name} (former)`:name,active:staff?.active??false,visits:rows.length,attended:rows.filter((v)=>outcome(v)==='attended').length,unknown:rows.filter((v)=>outcome(v)==='pending').length,linked:rows.filter((v)=>!!v.lead_id).length,...summary};
+      return {key:'staff:'+key,name:staff&&!staff.active?`${name} (former)`:name,active:staff?.active??false,
+        visits:rows.length,attended:rows.filter((v)=>outcome(v)==='attended').length,unknown:rows.filter((v)=>outcome(v)==='pending').length,
+        linked:rows.filter((v)=>!!v.lead_id).length,...evidence(rows,reportEvidence)};
     }).sort((a,b)=>b.visits-a.visits||a.name.localeCompare(b.name));
-  },[filtered,report.data,reportEvidence,manager,staffKey]);
+  },[filtered,report.data,reportEvidence,manager,staffKey,poolFilter]);
+  // Keep Company and unresolved visit costs visible to Management, never under the recorder.
+  const ownershipRows=useMemo(()=>[
+    ...staffRows,
+    ...(['company','unlinked','unknown'] as const).flatMap((pool)=>{
+      const rows=filtered.filter((visit)=>pipelinePool(visit)===pool);
+      if(!rows.length)return [];
+      return [{key:'pool:'+pool,name:pipelinePoolLabel(pool),active:false,visits:rows.length,attended:rows.filter((v)=>outcome(v)==='attended').length,
+        unknown:rows.filter((v)=>outcome(v)==='pending').length,linked:rows.filter((v)=>!!v.lead_id).length,...evidence(rows,reportEvidence)}];
+    }),
+  ],[staffRows,filtered,reportEvidence]);
   const activeStaffWithoutVisits=manager?staffRows.filter((row)=>row.active&&row.visits===0).length:0;
   const siteRows=useMemo(()=>{
     const groups=new Map<string,Visit[]>();
@@ -418,9 +429,9 @@ export function SiteVisitReportsScreen(){
         ['Visit records in scope',counts.records],['Attended',counts.attended],['Explicitly not attended',counts.noShow],
         ['Cancelled',counts.cancelled],['Attendance not recorded',counts.unconfirmed],['Past visits with unknown attendance',counts.pastUnconfirmed],
         ['Outcome recording coverage',percent(recordedOutcomes,activeBookings)],['Attended among recorded outcomes',percent(counts.attended,recordedOutcomes)],
-        ['Staff follow-up text recorded',counts.withFeedback],['Linked to staff pipeline',poolCounts.personal],['Linked to Company Leads',poolCounts.company],
-        ['Unlinked to pipeline lead',poolCounts.unlinked],['Linked lead unavailable',poolCounts.unknown],['Rescheduled',counts.rescheduled],
-        ...(manager?[['Active staff with no visits',activeStaffWithoutVisits]]:[]),
+        ['Staff follow-up text recorded',counts.withFeedback],['Staff pipeline bookings',poolCounts.personal],['Company Lead bookings',poolCounts.company],
+        ['Unlinked to pipeline lead',poolCounts.unlinked],['Ownership unverified',poolCounts.unknown],['Rescheduled',counts.rescheduled],
+        ...(manager?[['Active staff with no personal-pipeline visits',activeStaffWithoutVisits]]:[]),
       ].map(([label,value])=>[String(label),String(value)]),theme:'striped',styles:{fontSize:9,cellPadding:2},columnStyles:{0:{fontStyle:'bold'}}});
       if(compare||pdfSections.trend||pdfSections.evidence||pdfSections.actions||(manager&&pdfSections.logistics)||pdfSections.cohorts||pdfSections.register)y=nextY(doc,y);
       if(compare&&priorPeriod){
@@ -490,7 +501,7 @@ export function SiteVisitReportsScreen(){
           autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Visit / site','Staff / client','Pipeline','Client answer','Later approved receipts','Matched visit cost']],body:followThrough.map((item)=>[
             `${item.visit.visit_date}\n${item.visit.site||'Site not recorded'}`,
             `${agentName(item.visit)}\n${item.visit.name}`,
-            pipelinePoolLabel(pipelinePool(item.visit,report.data)),
+            pipelinePoolLabel(pipelinePool(item.visit)),
             `${clientSurveyStatus(item.visit.id)}${item.purchaseIntent?`\nIntent: ${item.purchaseIntent}`:''}`,
             item.laterReceipts?`${ghs(item.laterCash)}\n${item.laterReceipts} receipt(s)`:'No later receipt recorded',
             item.matchedCost===null?'Not recorded':ghs(item.matchedCost),
@@ -540,12 +551,12 @@ export function SiteVisitReportsScreen(){
       }
       if(pdfSections.cohorts&&manager){
         if(y>225){doc.addPage();y=20}
-        y=pdfSectionTitle(doc,y,doc.internal.pageSize.getWidth(),'Staff comparison','Filtered visit cohorts');
-        autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Staff','Visits','Attended','Unknown','Linked','Feedback visits','Later paid']],body:staffRows.map((row)=>[row.name,row.visits,row.attended,row.unknown,row.linked,row.responded,row.linkedAttendedPaid]),theme:'grid',styles:{fontSize:7,cellPadding:2},headStyles:{fillColor:[11,30,61]}});
+        y=pdfSectionTitle(doc,y,doc.internal.pageSize.getWidth(),'Booking ownership comparison','Filtered visit cohorts');
+        autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Ownership','Visits','Attended','Unknown','Linked','Feedback visits','Later paid']],body:ownershipRows.map((row)=>[row.name,row.visits,row.attended,row.unknown,row.linked,row.responded,row.linkedAttendedPaid]),theme:'grid',styles:{fontSize:7,cellPadding:2},headStyles:{fillColor:[11,30,61]}});
         y=nextY(doc,y);
         if(y>220){doc.addPage();y=20}
-        y=pdfSectionTitle(doc,y,doc.internal.pageSize.getWidth(),'Staff cost and receipt follow-through','All attended costs; linked receipts');
-        autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Staff','Linked attended','Later receipt visits','Later receipt rate','Reviewed visit cost','Later receipts']],body:staffRows.map((row)=>[row.name,row.linkedAttended,row.linkedAttendedPaid,percent(row.linkedAttendedPaid,row.linkedAttended),row.costedVisits?ghs(row.attributedCost)+(row.attendedWithoutCost?' (partial)':''):'Not recorded',ghs(row.approvedCash)]),theme:'grid',styles:{fontSize:6.7,cellPadding:1.7,overflow:'linebreak'},headStyles:{fillColor:[11,30,61]}});
+        y=pdfSectionTitle(doc,y,doc.internal.pageSize.getWidth(),'Ownership cost and receipt follow-through','All attended costs; linked receipts');
+        autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Ownership','Linked attended','Later receipt visits','Later receipt rate','Reviewed visit cost','Later receipts']],body:ownershipRows.map((row)=>[row.name,row.linkedAttended,row.linkedAttendedPaid,percent(row.linkedAttendedPaid,row.linkedAttended),row.costedVisits?ghs(row.attributedCost)+(row.attendedWithoutCost?' (partial)':''):'Not recorded',ghs(row.approvedCash)]),theme:'grid',styles:{fontSize:6.7,cellPadding:1.7,overflow:'linebreak'},headStyles:{fillColor:[11,30,61]}});
         y=nextY(doc,y);
         const staffEconomicsNote=doc.splitTextToSize('Reviewed cost is allocated once per confirmed attended visit, including visitors without a linked lead. Later receipts can repeat across staff for one client and do not prove the visit caused the sale. Missing cost is unknown.',180) as string[];
         if(y+staffEconomicsNote.length*4>275){doc.addPage();y=20}
@@ -563,7 +574,7 @@ export function SiteVisitReportsScreen(){
       if(pdfSections.register){
       if(y>245){doc.addPage();y=20}
       y=pdfSectionTitle(doc,y,doc.internal.pageSize.getWidth(),'Visit register',filtered.length+' records');
-      autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Visit date','Staff','Client','Site','Outcome','Pipeline','Client survey']],body:filtered.map((v)=>[v.visit_date,agentName(v),v.name,v.site??'—',outcomeLabel(outcome(v)),pipelinePoolLabel(pipelinePool(v,report.data)),clientSurveyStatus(v.id)]),theme:'grid',styles:{fontSize:7,cellPadding:2},headStyles:{fillColor:[11,30,61]}});
+      autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Visit date','Recorded by','Client','Site','Outcome','Ownership','Client survey']],body:filtered.map((v)=>[v.visit_date,agentName(v),v.name,v.site??'—',outcomeLabel(outcome(v)),pipelinePoolLabel(pipelinePool(v)),clientSurveyStatus(v.id)]),theme:'grid',styles:{fontSize:7,cellPadding:2},headStyles:{fillColor:[11,30,61]}});
       }
       pdfReportFooter(doc,'Palmstead');
       await doc.save('Palmstead-site-visits-'+from+'-to-'+to+'.pdf',{returnPromise:true});
@@ -572,7 +583,7 @@ export function SiteVisitReportsScreen(){
   }
   return <main className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 p-4 pb-12 md:p-8">
     <SiteVisitBackLink />
-    <div><p className="text-sm font-medium text-primary">Site visit insights</p><h1 className="text-3xl font-semibold tracking-tight">Site visits report</h1><p className="mt-1 text-muted-foreground">Visit records, confirmed outcomes and pipeline linkage. Counts use the scheduled visit date.</p></div>
+    <div><p className="text-sm font-medium text-primary">Site visit insights</p><h1 className="text-3xl font-semibold tracking-tight">Site visits report</h1><p className="mt-1 text-muted-foreground">Counts use the scheduled visit date. Booking recorder and client ownership are separate; use Visit ownership to change the group shown.</p></div>
     <Card><CardHeader><CardTitle>Report filters</CardTitle></CardHeader><CardContent className="flex flex-wrap items-end gap-3">
       <div className="flex w-full flex-wrap gap-2" aria-label="Date range shortcuts">
         <Button size="sm" variant="outline" onClick={()=>{setFrom(today.slice(0,7)+'-01');setTo(today)}}>This month</Button>
@@ -586,12 +597,12 @@ export function SiteVisitReportsScreen(){
       <label className="grid gap-1 text-sm">Visit source<select className="h-9 min-w-36 max-w-56 rounded-md border bg-background px-3" value={source} onChange={(e)=>setSource(e.target.value)}><option value="">All sources</option>{sources.map((v)=><option key={v}>{v}</option>)}</select></label>
       <label className="grid gap-1 text-sm">Outcome<select className="h-9 min-w-40 rounded-md border bg-background px-3" value={status} onChange={(e)=>setStatus(e.target.value as Outcome)}><option value="all">All outcomes</option><option value="attended">Attended</option><option value="not-attended">Did not attend</option><option value="pending">Unconfirmed</option><option value="cancelled">Cancelled</option></select></label>
       <label className="grid gap-1 text-sm">Pipeline link<select className="h-9 min-w-40 rounded-md border bg-background px-3" value={linkFilter} onChange={(e)=>setLinkFilter(e.target.value as typeof linkFilter)}><option value="all">All visits</option><option value="linked">Linked lead</option><option value="unlinked">Unlinked visit</option></select></label>
-      <label className="grid gap-1 text-sm">Pipeline ownership<select className="h-9 min-w-44 rounded-md border bg-background px-3" value={poolFilter} onChange={(e)=>setPoolFilter(e.target.value as typeof poolFilter)}><option value="all">All visits</option><option value="personal">Staff pipeline</option><option value="company">Company Leads</option><option value="unlinked">Unlinked visit</option><option value="unknown">Linked lead unavailable</option></select></label>
+      <label className="grid gap-1 text-sm">Visit ownership<select className="h-9 min-w-44 rounded-md border bg-background px-3" value={poolFilter} onChange={(e)=>setPoolFilter(e.target.value as typeof poolFilter)}><option value="all">All booking ownership groups</option><option value="personal">{manager?"Staff pipeline":"My pipeline"}</option><option value="company">Company Leads</option><option value="unlinked">Unlinked</option><option value="unknown">Ownership unverified</option></select></label>
       <label className="grid gap-1 text-sm">Client survey<select className="h-9 min-w-40 rounded-md border bg-background px-3" value={surveyFilter} onChange={(e)=>setSurveyFilter(e.target.value as typeof surveyFilter)}><option value="all">All surveys</option><option value="invited">Invitation sent</option><option value="submitted">Response submitted</option><option value="missing">No response</option></select></label>
       <label className="grid gap-1 text-sm">Purchase intent contains<Input className="min-w-40 max-w-56" value={intentSearch} onChange={(e)=>setIntentSearch(e.target.value)} placeholder="e.g. ready"/></label>
       <label className="grid gap-1 text-sm">Payment follow-through<select className="h-9 min-w-44 max-w-64 rounded-md border bg-background px-3" value={paymentFilter} onChange={(e)=>setPaymentFilter(e.target.value as typeof paymentFilter)}><option value="all">All visits</option><option value="later">Later approved payment</option><option value="none">No visible later approved payment</option><option value="unassessable">Attendance or lead link missing</option></select></label>
       <label className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"><input type="checkbox" checked={compare} onChange={(e)=>setCompare(e.target.checked)}/>Compare previous equal-length period</label>
-      <Button size="sm" variant="outline" onClick={()=>{setFrom(today.slice(0,7)+'-01');setTo(today);setStaffKey('');setSite('');setSource('');setStatus('all');setLinkFilter('all');setPoolFilter('all');setSurveyFilter('all');setIntentSearch('');setPaymentFilter('all');setCompare(false)}}>Reset filters</Button>
+      <Button size="sm" variant="outline" onClick={()=>{setFrom(today.slice(0,7)+'-01');setTo(today);setStaffKey('');setSite('');setSource('');setStatus('all');setLinkFilter('all');setPoolFilter(null);setSurveyFilter('all');setIntentSearch('');setPaymentFilter('all');setCompare(false)}}>Reset filters</Button>
       <fieldset className="flex w-full flex-wrap gap-3 text-sm"><legend className="mb-1 font-medium">PDF sections</legend>{([['summary','Summary and comparison'],['trend','Weekly trend'],['evidence','Survey, payment and cost'],['actions','Visits needing review'],['logistics','Authorization and logistics'],['cohorts','Staff and site comparison'],['register','Visit register']] as const).filter(([key])=>manager||(key!=='cohorts'&&key!=='logistics')).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={pdfSections[key]} onChange={(e)=>setPdfSections((current)=>({...current,[key]:e.target.checked}))}/>{label}</label>)}</fieldset>
       <Button onClick={download} disabled={!reportReady||!comparisonReady||pdfBusy} className="h-auto min-h-10 max-w-full whitespace-normal py-2 motion-reduce:transition-none">
         {pdfBusy?<LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin"/>:<Download aria-hidden className="size-4"/>}
@@ -613,8 +624,8 @@ export function SiteVisitReportsScreen(){
         ['Visit records',counts.records],['Attended',counts.attended],['Attendance unknown',counts.unconfirmed],
         ['Past visits still unconfirmed',counts.pastUnconfirmed],['Did not attend',counts.noShow],['Cancelled',counts.cancelled],
         ['Outcome recording coverage',percent(recordedOutcomes,activeBookings)],['Attended among recorded outcomes',percent(counts.attended,recordedOutcomes)],
-        ['Staff follow-up text',counts.withFeedback],['Staff pipeline visits',poolCounts.personal],['Company Leads visits',poolCounts.company],['Unlinked visits',poolCounts.unlinked],['Linked lead unavailable',poolCounts.unknown],['Rescheduled',counts.rescheduled],
-        ...(manager?[['Active staff with no visits',activeStaffWithoutVisits]]:[]),
+        ['Staff follow-up text',counts.withFeedback],['Staff pipeline visits',poolCounts.personal],['Company Leads visits',poolCounts.company],['Unlinked visits',poolCounts.unlinked],['Ownership unverified',poolCounts.unknown],['Rescheduled',counts.rescheduled],
+        ...(manager?[['Active staff with no personal-pipeline visits',activeStaffWithoutVisits]]:[]),
       ].map(([label,value])=><Card key={label}><CardContent className="pt-5"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></CardContent></Card>)}</div>
       <Card><CardHeader><CardTitle>Client response and commercial follow-through</CardTitle></CardHeader><CardContent>
         <p className="mb-4 text-sm text-muted-foreground">Surveys join by visit invitation. Later payments require an exact pipeline lead; reviewed costs are split across all confirmed attended visitors, including unlinked visitors.</p>
@@ -631,7 +642,7 @@ export function SiteVisitReportsScreen(){
         {!!cross.intentCounts.length&&<div className="mt-5"><h3 className="text-sm font-semibold">Purchase intent from client answers</h3><div className="mt-2 grid gap-2">{cross.intentCounts.map(([label,count])=><div key={label} className="flex min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"><span className="min-w-0 break-words">{label}</span><strong>{count}</strong></div>)}</div></div>}
         <p className="mt-4 text-xs text-muted-foreground">A later approved payment is not proof that the visit caused the sale. Payments are counted once per report cohort; approved costs are counted once per attended visit. Missing cost means unknown cost, not free service.</p>
         <div className="mt-5"><h3 className="text-sm font-semibold">Attended client follow-through</h3><p className="mt-1 text-xs text-muted-foreground">Only confirmed visits with an exact pipeline lead link. Later receipts can appear beside more than one visit for the same client; each matched visit cost belongs to that visit only.</p>
-          <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead><tr className="border-b">{['Visit / site','Staff / client','Pipeline','Client answer','Later approved receipts','Matched visit cost'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{followThrough.map((item)=><tr key={item.visit.id} className="border-b last:border-0"><td className="py-2 pr-3">{item.visit.visit_date}<br/>{item.visit.site||'Site not recorded'}</td><td className="py-2 pr-3">{agentName(item.visit)}<br/><SiteVisitRouteLink prefetch={false} className="font-medium text-primary hover:underline" href={`/dashboard/site-visits/${item.visit.id}`}>{item.visit.name}</SiteVisitRouteLink></td><td className="py-2 pr-3">{pipelinePoolLabel(pipelinePool(item.visit,report.data))}</td><td className="py-2 pr-3">{clientSurveyStatus(item.visit.id)}{item.purchaseIntent&&<><br/>Intent: {item.purchaseIntent}</>}</td><td className="py-2 pr-3">{item.laterReceipts?ghs(item.laterCash):'No later receipt recorded'}{item.laterReceipts>0&&<><br/>{item.laterReceipts} receipt(s)</>}</td><td className="py-2 pr-3">{item.matchedCost===null?'Not recorded':ghs(item.matchedCost)}</td></tr>)}</tbody></table>{!followThrough.length&&<p className="py-3 text-sm text-muted-foreground">No confirmed, lead-linked visits match these filters.</p>}</div>
+          <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead><tr className="border-b">{['Visit / site','Staff / client','Pipeline','Client answer','Later approved receipts','Matched visit cost'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{followThrough.map((item)=><tr key={item.visit.id} className="border-b last:border-0"><td className="py-2 pr-3">{item.visit.visit_date}<br/>{item.visit.site||'Site not recorded'}</td><td className="py-2 pr-3">{agentName(item.visit)}<br/><SiteVisitRouteLink prefetch={false} className="font-medium text-primary hover:underline" href={`/dashboard/site-visits/${item.visit.id}`}>{item.visit.name}</SiteVisitRouteLink></td><td className="py-2 pr-3">{pipelinePoolLabel(pipelinePool(item.visit))}</td><td className="py-2 pr-3">{clientSurveyStatus(item.visit.id)}{item.purchaseIntent&&<><br/>Intent: {item.purchaseIntent}</>}</td><td className="py-2 pr-3">{item.laterReceipts?ghs(item.laterCash):'No later receipt recorded'}{item.laterReceipts>0&&<><br/>{item.laterReceipts} receipt(s)</>}</td><td className="py-2 pr-3">{item.matchedCost===null?'Not recorded':ghs(item.matchedCost)}</td></tr>)}</tbody></table>{!followThrough.length&&<p className="py-3 text-sm text-muted-foreground">No confirmed, lead-linked visits match these filters.</p>}</div>
         </div>
       </CardContent></Card>
       {manager&&<Card><CardHeader><CardTitle>Authorization and logistics</CardTitle></CardHeader><CardContent>
@@ -651,11 +662,11 @@ export function SiteVisitReportsScreen(){
         <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead><tr className="border-b"><th className="py-2 pr-3">Visit date</th><th className="py-2 pr-3">Client</th><th className="py-2 pr-3">Site</th><th className="py-2 pr-3">Review steps</th></tr></thead><tbody>{reviewQueue.map(({visit,actions})=><tr key={visit.id} className="border-b last:border-0"><td className="py-2 pr-3">{visit.visit_date}</td><td className="py-2 pr-3"><SiteVisitRouteLink prefetch={false} className="font-medium text-primary hover:underline" href={`/dashboard/site-visits/${visit.id}`}>{visit.name}</SiteVisitRouteLink><br/><span className="text-muted-foreground">{agentName(visit)}</span></td><td className="py-2 pr-3">{visit.site||'Not recorded'}</td><td className="py-2 pr-3">{actions.join(' · ')}{actions.includes('Link pipeline lead')&&<><br/><SiteVisitRouteLink prefetch={false} className="font-medium text-primary underline-offset-4 hover:underline" href={`/dashboard/site-visits/${visit.id}#pipeline-lead`}>Review lead ownership →</SiteVisitRouteLink></>}</td></tr>)}</tbody></table>{!reviewQueue.length&&<p className="py-3 text-sm text-muted-foreground">No past visits need review under these filters.</p>}</div>
       </CardContent></Card>
       {compare&&comparisonReady&&priorReport.data&&priorPeriod&&<Card><CardHeader><CardTitle>Compared with {priorPeriod.from} to {priorPeriod.to}</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{([['Visit records',counts.records,priorCounts.records],['Attended',counts.attended,priorCounts.attended],['Unconfirmed',counts.unconfirmed,priorCounts.unconfirmed],['Linked leads',counts.linked,priorCounts.linked]] as const).map(([label,current,previous])=><div key={label} className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-semibold">{current} <span className="text-sm font-normal text-muted-foreground">vs {previous}</span></p><p className="text-xs text-muted-foreground">{changeLabel(current,previous)}</p></div>)}</CardContent></Card>}
-      {manager&&<Card><CardHeader><CardTitle>Staff comparison</CardTitle></CardHeader><CardContent><div className="overflow-x-auto"><table aria-label="Visit register" className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b">{['Staff','Visits','Attended','Unknown','Linked','Visits with feedback','Later paid'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{staffRows.map((row)=><tr key={row.key} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{row.name}</td><td>{row.visits}</td><td>{row.attended}</td><td>{row.unknown}</td><td>{row.linked}</td><td>{row.responded}</td><td>{row.linkedAttendedPaid}</td></tr>)}</tbody></table>{!staffRows.length&&<p className="py-4 text-sm text-muted-foreground">No staff visits match these filters.</p>}</div></CardContent></Card>}
-      {manager&&<Card><CardHeader><CardTitle>Staff cost and receipt follow-through</CardTitle></CardHeader><CardContent>
+      {manager&&<Card><CardHeader><CardTitle>Booking ownership comparison</CardTitle></CardHeader><CardContent><div className="overflow-x-auto"><table aria-label="Visit ownership comparison" className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b">{['Ownership','Visits','Attended','Unknown','Linked','Visits with feedback','Later paid'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{ownershipRows.map((row)=><tr key={row.key} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{row.name}</td><td>{row.visits}</td><td>{row.attended}</td><td>{row.unknown}</td><td>{row.linked}</td><td>{row.responded}</td><td>{row.linkedAttendedPaid}</td></tr>)}</tbody></table>{!ownershipRows.length&&<p className="py-4 text-sm text-muted-foreground">No visits match these ownership filters.</p>}</div></CardContent></Card>}
+      {manager&&<Card><CardHeader><CardTitle>Cost and receipts by ownership</CardTitle></CardHeader><CardContent>
         <p className="mb-3 text-sm text-muted-foreground">Later receipt rates use attended visits with exact pipeline lead links. Reviewed costs include every attended visitor, including those without a lead link. Missing approved cost is unknown.</p>
-        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead><tr className="border-b">{['Staff','Linked attended','Later receipt visits','Later receipt rate','Reviewed visit cost','Later receipts'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{staffRows.map((row)=><tr key={row.key} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{row.name}</td><td>{row.linkedAttended}</td><td>{row.linkedAttendedPaid}</td><td>{percent(row.linkedAttendedPaid,row.linkedAttended)}</td><td>{row.costedVisits?ghs(row.attributedCost)+(row.attendedWithoutCost?' (partial)':''):'Not recorded'}</td><td>{ghs(row.approvedCash)}</td></tr>)}</tbody></table>{!staffRows.length&&<p className="py-4 text-sm text-muted-foreground">No staff visits match these filters.</p>}</div>
-        <p className="mt-3 text-xs text-muted-foreground">Each approved visit cost belongs to one staff member and can be added across rows. Later receipts can repeat across staff for the same client; do not add those receipt figures together.</p>
+        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead><tr className="border-b">{['Ownership','Linked attended','Later receipt visits','Later receipt rate','Reviewed visit cost','Later receipts'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{ownershipRows.map((row)=><tr key={row.key} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{row.name}</td><td>{row.linkedAttended}</td><td>{row.linkedAttendedPaid}</td><td>{percent(row.linkedAttendedPaid,row.linkedAttended)}</td><td>{row.costedVisits?ghs(row.attributedCost)+(row.attendedWithoutCost?' (partial)':''):'Not recorded'}</td><td>{ghs(row.approvedCash)}</td></tr>)}</tbody></table>{!ownershipRows.length&&<p className="py-4 text-sm text-muted-foreground">No visits match these ownership filters.</p>}</div>
+        <p className="mt-3 text-xs text-muted-foreground">Approved costs are grouped once by visit ownership. Company Lead and unassigned costs are not charged to staff. Receipt totals can overlap across groups; do not add those together.</p>
       </CardContent></Card>}
       {manager&&<Card><CardHeader><CardTitle>Site comparison</CardTitle></CardHeader><CardContent><p className="mb-3 text-sm text-muted-foreground">All figures use the current report filters. Recorded site names remain separate when spelled differently. Later paid counts only attended visits with an exact lead and a later approved receipt. Reviewed costs are assigned once to each attended visit, including unlinked visitors. Later receipts can repeat across sites for the same client. Missing cost is unknown.</p>{siteRows.length>0&&<div className="h-56 w-full"><ResponsiveContainer width="100%" height={224} minWidth={0}><BarChart layout="vertical" data={siteRows.slice(0,6)} margin={{left:6,right:8}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="name" width={118} tick={{fontSize:10}} tickFormatter={(label:string)=>label.length>17?label.slice(0,16)+'…':label}/><Tooltip/><Bar dataKey="visits" fill="#14305d" name="Visit records" radius={[0,4,4,0]}/><Bar dataKey="attended" fill="#b99b37" name="Attended" radius={[0,4,4,0]}/></BarChart></ResponsiveContainer></div>}<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[1120px] text-left text-sm"><thead><tr className="border-b">{['Site','Visits','Attended','Outcome coverage','Linked','Survey visits','Later paid','Reviewed cost','Later receipts'].map((label)=><th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead><tbody>{siteRows.map((row)=><tr key={row.name} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{row.name}</td><td>{row.visits}</td><td>{row.attended}</td><td>{row.coverage}</td><td>{row.linked}</td><td>{row.responded}</td><td>{row.laterPaid}</td><td>{row.costedVisits?ghs(row.cost):'Not recorded'}</td><td>{ghs(row.cash)}</td></tr>)}</tbody></table>{!siteRows.length&&<p className="py-4 text-sm text-muted-foreground">No sites match these filters.</p>}</div></CardContent></Card>}
       <Card><CardHeader><CardTitle>Visits by scheduled week</CardTitle></CardHeader><CardContent>{trend.length?<div className="h-56 w-full"><ResponsiveContainer width="100%" height={224} minWidth={0}><BarChart data={trend}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="week" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="visits" fill="#14305d" name="Visit records" radius={[4,4,0,0]}/><Bar dataKey="attended" fill="#b99b37" name="Attended" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer></div>:<p className="text-sm text-muted-foreground">No visits in this period.</p>}</CardContent></Card>
@@ -665,7 +676,7 @@ export function SiteVisitReportsScreen(){
           <Button variant="outline" onClick={()=>setRegisterPage(shownRegisterPage+1)} disabled={shownRegisterPage===registerLastPage}>Next</Button>
           <p role="status" className="text-sm text-muted-foreground">{shownRegisterPage*50+1}–{Math.min(filtered.length,(shownRegisterPage+1)*50)} of {filtered.length} visits. The PDF includes all matching visits.</p>
         </nav>}
-        <div className="overflow-x-auto"><table aria-label="Visit register" className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b">{['Date','Staff','Client','Site','Outcome','Pipeline','Client survey'].map((h)=><th key={h} className="py-2 pr-3">{h}</th>)}</tr></thead><tbody>{registerRows.map((v)=><tr key={v.id} className="border-b last:border-0"><td className="py-2 pr-3">{v.visit_date}</td><td className="py-2 pr-3">{agentName(v)}</td><td className="py-2 pr-3">{v.deleted_at?v.name:<SiteVisitRouteLink prefetch={false} className="font-medium text-primary underline-offset-4 hover:underline" href={`/dashboard/site-visits/${v.id}`}>{v.name}</SiteVisitRouteLink>}</td><td className="py-2 pr-3">{v.site||'—'}</td><td className="py-2 pr-3">{outcomeLabel(outcome(v))}</td><td className="py-2 pr-3">{pipelinePoolLabel(pipelinePool(v,report.data))}</td><td className="py-2 pr-3">{clientSurveyStatus(v.id)}</td></tr>)}</tbody></table>{!filtered.length&&<p className="py-4 text-sm text-muted-foreground">No visits match these filters.</p>}</div></CardContent></Card>
+        <div className="overflow-x-auto"><table aria-label="Visit register" className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b">{['Date','Recorded by','Client','Site','Outcome','Ownership','Client survey'].map((h)=><th key={h} className="py-2 pr-3">{h}</th>)}</tr></thead><tbody>{registerRows.map((v)=><tr key={v.id} className="border-b last:border-0"><td className="py-2 pr-3">{v.visit_date}</td><td className="py-2 pr-3">{agentName(v)}</td><td className="py-2 pr-3">{v.deleted_at?v.name:<SiteVisitRouteLink prefetch={false} className="font-medium text-primary underline-offset-4 hover:underline" href={`/dashboard/site-visits/${v.id}`}>{v.name}</SiteVisitRouteLink>}</td><td className="py-2 pr-3">{v.site||'—'}</td><td className="py-2 pr-3">{outcomeLabel(outcome(v))}</td><td className="py-2 pr-3">{pipelinePoolLabel(pipelinePool(v))}</td><td className="py-2 pr-3">{clientSurveyStatus(v.id)}</td></tr>)}</tbody></table>{!filtered.length&&<p className="py-4 text-sm text-muted-foreground">No visits match these filters.</p>}</div></CardContent></Card>
       <p className="text-xs text-muted-foreground">Outcome recording coverage = attended or explicitly not attended ÷ non-cancelled records. Attendance unknown is not a no-show. Staff follow-up text is not a client survey. Payment follow-through is assessable only for confirmed attended visits with an exact lead link; no visible payment does not establish that the client has not paid. A linked lead does not establish a sale.</p>
     </>}
   </main>;

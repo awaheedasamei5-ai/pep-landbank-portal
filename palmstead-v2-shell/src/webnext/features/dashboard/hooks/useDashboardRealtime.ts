@@ -47,6 +47,7 @@ export function useDashboardRealtime() {
       queryClient.invalidateQueries({ queryKey: ['companyCommission'] });
       queryClient.invalidateQueries({ queryKey: ['leadsAll'] });
       queryClient.invalidateQueries({ queryKey: ['reportsLeads'] });
+      queryClient.invalidateQueries({ queryKey: ['leadsForConversion'] });
       queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
       // Master Spec Section 4's realtime gap: My Pipeline/Pipeline Detail/
       // Log Payment/Archived Leads all read their own query keys, none of
@@ -194,6 +195,9 @@ export function useDashboardRealtime() {
     const invalidateSiteVisits = () => {
       queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
       queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
+      queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts'] });
+      queryClient.invalidateQueries({ queryKey: ['sveApprovedVisitAllocations'] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
       // Phase 8 (C2.10) -- Smart Insights' new site-visit-unlogged digest.
       queryClient.invalidateQueries({ queryKey: ['smartInsightsSiteVisits'] });
@@ -217,6 +221,10 @@ export function useDashboardRealtime() {
     };
     const invalidateWeeklyVisitForm = () => {
       queryClient.invalidateQueries({ queryKey: ['weeklyVisitForm'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
+      queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts'] });
+      queryClient.invalidateQueries({ queryKey: ['sveApprovedVisitAllocations'] });
+      queryClient.invalidateQueries({ queryKey: ['sveApprovedDayCosts'] });
     };
     // Real gap found 2026-09-12: Template/Pricing Quotation Settings
     // (built this session) write to app_config/pricing_history/

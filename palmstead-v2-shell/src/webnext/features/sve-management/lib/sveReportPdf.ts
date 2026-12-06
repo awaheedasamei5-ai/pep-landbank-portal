@@ -21,6 +21,7 @@ export type SveReportCostAllocation = {
   visitId: string;
   clientName: string;
   agentName: string;
+  chargeGroup?: { key: string; label: string };
   amount: number | null;
   linkedLead: boolean;
   attendance: SveReportAttendance;

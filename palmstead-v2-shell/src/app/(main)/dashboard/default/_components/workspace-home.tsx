@@ -163,7 +163,7 @@ export function WorkspaceHome() {
                   {nextVisits.map((visit) => (
                     <li key={visit.id}>
                       <Link href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row} ${agendaRegister.entry}`}>
-                        <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}</span></span>
+                        <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}{visit.clientPool === "company" ? " · Company Lead" : ""}</span></span>
                         <span className="shrink-0 text-right text-xs text-muted-foreground">{visit.visitDate}{visit.visitTime ? <span className="block">{visit.visitTime}</span> : null}</span>
                       </Link>
                     </li>

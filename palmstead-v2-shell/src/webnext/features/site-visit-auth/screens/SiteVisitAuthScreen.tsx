@@ -1,4 +1,5 @@
 "use client";
+import { visitClientPool, visitClientPoolLabels } from '../../site-visits/lib/visitClientPool';
 
 import { useRef, useState } from 'react';
 import { ArrowLeft, Calendar, CircleCheck, Download, X } from 'lucide-react';
@@ -245,7 +246,7 @@ function FormBody({ form, visits, activeDay, isManager, ready, initialView, onVi
       </nav>
 
       {view === 'bookings' && <section aria-label="Bookings">
-      <p className={styles.sectionIntro}>All bookings for this date. Confirm attendance and send feedback from the Experience page.</p>
+      <p className={styles.sectionIntro}>All bookings for this date, including Company Leads. The recorder is shown separately from ownership. Confirm attendance and send feedback from the Experience page.</p>
       {form.siteManagerName && <p className={styles.managerSummary}>Site manager: <strong>{form.siteManagerName}</strong></p>}
 
       <div className={styles.visitList}>
@@ -474,7 +475,7 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
       <div className={styles.visitMeta}>
         {visit.contact}{accompanied !== '-' && ` · ${accompanied} accompanied`}
       </div>
-      <div className={styles.visitField}>Staff: {visit.agentName} · Attendance: {visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed'}</div>
+      <div className={styles.visitField}>Recorded by: {visit.agentName} · {visitClientPoolLabels[visitClientPool(visit.clientPool, visit.leadId)]} · Attendance: {visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed'}</div>
       <details className={styles.visitDetails}>
         <summary>Booking details</summary>
       {visit.purpose && <div className={styles.visitField}>Purpose: {visit.purpose}</div>}

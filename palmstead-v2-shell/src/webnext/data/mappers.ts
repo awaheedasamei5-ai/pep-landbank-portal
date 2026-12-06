@@ -1,3 +1,4 @@
+import { visitClientPool } from '../features/site-visits/lib/visitClientPool';
 import type {
   AchievementDef,
   ActivityLogEntry,
@@ -389,6 +390,7 @@ export function mapPlotRow(r: Record<string, unknown>): Plot {
 
 export function mapSiteVisitRow(r: Record<string, unknown>): SiteVisit {
   return {
+    clientPool: visitClientPool(r.client_pool, r.lead_id as string | null),
     id: r.id as string,
     agentKey: r.agent_key as string,
     agentName: (r.agent_name as string) ?? "",

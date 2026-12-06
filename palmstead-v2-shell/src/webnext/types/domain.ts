@@ -1041,6 +1041,8 @@ export interface Client {
 // from NewSiteVisit below; editing them is a distinct later piece of work,
 // same discipline as leaving live payment recording unwired.
 export interface SiteVisit {
+  /** Commercial ownership; agentKey remains the staff recorder. */
+  clientPool?: 'personal' | 'company' | 'unlinked' | 'unknown';
   id: string;
   agentKey: string;
   agentName: string;
@@ -1107,6 +1109,7 @@ export interface SiteVisit {
 }
 
 export interface NewSiteVisit {
+  clientPool?: 'personal' | 'company' | 'unlinked';
   name: string;
   contact: string;
   site: string;

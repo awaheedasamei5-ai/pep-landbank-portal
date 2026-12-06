@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { SiteVisitRouteLink } from '@/webnext/features/site-visits/components/SiteVisitRouteLink';
 import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
@@ -472,12 +473,14 @@ function ConversionTab() {
   const comparisonRange = priorEqualPeriod(period.range);
   const { stats: priorStats, readState: priorState } = useConversionAnalytics(comparisonRange);
   const profile = useSessionStore((s) => s.profile);
-  const [staffFilter, setStaffFilter] = useState('all');
+  const [cohortFilter, setCohortFilter] = useState('all');
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState('');
-  const visible = profile?.role === 'manager'
-    ? stats.filter((row) => staffFilter === 'all' || row.agentKey === staffFilter)
-    : stats.filter((row) => row.agentKey === profile?.key);
+  const isManager = profile?.role === 'manager';
+  const matchesCohort = (row: (typeof stats)[number]) => isManager
+    ? cohortFilter === 'all' || row.cohortKey === cohortFilter
+    : row.pool === 'personal' && row.cohortKey === `personal:${profile?.key}`;
+  const visible = stats.filter(matchesCohort);
   const booked = visible.reduce((sum, row) => sum + row.visitorsBrought, 0);
   const attended = visible.reduce((sum, row) => sum + row.attended, 0);
   const noShow = visible.reduce((sum, row) => sum + row.noShow, 0);
@@ -486,23 +489,27 @@ function ConversionTab() {
   const approvedZeroCost = visible.reduce((sum, row) => sum + row.approvedZeroCost, 0);
   const awaitingCostApproval = visible.reduce((sum, row) => sum + row.awaitingCostApproval, 0);
   const allocationMissing = visible.reduce((sum, row) => sum + row.allocationMissing, 0);
-  const priorVisible = priorStats.filter((row) => profile?.role === 'manager'
-    ? staffFilter === 'all' || row.agentKey === staffFilter : row.agentKey === profile?.key);
+  const priorVisible = priorStats.filter(matchesCohort);
   const priorBooked = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.visitorsBrought, 0) : null;
   const priorAttended = comparisonRange ? priorVisible.reduce((sum, row) => sum + row.attended, 0) : null;
   async function downloadPerformance() {
     setPdfBusy(true); setPdfError('');
     try {
       const [{ buildSvePerformancePdf }, logo] = await Promise.all([import('../lib/svePerformancePdf'), loadImageAsDataUri('/logo.png').catch(() => null)]);
-      const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile?.name,
-        comparisonRange ? `${comparisonRange.from} to ${comparisonRange.to}` : undefined);
+      const currentProfile = useAuthStore.getState().profile;
+      if (!profile || currentProfile?.key !== profile.key || currentProfile.role !== profile.role) return;
+      const scope = isManager
+        ? cohortFilter === 'all' ? 'All client groups' : visible[0]?.agentName ?? 'Selected client group'
+        : 'My client visits';
+      const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile.name,
+        comparisonRange ? `${comparisonRange.from} to ${comparisonRange.to}` : undefined, scope);
       doc.save(`Site-visit-performance-${period.range?.from ?? 'all'}-${period.range?.to ?? 'time'}.pdf`);
     } catch {
       setPdfError('Could not prepare this report. Please try again.');
     } finally { setPdfBusy(false); }
   }
   const palette = ['#e75a37', '#155e75', '#22a06b', '#8b5cf6', '#d69e2e', '#be4178', '#0f766e', '#6b7280'];
-  const segments = profile?.role === 'manager' && staffFilter === 'all'
+  const segments = isManager && cohortFilter === 'all'
     ? visible.map((row, index) => ({ label: row.agentName, value: row.attended, color: palette[index % palette.length] }))
     : [
       { label: 'Attended', value: attended, color: '#22a06b' },
@@ -519,19 +526,23 @@ function ConversionTab() {
 
   return (
     <>
-      <p className={styles.sub}>Booked visits, confirmed outcomes, approved site spending and linked sales. A site visit cost is one part of acquisition spending, not the company&apos;s full acquisition cost.</p>
+      <p className={styles.sub}>Visit outcomes, approved spending and linked sales are grouped by client ownership, not by who logged the booking.</p>
       <PeriodFilterBar state={period} {...(readState === 'ready' ? { resultCount: visible.length, totalCount: stats.length } : {})} />
       <div className={styles.performanceActions}>
-        <p>{profile?.role === 'manager' ? 'All staff, including colleagues with no bookings, appear below.' : 'Your own bookings and approved visit costs.'}</p>
+        <p>{isManager
+          ? 'Company Leads and bookings without verified ownership stay separate from staff client totals.'
+          : 'Your own client visits and approved costs only. Company Lead bookings you log still appear in the visit register, not in your personal performance.'}</p>
         <Button type="button" disabled={readState !== 'ready' || (comparisonRange !== null && priorState !== 'ready') || pdfBusy} onClick={() => void downloadPerformance()}>
           <Download className="size-4" aria-hidden="true" /> {pdfBusy ? 'Preparing PDF…' : 'Download performance PDF'}
         </Button>
       </div>
       {pdfError && <p role="alert" className={styles.reportError}>{pdfError}</p>}
-      {profile?.role === 'manager' && <label className={styles.staffFilter}>Compare staff
-        <select className={styles.select} value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)}>
-          <option value="all">All staff and company leads</option>
-          {stats.map((row) => <option key={row.agentKey} value={row.agentKey}>{row.agentName}</option>)}
+      {isManager && <label className={styles.staffFilter}>Client group
+        <select className={styles.select} value={cohortFilter} onChange={(event) => setCohortFilter(event.target.value)}>
+          <option value="all">All client groups</option>
+          {stats.map((row) => <option key={row.cohortKey} value={row.cohortKey}>{row.agentName}</option>)}
+          {cohortFilter !== 'all' && !stats.some((row) => row.cohortKey === cohortFilter)
+            && <option value={cohortFilter}>Selected group (no bookings)</option>}
         </select>
       </label>}
       {readState === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit performance…</p>}
@@ -539,7 +550,7 @@ function ConversionTab() {
         <p role="alert">Visit performance could not be loaded. No totals are shown until all sources are available.</p>
         <button type="button" className={styles.copyBtn} onClick={retry} disabled={isRetrying}>{isRetrying ? 'Retrying…' : 'Retry'}</button>
       </div>}
-      {readState === 'ready' && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another staff member.</p>}
+      {readState === 'ready' && visible.length === 0 && <p className={styles.emptyMsg}>No site visits for this view and {period.label}. Widen the date range or choose another client group.</p>}
       {comparisonRange && priorState === 'ready' && readState === 'ready' && <p className={styles.periodComparison}>
         Previous {comparisonRange.from} to {comparisonRange.to}: <strong>{priorBooked} booked</strong> and <strong>{priorAttended} attended</strong>.
         {' '}Current: <strong>{booked} booked</strong> and <strong>{attended} attended</strong>.
@@ -559,18 +570,18 @@ function ConversionTab() {
           <div className={styles.chartLegend}>{segments.filter((segment) => segment.value > 0).map((segment) => <div key={segment.label}><i style={{ background: segment.color }} />{segment.label}<strong>{segment.value} · {Math.round(segment.value / chartTotal * 100)}%</strong></div>)}</div>
         </div>
       </section>}
-      {visible.length > 0 && <section className={styles.performanceRoster} aria-label="Staff performance comparison">
-        <div className={styles.rosterHead}><strong>Staff comparison</strong><span>{visible.length} people · select a name for client visits; scroll the table for cost detail</span></div>
+      {visible.length > 0 && <section className={styles.performanceRoster} aria-label={isManager ? 'Performance by client group' : 'My client visits'}>
+        <div className={styles.rosterHead}><strong>{isManager ? 'Performance by client group' : 'My client visits'}</strong><span>Select a group for visit details; scroll the table for costs</span></div>
         <div className={styles.rosterScroller}><table className={styles.rosterTable}>
-          <thead><tr><th>Staff</th><th>Booked</th><th>Attended</th><th>No show</th><th>Linked leads</th><th>Fully paid</th><th>Approved cost</th><th>Cost review</th></tr></thead>
-          <tbody>{visible.map((s) => <tr key={s.agentKey}>
+          <thead><tr><th>Client group</th><th>Booked</th><th>Attended</th><th>No show</th><th>Verified leads</th><th>Fully paid</th><th>Approved cost</th><th>Cost review</th></tr></thead>
+          <tbody>{visible.map((s) => <tr key={s.cohortKey}>
             <th scope="row"><details className={styles.staffDrilldown}><summary>{s.agentName}{s.visitorsBrought === 0 && <span className={styles.zeroFlag}>No bookings</span>}</summary>
               <div className={styles.staffClientList}>{s.clients.length ? s.clients.map((client) =>
                 <SiteVisitRouteLink prefetch={false} key={client.visitId} href={`/dashboard/site-visits/${client.visitId}`}>
                   <strong>{client.name}</strong><span>{client.visitDate} · {client.site} · {client.outcome} · {visitCostStatusLabel[client.costStatus]}</span>
                 </SiteVisitRouteLink>) : <p>No client visits in this period.</p>}</div>
             </details></th>
-            <td>{s.visitorsBrought}</td><td>{s.attended}</td><td>{s.noShow}</td><td>{s.matchedLeads}</td><td>{s.converted}</td>
+            <td>{s.visitorsBrought}</td><td>{s.attended}</td><td>{s.noShow}</td><td>{s.pool === 'personal' || s.pool === 'company' ? s.matchedLeads : '—'}</td><td>{s.pool === 'personal' || s.pool === 'company' ? s.converted : '—'}</td>
             <td>{s.costedVisits + s.approvedZeroCost ? fmtGHS(s.attributedCost ?? 0) : 'Not approved'}</td>
             <td>{s.awaitingCostApproval} awaiting · {s.approvedZeroCost} zero · {s.allocationMissing} exception</td>
           </tr>)}</tbody>

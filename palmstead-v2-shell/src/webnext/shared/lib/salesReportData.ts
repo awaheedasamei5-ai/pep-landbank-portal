@@ -9,9 +9,19 @@ export interface SalesReportData {
   payments: Payment[];
   conversations: SalesConversation[];
   costs: SalesClientCost[];
-  visitAllocations: { visitId: string; amount: number }[];
-  approvedVisitDays: { visitDate: string; actualTotal: number }[];
+  visitAllocations: SalesVisitAllocation[];
+  approvedVisitDays: { formId: string; visitDate: string; actualTotal: number }[];
   loadedAt: string;
+}
+
+export interface SalesVisitAllocation {
+  visitId: string;
+  formId: string;
+  leadId: string | null;
+  chargePool: string;
+  chargeAgentKey: string | null;
+  calculatedAt: string;
+  amount: number;
 }
 
 export interface SalesConversation {
@@ -78,7 +88,7 @@ export async function loadSalesReportData(): Promise<SalesReportData> {
     ),
     allRows(
       "site_visits",
-      "id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,people,transport,pickup,place_of_work,position,nationality,purpose,discussion_so_far,key_understanding,feedback_after,key_next_steps,source,accompanied,notes,status,attended,created_at,lead_id,deleted_at,deleted_by,deleted_by_name,cancellation_reason,advance_reminder_sent_at,final_reminder_sent_at,rescheduled_at,rescheduled_by,rescheduled_by_name,previous_visit_date",
+      "id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,people,transport,pickup,place_of_work,position,nationality,purpose,discussion_so_far,key_understanding,feedback_after,key_next_steps,source,accompanied,notes,status,attended,created_at,lead_id,client_pool,deleted_at,deleted_by,deleted_by_name,cancellation_reason,advance_reminder_sent_at,final_reminder_sent_at,rescheduled_at,rescheduled_by,rescheduled_by_name,previous_visit_date",
     ),
     allRows(
       "payments",
@@ -86,8 +96,8 @@ export async function loadSalesReportData(): Promise<SalesReportData> {
     ),
     allRows("lead_conversations", "id,lead_id,author_key,channel,body,next_action,next_action_date,created_at"),
     allRows("client_cost_attributions", "id,lead_id,source_type,amount,note,created_at"),
-    allRows("site_visit_cost_allocations", "visit_id,amount"),
-    allRows("weekly_visit_forms", "id,visit_date,status,approved_by,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act"),
+    allRows("site_visit_cost_allocations", "visit_id,form_id,lead_id,charge_pool,charge_agent_key,calculated_at,amount"),
+    allRows("weekly_visit_forms", "id,visit_date,status,approved_by,actual_submitted_at,finalized_at,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act"),
   ]);
   return {
     leads: leadRows.map(mapLeadRow),
@@ -106,10 +116,21 @@ export async function loadSalesReportData(): Promise<SalesReportData> {
       amount: Number(row.amount), note: row.note == null ? null : String(row.note),
       createdAt: String(row.created_at),
     })),
-    visitAllocations: allocationRows.map((row) => ({ visitId: String(row.visit_id), amount: Number(row.amount) })),
+    visitAllocations: allocationRows.map((row) => ({
+      visitId: String(row.visit_id),
+      formId: String(row.form_id),
+      leadId: row.lead_id == null ? null : String(row.lead_id),
+      chargePool: String(row.charge_pool),
+      chargeAgentKey: row.charge_agent_key == null ? null : String(row.charge_agent_key),
+      calculatedAt: String(row.calculated_at),
+      amount: Number(row.amount),
+    })),
     approvedVisitDays: approvedDayRows
-      .filter((row) => row.visit_date && row.status === "Finalized" && row.approved_by)
+      .filter((row) => row.visit_date && row.status === "Finalized" && row.approved_by && row.actual_submitted_at)
+      .sort((a, b) => String(b.finalized_at ?? "").localeCompare(String(a.finalized_at ?? "")) ||
+        String(a.id).localeCompare(String(b.id)))
       .map((row) => ({
+        formId: String(row.id),
         visitDate: String(row.visit_date),
         actualTotal: ["vehicle_rental_act", "drivers_tip_act", "fuel_act", "refreshment_act", "tnt_act"]
           .reduce((sum, field) => sum + Number(row[field] ?? 0), 0),

@@ -6,7 +6,15 @@ export function canRetryRejectedVisitBooking(error: unknown): boolean {
   return typeof code === 'string' && /^(?:22...|23...|28...|42...|P0001|PGRST301)$/.test(code);
 }
 
-type BookingFacts = { name: string; site: string; visitDate: string; leadId?: string | null };
+export type BookingClientPool = 'personal' | 'company' | 'unlinked';
+
+// The verified record wins over a previous selection. Unknown/non-record
+// ownership must be decided explicitly for generic bookings.
+export function recordedClientPool(ownerKey: string | null | undefined, selected: BookingClientPool | null): BookingClientPool | null {
+  return ownerKey ? ownerKey === 'company' ? 'company' : 'personal' : selected;
+}
+
+type BookingFacts = { name: string; site: string; visitDate: string; leadId?: string | null; clientPool?: BookingClientPool | 'unknown' };
 type SavedBooking = BookingFacts & { id: string; agentKey: string };
 
 export function isMatchingSavedVisit(
@@ -17,5 +25,6 @@ export function isMatchingSavedVisit(
 ): boolean {
   return !!visit?.id && !!agentKey && visit.agentKey === agentKey &&
     visit.visitDate === input.visitDate && visit.name === input.name && visit.site === input.site &&
-    (!input.leadId || visit.leadId === input.leadId) && (!requireLead || !!visit.leadId);
+    (!input.clientPool || visit.clientPool === input.clientPool) &&
+    (input.leadId ? visit.leadId === input.leadId : requireLead ? !!visit.leadId : !visit.leadId);
 }

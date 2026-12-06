@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canRetryRejectedVisitBooking, isMatchingSavedVisit } from '../src/webnext/features/site-visits/lib/bookingOutcome.ts';
+import { canRetryRejectedVisitBooking, isMatchingSavedVisit, recordedClientPool } from '../src/webnext/features/site-visits/lib/bookingOutcome.ts';
 
 const draft = { name: 'Fictional staff client', site: 'Fictional site', visitDate: '2026-12-10' };
 const saved = { ...draft, agentKey: 'fixture-owner', id: 'fictional-visit' };
@@ -29,4 +29,23 @@ test('retry only known transactional or auth rejections, not missing outcomes', 
   for (const error of [null, new TypeError('Failed to fetch'), {}, { code: '' }, { code: '57014' }, { code: 'PGRST116' }, { code: '08006' }]) {
     assert.equal(canRetryRejectedVisitBooking(error), false);
   }
+});
+
+
+test('the exact lead controls client attribution independent of the staff recorder', () => {
+  assert.equal(recordedClientPool('company', 'personal'), 'company');
+  assert.equal(recordedClientPool('fixture-other-agent', 'company'), 'personal');
+  assert.equal(recordedClientPool(undefined, 'company'), 'company');
+  assert.equal(recordedClientPool(undefined, 'unlinked'), 'unlinked');
+  assert.equal(recordedClientPool(undefined, null), null);
+});
+
+test('saved pool and selected lead must match before a checkmark or notification', () => {
+  const company = { ...draft, clientPool: 'company', leadId: 'company-lead' };
+  const companySaved = { ...saved, clientPool: 'company', leadId: 'company-lead' };
+  assert.equal(isMatchingSavedVisit(companySaved, company, 'fixture-owner', false), true);
+  assert.equal(isMatchingSavedVisit({ ...companySaved, clientPool: 'personal' }, company, 'fixture-owner', false), false);
+  assert.equal(isMatchingSavedVisit({ ...companySaved, clientPool: undefined }, company, 'fixture-owner', false), false);
+  assert.equal(isMatchingSavedVisit(companySaved, { ...draft, clientPool: 'company' }, 'fixture-owner', false), false);
+  assert.equal(isMatchingSavedVisit({ ...saved, clientPool: 'company' }, { ...draft, clientPool: 'company' }, 'fixture-owner', false), true);
 });

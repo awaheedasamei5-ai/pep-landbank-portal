@@ -1,7 +1,7 @@
 import type { ActivityLogEntry, Lead, Payment, SiteVisit } from "../../types/domain";
 import { isPaymentPlan } from "../../types/domain.ts";
 import { visitCostStatus, type VisitCostStatus } from "../../features/sve-management/lib/visitCostStatus.ts";
-import type { SalesClientCost, SalesConversation, SalesReportData } from "./salesReportData";
+import type { SalesClientCost, SalesConversation, SalesReportData, SalesVisitAllocation } from "./salesReportData";
 
 export type SalesReportScope = "mine" | "master" | "company";
 
@@ -137,8 +137,18 @@ export interface SalesQualityIssue {
   recordUrl: string;
 }
 
+export interface CompanyVisitCostSummary {
+  linkedCost: number | null;
+  withoutClientLinkCost: number | null;
+  visibleApprovedCost: number | null;
+  paidInFullLinkedCost: number | null;
+  awaitingApproval: number;
+  allocationExceptions: number;
+}
+
 export interface SalesReport {
   filters: SalesReportFilters;
+  companyVisitCost: CompanyVisitCostSummary | null;
   scope: SalesReportScope;
   canCompareStaff: boolean;
   leads: Lead[];
@@ -309,14 +319,67 @@ export function buildSalesReport(
   const conversations = data.conversations.filter(
     (entry) => leadIds.has(entry.leadId) && within(entry.createdAt, filters),
   );
-  const costs = data.costs.filter((entry) => leadIds.has(entry.leadId) && entry.sourceType === "site_visit");
-  const allocationByVisit = new Map((data.visitAllocations ?? []).map((row) => [row.visitId, row.amount]));
-  const approvedByDate = new Map((data.approvedVisitDays ?? []).map((row) => [row.visitDate, row.actualTotal]));
-  const costState = (visit: SiteVisit): VisitCostStatus => {
-    const approvedTotal = approvedByDate.get(visit.visitDate);
-    return visitCostStatus(visit.attended === true, allocationByVisit.get(visit.id), approvedTotal === undefined
-      ? undefined : { status: "Finalized", approvedBy: "Management", actualTotal: approvedTotal });
+  const approvedByDate = new Map<string, SalesReportData["approvedVisitDays"][number]>();
+  for (const row of data.approvedVisitDays ?? []) {
+    if (!approvedByDate.has(row.visitDate)) approvedByDate.set(row.visitDate, row);
+  }
+  const allocationByVisit = new Map<string, SalesVisitAllocation | null>();
+  for (const row of data.visitAllocations ?? []) {
+    // The database has a PK on visit_id. Never add repeated/snapshot-conflicting rows.
+    allocationByVisit.set(row.visitId, allocationByVisit.has(row.visitId) ? null : row);
+  }
+  const leadById = new Map(leads.map((lead) => [lead.id, lead]));
+  const visitMatchesOwner = (visit: SiteVisit) => {
+    if (visit.clientPool === "company") {
+      return !visit.leadId || leadById.get(visit.leadId)?.agent === "company";
+    }
+    if (visit.clientPool === "personal") {
+      return Boolean(visit.agentKey) && (!visit.leadId || leadById.get(visit.leadId)?.agent === visit.agentKey);
+    }
+    return false;
   };
+  const isAttended = (visit: SiteVisit) => visit.attended === true && !visit.deletedAt;
+  const verifiedAllocation = (visit: SiteVisit) => {
+    if (!isAttended(visit) || !visitMatchesOwner(visit)) return undefined;
+    const row = allocationByVisit.get(visit.id);
+    const approved = approvedByDate.get(visit.visitDate);
+    if (!row?.formId || row.chargePool !== visit.clientPool ||
+      (row.leadId ?? null) !== (visit.leadId ?? null) ||
+      row.chargeAgentKey !== (visit.clientPool === "personal" ? visit.agentKey : null) ||
+      (approved && (row.formId !== approved.formId || approved.actualTotal <= 0 || row.amount > approved.actualTotal)) ||
+      !Number.isFinite(row.amount) || row.amount < 0) return undefined;
+    return row;
+  };
+  const costState = (visit: SiteVisit): VisitCostStatus => {
+    const day = approvedByDate.get(visit.visitDate);
+    const row = verifiedAllocation(visit);
+    if (isAttended(visit) && allocationByVisit.has(visit.id) && !row) return "allocation-missing";
+    return visitCostStatus(isAttended(visit), row?.amount, day
+      ? { status: "Finalized", approvedBy: "Management", actualTotal: day.actualTotal }
+      : undefined);
+  };
+  const verifiedCosts = (records: SiteVisit[]): number | null => {
+    let confirmed = false;
+    let pesewas = 0;
+    for (const visit of records) {
+      const row = verifiedAllocation(visit);
+      if (row || costState(visit) === "approved-zero") confirmed = true;
+      if (row) pesewas += Math.round(row.amount * 100);
+    }
+    return confirmed ? pesewas / 100 : null;
+  };
+  // Use the approved booking allocation for period cost. The separate client
+  // ledger rolls those same rows up by approved form and must not be added a second time.
+  const costs: SalesClientCost[] = visits.filter((visit) => within(visit.visitDate, filters))
+    .flatMap((visit) => {
+      const allocation = verifiedAllocation(visit);
+      if (!visit.leadId || !allocation) return [];
+      return [{
+        id: allocation.visitId, leadId: visit.leadId, sourceType: "site_visit",
+        amount: allocation.amount, note: "Approved site-visit allocation",
+        createdAt: visit.visitDate,
+      }];
+    });
   const costCounts = (records: SiteVisit[]) => {
     const attended = records.filter((visit) => visit.attended === true && within(visit.visitDate, filters));
     return {
@@ -329,12 +392,15 @@ export function buildSalesReport(
     if (visit.leadId || (!within(visit.createdAt, filters) && !within(visit.visitDate, filters))) return false;
     if (filters.clientId || filters.source || filters.stage || filters.paymentPlan) return false;
     if (filters.site && visit.site !== filters.site) return false;
-    if (scope === "master")
-      return isManager && filters.pool !== "company" && (!filters.staffKey || visit.agentKey === filters.staffKey);
-    if (scope === "mine") return visit.agentKey === viewerKey;
-    return false;
+    if (scope === "master") {
+      if (!isManager || (filters.staffKey && visit.agentKey !== filters.staffKey)) return false;
+      if (filters.pool === "company") return visit.clientPool === "company";
+      if (filters.pool === "personal") return visit.clientPool === "personal";
+      return true;
+    }
+    if (scope === "mine") return visit.agentKey === viewerKey && visit.clientPool === "personal";
+    return (!filters.staffKey || !isManager || visit.agentKey === filters.staffKey) && visit.clientPool === "company";
   });
-  const leadById = new Map(leads.map((lead) => [lead.id, lead]));
   const qualityIssues: SalesQualityIssue[] = [
     ...calls.filter((entry) => !entry.outcome?.trim()).map((entry) => {
       const lead = leadById.get(entry.leadId ?? "");
@@ -415,7 +481,7 @@ export function buildSalesReport(
         conversations: conversations.filter((entry) => entry.leadId === lead.id),
         visits: visits.filter((visit) => visit.leadId === lead.id && within(visit.visitDate, filters)),
         visitCostStates: visits.filter((visit) => visit.leadId === lead.id && within(visit.visitDate, filters))
-          .map((visit) => ({ visitId: visit.id, status: costState(visit), amount: allocationByVisit.get(visit.id) ?? null })),
+          .map((visit) => ({ visitId: visit.id, status: costState(visit), amount: verifiedAllocation(visit)?.amount ?? null })),
         approvedPayments: leadPayments.filter((payment) => within(payment.date, filters)),
         paidInPeriod: leadPayments
           .filter((payment) => within(payment.date, filters))
@@ -423,7 +489,7 @@ export function buildSalesReport(
         paidToDate: leadPayments.reduce((sum, payment) => sum + payment.amount, 0),
         outstanding: Math.max(lead.grandTotal - lead.amtPaid, 0),
         costs: leadCosts,
-        attributedVisitCost: leadCosts.reduce((sum, entry) => sum + entry.amount, 0),
+        attributedVisitCost: verifiedCosts(visits.filter((visit) => visit.leadId === lead.id && within(visit.visitDate, filters))) ?? 0,
         ...costCounts(visits.filter((visit) => visit.leadId === lead.id)),
         lastContactAt,
         daysSinceContact,
@@ -432,9 +498,30 @@ export function buildSalesReport(
     })
     .sort((a, b) => a.lead.name.localeCompare(b.lead.name) || a.lead.id.localeCompare(b.lead.id));
   const unlinkedAttended = unlinkedVisits.filter((visit) => visit.attended === true && within(visit.visitDate, filters));
+  const companyVisitCost = scope === "company" || (scope === "master" && isManager && filters.pool !== "personal")
+    ? (() => {
+      const linked = visits.filter((visit) => isAttended(visit) && within(visit.visitDate, filters) &&
+        visit.clientPool === "company" && visitMatchesOwner(visit));
+      const withoutClientLink = unlinkedAttended.filter((visit) => visit.clientPool === "company");
+      const all = [...linked, ...withoutClientLink];
+      const coverage = costCounts(all);
+      // Paid in full uses the current stage of the exact linked deal, not
+      // attendance, intentions, or a partial payment. No cost is inferred.
+      const fullyPaid = new Set(leads.filter((lead) => lead.agent === "company" &&
+        lead.grandTotal > 0 && lead.amtPaid >= lead.grandTotal).map((lead) => lead.id));
+      return {
+        linkedCost: verifiedCosts(linked),
+        withoutClientLinkCost: verifiedCosts(withoutClientLink),
+        visibleApprovedCost: verifiedCosts(all),
+        paidInFullLinkedCost: verifiedCosts(linked.filter((visit) => fullyPaid.has(visit.leadId ?? ""))),
+        awaitingApproval: coverage.awaitingVisitCostApproval,
+        allocationExceptions: coverage.missingVisitCostAllocations,
+      };
+    })()
+    : null;
   const keys = new Set([
     ...leads.map((lead) => lead.agent),
-    ...unlinkedAttended.map((visit) => visit.agentKey),
+    ...unlinkedAttended.flatMap((visit) => visit.clientPool === 'company' ? ['company'] : visit.clientPool === 'personal' ? [visit.agentKey] : []),
   ]);
   const staff = [...keys]
     .filter(Boolean)
@@ -469,7 +556,7 @@ export function buildSalesReport(
         needingContact: ownClients.filter((client) => client.needsContact).length,
         conversations: conversations.filter((entry) => ownerByLead.get(entry.leadId) === key).length,
         attendedVisits: ownVisits.filter((visit) => visit.attended === true && within(visit.visitDate, filters)).length,
-        unlinkedAttendedVisits: unlinkedAttended.filter((visit) => visit.agentKey === key).length,
+        unlinkedAttendedVisits: unlinkedAttended.filter((visit) => visit.clientPool === 'company' ? key === 'company' : visit.clientPool === 'personal' && visit.agentKey === key).length,
         payingClients: payingClients.length,
         pipelineValue: ownClients.reduce((sum, client) => sum + client.lead.grandTotal, 0),
         outstanding: ownClients.reduce((sum, client) => sum + client.outstanding, 0),
@@ -500,6 +587,7 @@ export function buildSalesReport(
   for (const payment of approvedPayments) monthOf(payment.date).approvedCash += payment.amount;
   return {
     filters,
+    companyVisitCost,
     scope,
     canCompareStaff: isManager,
     leads,

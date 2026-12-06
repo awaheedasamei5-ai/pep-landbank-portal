@@ -3,7 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, CalendarDays, ClipboardList, Download, MessageSquareText } from 'lucide-react';
+import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Download, MessageSquareText, Plus } from 'lucide-react';
 import { SiteVisitRouteLink } from '../components/SiteVisitRouteLink';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -14,6 +14,8 @@ import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { useAllSiteVisits, useCancelSiteVisit } from '../hooks/useSiteVisits';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
+import { allPages } from '../lib/reportPaging';
+import { belongsToPersonalVisitPool, matchesPersonalVisitCharge, visitClientPool, visitClientPoolLabels, type VisitClientPool } from '../lib/visitClientPool';
 import { leadDestination } from '../lib/leadDestination';
 import styles from './SiteVisitsScreen.module.css';
 
@@ -44,34 +46,33 @@ export function SiteVisitsScreen() {
   // same leftover-pilot scope SveManagementScreen's own gate had, opened
   // the same way (see that screen's comment for the matching RLS fix).
   const hasSveAccess = !!profile;
-  const companyCreateAccess = useQuery({
-    queryKey: ['siteVisitCompanyLeadCreate', profile?.key],
-    enabled: !!profile?.key && !demoMode,
+  const companyBookingAccess = useQuery({
+    queryKey: ['site-visit-booking-company-access', profile?.key],
+    enabled: !!profile?.key && !demoMode && !isManager,
+    retry: false,
     queryFn: async () => {
       const db = requireSupabase();
       const [view, create] = await Promise.all([
         db.rpc('has_permission', { p_key: 'company_leads.view' }),
         db.rpc('has_permission', { p_key: 'company_leads.create' }),
       ]);
-      if (view.error || create.error) throw view.error ?? create.error;
-      return view.data === true && create.data === true;
+      if (view.error) throw view.error;
+      return { view: view.data === true, create: view.data === true && !create.error && create.data === true };
     },
   });
-  const canCreateCompanyLead = demoMode || isManager || companyCreateAccess.data === true;
+  const canBookCompany = demoMode || isManager || companyBookingAccess.data?.view === true;
+  const canCreateCompanyLead = demoMode || isManager || companyBookingAccess.data?.create === true;
   const all = useAllSiteVisits();
   const { data: visits } = all;
   const myVisitCosts = useQuery({
     queryKey: ['mySiteVisitCosts', profile?.key],
     enabled: !!profile?.key && !demoMode && !isManager,
     queryFn: async () => {
-      const rows: { visit_id: string; amount: number }[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await requireSupabase().from('site_visit_cost_allocations')
-          .select('visit_id,amount').eq('agent_key', profile!.key).order('visit_id').range(offset, offset + 999);
-        if (error) throw error;
-        rows.push(...(data ?? []));
-        if ((data ?? []).length < 1000) return rows;
-      }
+      return allPages<{ visit_id: string; amount: number; charge_pool: string; charge_agent_key: string | null }>(
+        'staff-pipeline visit costs', (row) => row.visit_id, (from, to, exact) => requireSupabase()
+          .from('site_visit_cost_allocations').select('visit_id,amount,charge_pool,charge_agent_key', exact ? {count:'exact'} : undefined)
+          .eq('charge_pool','personal').eq('charge_agent_key',profile!.key).order('visit_id').range(from,to),
+      );
     },
   });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -102,6 +103,7 @@ export function SiteVisitsScreen() {
   const [registerWindow, setRegisterWindow] = useState({ key:'', limit:24 });
   const [formDownload, setFormDownload] = useState<{visitId:string; status:'preparing'|'started'|'error'} | null>(null);
   const [linkFilter, setLinkFilter] = useState('all');
+  const [poolFilter, setPoolFilter] = useState<VisitClientPool | 'all'>('all');
   const [siteFilter, setSiteFilter] = useState('');
   const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>('all');
   const period = usePeriodFilter();
@@ -120,8 +122,9 @@ export function SiteVisitsScreen() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'site_visits' }, () => {
         void queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
         void queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
+        void queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts', profile.key] });
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'site_visit_cost_allocations' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'weekly_visit_forms' }, () => {
         void queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts', profile.key] });
       }).subscribe();
     return () => { void db.removeChannel(channel); };
@@ -163,6 +166,7 @@ export function SiteVisitsScreen() {
     );
     return matchesQueue && (outcomeFilter === 'all' || outcomeFilter === outcome) &&
       (linkFilter === 'all' || (linkFilter === 'linked' ? !!v.leadId : !v.leadId)) &&
+      (poolFilter === 'all' || poolFilter === visitClientPool(v.clientPool, v.leadId)) &&
       (!siteFilter || v.site === siteFilter);
   });
 
@@ -177,9 +181,9 @@ export function SiteVisitsScreen() {
     };
   }, [countable, thisMonthKey]);
   const mySpend = useMemo(() => {
-    const owned = (visits ?? []).filter((visit) => visit.agentKey === profile?.key && !visit.deletedAt && visit.attended === true);
+    const owned = (visits ?? []).filter((visit) => belongsToPersonalVisitPool(visit, profile?.key) && !visit.deletedAt && visit.attended === true);
     const byId = new Map(owned.map((visit) => [visit.id, visit]));
-    const allocated = (myVisitCosts.data ?? []).filter((row) => byId.has(row.visit_id));
+    const allocated = (myVisitCosts.data ?? []).filter((row) => byId.has(row.visit_id) && matchesPersonalVisitCharge(row, profile?.key));
     return {
       attended: owned.length,
       costed: allocated.length,
@@ -188,7 +192,7 @@ export function SiteVisitsScreen() {
     };
   }, [visits, profile?.key, myVisitCosts.data, thisMonthKey]);
 
-  const viewKey = JSON.stringify([staffFilter,q,outcomeFilter,linkFilter,siteFilter,queueFilter,period.range]);
+  const viewKey = JSON.stringify([staffFilter,q,outcomeFilter,linkFilter,poolFilter,siteFilter,queueFilter,period.range]);
   const visibleLimit = registerWindow.key === viewKey ? registerWindow.limit : 24;
   const costsReady = all.isSuccess && myVisitCosts.isSuccess;
   return (
@@ -200,7 +204,14 @@ export function SiteVisitsScreen() {
             {register.isError ? 'Visit records unavailable' : register.isPending ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
           </p>
         </div>
-        <SiteVisitRouteLink className={styles.addBtn} href="/dashboard/site-visits/new">+ Log visit</SiteVisitRouteLink>
+        <div className={styles.bookingActions}>
+          {canBookCompany && <SiteVisitRouteLink className={styles.companyBookingBtn} href="/dashboard/site-visits/new?pool=company">
+            <Building2 size={16} aria-hidden="true" /> Book for a Company Lead
+          </SiteVisitRouteLink>}
+          <SiteVisitRouteLink className={styles.addBtn} href="/dashboard/site-visits/new">
+            <Plus size={16} aria-hidden="true" /> Log visit
+          </SiteVisitRouteLink>
+        </div>
       </div>
 
       <nav className={styles.quickActions} aria-label="Site visit analysis">
@@ -224,7 +235,7 @@ export function SiteVisitsScreen() {
       </nav>
 
       {!isManager && !demoMode && <section className={styles.mySpend} aria-label="My site visit spending">
-        <div><p className={styles.mySpendEyebrow}>My client visits</p><h2>Company spending on my attended visits</h2><p>Approved actual costs are split across everyone who attended that day. Visits without an approved cost remain unknown.</p></div>
+        <div><p className={styles.mySpendEyebrow}>My pipeline</p><h2>Approved spending on my pipeline visits</h2><p>Company Lead visits stay in the register for follow-up but are not charged to staff. Unlinked and unverified visits are also excluded here.</p></div>
         <div className={styles.mySpendNumbers}>
           <div><span>This month</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.thisMonth.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
           <div><span>All recorded dates</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.total.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
@@ -268,10 +279,10 @@ export function SiteVisitsScreen() {
         <input className={styles.search} aria-label="Search visits" placeholder="Search client name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <details className={styles.advancedFilters}>
-        <summary>More filters {staffFilter || outcomeFilter !== 'all' || linkFilter !== 'all' || siteFilter ? '· active' : ''}</summary>
+        <summary>More filters {staffFilter || outcomeFilter !== 'all' || linkFilter !== 'all' || poolFilter !== 'all' || siteFilter ? '· active' : ''}</summary>
         <div className={styles.filterRow}>
-        <select className={styles.staffSelect} aria-label="Filter staff" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
-          <option value="">All staff</option>
+        <select className={styles.staffSelect} aria-label="Filter by staff recorder" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
+          <option value="">All staff recorders</option>
           {(staff ?? []).filter((s) => s.role === 'agent').map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
         </select>
         <select className={styles.staffSelect} aria-label="Filter visit outcome" value={outcomeFilter} onChange={(e) => {setOutcomeFilter(e.target.value); if (e.target.value === 'cancelled') setQueueFilter('all');}}>
@@ -280,10 +291,14 @@ export function SiteVisitsScreen() {
         <select className={styles.staffSelect} aria-label="Filter lead link" value={linkFilter} onChange={(e) => setLinkFilter(e.target.value)}>
           <option value="all">All lead links</option><option value="linked">Linked lead</option><option value="unlinked">Unlinked visit</option>
         </select>
+        <select className={styles.staffSelect} aria-label="Filter visit ownership" value={poolFilter} onChange={(e) => setPoolFilter(e.target.value as VisitClientPool | 'all')}>
+          <option value="all">All ownership groups</option>
+          {(Object.keys(visitClientPoolLabels) as VisitClientPool[]).map((pool) => <option key={pool} value={pool}>{visitClientPoolLabels[pool]}</option>)}
+        </select>
         <select className={styles.staffSelect} aria-label="Filter site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)}>
           <option value="">All sites</option>{sites.map((site) => <option key={site} value={site}>{site}</option>)}
         </select>
-        {(query || staffFilter || outcomeFilter !== 'all' || linkFilter !== 'all' || siteFilter || queueFilter !== 'all') && <button type="button" className={styles.clearBtn} onClick={() => { setQuery(''); setStaffFilter(''); setOutcomeFilter('all'); setLinkFilter('all'); setSiteFilter(''); setQueueFilter('all'); }}>Clear filters</button>}
+        {(query || staffFilter || outcomeFilter !== 'all' || linkFilter !== 'all' || poolFilter !== 'all' || siteFilter || queueFilter !== 'all') && <button type="button" className={styles.clearBtn} onClick={() => { setQuery(''); setStaffFilter(''); setOutcomeFilter('all'); setLinkFilter('all'); setPoolFilter('all'); setSiteFilter(''); setQueueFilter('all'); }}>Clear filters</button>}
         </div>
       </details>
 
@@ -294,6 +309,8 @@ export function SiteVisitsScreen() {
       {register.isError && <div role="alert" className={styles.emptyMsg}>Could not verify the visit register. <button type="button" className={styles.clearBtn} onClick={() => void register.refetch()}>Retry</button></div>}
       {register.isSuccess && filtered.slice(0, visibleLimit).map((v) => {
         const isOpen = expanded.has(v.id);
+        const pool = visitClientPool(v.clientPool, v.leadId);
+        const mayOpenRecord = isManager || demoMode || v.agentKey === profile?.key;
         const visibleLeadOwner = v.leadId ? leadOwners.data?.[v.leadId] : undefined;
         const leadRoute = v.leadId && (demoMode || visibleLeadOwner === profile?.key || visibleLeadOwner === 'company' || isManager)
           ? (demoMode ? `/dashboard/pipeline/${v.leadId}` : leadDestination(v.leadId, visibleLeadOwner))
@@ -311,6 +328,7 @@ export function SiteVisitsScreen() {
               </span>
               <span className={styles.rowMain}>
                 <span className={styles.name}>{v.name}</span>
+                <span className={styles.meta}>{visitClientPoolLabels[pool]}</span>
                 {(v.site || v.plot) && <span className={styles.location}>{[v.site, v.plot].filter(Boolean).join(' · ')}</span>}
                 {(v.contact || v.agentName) && <span className={styles.meta}>{[v.contact, v.agentName].filter(Boolean).join(' · ')}</span>}
               </span>
@@ -322,7 +340,7 @@ export function SiteVisitsScreen() {
             {isOpen && (
               <div className={styles.detail} id={detailId}>
                 {v.deletedAt ? <p className={styles.detailValue}>This visit is cancelled and cannot be edited from the register.</p> : <>
-                <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visits/${encodeURIComponent(v.id)}`}>Open full visit record →</SiteVisitRouteLink>
+                {mayOpenRecord && <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visits/${encodeURIComponent(v.id)}`}>Open full visit record →</SiteVisitRouteLink>}
                 <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visit-authorization?date=${encodeURIComponent(v.visitDate)}`}>
                   View in Authorization on {v.visitDate} →
                 </SiteVisitRouteLink>
@@ -355,19 +373,19 @@ export function SiteVisitsScreen() {
                     View {leadOwners.data?.[v.leadId ?? ''] === 'company' ? 'Company Lead' : 'pipeline lead'} →
                   </button>
                 ) : v.leadId ? (
-                  <p className={styles.detailValue}>{leadOwners.isLoading ? 'Checking linked lead…' : 'Linked lead unavailable to this account. Open the visit record for its other details.'}</p>
+                  <p className={styles.detailValue}>{leadOwners.isLoading ? 'Checking linked lead…' : 'Linked lead unavailable to this account.'}</p>
                 ) : (v.agentKey === profile?.key || isManager) ? (<>
-                  <button
+                  {pool !== 'company' && <button
                     type="button"
                     className={styles.pdfRowBtn}
                     onClick={(e) => {
                       e.stopPropagation();
-                      navigate('/dashboard/pipeline/new', { state: { name: v.name, contact: v.contact, returnTo: '/dashboard/site-visits', siteVisitIdToLink: v.id } });
+                      navigate('/dashboard/pipeline/new', { state: { name: v.name, contact: v.contact, returnTo: '/dashboard/site-visits', siteVisitIdToLink: v.id, agentKeyOverride: v.agentKey, agentNameOverride: v.agentName } });
                     }}
                   >
-                    Add to my pipeline
-                  </button>
-                  {canCreateCompanyLead && <button
+                    {v.agentKey === profile?.key ? 'Add to my pipeline' : 'Add to recorder’s pipeline'}
+                  </button>}
+                  {pool !== 'personal' && canCreateCompanyLead && <button
                     type="button"
                     className={styles.pdfRowBtn}
                     onClick={(e) => {

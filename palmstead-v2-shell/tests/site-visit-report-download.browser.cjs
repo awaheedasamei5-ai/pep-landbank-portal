@@ -28,10 +28,13 @@ const visits = Array.from({length: 55}, (_, i) => ({
   id:id(100+i), agent_key:staff.agent_key, agent_name:staff.name,
   name:`Fixture client ${String(i+1).padStart(2,'0')}`, site:'Fictional Site',
   visit_date:'2026-11-12', attended:true, feedback_after:'Fixture notes',
-  lead_id:i===0 ? id(9000):null,
+  lead_id:i===0 ? id(9000):null, client_pool:'personal',
 })).concat({
   id:id(155), agent_key:other.agent_key, agent_name:other.name, name:'Colleague only visit',
-  site:'Other Fictional Site', visit_date:'2026-11-12', attended:false, lead_id:null,
+  site:'Other Fictional Site', visit_date:'2026-11-12', attended:false, lead_id:null, client_pool:'personal',
+},{
+  id:id(156), agent_key:staff.agent_key, agent_name:staff.name, name:'Company only fixture visit',
+  site:'Fictional Site', visit_date:'2026-11-12', attended:true, lead_id:null, client_pool:'company',
 });
 const payments = Array.from({length:1001}, (_, n)=>({
   id:id(10000+n), lead_id:id(9000), amount:n===1000?50.75:1, payment_date:'2026-11-13',
@@ -42,7 +45,7 @@ const payments = Array.from({length:1001}, (_, n)=>({
   const executablePath = process.env.PALMSTEAD_CHROMIUM_MODULE
     ? await (await import(process.env.PALMSTEAD_CHROMIUM_MODULE)).default.executablePath()
     : process.env.PALMSTEAD_CHROMIUM_EXECUTABLE;
-  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--renderer-process-limit=1'] });
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'] });
   try {
     for (const profile of [staff,manager]) {
       const session = { access_token:jwt, refresh_token:'local-only', token_type:'bearer', expires_in:3600, expires_at:expiry,
@@ -92,6 +95,11 @@ const payments = Array.from({length:1001}, (_, n)=>({
             if(fail&&offset===1000) return reply({message:'Fixture payment second page unavailable'},500);
             return pageRows(payments);
           }
+          if(table==='site_visit_cost_allocations'){
+            const wanted=url.searchParams.get('visit_id')??'';
+            return pageRows([{visit_id:id(100),agent_key:'lab-a',lead_id:id(9000),charge_pool:'personal',charge_agent_key:'lab-a',amount:25},
+              {visit_id:id(156),agent_key:'lab-a',lead_id:null,charge_pool:'company',charge_agent_key:null,amount:75}].filter(row=>wanted.includes(row.visit_id)));
+          }
           if(table==='leads') return pageRows([{id:id(9000),agent_key:'lab-a'}]);
           return pageRows([]);
         });
@@ -118,12 +126,18 @@ const payments = Array.from({length:1001}, (_, n)=>({
         await expect(page.locator('svg.recharts-surface').first()).toBeVisible();
         assert.deepEqual(chartWarnings,[]);
         const range=page.getByRole('navigation',{name:'Visit register pages'});
-        await expect(range).toContainText(profile===manager?'1–50 of 56 visits':'1–50 of 55 visits');
+        await expect(range).toContainText(profile===manager?'1–50 of 57 visits':'1–50 of 55 visits');
         const register=page.getByRole('table',{name:'Visit register'});
         await expect(register.getByText('Fixture client 55',{exact:true})).toHaveCount(0);
         await range.getByRole('button',{name:'Next'}).click();
         await expect(register.getByRole('link',{name:'Fixture client 55',exact:true})).toBeVisible();
         await expect(register.getByText('Colleague only visit',{exact:true})).toHaveCount(profile===manager?1:0);
+        await expect(register.getByText('Company only fixture visit',{exact:true})).toHaveCount(profile===manager?1:0);
+        if(profile===manager){
+          const ownership=page.getByRole('table',{name:'Visit ownership comparison'});
+          await expect(ownership.getByRole('row').filter({hasText:'Company Leads'})).toHaveCount(1);
+          await expect(page.getByRole('row').filter({hasText:'Company Leads'}).filter({hasText:'GHS 75.00'})).toHaveCount(1);
+        }
         await page.getByLabel('Compare previous equal-length period').check();
         await expect(exportButton).toBeEnabled({timeout:30000});
 
@@ -137,6 +151,7 @@ const payments = Array.from({length:1001}, (_, n)=>({
         const content=execFileSync('pdftotext',['-layout',filename,'-'],{encoding:'utf8'});
         for(const s of ['1,050.75','Fixture client 01','Fixture client 55','Previous equal-length period']) assert.ok(content.includes(s),s);
         assert.equal(content.includes('Colleague only visit'),profile===manager);
+        assert.equal(content.includes('Company only fixture visit'),profile===manager);
         assert.equal(content.includes('Authorization and logistics'),profile===manager);
         assert.ok(calls.some((c)=>c.table==='payments'&&c.offset===0&&c.exact&&c.order==='id.asc'));
         assert.ok(calls.some((c)=>c.table==='payments'&&c.offset===1000&&!c.exact));
