@@ -1,76 +1,22 @@
-/* Checklist-like registers inside the two existing Today and next lanes only.
-   Date, data, rows, permissions, and the neighboring finance chart are untouched. */
-.register.register {
-  min-inline-size: 0;
-  border: 1px solid var(--border);
-  border-radius: .7rem;
-  padding: 0;
-  background: var(--card);
-}
-.operations { --source-ink: var(--primary); --source-surface: var(--muted); }
-.visits { --source-ink: var(--accent-foreground); --source-surface: var(--accent); }
-.register .source {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  min-inline-size: 0;
-  margin: 0;
-  border-radius: .66rem .66rem 0 0;
-  padding: .52rem .72rem;
-  color: var(--source-ink);
-  background: var(--source-surface);
-  font-size: .74rem;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-.register .source svg { inline-size: 1rem; block-size: 1rem; flex: none; }
-.register .header {
-  margin: 0;
-  padding: .28rem .72rem;
-  border-block-end: 1px solid var(--border);
-  align-items: baseline;
-}
-.register .header a {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 44px;
-  max-inline-size: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  border-radius: .3rem;
-}
-.register .header h2 { min-inline-size: 0; overflow-wrap: anywhere; }
-.register .header + div { padding-block: .15rem .28rem; }
-.register .header + div > div > p { padding-inline: .72rem; }
-.register .header + div > div > div { margin-inline: .72rem; }
-
-.register .entry {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  align-items: start;
-  gap: .25rem .65rem;
-  min-block-size: 44px;
-  margin-inline: .35rem;
-  padding: .5rem .37rem;
-  border: 0;
-  border-block-end: 1px solid var(--border);
-  border-radius: .18rem;
-}
-.register li:last-child .entry { border-block-end-color: transparent; }
-.register .entry :is(span, time) {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-.register .entry :global(.truncate) {
-  overflow: visible;
-  white-space: normal;
-  text-overflow: clip;
-}
-.register :is(.entry, .header a):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-@media (max-width: 34rem) {
-  .register .entry { grid-template-columns: minmax(0, 1fr); }
-  .register .entry > span:last-child { text-align: start; }
-}
+.agenda { display:grid; gap:.65rem; min-inline-size:0; container-type:inline-size; }
+.agendaTitle { font-size:1.125rem; font-weight:680; letter-spacing:-.02em; }
+.grid { display:grid; grid-template-columns:minmax(0,1fr); gap:.85rem; align-items:stretch; }
+.panel { display:grid; grid-template-rows:auto 1fr auto; min-inline-size:0; border:1px solid var(--border); border-radius:.85rem; background:var(--card); overflow-wrap:anywhere; }
+.panelHead { display:flex; align-items:flex-start; gap:.65rem; min-inline-size:0; padding:.85rem; border-block-end:1px solid var(--border); }
+.panelHead p { color:var(--muted-foreground); font-size:.72rem; font-weight:650; }
+.panelHead h3 { font-size:1rem; font-weight:680; line-height:1.25; }
+.icon { flex:none; inline-size:2.2rem; block-size:2.2rem; display:grid; place-items:center; border-radius:.55rem; background:color-mix(in srgb,var(--primary) 12%,var(--card)); color:var(--primary); }
+.icon[data-kind="visits"] { color:var(--foreground); background:var(--muted); }
+.body ul { margin:0; padding:0; list-style:none; }
+.body li + li { border-block-start:1px solid var(--border); }
+.row { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:.2rem .7rem; min-block-size:44px; padding:.65rem .85rem; color:var(--foreground); font-size:.85rem; font-weight:560; }
+.row small, .row time { display:block; font-size:.75rem; font-weight:450; color:var(--muted-foreground); }
+.footer { border-block-start:1px solid var(--border); padding-inline:.65rem; }
+.footer a, .state button { display:inline-flex; gap:.4rem; align-items:center; min-block-size:44px; padding-inline:.2rem; color:var(--primary); font-weight:650; font-size:.81rem; }
+.state { padding:.65rem .85rem; color:var(--muted-foreground); font-size:.85rem; }
+.state button { text-decoration:underline; }
+.state button:disabled { opacity:.55; }
+.panel :is(a,button):focus-visible { outline:2px solid var(--ring); outline-offset:-2px; border-radius:.3rem; }
+@media (hover:hover) and (pointer:fine) { .row:hover { background:var(--muted); } .footer a:hover { text-decoration:underline; } }
+@container (width >= 28rem) { .row { grid-template-columns:minmax(0,1fr) minmax(6rem,auto); } }
+@container (width >= 44rem) { .grid[data-lanes="2"] { grid-template-columns:repeat(2,minmax(0,1fr)); } }
