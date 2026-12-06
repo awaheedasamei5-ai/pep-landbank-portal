@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
+import { RequestSettlementPanel } from "./request-settlement-panel";
 
 type Request = {
   id: string;
@@ -467,8 +468,18 @@ export function RequestsPanel() {
                   {selected.approved_budget_revision
                     ? ` against budget revision ${selected.approved_budget_revision}`
                     : ""}
-                  . This is a commitment; no bank or cash payment has been recorded.
+                  . This approval is a commitment. See the payment history below for any recorded disbursement.
                 </p>
+              )}
+              {selected.status === "approved" && data && (
+                <RequestSettlementPanel
+                  key={selected.id}
+                  request={selected}
+                  financeHead={Boolean(financeHead)}
+                  manager={management}
+                  userId={data.userId}
+                  person={person}
+                />
               )}
             </>
           )}
@@ -477,3 +488,4 @@ export function RequestsPanel() {
     </div>
   );
 }
+
