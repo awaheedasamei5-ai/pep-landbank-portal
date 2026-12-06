@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
+import { checkReceiptText, type ReceiptCheck } from "./receipt-check";
 
 type Advance = {
   id: string; request_id: string; source_vault_id: string; amount: number;
@@ -42,6 +43,17 @@ const cents = (n: number) => Math.round(n * 100);
 const amountValid = (s: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(s) && Number(s) > 0;
 const extension: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" };
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" });
+
+function CheckFindings({ check }: { check: ReceiptCheck }) {
+  const label = (value: ReceiptCheck["amount"]) => value === "found" ? "Found in document" : value === "not_found" ? "Not found; inspect original" : "Unreadable; inspect original";
+  return <div className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm" role="status">
+    <p className="font-medium">Document reading aid</p>
+    <p className="text-muted-foreground">Reading can miss faded print or mistake line items for totals. Compare the original before accepting an expense.</p>
+    <div className="grid gap-1 sm:grid-cols-3"><p>Amount: {label(check.amount)}</p><p>Merchant: {label(check.merchant)}</p><p>Reference: {label(check.reference)}</p></div>
+    {check.visibleAmounts.length > 0 && <p>Currency amounts seen: {check.visibleAmounts.map(money).join(", ")}</p>}
+    <details><summary className="cursor-pointer">Show extracted text</summary><pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{check.text || "No text recognized."}</pre></details>
+  </div>;
+}
 
 async function uploadProof(requestId: string, file: File) {
   const sb = requireSupabase();
@@ -78,6 +90,9 @@ export function RequestSettlementPanel({ request, department, events, financeHea
   const [merchant, setMerchant] = useState("");
   const [receiptReference, setReceiptReference] = useState("");
   const [receiptProof, setReceiptProof] = useState<File | null>(null);
+  const [receiptText, setReceiptText] = useState<string | null>(null);
+  const [reviewText, setReviewText] = useState<{ id: string; text: string } | null>(null);
+  const [readingReceipt, setReadingReceipt] = useState(false);
   const [receiptFileKey, setReceiptFileKey] = useState(0);
   const [reviewId, setReviewId] = useState("");
   const [reviewNote, setReviewNote] = useState("");
@@ -136,6 +151,32 @@ export function RequestSettlementPanel({ request, department, events, financeHea
     && cents(Number(receiptAmount)) <= availableForReceipt(selectedAdvance)
     && expenseDate >= selectedAdvance.paid_on && expenseDate <= today()
     && merchant.trim().length >= 2 && receiptReference.trim().length >= 4 && validFile(receiptProof));
+  const draftCheck = receiptText === null ? null : checkReceiptText(receiptText, {
+    amount: Number(receiptAmount), merchant, reference: receiptReference,
+  });
+  const reviewedReceipt = data?.receipts.find((r) => r.id === reviewId);
+  const managementCheck = reviewText?.id === reviewId && reviewedReceipt
+    ? checkReceiptText(reviewText.text, { amount: Number(reviewedReceipt.amount), merchant: reviewedReceipt.merchant, reference: reviewedReceipt.receipt_reference }) : null;
+  const readDraftReceipt = async () => {
+    if (!receiptProof || readingReceipt) return;
+    setReadingReceipt(true); setReceiptText(null);
+    try {
+      const { readReceiptText } = await import("./receipt-reader");
+      setReceiptText(await readReceiptText(receiptProof));
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Receipt could not be read. Check the original manually."); }
+    finally { setReadingReceipt(false); }
+  };
+  const readReviewReceipt = async () => {
+    if (!reviewedReceipt || readingReceipt) return;
+    setReadingReceipt(true); setReviewText(null);
+    try {
+      const result = await requireSupabase().storage.from("finance-request-proofs").download(reviewedReceipt.receipt_path);
+      if (result.error || !result.data) throw result.error ?? new Error("Receipt file unavailable.");
+      const { readReceiptText } = await import("./receipt-reader");
+      setReviewText({ id: reviewedReceipt.id, text: await readReceiptText(result.data) });
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Receipt could not be read. Check the original manually."); }
+    finally { setReadingReceipt(false); }
+  };
   const refresh = async () => {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["finance-request-settlement", request.id] }),
@@ -191,7 +232,7 @@ export function RequestSettlementPanel({ request, department, events, financeHea
     },
     onSuccess: async () => {
       await refresh(); setReceiptAmount(""); setMerchant(""); setReceiptReference("");
-      setReceiptProof(null); setReceiptFileKey((n) => n + 1);
+      setReceiptProof(null); setReceiptText(null); setReceiptFileKey((n) => n + 1);
       setMessage("Receipt submitted for Management review. The advance remains open until accepted.");
     },
     onError: (error) => setMessage(error instanceof Error ? error.message : "Receipt could not be submitted."),
@@ -206,7 +247,7 @@ export function RequestSettlementPanel({ request, department, events, financeHea
       return action;
     },
     onSuccess: async (action) => {
-      await refresh(); setReviewId(""); setReviewNote("");
+      await refresh(); setReviewId(""); setReviewNote(""); setReviewText(null);
       setMessage(action === "accept" ? "Receipt accepted and the advance retired as an expense." : "Receipt rejected; the advance remains open.");
     },
     onError: (error) => setMessage(error instanceof Error ? error.message : "Review could not be saved."),
@@ -341,8 +382,11 @@ export function RequestSettlementPanel({ request, department, events, financeHea
             <div className="space-y-1"><Label htmlFor="request-receipt-date">Expense date</Label><Input id="request-receipt-date" type="date" min={selectedAdvance?.paid_on} max={today()} value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} required /></div>
             <div className="space-y-1"><Label htmlFor="request-receipt-merchant">Merchant</Label><Input id="request-receipt-merchant" value={merchant} onChange={(e) => setMerchant(e.target.value)} minLength={2} maxLength={200} required /></div>
             <div className="space-y-1"><Label htmlFor="request-receipt-reference">Receipt number or reference</Label><Input id="request-receipt-reference" value={receiptReference} onChange={(e) => setReceiptReference(e.target.value)} minLength={4} maxLength={200} required /></div>
-            <div className="space-y-1"><Label htmlFor="request-receipt-file">Receipt (PDF, JPEG or PNG, up to 5 MB)</Label><Input key={receiptFileKey} id="request-receipt-file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(e) => setReceiptProof(e.target.files?.[0] ?? null)} required /></div>
-          </div><Button disabled={!receiptValid || submitReceipt.isPending}>{submitReceipt.isPending ? "Submitting…" : "Submit receipt for review"}</Button>
+            <div className="space-y-1"><Label htmlFor="request-receipt-file">Receipt (PDF, JPEG or PNG, up to 5 MB)</Label><Input key={receiptFileKey} id="request-receipt-file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(e) => { setReceiptProof(e.target.files?.[0] ?? null); setReceiptText(null); }} required /></div>
+          </div>
+          {receiptProof && <Button type="button" variant="outline" disabled={readingReceipt || !validFile(receiptProof)} onClick={readDraftReceipt}>{readingReceipt ? "Reading on this device…" : "Read receipt and check entries"}</Button>}
+          {draftCheck && <CheckFindings check={draftCheck} />}
+          <Button disabled={!receiptValid || submitReceipt.isPending}>{submitReceipt.isPending ? "Submitting…" : "Submit receipt for review"}</Button>
         </form>}
         <section className="space-y-3"><h4 className="font-medium">Receipt reviews</h4>
           {data.receipts.length === 0 && <p className="text-sm text-muted-foreground">No receipts submitted yet.</p>}
@@ -351,16 +395,19 @@ export function RequestSettlementPanel({ request, department, events, financeHea
             <p className="text-muted-foreground">Expense {r.expense_date} · {r.receipt_reference} · submitted by {person(r.submitted_by)} on {new Date(r.submitted_at).toLocaleString()}</p>
             {r.reviewed_at && <p>Reviewed by {person(r.reviewed_by ?? "")} on {new Date(r.reviewed_at).toLocaleString()}: {r.review_note}</p>}
             <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => downloadProof(r.receipt_path).catch((e) => setMessage(e instanceof Error ? e.message : "Receipt unavailable."))}>View receipt</Button>
-              {manager && r.status === "pending" && r.submitted_by !== userId && <Button size="sm" variant="outline" onClick={() => setReviewId(r.id)}>Review</Button>}
+          {manager && r.status === "pending" && r.submitted_by !== userId && <Button size="sm" variant="outline" onClick={() => { setReviewId(r.id); setReviewText(null); }}>Review</Button>}
             </div>
           </div>)}
         </section>
         {reviewId && <div className="space-y-3 rounded-lg border p-4"><h4 className="font-medium">Review submitted receipt</h4>
-          <p className="text-sm text-muted-foreground">Compare the attached receipt with the request, paid amount, merchant, date and reference. The system does not automatically approve documents.</p>
+          <p className="text-sm text-muted-foreground">Compare the attached receipt with the request, paid amount, merchant, date and reference. Document reading is an aid; Management makes the decision.</p>
+          <p className="text-sm">Request: {request.purpose} · approved {money(Number(request.amount))} · paid advance {reviewedReceipt ? money(Number(data.advances.find((a) => a.id === reviewedReceipt.advance_id)?.amount ?? 0)) : "-"}</p>
+          <Button type="button" variant="outline" disabled={readingReceipt} onClick={readReviewReceipt}>{readingReceipt ? "Reading on this device…" : "Read receipt and check entries"}</Button>
+          {managementCheck && <CheckFindings check={managementCheck} />}
           <Label htmlFor="request-review-note">Review findings</Label><Input id="request-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} minLength={8} maxLength={1000} />
           <div className="flex flex-wrap gap-2"><Button disabled={reviewReceipt.isPending || reviewNote.trim().length < 8} onClick={() => reviewReceipt.mutate("accept")}>Accept and retire</Button>
             <Button variant="destructive" disabled={reviewReceipt.isPending || reviewNote.trim().length < 8} onClick={() => reviewReceipt.mutate("reject")}>Reject</Button>
-            <Button variant="outline" onClick={() => setReviewId("")}>Cancel</Button></div>
+            <Button variant="outline" onClick={() => { setReviewId(""); setReviewText(null); }}>Cancel</Button></div>
         </div>}
       </>}
     </CardContent>
