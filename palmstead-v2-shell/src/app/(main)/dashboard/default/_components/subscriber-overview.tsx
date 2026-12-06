@@ -36,11 +36,14 @@ export function SubscriberOverview() {
   const plotted = segments.filter(({amount}) => amount > 0);
   const total = plotted.reduce((sum,{amount}) => sum + amount,0);
   const active = segments.find(({ key }) => key === selected) ?? plotted[0] ?? segments[0];
+  const shownRings = plotted.slice(0,4);
+  const rings = active && active.amount > 0 && !shownRings.some(({key}) => key === active.key) ? [...shownRings.slice(0,3),active] : shownRings;
   const ready = isReady && !isLoading && !isError;
   const renderChoice = (segment: (typeof segments)[number]) => (
     <li key={segment.key}>
       <button type="button" aria-label={`${segment.name}: ${segment.value}`} aria-pressed={active?.key === segment.key} onClick={() => setSelected(segment.key)}>
-        <span className={styles.pipelineSwatch} aria-hidden="true" style={{ backgroundColor:segment.color }} />{segment.label}
+        <span className={styles.pipelineSwatch} aria-hidden="true" style={{ backgroundColor:segment.color }} /><span className={styles.pipelineName}>{segment.label}</span>
+        <span className={styles.pipelineShare}>{percentage(segment.amount,total)}</span>
       </button>
     </li>
   );
@@ -61,13 +64,29 @@ export function SubscriberOverview() {
             <strong>{data ? mode === "team" ? ghs(data.pipelineValue) : data.totalLeads.toLocaleString("en-GH") : "Unavailable"}</strong>
           </div>
           <div className={styles.pipelineBalance}>
-            {total > 0 && <div className={styles.pipelineBar} aria-hidden="true">
-              {plotted.map(({key,color,amount}) => <span key={key} style={{backgroundColor:color, flexGrow:amount, opacity:active?.key === key ? 1 : .68}} />)}
-            </div>}
+            {total > 0 && (
+              <div className={styles.pipelineChart} aria-hidden="true">
+                <svg viewBox="0 0 160 160" xmlns="http://www.w3.org/2000/svg">
+                  {rings.map(({key,color,amount},index) => {
+                    const radius = 68 - index * 10;
+                    const share = amount / total * 100;
+                    return <g key={key}>
+                      <circle cx="80" cy="80" r={radius} fill="none" stroke="currentColor" strokeWidth="6" className={styles.pipelineTrack} />
+                      <circle cx="80" cy="80" r={radius} fill="none" stroke={color} strokeWidth="6" pathLength="100"
+                        strokeDasharray={`${share} 100`} strokeLinecap="round" transform="rotate(-90 80 80)" opacity={active?.key === key ? 1 : .67} />
+                    </g>;
+                  })}
+                </svg>
+                <div className={styles.pipelineChartCenter}>
+                  <strong>{active ? percentage(active.amount,total) : "—"}</strong>
+                  <span>of total</span>
+                </div>
+              </div>
+            )}
             {segments.length > 0 ? <>
-              <ul className={styles.pipelineChoices} aria-label={mode === "team" ? "Pipeline value by person" : "Leads by stage"}>{segments.slice(0,5).map(renderChoice)}</ul>
+              <ul className={styles.pipelineChoices} aria-label={mode === "team" ? "Pipeline value by person" : "Leads by stage"}>{segments.slice(0,4).map(renderChoice)}</ul>
               {active && <p className={styles.pipelineRead}><span>{active.name}</span><strong>{active.value}{total > 0 && ` · ${percentage(active.amount,total)}`}</strong></p>}
-              {segments.length > 5 && <details className={styles.pipelineMore}><summary>More {mode === "team" ? "people" : "stages"} ({segments.length - 5})</summary><ul>{segments.slice(5).map(renderChoice)}</ul></details>}
+              {segments.length > 4 && <details className={styles.pipelineMore}><summary>More {mode === "team" ? "people" : "stages"} ({segments.length - 4})</summary><ul>{segments.slice(4).map(renderChoice)}</ul></details>}
             </> : <p className={styles.pipelineStatus}>No pipeline data yet.</p>}
           </div>
         </div>

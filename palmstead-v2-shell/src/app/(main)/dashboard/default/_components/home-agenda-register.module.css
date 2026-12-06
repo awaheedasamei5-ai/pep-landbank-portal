@@ -32,3 +32,18 @@
 .workspaceLinks { display:flex; flex-wrap:wrap; gap:.1rem .95rem; margin-block-start:.15rem; border-block:1px solid var(--border); }
 .workspaceLinks a { display:inline-flex; align-items:center; gap:.35rem; min-block-size:44px; font-size:.81rem; }
 .workspaceLinks a:focus-visible, .workspaceGreeting a:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+/* Phone Home is a short agenda, not two desktop cards stacked. */
+@media (width < 44rem) {
+  .workspaceIntro { padding-block:.25rem; }
+  .workspaceGreeting h2 { font-size:1.25rem; line-height:1.2; }
+  .workspaceLinks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .65rem; }
+  .workspaceLinks a { min-inline-size:0; overflow-wrap:anywhere; }
+  .workspaceLinks a svg { flex:none; }
+  .agenda .grid { display:block; }
+  .agenda .panel { display:block; border:0; border-block-end:1px solid var(--border); border-radius:0; background:transparent; }
+  .agenda .panelHead { padding:.7rem 0 .45rem; background:transparent; border:0; border-radius:0; }
+  .agenda .row { padding:.6rem .12rem .6rem .88rem; border-inline-start:2px solid var(--border); }
+  .agenda .body li + li { border-block-start:0; }
+  .agenda .body li:not(:last-child) { border-block-end:1px solid var(--border); }
+  .agenda .footer { padding-inline:0; border-block-start:0; }
+}
