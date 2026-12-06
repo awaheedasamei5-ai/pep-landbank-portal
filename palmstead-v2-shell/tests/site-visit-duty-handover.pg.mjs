@@ -42,6 +42,7 @@ try {
  await ap('20261205201500_site_visit_automatic_duty_assignment.sql');
  await ap('20261205211000_site_visit_assigned_private_reports.sql');
  await ap('20261205212000_site_visit_private_reports_for_earned_leave.sql');
+ await ap('20261205235900_site_visit_holiday_leave_credit.sql');
  await ap('20261205235200_site_visit_duty_handover.sql');
  const date=(await one("select ((now() at time zone 'Africa/Accra')::date+10)::text d")).d;
  const booking=uid(34), otherBooking=uid(35);
@@ -66,6 +67,22 @@ try {
  assert.equal((await one("select status from public.site_visit_manager_duties where id=$1",[old])).status,'scheduled');
  await db.query("insert into public.profiles values($1,'c','C',true,'agent')",[C]);
  await db.query("insert into public.site_visit_duty_managers(profile_id,assigned_by) values($1,$2)",[C,M]);
+ // An approved Site Visit leave date is a conflict just like ordinary leave.
+ const earnedLeaveId=uid(36);
+ await db.query("insert into public.site_visit_comp_leave_requests(id,manager_id,leave_date,reason,status,decided_at,decided_by) values($1,$2,$3,'Fictional earned leave','approved',now(),$4)",[earnedLeaveId,C,date,M]);
+ await db.exec('set role authenticated'); await at(M);
+ assert.equal((await options()).options.length,0);
+ await assert.rejects(send(1,C),{code:'23514'});
+ await db.exec('reset role');
+ assert.equal((await one("select status from public.site_visit_manager_duties where id=$1",[old])).status,'scheduled');
+ await db.query("delete from public.site_visit_comp_leave_requests where id=$1",[earnedLeaveId]);
+ await db.exec('set role authenticated'); await at(M);
+ const otherDuty=(await one("select public.site_visit_assign_duty('c',$1,'Another booked site','Fixture conflict') id",[date])).id;
+ assert.equal((await options()).options.length,0);
+ await assert.rejects(send(1,C),{code:'23514'});
+ await one("select public.site_visit_cancel_duty($1,'Remove the independent test duty')",[otherDuty]);
+ await db.exec('reset role');
+
  await db.query("update public.site_visits set attended=true where id=$1",[booking]);
  await db.exec('set role authenticated'); await at(M);
  assert.equal(await options(),null);
