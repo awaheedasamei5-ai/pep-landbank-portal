@@ -89,11 +89,11 @@ test('expenses include every visible page without broadening recorder scope', as
 
 test('payroll lines are complete before adding earnings and deductions', async t => {
   const runs = all(76).map(id=>({id,period:'2026-12',status:'finalized'}));
-  const lines = all(1001).map(id=>({id,payroll_run_id:runs[0].id,staff_name:'Fixture Staff',component_type:'earning',amount:4}));
-  lines.push({id:'zz',payroll_run_id:runs[0].id,staff_name:'Fixture Staff',component_type:'deduction',amount:1});
+  const lines = all(1001).map(id=>({id,payroll_run_id:runs[0].id,payroll_staff_id:'fixture-payee',staff_name:'Fixture Staff',component_type:'earning',amount:4}));
+  lines.push({id:'zz',payroll_run_id:runs[0].id,payroll_staff_id:'fixture-payee',staff_name:'Fixture Staff',component_type:'deduction',amount:1});
   const seen=install(t,{payroll_runs:runs,payroll_run_lines:lines});
   const rows=await execute(usePayrollReport(range,true));
-  assert.deepEqual(rows,[{period:'2026-12',staffName:'Fixture Staff',net:4003,status:'finalized'}]);
+  assert.deepEqual(rows,[{period:'2026-12',staffKey:'fixture-payee',staffName:'Fixture Staff',net:4003,status:'finalized'}]);
   assert.equal(seen.filter(s=>s.table==='payroll_run_lines').length,6);
 });
 
@@ -103,6 +103,7 @@ test('Commission pages keep the existing month and calculation, skipping zero to
   const seen=install(t,{get_commission_breakdown:staff});
   const rows=await execute(useCommissionReport(range,true));
   assert.equal(rows.length,500);
+  assert.equal(rows[0].agentKey,'00001');
   assert.equal(rows.reduce((s,r)=>s+r.total,0),2000);
   assert.equal(seen.length,3);
   assert.ok(seen.every(s=>s.orders.join(',')==='agent_key'));
@@ -138,5 +139,44 @@ test('a mixed Finance summary cannot save if only one source changes while gener
     return {collected:200,expenses:20};
   },save:()=>{saves++;}}),/changed while/);
   assert.equal(saves,0);
+});
+
+test('same-name staff stay separate, and a name containing colons is preserved', async t => {
+  const run={id:'fixture-run',period:'2026-12',status:'finalized'};
+  const lines=[
+    {id:'a',payroll_staff_id:'fixture-a',component_type:'earning',amount:120},
+    {id:'b',payroll_staff_id:'fixture-a',component_type:'deduction',amount:20},
+    {id:'c',payroll_staff_id:'fixture-b',component_type:'earning',amount:200},
+  ].map(line=>({...line,payroll_run_id:run.id,staff_name:'Sam :: Fixture'}));
+  install(t,{payroll_runs:[run],payroll_run_lines:lines});
+  const rows=await execute(usePayrollReport(range,true));
+  assert.deepEqual(rows,[{period:'2026-12',staffKey:'fixture-a',staffName:'Sam :: Fixture',net:100,status:'finalized'},
+    {period:'2026-12',staffKey:'fixture-b',staffName:'Sam :: Fixture',net:200,status:'finalized'}]);
+});
+
+test('payroll refuses to export a line with no verified payee key', async t => {
+  const run={id:'fixture-run',period:'2026-12',status:'finalized'};
+  install(t,{payroll_runs:[run],payroll_run_lines:[{id:'a',payroll_run_id:run.id,payroll_staff_id:null,staff_name:'Fixture',component_type:'earning',amount:100}]});
+  await assert.rejects(execute(usePayrollReport(range,true)),/verified/);
+});
+
+
+test('actual Payroll, Commission and Summary PDFs preserve two fictional same-name payees',async()=>{
+  const {buildPayrollReportPdf,buildCommissionReportRangePdf,buildSummaryReportPdf}=
+    await import('../src/app/(main)/dashboard/finance/_components/reports-pdf.ts');
+  const a='fixture-key-05050501', b='fixture-key-05050502';
+  const payroll=[{period:'2026-12',staffKey:a,staffName:'Sam Example',net:100,status:'signed_off'},
+    {period:'2026-12',staffKey:b,staffName:'Sam Example',net:200,status:'paid'}];
+  const commission=[{month:'2026-12',agentKey:a,agentName:'Sam Example',personal:10,poolShare:0,total:10},
+    {month:'2026-12',agentKey:b,agentName:'Sam Example',personal:20,poolShare:0,total:20}];
+  for (const doc of await Promise.all([
+    buildPayrollReportPdf(range,payroll,'Fiction only','Fixture',null),
+    buildCommissionReportRangePdf(range,commission,'Fiction only','Fixture',null),
+    buildSummaryReportPdf(range,[],[],commission,payroll,'Fiction only','Fixture',null),
+  ])) {
+    const pdf=doc.output();
+    assert.ok(pdf.includes('Sam Example [05050501]'));
+    assert.ok(pdf.includes('Sam Example [05050502]'));
+  }
 });
 test.after(()=>resolution.deregister());
