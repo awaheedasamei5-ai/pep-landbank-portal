@@ -156,9 +156,11 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
 }
 
 function LogPaymentDialog({
+  canLog,
   canManage,
   callerRole,
 }: {
+  canLog: boolean;
   canManage: boolean;
   callerRole: "agent" | "manager" | undefined;
 }) {
@@ -182,7 +184,8 @@ function LogPaymentDialog({
 
   const { data: leads, isFetching: searching, isError: searchFailed, refetch: retrySearch } = useLeadSearch(
     search,
-    canManage && open && !selectedLead,
+    canLog && open && !selectedLead,
+    canManage ? undefined : useAuthStore.getState().profile?.key,
   );
   const logPayment = useLogPayment(callerRole);
   const proofCheck = useMemo(() => proofText === null ? null : checkReceiptText(proofText, {
@@ -255,7 +258,7 @@ function LogPaymentDialog({
     }
   }
 
-  if (!canManage) return null;
+  if (!canLog) return null;
 
   return (
     <Dialog
@@ -881,7 +884,7 @@ export function PaymentsPanel() {
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
         </div>
-        <LogPaymentDialog canManage={logPermission.data === true || !!canManage} callerRole={profile?.role} />
+        <LogPaymentDialog canLog={logPermission.data === true || !!canManage} canManage={!!canManage} callerRole={profile?.role} />
       </div>
 
       {showRecords && manager && (
