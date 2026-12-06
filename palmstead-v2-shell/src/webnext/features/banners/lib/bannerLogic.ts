@@ -169,6 +169,7 @@ export interface LeafletMarker {
   bindPopup(html: string): void;
   on(event: 'click', callback: () => void): LeafletMarker;
   setStyle(style: Record<string, unknown>): void;
+  remove(): void;
 }
 export interface LeafletPolyline {
   addTo(map: LeafletMapInstance): LeafletPolyline;

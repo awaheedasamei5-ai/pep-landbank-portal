@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Bell, Compass, MapPin, Route } from "lucide-react";
 import {
   BANNER_STATUS,
@@ -35,6 +35,7 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapAttempt, setMapAttempt] = useState(0);
+  const [initialPoints, setInitialPoints] = useState<[number, number][] | null>(null);
   const [appearance, setAppearance] = useState<MapAppearance>("atlas");
   const [locatedId, setLocatedId] = useState("");
   const [routeLinks, setRouteLinks] = useState<{ label: string; url: string }[]>([]);
@@ -47,19 +48,19 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const [watchRetry, setWatchRetry] = useState(0);
   const alertedRef = useRef<Set<string>>(new Set());
 
-  const withCoords = banners.filter((b) => validBannerCoordinates(b.lat, b.lng));
+  const withCoords = useMemo(() => banners.filter((b) => validBannerCoordinates(b.lat, b.lng)), [banners]);
   const noCoords = banners.filter((b) => b.lat == null || b.lng == null).length;
   const invalidCoords = banners.length - withCoords.length - noCoords;
   const areas = Array.from(new Set(banners.map((b) => b.area).filter(Boolean))).sort();
-  const shown = withCoords.filter(
+  const shown = useMemo(() => withCoords.filter(
     (b) => (areaFilter === "All areas" || b.area === areaFilter) && (!statusFilter || b.status === statusFilter),
-  );
+  ), [areaFilter, statusFilter, withCoords]);
   const located = shown.find((banner) => banner.id === locatedId);
-  const shownPoints: [number, number][] = shown.map((banner) => [banner.lat!, banner.lng!]);
+  const shownPoints = useMemo(() => shown.map((banner): [number, number] => [banner.lat!, banner.lng!]), [shown]);
   const locateBanner = (banner: Banner) => mapRef.current?.setView([banner.lat!, banner.lng!], 15, { animate: false });
-  const selected = selectedIds
+  const selected = useMemo(() => selectedIds
     .map((id) => withCoords.find((banner) => banner.id === id))
-    .filter((banner): banner is Banner => !!banner);
+    .filter((banner): banner is Banner => !!banner), [selectedIds, withCoords]);
   const legs = stopLegs(selected);
   const totalKm = legs.reduce((sum, leg) => sum + (leg.distanceKm ?? 0), 0);
   const distances = fieldPosition
@@ -155,92 +156,81 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   }
 
   useEffect(() => {
-    selectedRef.current = new Set(selectedIds);
-    for (const [id, { marker, color }] of markersRef.current) {
-      marker.setStyle({
-        radius: selectedRef.current.has(id) ? 12 : 8,
-        color: selectedRef.current.has(id) ? "#f5b51b" : "#fff",
-        weight: selectedRef.current.has(id) ? 4 : 2,
-        fillColor: color,
-      });
-    }
-    if (mapRef.current && window.L) {
-      if (routeLineRef.current) mapRef.current.removeLayer(routeLineRef.current);
-      routeLineRef.current =
-        selected.length > 1
-          ? window.L.polyline(
-              selected.map((banner) => [banner.lat!, banner.lng!] as [number, number]),
-              { color: "#f5b51b", weight: 3, dashArray: "7 6" },
-            ).addTo(mapRef.current)
-          : null;
-    }
-  }, [selectedIds, banners]);
+    if (!initialPoints && shownPoints.length) setInitialPoints(shownPoints);
+  }, [initialPoints, shownPoints]);
 
   useEffect(() => {
+    if (!initialPoints) return;
     let cancelled = false;
     setMapReady(false);
     setMapError(null);
-    if (!shown.length) return;
-    ensureLeafletLoaded()
-      .then(() => {
-        if (cancelled || !containerRef.current || !window.L) return;
-        if (mapRef.current) {
-          mapRef.current.remove();
-          mapRef.current = null;
-        }
-        markersRef.current.clear();
-        routeLineRef.current = null;
-        const center: [number, number] = [shown[0].lat!, shown[0].lng!];
-        const map = window.L.map(containerRef.current, {
-          zoomControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, scrollWheelZoom: false,
-        }).setView(center, 12);
-        mapRef.current = map;
-        const tiles = window.L.tileLayer(bannerTileUrl, bannerTileOptions);
-        tiles.on("tileerror", () => { if (!cancelled) setMapError("Some map tiles did not load."); });
-        tiles.addTo(map);
-        shown.forEach((b) => {
-          const st = BANNER_STATUS[b.status] || BANNER_STATUS.placed;
-          const fillColor = colorMode === "area" ? bannerAreaColor(b.area, banners) : st.color;
-          const isSelected = selectedRef.current.has(b.id);
-          const marker = window
-            .L!.circleMarker([b.lat!, b.lng!], {
-              radius: isSelected ? 12 : 8,
-              color: isSelected ? "#f5b51b" : "#fff",
-              weight: isSelected ? 4 : 2,
-              fillColor,
-              fillOpacity: 0.9,
-            })
-            .addTo(map);
-          marker.bindPopup(
-            `<b>${escapeHtml(b.name)}</b><br>${escapeHtml(b.area)}<br>${escapeHtml(st.label)}<br><a href="${directionsUrl(b.lat!, b.lng!)}" target="_blank" rel="noopener">Directions →</a>`,
-          );
-          marker.on("click", () => toggleStop(b.id));
-          markersRef.current.set(b.id, { marker, color: fillColor });
-        });
-        const selectedPoints = [...selectedRef.current]
-          .map((id) => banners.find((banner) => banner.id === id))
-          .filter((banner): banner is Banner => !!banner && validBannerCoordinates(banner.lat, banner.lng));
-        if (selectedPoints.length > 1) {
-          routeLineRef.current = window.L.polyline(
-            selectedPoints.map((banner) => [banner.lat!, banner.lng!] as [number, number]),
-            { color: "#f5b51b", weight: 3, dashArray: "7 6" },
-          ).addTo(map);
-        }
-        fitBannerPins(map, window.L, shownPoints);
-        setMapReady(true);
-      })
-      .catch(() => { if (!cancelled) setMapError("Could not open the map."); });
+    ensureLeafletLoaded().then(() => {
+      if (cancelled || !containerRef.current || !window.L) return;
+      const leaflet = window.L;
+      const map = leaflet.map(containerRef.current, {
+        zoomControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, scrollWheelZoom: false,
+      }).setView(initialPoints[0], 12);
+      mapRef.current = map;
+      const tiles = leaflet.tileLayer(bannerTileUrl, bannerTileOptions);
+      tiles.on("tileerror", () => { if (!cancelled) setMapError("Some map tiles did not load."); });
+      tiles.addTo(map);
+      fitBannerPins(map, leaflet, initialPoints);
+      setMapReady(true);
+    }).catch(() => { if (!cancelled) setMapError("Could not open the map."); });
     return () => {
       cancelled = true;
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-      markersRef.current.clear();
+      mapRef.current?.remove();
+      mapRef.current = null;
       routeLineRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-runs on banner list, colour mode, or filter changes, not on every render
-  }, [banners, colorMode, areaFilter, statusFilter, mapAttempt]);
+  }, [initialPoints, mapAttempt]);
+
+  // Update route overlays without resetting the camera or rebuilding the tile layer.
+  useEffect(() => {
+    selectedRef.current = new Set(selectedIds);
+    for (const [id, { marker, color }] of markersRef.current) {
+      const active = selectedRef.current.has(id);
+      marker.setStyle({ radius: active ? 12 : 8, color: active ? "#f5b51b" : "#fff", weight: active ? 4 : 2, fillColor: color });
+    }
+    const map = mapRef.current;
+    const leaflet = window.L;
+    if (!mapReady || !map || !leaflet) return;
+    const route = selected.length > 1 ? leaflet.polyline(
+      selected.map((banner): [number, number] => [banner.lat!, banner.lng!]),
+      { color: "#f5b51b", weight: 3, dashArray: "7 6" },
+    ).addTo(map) : null;
+    routeLineRef.current = route;
+    return () => {
+      if (route && mapRef.current === map) map.removeLayer(route);
+      if (routeLineRef.current === route) routeLineRef.current = null;
+    };
+  }, [selected, selectedIds, mapReady, mapAttempt]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const leaflet = window.L;
+    if (!mapReady || !map || !leaflet) return;
+    const markers = markersRef.current;
+    for (const b of shown) {
+      const st = BANNER_STATUS[b.status] || BANNER_STATUS.placed;
+      const fillColor = colorMode === "area" ? bannerAreaColor(b.area, banners) : st.color;
+      const active = selectedRef.current.has(b.id);
+      const marker = leaflet.circleMarker([b.lat!, b.lng!], {
+        radius: active ? 12 : 8, color: active ? "#f5b51b" : "#fff", weight: active ? 4 : 2, fillColor, fillOpacity: 0.9,
+      }).addTo(map);
+      marker.bindPopup(
+        `<b>${escapeHtml(b.name)}</b><br>${escapeHtml(b.area)}<br>${escapeHtml(st.label)}<br><a href="${directionsUrl(b.lat!, b.lng!)}" target="_blank" rel="noopener">Directions →</a>`,
+      );
+      marker.on("click", () => toggleStop(b.id));
+      markers.set(b.id, { marker, color: fillColor });
+    }
+    return () => {
+      for (const { marker } of markers.values()) marker.remove();
+      markers.clear();
+    };
+  // Click handlers use only stable setters; no camera change on filter updates.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, banners, colorMode, mapReady, mapAttempt]);
 
   function getDirections() {
     const links = bannerRouteLinks(selected);

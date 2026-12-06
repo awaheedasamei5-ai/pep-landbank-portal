@@ -42,10 +42,11 @@ const modules={
 const runtime=`const mods=${JSON.stringify(modules)}, memo={};function req(name){if(memo[name])return memo[name].exports;const m=memo[name]={exports:{}};new Function("module","exports","require","process",mods[name])(m,m.exports,req,{env:{NODE_ENV:"production"}});return m.exports;}
 window.mapLoads=0;
 window.mapEvents=[];
+window.tileCount=0;
 window.L=window.L||{
   map:()=>({setView(...args){window.mapEvents.push(["locate",...args]);return this;},fitBounds(){window.mapEvents.push(["fit"]);},zoomIn(){window.mapEvents.push(["zoom-in"]);},zoomOut(){window.mapEvents.push(["zoom-out"]);},remove(){window.firstMarker=null;}}),
-  tileLayer:()=>({on(name,handler){if(name==="tileerror")this.fail=handler;},addTo(){this.fail?.();}}),
-  circleMarker:()=>({addTo(){return this;},on(name,handler){if(name==="click"&&!window.firstMarker)window.firstMarker=handler;}}),latLngBounds:()=>[],
+  tileLayer:()=>{window.tileCount++;return {on(name,handler){if(name==="tileerror")this.fail=handler;},addTo(){this.fail?.();}}},
+  circleMarker:()=>({addTo(){return this;},on(name,handler){if(name==="click"&&!window.firstMarker)window.firstMarker=handler;return this;},remove(){}}),latLngBounds:()=>[],
 };
 req("react-dom/client").createRoot(document.getElementById("root")).render(req("react").createElement(req("app").BannerOverview));`;
 (async()=>{for(const [width,scale] of [[320,2],[390,1],[1440,1]]){
@@ -96,10 +97,20 @@ req("react-dom/client").createRoot(document.getElementById("root")).render(req("
     await expect(p.locator(".mapFrame")).toHaveAttribute("data-appearance","street");
     await p.getByRole("combobox",{name:"Find a pin"}).selectOption("b-west-1");
     await expect(p.getByRole("complementary",{name:"Selected banner"}).getByRole("link",{name:"Open banner"})).toHaveAttribute("href","/dashboard/banners/b-west-1");
+    await p.getByRole("button",{name:"Zoom in"}).click();
+    const viewport = await p.evaluate(()=>JSON.stringify(window.mapEvents));
+    await p.getByRole("searchbox",{name:"Search banners"}).fill("no result");
+    await expect(p.getByText("No saved locations match these filters.")).toBeVisible();
+    await p.getByRole("searchbox",{name:"Search banners"}).clear();
+    await p.getByRole("combobox",{name:"Area",exact:true}).selectOption("West");
+    assert.equal(await p.evaluate(()=>window.tileCount),1);
+    assert.equal(await p.evaluate(()=>JSON.stringify(window.mapEvents)),viewport);
+    await p.getByRole("button",{name:"Fit all visible pins"}).click();
+    await expect.poll(()=>p.evaluate(()=>window.mapEvents.at(-1)[0])).toBe("fit");
     await p.getByRole("button",{name:"Retry map"}).click();
     await expect.poll(()=>p.evaluate(()=>window.mapLoads)).toBe(2);
     await expect(p.getByRole("alert")).toContainText("Some map tiles did not load");
-    await expect(p.getByRole("link",{name:/East sign/})).toBeVisible();
+    await expect(p.getByRole("link",{name:/West scout/})).toBeVisible();
     await p.getByRole("button",{name:"Close map"}).click();
     await expect(p.getByRole("button",{name:"Show map"})).toBeVisible();
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
@@ -108,7 +119,7 @@ req("react-dom/client").createRoot(document.getElementById("root")).render(req("
     await p.goto("http://footprint.example.invalid/?failed=1");
     await expect(p.getByRole("status")).toContainText("Could not load Banner Footprint");
     assert.deepEqual(await p.locator("dd").allTextContents(),["—","—","—","—"]);
-    await expect(p.getByRole("link",{name:/Open Banner Tracker/})).toBeVisible();
+    await expect(p.getByRole("link",{name:/Open coverage map/})).toHaveAttribute("href","/dashboard/banners?tab=map");
     console.log(`${width}px at ${scale*100}%: deferred map, real links, filters, missing pin and no overflow passed`);
   }finally{await browser.close();}
 }})().catch(error=>{console.error(error);process.exitCode=1;});

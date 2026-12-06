@@ -39,10 +39,11 @@ const m=${JSON.stringify(modules)}, cache={};function use(name){
   const item=cache[name]={exports:{}};new Function("module","exports","require","process",m[name])(item,item.exports,use,{env:{NODE_ENV:"production"}});return item.exports;
 }
 window.actions=[];
+window.tiles=0;
 window.L={
   map:()=>({setView(...a){window.actions.push(["center",...a]);return this;},fitBounds(){window.actions.push(["fit"]);},zoomIn(){window.actions.push(["zoom-in"]);},zoomOut(){window.actions.push(["zoom-out"]);},remove(){},removeLayer(){}}),
-  tileLayer:()=>({on(){return this;},addTo(){}}),
-  circleMarker:()=>({addTo(){return this;},on(){return this;},bindPopup(){},setStyle(){}}),
+  tileLayer:()=>{window.tiles++;return {on(){return this;},addTo(){}}},
+  circleMarker:()=>({addTo(){return this;},on(){return this;},bindPopup(){},setStyle(){},remove(){}}),
   polyline:()=>({addTo(){return this;}}),latLngBounds:()=>[],
 };
 const banners=[
@@ -68,10 +69,19 @@ const R=use("react");use("react-dom/client").createRoot(document.querySelector("
     await expect.poll(()=>p.evaluate(()=>window.actions.at(-1))).toEqual(["center",[5.6,.04],15,{animate:false}]);
     await p.getByRole("button",{name:"Switch to Street view"}).click();
     await expect(p.locator(".mapFrame")).toHaveAttribute("data-appearance","street");
+    const previousViewport=await p.evaluate(()=>JSON.stringify(window.actions));
+    await p.getByRole("combobox",{name:"Colour by"}).selectOption("Area");
     await p.getByRole("combobox",{name:"Status filter"}).selectOption("placed");
     await expect(p.getByText("No saved locations match these filters.")).toBeVisible();
     await expect(p.getByRole("region",{name:"Selected banner stops"}).getByText("North poster")).toBeVisible();
     await expect(p.getByRole("link",{name:"Open banner record"})).toHaveCount(0);
+    await p.getByRole("combobox",{name:"Status filter"}).selectOption("");
+    await p.getByRole("combobox",{name:"Area",exact:true}).selectOption("All areas");
+    await expect(p.getByRole("button",{name:"Fit all visible pins"})).toBeEnabled();
+    await expect.poll(()=>p.evaluate(()=>window.tiles)).toBe(1);
+    await expect.poll(()=>p.evaluate(()=>JSON.stringify(window.actions))).toBe(previousViewport);
+    await p.getByRole("button",{name:"Fit all visible pins"}).click();
+    await expect.poll(()=>p.evaluate(()=>window.actions.at(-1)[0])).toBe("fit");
     await p.route("http://banners.fixture.invalid/**",route=>route.fulfill({
       contentType:"text/html; charset=utf-8",body:`<main></main><script>window.fixtureTracker=true;${runtime.replace(/<\/script/gi,"<\\/script")}</script>`,
     }));

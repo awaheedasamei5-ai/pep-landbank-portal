@@ -9,7 +9,7 @@ import footprint from "./home-banner-footprint.module.css";
 import { type FootprintRow, useHomeBannerFootprint } from "./use-home-banner-footprint";
 import { BannerMapTools, type MapAppearance } from "@/webnext/features/banners/components/BannerMapTools";
 import { bannerTileOptions, bannerTileUrl, fitBannerPins, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
-import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance } from "@/webnext/features/banners/lib/bannerLogic";
+import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance, type LeafletMarker } from "@/webnext/features/banners/lib/bannerLogic";
 
 type Filter = "all" | "attention" | "placed" | "scouted";
 
@@ -28,38 +28,52 @@ function MiniMap({ banners }: { banners: FootprintRow[] }) {
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [initialPoints, setInitialPoints] = useState<[number, number][] | null>(null);
   const plotted = useMemo(() => banners.filter((banner) => validBannerCoordinates(banner.lat, banner.lng)), [banners]);
   const points = useMemo(() => plotted.map((banner): [number, number] => [banner.lat!, banner.lng!]), [plotted]);
   const selected = plotted.find((banner) => banner.id === selectedId);
 
   useEffect(() => {
+    if (!initialPoints && points.length) setInitialPoints(points);
+  }, [initialPoints, points]);
+
+  // Keep the map and tile pane mounted while filters change. Only a
+  // deliberate retry or leaving the map rebuilds the basemap.
+  useEffect(() => {
+    if (!initialPoints) return;
     let disposed = false;
     setReady(false);
     setError(null);
-    if (!points.length) return;
     ensureLeafletLoaded().then(() => {
       if (disposed || !container.current || !window.L) return;
       const leaflet = window.L;
       const instance = leaflet.map(container.current, {
         zoomControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, scrollWheelZoom: false,
-      }).setView(points[0], 12);
+      }).setView(initialPoints[0], 12);
       map.current = instance;
       const tiles = leaflet.tileLayer(bannerTileUrl, bannerTileOptions);
       tiles.on("tileerror", () => { if (!disposed) setError("tiles"); });
       tiles.addTo(instance);
-      for (const banner of plotted) {
-        leaflet.circleMarker([banner.lat!, banner.lng!], {
-          radius: banner.status === "needs_maintenance" || banner.status === "being_replaced" ? 10 : 8,
-          color: "#fff", weight: 3, fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B", fillOpacity: 1,
-        }).addTo(instance).on("click", () => setSelectedId(banner.id));
-      }
-      fitBannerPins(instance, leaflet, points);
+      fitBannerPins(instance, leaflet, initialPoints);
       setReady(true);
     }).catch(() => { if (!disposed) setError("library"); });
     return () => { disposed = true; map.current?.remove(); map.current = null; };
-  }, [points, plotted, attempt]);
+  }, [initialPoints, attempt]);
 
-  if (!points.length) return <div className={footprint.mapEmpty}>No saved locations match these filters.</div>;
+  useEffect(() => {
+    const instance = map.current;
+    const leaflet = window.L;
+    if (!ready || !instance || !leaflet) return;
+    const markers: LeafletMarker[] = [];
+    for (const banner of plotted) {
+      markers.push(leaflet.circleMarker([banner.lat!, banner.lng!], {
+        radius: banner.status === "needs_maintenance" || banner.status === "being_replaced" ? 10 : 8,
+        color: "#fff", weight: 3, fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B", fillOpacity: 1,
+      }).addTo(instance).on("click", () => setSelectedId(banner.id)));
+    }
+    return () => { markers.forEach((marker) => marker.remove()); };
+  }, [plotted, ready, attempt]);
+
   function locateSelected() {
     if (selected) map.current?.setView([selected.lat!, selected.lng!], 15, { animate: false });
   }
@@ -72,6 +86,7 @@ function MiniMap({ banners }: { banners: FootprintRow[] }) {
           onZoom={(direction) => zoomBannerMap(map.current, direction)}
           onFit={() => { if (map.current && window.L) fitBannerPins(map.current, window.L, points); }}
           onLocate={locateSelected} selectedName={selected?.name} />
+        {points.length === 0 && <p role="status" className={footprint.mapNoPins}>No saved locations match these filters.</p>}
         {error && <div role="alert" className={footprint.mapError}>
           {error === "tiles" ? "Some map tiles did not load." : "Could not open the map."} The banner register is still available.
           <button type="button" onClick={() => setAttempt((count) => count + 1)}>Retry map</button>
@@ -84,7 +99,7 @@ function MiniMap({ banners }: { banners: FootprintRow[] }) {
           ))}
         </div>
         <label className={footprint.area}>Find a pin
-          <select value={selected?.id ?? ""} onChange={(event) => {
+          <select disabled={!points.length} value={selected?.id ?? ""} onChange={(event) => {
             const banner = plotted.find((item) => item.id === event.target.value);
             setSelectedId(banner?.id ?? null);
             if (banner) map.current?.setView([banner.lat!, banner.lng!], 15, { animate: false });
@@ -150,7 +165,7 @@ export function BannerOverview() {
     <section aria-labelledby="home-banner-title" className={footprint.section}>
       <header className={footprint.header}>
         <h2 id="home-banner-title">Banner Footprint</h2>
-        <Link href="/dashboard/banners" className={footprint.action}>Open Banner Tracker <ArrowUpRight size={16} aria-hidden="true" /></Link>
+        <Link href="/dashboard/banners?tab=map" className={footprint.action}>Open coverage map <ArrowUpRight size={16} aria-hidden="true" /></Link>
       </header>
       <dl className={footprint.figures} aria-label="Banner coverage at a glance">
         {counts.map(({ title, value }) => <div key={title}><dt>{title}</dt><dd>{banners.isLoading ? "…" : hasVerifiedView ? value : "—"}</dd></div>)}
@@ -172,7 +187,7 @@ export function BannerOverview() {
               </Button>
             </div>
             <div id="home-banner-map" hidden={!showMap}>
-              {showMap && <MiniMap key={filter + ":" + area} banners={shown} />}
+              {showMap && <MiniMap banners={shown} />}
             </div>
           </div>
           <div className={footprint.register}>
