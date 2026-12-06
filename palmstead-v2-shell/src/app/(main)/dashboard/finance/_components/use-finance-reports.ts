@@ -103,6 +103,7 @@ export function useExpensesReport(range: DateRange, enabled: boolean, loggedBy?:
 
 export interface CommissionReportRow {
   month: string;
+  agentKey: string;
   agentName: string;
   personal: number;
   poolShare: number;
@@ -139,7 +140,7 @@ export function useCommissionReport(range: DateRange, enabled: boolean) {
           row => row.agent_key, () => true, signal);
         for (const r of monthRows) {
           if (Number(r.total) === 0) continue;
-          rows.push({ month, agentName: r.agent_name, personal: Number(r.personal), poolShare: Number(r.pool_share), total: Number(r.total) });
+          rows.push({ month, agentKey: r.agent_key, agentName: r.agent_name, personal: Number(r.personal), poolShare: Number(r.pool_share), total: Number(r.total) });
         }
       }
       return rows;
@@ -150,6 +151,7 @@ export function useCommissionReport(range: DateRange, enabled: boolean) {
 export interface PayrollReportRow {
   period: string;
   staffName: string;
+  staffKey: string;
   net: number;
   status: string;
 }
@@ -163,7 +165,7 @@ export function usePayrollReport(range: DateRange, enabled: boolean) {
       const startMonth = range.start.slice(0, 7);
       const endMonth = range.end.slice(0, 7);
       type Run = { id: string; period: string; status: string };
-      type Line = { id: string; payroll_run_id: string; staff_name: string; component_type: string; amount: number };
+      type Line = { id: string; payroll_run_id: string; payroll_staff_id: string; staff_name: string; component_type: string; amount: number };
       const runRows = await readFinanceReportPages<Run>((from, to) =>
         sb.from("payroll_runs").select("id,period,status", { count: "exact" }).gte("period", startMonth).lte("period", endMonth)
           .order("period").order("id").range(from, to).abortSignal(signal),
@@ -171,21 +173,22 @@ export function usePayrollReport(range: DateRange, enabled: boolean) {
       const lines = await readForLeadIds(runRows.map(row => row.id), (runIds) => {
         const allowedRuns = new Set(runIds);
         return readFinanceReportPages<Line>((from, to) => sb.from("payroll_run_lines")
-          .select("id,payroll_run_id,staff_name,component_type,amount", { count: "exact" })
+          .select("id,payroll_run_id,payroll_staff_id,staff_name,component_type,amount", { count: "exact" })
           .in("payroll_run_id", runIds).order("id").range(from, to).abortSignal(signal),
-        row => row.id, row => allowedRuns.has(row.payroll_run_id), signal);
+        row => row.id, row => allowedRuns.has(row.payroll_run_id) && Boolean(row.payroll_staff_id), signal);
       });
-      const byRunStaff = new Map<string, number>();
-      for (const l of lines) {
-        const key = `${l.payroll_run_id}::${l.staff_name}`;
-        const delta = l.component_type === "earning" ? Number(l.amount) : -Number(l.amount);
-        byRunStaff.set(key, (byRunStaff.get(key) ?? 0) + delta);
+      const byRunStaff = new Map<string, Map<string, { name: string; net: number }>>();
+      for (const line of lines) {
+        const staff = byRunStaff.get(line.payroll_run_id) ?? new Map<string, { name: string; net: number }>();
+        const payee = staff.get(line.payroll_staff_id) ?? { name: line.staff_name, net: 0 };
+        const delta = line.component_type === "earning" ? Number(line.amount) : -Number(line.amount);
+        staff.set(line.payroll_staff_id, { name: payee.name, net: payee.net + delta });
+        byRunStaff.set(line.payroll_run_id, staff);
       }
       const rows: PayrollReportRow[] = [];
       for (const run of runRows) {
-        for (const [key, net] of byRunStaff) {
-          if (!key.startsWith(`${run.id}::`)) continue;
-          rows.push({ period: run.period, staffName: key.split("::")[1], net, status: run.status });
+        for (const [staffKey, payee] of byRunStaff.get(run.id) ?? []) {
+          rows.push({ period: run.period, staffKey, staffName: payee.name, net: payee.net, status: run.status });
         }
       }
       return rows;

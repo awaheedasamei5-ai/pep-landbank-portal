@@ -3,6 +3,7 @@ import { jsPDF } from "jspdf";
 import { loadImageAsDataUri } from "@/webnext/shared/lib/image";
 import { pdfBrandedHeader, pdfGeneratedStamp, pdfLedgerSection, pdfReportFooter, pdfSectionTitle, type PdfLedgerLine } from "@/webnext/shared/lib/pdfReport";
 
+import { payeeLabels, summarizeReportPayees } from "./report-payee-identity";
 import type { CommissionReportRow, DateRange, ExpensesReportRow, PaymentsReportRow, PayrollReportRow } from "./use-finance-reports";
 
 // Real grouped-ledger report PDFs (Part B.10, rebuilt 2026-10-10 against
@@ -130,7 +131,8 @@ export async function buildCommissionReportRangePdf(range: DateRange, rows: Comm
   y = pdfSectionTitle(doc, y, pageW, "Commission by month", `${new Set(rows.map((r) => r.month)).size} month(s) covered`);
   for (const [month, monthRows] of [...byMonth.entries()].sort()) {
     y = checkPageBreak(doc, y);
-    const lines: PdfLedgerLine[] = monthRows.map((r) => ({ label: `${r.agentName} — personal ${money(r.personal)} + pool ${money(r.poolShare)}`, value: money(r.total) }));
+    const agents = payeeLabels(monthRows.map((r) => ({ key: r.agentKey, name: r.agentName })));
+    const lines: PdfLedgerLine[] = monthRows.map((r) => ({ label: `${agents.get(r.agentKey) ?? r.agentName} — personal ${money(r.personal)} + pool ${money(r.poolShare)}`, value: money(r.total) }));
     y = pdfLedgerSection(doc, y, pageW, month, lines, `Total — ${month}`, money(monthRows.reduce((s, r) => s + r.total, 0)));
   }
 
@@ -159,7 +161,8 @@ export async function buildPayrollReportPdf(range: DateRange, rows: PayrollRepor
   y = pdfSectionTitle(doc, y, pageW, "Payroll by period", `${new Set(rows.map((r) => r.period)).size} run(s)`);
   for (const [period, periodRows] of [...byPeriod.entries()].sort()) {
     y = checkPageBreak(doc, y);
-    const lines: PdfLedgerLine[] = periodRows.map((r) => ({ label: `${r.staffName} (${r.status.replace("_", " ")})`, value: money(r.net) }));
+    const staffLabels = payeeLabels(periodRows.map((r) => ({ key: r.staffKey, name: r.staffName })));
+    const lines: PdfLedgerLine[] = periodRows.map((r) => ({ label: `${staffLabels.get(r.staffKey) ?? r.staffName} (${r.status.replace("_", " ")})`, value: money(r.net) }));
     y = pdfLedgerSection(doc, y, pageW, period, lines, `Total — ${period}`, money(periodRows.reduce((s, r) => s + r.net, 0)));
   }
 
@@ -211,19 +214,19 @@ export async function buildSummaryReportPdf(
   y = pdfLedgerSection(doc, y, pageW, "Expenses", expenseLines, "Total expenses", money(expensesTotal));
 
   y = checkPageBreak(doc, y);
-  const commissionByAgent = new Map<string, number>();
-  for (const r of commission) commissionByAgent.set(r.agentName, (commissionByAgent.get(r.agentName) ?? 0) + r.total);
-  const commissionLines: PdfLedgerLine[] = [...commissionByAgent.entries()].sort((a, b) => b[1] - a[1]).map(([a, v]) => ({ label: a, value: money(v) }));
-  y = pdfLedgerSection(doc, y, pageW, "Commission paid", commissionLines, "Total commission", money(commissionTotal));
+  const commissionLines: PdfLedgerLine[] = summarizeReportPayees(
+    commission.map((r) => ({ key: r.agentKey, name: r.agentName, amount: r.total })),
+  ).map(({ label, amount }) => ({ label, value: money(amount) }));
+  y = pdfLedgerSection(doc, y, pageW, "Commission calculated", commissionLines, "Total commission", money(commissionTotal));
 
   y = checkPageBreak(doc, y);
-  const payrollByStaff = new Map<string, number>();
-  for (const r of payroll) payrollByStaff.set(r.staffName, (payrollByStaff.get(r.staffName) ?? 0) + r.net);
-  const payrollLines: PdfLedgerLine[] = [...payrollByStaff.entries()].sort((a, b) => b[1] - a[1]).map(([s, v]) => ({ label: s, value: money(v) }));
-  y = pdfLedgerSection(doc, y, pageW, "Payroll paid", payrollLines, "Total payroll", money(payrollTotal));
+  const payrollLines: PdfLedgerLine[] = summarizeReportPayees(
+    payroll.map((r) => ({ key: r.staffKey, name: r.staffName, amount: r.net })),
+  ).map(({ label, amount }) => ({ label, value: money(amount) }));
+  y = pdfLedgerSection(doc, y, pageW, "Payroll net (all run statuses)", payrollLines, "Total payroll", money(payrollTotal));
 
   y = checkPageBreak(doc, y);
-  y = pdfLedgerSection(doc, y, pageW, "Net", [], "Net (revenue − expenses − commission − payroll)", money(net), { emphasize: true });
+  y = pdfLedgerSection(doc, y, pageW, "Net", [], "Net after reported amounts", money(net), { emphasize: true });
 
   pdfReportFooter(doc, companyName);
   pdfGeneratedStamp(doc, generatedBy);
