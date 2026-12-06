@@ -34,10 +34,15 @@ const visitReviewColumns = 'id,visit_date';
 const formReviewColumns = 'id,week_start,visit_date,status,site_manager_name,estimate_approved_at,actual_submitted_at,vehicle_rental_est,drivers_tip_est,fuel_est,refreshment_est,tnt_est,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act';
 
 export async function readAuthorizationVisits(client: Reader, period?: DateRange) {
-  const rows = await readCompleteAuthorizationRows((from, to) => {
+  const rows = await readCompleteAuthorizationRows(async (from, to) => {
     const query = client.from('site_visits').select(period ? '*' : visitReviewColumns, { count: 'exact' })
       .is('deleted_at', null).order('visit_date', { ascending: false }).order('id').range(from, to);
-    return period ? query.gte('visit_date', period.start).lte('visit_date', period.end) : query;
+    const { data, count, error } = await (period ? query.gte('visit_date', period.start).lte('visit_date', period.end) : query);
+    const raw: unknown = data;
+    if (!error && (!Array.isArray(raw) || raw.some(row => !row || typeof row.id !== 'string'))) {
+      throw new Error('The visit records could not be verified. Try again.');
+    }
+    return { data: raw as Array<Record<string, unknown> & {id:string}> | null, count, error };
   });
   return rows.map(mapSiteVisitRow);
 }
