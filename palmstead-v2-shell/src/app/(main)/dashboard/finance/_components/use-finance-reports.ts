@@ -3,6 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
+import { readForLeadIds } from "@/webnext/shared/lib/scopedEngagementRead";
+import { readFinanceReportPages } from "./read-finance-report-pages";
 
 // Real cross-section Report Builder (Accounting app, Part B.10 --
 // docs/plans/05-accounting-app-blueprint.md). Real domain research: a
@@ -20,6 +22,17 @@ export interface DateRange {
   end: string; // YYYY-MM-DD
 }
 
+export const financeReportKeys = {
+  payments: (range: DateRange, owner?: string) => ["report-payments", range, owner ?? "company"] as const,
+  expenses: (range: DateRange, owner?: string) => ["report-expenses", range, owner ?? "company"] as const,
+  commission: (range: DateRange) => ["report-commission", range] as const,
+  payroll: (range: DateRange) => ["report-payroll", range] as const,
+};
+
+function within(date: string, start: string, end: string) {
+  return typeof date === "string" && date >= start && date <= end;
+}
+
 export interface PaymentsReportRow {
   leadName: string;
   agentKey: string;
@@ -31,20 +44,18 @@ export interface PaymentsReportRow {
 
 export function usePaymentsReport(range: DateRange, enabled: boolean, agentKey?: string) {
   return useQuery({
-    queryKey: ["report-payments", range, agentKey ?? "company"],
+    queryKey: financeReportKeys.payments(range, agentKey),
     enabled,
-    queryFn: async (): Promise<PaymentsReportRow[]> => {
+    queryFn: async ({ signal }): Promise<PaymentsReportRow[]> => {
       const sb = requireSupabase();
-      let query = sb
-        .from("payments")
-        .select("client_name,agent_key,amount,payment_method,status,payment_date,leads(name)")
-        .gte("payment_date", range.start)
-        .lte("payment_date", range.end);
-      if (agentKey) query = query.eq("agent_key", agentKey);
-      const { data, error } = await query.order("payment_date");
-      if (error) throw error;
-      type Raw = { client_name: string | null; agent_key: string; amount: number; payment_method: string | null; status: string; payment_date: string; leads: { name: string } | { name: string }[] | null };
-      return ((data ?? []) as unknown as Raw[]).map((r) => ({
+      type Raw = { id: string; client_name: string | null; agent_key: string; amount: number; payment_method: string | null; status: string; payment_date: string; leads: { name: string } | { name: string }[] | null };
+      const rows = await readFinanceReportPages<Raw>((from, to) => {
+        let query = sb.from("payments").select("id,client_name,agent_key,amount,payment_method,status,payment_date,leads(name)", { count: "exact" })
+          .gte("payment_date", range.start).lte("payment_date", range.end);
+        if (agentKey) query = query.eq("agent_key", agentKey);
+        return query.order("payment_date").order("id").range(from, to).abortSignal(signal);
+      }, row => row.id, row => within(row.payment_date, range.start, range.end) && (!agentKey || row.agent_key === agentKey), signal);
+      return rows.map((r) => ({
         leadName: Array.isArray(r.leads) ? (r.leads[0]?.name ?? r.client_name ?? "Unknown") : (r.leads?.name ?? r.client_name ?? "Unknown"),
         agentKey: r.agent_key,
         amount: Number(r.amount),
@@ -67,22 +78,21 @@ export interface ExpensesReportRow {
 
 export function useExpensesReport(range: DateRange, enabled: boolean, loggedBy?: string) {
   return useQuery({
-    queryKey: ["report-expenses", range, loggedBy ?? "company"],
+    queryKey: financeReportKeys.expenses(range, loggedBy),
     enabled,
-    queryFn: async (): Promise<ExpensesReportRow[]> => {
+    queryFn: async ({ signal }): Promise<ExpensesReportRow[]> => {
       const sb = requireSupabase();
-      let query = sb
-        .from("expenses")
-        .select("category,amount,payment_method,status,expense_date,logged_by_name")
-        .gte("expense_date", range.start)
-        .lte("expense_date", range.end);
-      if (loggedBy) query = query.eq("logged_by", loggedBy);
-      const { data, error } = await query.order("expense_date");
-      if (error) throw error;
-      return ((data ?? []) as { category: string; amount: number; payment_method: string; status: string; expense_date: string; logged_by_name: string | null }[]).map((r) => ({
+      type Raw = { id: string; category: string; amount: number; payment_method: string | null; status: string; expense_date: string; logged_by: string | null; logged_by_name: string | null };
+      const rows = await readFinanceReportPages<Raw>((from, to) => {
+        let query = sb.from("expenses").select("id,category,amount,payment_method,status,expense_date,logged_by,logged_by_name", { count: "exact" })
+          .gte("expense_date", range.start).lte("expense_date", range.end);
+        if (loggedBy) query = query.eq("logged_by", loggedBy);
+        return query.order("expense_date").order("id").range(from, to).abortSignal(signal);
+      }, row => row.id, row => within(row.expense_date, range.start, range.end) && (!loggedBy || row.logged_by === loggedBy), signal);
+      return rows.map((r) => ({
         category: r.category,
         amount: Number(r.amount),
-        paymentMethod: r.payment_method,
+        paymentMethod: r.payment_method ?? "—",
         status: r.status,
         expenseDate: r.expense_date,
         loggedByName: r.logged_by_name,
@@ -104,6 +114,7 @@ function monthsBetween(start: string, end: string): string[] {
   let cursor = start.slice(0, 7);
   const endMonth = end.slice(0, 7);
   while (cursor <= endMonth) {
+    if (months.length >= 120) throw new Error("Choose a Commission report range of no more than 120 months.");
     months.push(cursor);
     const [y, m] = cursor.split("-").map(Number);
     const next = new Date(Date.UTC(y, m, 1));
@@ -114,17 +125,19 @@ function monthsBetween(start: string, end: string): string[] {
 
 export function useCommissionReport(range: DateRange, enabled: boolean) {
   return useQuery({
-    queryKey: ["report-commission", range],
+    queryKey: financeReportKeys.commission(range),
     enabled,
-    queryFn: async (): Promise<CommissionReportRow[]> => {
+    queryFn: async ({ signal }): Promise<CommissionReportRow[]> => {
       const sb = requireSupabase();
       const months = monthsBetween(range.start, range.end);
       const rows: CommissionReportRow[] = [];
       for (const month of months) {
-        const { data, error } = await sb.rpc("get_commission_breakdown", { p_month: month, p_agent_key: null });
-        if (error) throw error;
-        type Raw = { agent_name: string; personal: number; pool_share: number; total: number };
-        for (const r of (data ?? []) as Raw[]) {
+        type Raw = { agent_key: string; agent_name: string; personal: number; pool_share: number; total: number };
+        const monthRows = await readFinanceReportPages<Raw>((from, to) =>
+          sb.rpc("get_commission_breakdown", { p_month: month, p_agent_key: null }, { count: "exact" })
+            .order("agent_key").range(from, to).abortSignal(signal),
+          row => row.agent_key, () => true, signal);
+        for (const r of monthRows) {
           if (Number(r.total) === 0) continue;
           rows.push({ month, agentName: r.agent_name, personal: Number(r.personal), poolShare: Number(r.pool_share), total: Number(r.total) });
         }
@@ -143,23 +156,27 @@ export interface PayrollReportRow {
 
 export function usePayrollReport(range: DateRange, enabled: boolean) {
   return useQuery({
-    queryKey: ["report-payroll", range],
+    queryKey: financeReportKeys.payroll(range),
     enabled,
-    queryFn: async (): Promise<PayrollReportRow[]> => {
+    queryFn: async ({ signal }): Promise<PayrollReportRow[]> => {
       const sb = requireSupabase();
       const startMonth = range.start.slice(0, 7);
       const endMonth = range.end.slice(0, 7);
-      const { data: runs, error: runsError } = await sb.from("payroll_runs").select("id,period,status").gte("period", startMonth).lte("period", endMonth);
-      if (runsError) throw runsError;
-      const runRows = (runs ?? []) as { id: string; period: string; status: string }[];
-      if (runRows.length === 0) return [];
-      const { data: lines, error: linesError } = await sb
-        .from("payroll_run_lines")
-        .select("payroll_run_id,staff_name,component_type,amount")
-        .in("payroll_run_id", runRows.map((r) => r.id));
-      if (linesError) throw linesError;
+      type Run = { id: string; period: string; status: string };
+      type Line = { id: string; payroll_run_id: string; staff_name: string; component_type: string; amount: number };
+      const runRows = await readFinanceReportPages<Run>((from, to) =>
+        sb.from("payroll_runs").select("id,period,status", { count: "exact" }).gte("period", startMonth).lte("period", endMonth)
+          .order("period").order("id").range(from, to).abortSignal(signal),
+        row => row.id, row => within(row.period, startMonth, endMonth), signal);
+      const lines = await readForLeadIds(runRows.map(row => row.id), (runIds) => {
+        const allowedRuns = new Set(runIds);
+        return readFinanceReportPages<Line>((from, to) => sb.from("payroll_run_lines")
+          .select("id,payroll_run_id,staff_name,component_type,amount", { count: "exact" })
+          .in("payroll_run_id", runIds).order("id").range(from, to).abortSignal(signal),
+        row => row.id, row => allowedRuns.has(row.payroll_run_id), signal);
+      });
       const byRunStaff = new Map<string, number>();
-      for (const l of (lines ?? []) as { payroll_run_id: string; staff_name: string; component_type: string; amount: number }[]) {
+      for (const l of lines) {
         const key = `${l.payroll_run_id}::${l.staff_name}`;
         const delta = l.component_type === "earning" ? Number(l.amount) : -Number(l.amount);
         byRunStaff.set(key, (byRunStaff.get(key) ?? 0) + delta);
