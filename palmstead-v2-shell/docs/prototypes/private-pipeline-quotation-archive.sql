@@ -205,8 +205,8 @@ begin
 end;
 $$;
 
-insert into storage.buckets(id, name, public, file_size_limit, allowed_mime_types)
-values ('pipeline-quotation-originals', 'pipeline-quotation-originals', false, 2097152, array['application/pdf']);
+-- Storage bucket provisioning follows this policy installation and uses the
+-- Storage API, not direct writes to provider-owned catalog records.
 create policy quotation_originals_select_guard on storage.objects as restrictive for select to authenticated, anon
   using (bucket_id <> 'pipeline-quotation-originals');
 create policy quotation_originals_insert_guard on storage.objects as restrictive for insert to authenticated, anon

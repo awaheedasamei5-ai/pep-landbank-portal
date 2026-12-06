@@ -45,6 +45,14 @@ try {
  insert into public.leads values (:'lead','fixture-owner',7,null),(:'other','fixture-other',4,null);
  `,['-v','manager='+manager.id,'-v','staff='+staff.id,'-v','outside='+outside.id,'-v','lead='+lead,'-v','other='+otherLead]);
  sql(readFileSync(new URL('../docs/prototypes/private-pipeline-quotation-archive.sql',import.meta.url),'utf8'));
+ const bucket=await fetch(url+'/storage/v1/bucket',{
+   method:'POST',headers:headers(service),body:JSON.stringify({
+     id:'pipeline-quotation-originals',name:'pipeline-quotation-originals',public:false,
+     file_size_limit:2097152,allowed_mime_types:['application/pdf']
+   })
+ });
+ assert.equal(bucket.ok,true,'Official Storage API did not provision the private PDF bucket.');
+ assert.equal(sql("select not public and file_size_limit = 2097152 and allowed_mime_types = array['application/pdf'] from storage.buckets where id='pipeline-quotation-originals';"),'t');
  // Include a permissive policy like ones that can coexist on a shared project.
  // The archive's restrictive policy must still hold.
  sql("create policy fixture_generic_object_read on storage.objects for select to authenticated using (true);");
