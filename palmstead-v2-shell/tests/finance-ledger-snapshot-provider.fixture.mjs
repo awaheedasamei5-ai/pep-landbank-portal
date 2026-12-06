@@ -71,3 +71,30 @@ for(const [who,scope] of [[agent,'company'],[inactive,'mine'],[restricted,'compa
   assert.ok(!blocked.ok);
 }
 console.log('PASS real local Auth and PostgREST: 1,001 exact own rows, Manager visibility, inactive/guest blocked');
+
+// Exercise the transport at the row limit, not just a direct SQL invocation.
+// Use short fictional names so this case reaches the row limit first.
+sql("insert into public.payments select gen_random_uuid(),null,date '2026-12-05','staff-own',3,'cash','approved','Fiction' from generate_series(1002,12000);");
+const started=performance.now();
+const max=await result(agent,'payments','mine');
+assert.equal(max.ok,true);
+const wire=await max.text();
+const maxPayload=JSON.parse(wire);
+assert.equal(maxPayload.rowCount,12000);
+assert.equal(maxPayload.rows.length,12000);
+assert.ok(maxPayload.rows.every(row=>row.agentKey==='staff-own'));
+console.log(`PASS capped 12,000-row local gateway response (${Buffer.byteLength(wire)} bytes; ${Math.round(performance.now()-started)} ms on loopback)`);
+const over=await result(manager,'payments','company');
+assert.equal(over.ok,false);
+assert.equal((await over.json()).code,'54000');
+
+// Exercise the independent byte limit with fewer rows. A shorter range
+// must remain available afterwards: never save a partial export.
+sql("update public.payments set client_name=repeat('fiction',70) where agent_key='staff-own';");
+const oversized=await result(agent,'payments','mine');
+assert.equal(oversized.ok,false);
+assert.equal((await oversized.json()).code,'54000');
+const stillOwn=await result(agent,'expenses','mine');
+assert.equal(stillOwn.ok,true);
+assert.equal((await stillOwn.json()).rowCount,1);
+console.log('PASS local gateway rejects row and byte overflow without affecting independent report reads');
