@@ -46,7 +46,7 @@ const QUOTATIONS: TableSpec = { table: 'quotation_share_links', fields: 'created
 const CONVERSATIONS: TableSpec = { table: 'lead_conversations', fields: 'created_at,channel,body,next_action,next_action_date', detail: 'Shared conversations' };
 const ACTIVITIES: TableSpec = { table: 'activity_log', fields: 'created_at,action,method,outcome,follow,call_started_at,call_ended_at', detail: 'Contact activities' };
 const VISITS: TableSpec = { table: 'site_visits', fields: 'visit_date,visit_time,site,plot,status,attended,deleted_at', detail: 'Site visits' };
-const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number,receipt_proof_path', detail: 'Payment ledger' };
+const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number,reference_number,receipt_proof_path,proof_review_status', detail: 'Payment ledger' };
 
 function unavailable(detail: string): DossierReadError {
   return new DossierReadError(`${detail} could not be read completely. No PDF was saved. Try again or choose fewer sections.`);
@@ -443,11 +443,13 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
       return {
         title: receipt ? `Receipt ${receipt}` : 'Payment record',
         fields: fieldValues([['Payment date', date(row.payment_date)], ['Amount', money(row.amount)],
-          ['Method', row.payment_method], ['Status', row.status]], true),
+          ['Method', row.payment_method], ['Status', row.status], ['Transaction reference', row.reference_number],
+          ['Original client proof', row.receipt_proof_path ? 'Attached in private client record' : 'Not attached (legacy or pending)'],
+          ['Evidence review', row.proof_review_status]], true),
         documents: results.flatMap((item) => item.documents ?? []),
         notices: [
           ...results.flatMap((item) => item.notices ?? []),
-          ...(value(row.receipt_proof_path) ? ['A separate payment-proof upload is recorded but unavailable in this export.'] : []),
+          ...(value(row.receipt_proof_path) ? ['Open the original client proof separately from the client Payments page; private files are not embedded in this export.'] : []),
           ...(approvedReceipt(row) ? staff.role !== 'manager' ? ['Only Management can retrieve archived receipt PDFs.']
             : !links.length ? ['No exact receipt archive found for this payment.'] : [] : ['No issued receipt is recorded for this payment.']),
         ],
@@ -524,3 +526,4 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     },
   };
 }
+
