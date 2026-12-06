@@ -1,12 +1,12 @@
 .agenda { display:grid; gap:.65rem; min-inline-size:0; container-type:inline-size; }
-.agendaTitle { font-size:1.125rem; font-weight:680; letter-spacing:-.02em; }
+.agendaTitle { font-size:clamp(1.15rem,2vw,1.37rem); line-height:1.22; font-weight:680; letter-spacing:-.025em; }
 .grid { display:grid; grid-template-columns:minmax(0,1fr); gap:.85rem; align-items:stretch; }
 .panel { display:grid; grid-template-rows:auto 1fr auto; min-inline-size:0; border:1px solid var(--border); border-radius:.85rem; background:var(--card); overflow-wrap:anywhere; }
-.panelHead { display:flex; align-items:flex-start; gap:.65rem; min-inline-size:0; padding:.85rem; border-block-end:1px solid var(--border); }
+.panelHead { display:flex; align-items:flex-start; gap:.65rem; min-inline-size:0; padding:.95rem .85rem; border-block-end:1px solid var(--border); background:color-mix(in srgb,#2563eb 3.5%,var(--card)); border-start-start-radius:.85rem; border-start-end-radius:.85rem; }
 .panelHead p { color:var(--muted-foreground); font-size:.72rem; font-weight:650; }
 .panelHead h3 { font-size:1rem; font-weight:680; line-height:1.25; }
-.icon { flex:none; inline-size:2.2rem; block-size:2.2rem; display:grid; place-items:center; border-radius:.55rem; background:color-mix(in srgb,var(--primary) 12%,var(--card)); color:var(--primary); }
-.icon[data-kind="visits"] { color:var(--foreground); background:var(--muted); }
+.icon { flex:none; inline-size:2.2rem; block-size:2.2rem; display:grid; place-items:center; border-radius:.55rem; background:#e7effe; color:#1456ad; }
+.icon[data-kind="visits"] { color:#08674e; background:#ddf4ed; }
 .body ul { margin:0; padding:0; list-style:none; }
 .body li + li { border-block-start:1px solid var(--border); }
 .row { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:.2rem .7rem; min-block-size:44px; padding:.65rem .85rem; color:var(--foreground); font-size:.85rem; font-weight:560; }
@@ -20,3 +20,35 @@
 @media (hover:hover) and (pointer:fine) { .row:hover { background:var(--muted); } .footer a:hover { text-decoration:underline; } }
 @container (width >= 28rem) { .row { grid-template-columns:minmax(0,1fr) minmax(6rem,auto); } }
 @container (width >= 44rem) { .grid[data-lanes="2"] { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+
+.workspaceIntro { display:grid; gap:.55rem; min-inline-size:0; padding:.2rem 0 .55rem; }
+.workspaceDate { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.3rem .8rem; color:var(--muted-foreground); font-size:.76rem; }
+.workspaceDate p { display:flex; align-items:center; gap:.4rem; }
+.workspaceGreeting { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:.45rem .9rem; }
+.workspaceGreeting h2 { font-size:clamp(1.28rem, 2.4vw, 1.68rem); font-weight:680; line-height:1.14; letter-spacing:-.02em; }
+.workspaceGreeting p { color:var(--muted-foreground); font-size:.83rem; margin-block-start:.25rem; }
+.workspaceGreeting > a { display:inline-flex; gap:.35rem; align-items:center; min-block-size:44px; }
+.workspaceLinks { display:flex; flex-wrap:wrap; gap:.1rem .95rem; margin-block-start:.15rem; border-block:1px solid var(--border); }
+.workspaceLinks a { display:inline-flex; align-items:center; gap:.35rem; min-block-size:44px; font-size:.81rem; }
+.workspaceLinks a:focus-visible, .workspaceGreeting a:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+/* Phone Home is a short agenda, not two desktop cards stacked. */
+@media (width < 44rem) {
+  .workspaceIntro { padding-block:.25rem; }
+  .workspaceGreeting h2 { font-size:1.25rem; line-height:1.2; }
+  .workspaceLinks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .65rem; }
+  .workspaceLinks a { min-inline-size:0; overflow-wrap:anywhere; }
+  .workspaceLinks a svg { flex:none; }
+  .agenda .grid { display:block; }
+  .agenda .panel { display:block; border:0; border-block-end:1px solid var(--border); border-radius:0; background:transparent; }
+  .agenda .panelHead { padding:.7rem 0 .45rem; background:transparent; border:0; border-radius:0; }
+  .agenda .row { padding:.6rem .12rem .6rem .88rem; border-inline-start:2px solid var(--border); }
+  .agenda .body li + li { border-block-start:0; }
+  .agenda .body li:not(:last-child) { border-block-end:1px solid var(--border); }
+  .agenda .footer { padding-inline:0; border-block-start:0; }
+}
+@media (width >= 44rem) {
+  .panelHead { padding:.63rem .8rem; }
+  .row { padding-block:.47rem; }
+  .state { padding-block:.52rem; }
+}

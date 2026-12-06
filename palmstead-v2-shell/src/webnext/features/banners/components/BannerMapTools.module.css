@@ -1,0 +1,5 @@
+.tools { position:absolute; inset:.6rem .6rem auto auto; z-index:500; display:grid; grid-template-columns:1fr; gap:.25rem; justify-items:end; }
+.tools button { display:flex; justify-content:center; align-items:center; gap:.34rem; min-inline-size:44px; min-block-size:44px; padding:.3rem .5rem; color:var(--foreground,#102941); background:var(--card,#fff); border:1px solid var(--border,#c7d3df); border-radius:.52rem; box-shadow:0 2px 8px #152b431a; }
+.tools button:disabled { opacity:.55; }
+.tools button:focus-visible { outline:2px solid var(--ring,#286ad1); outline-offset:2px; }
+.tools .layer { font-size:.72rem; font-weight:690; }

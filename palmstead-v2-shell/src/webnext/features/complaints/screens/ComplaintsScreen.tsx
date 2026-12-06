@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Icon } from '../../../shared/ui/Icon';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
@@ -36,19 +36,22 @@ function priorityClass(priority: string | null): string {
 // whoever can see the complaint, no manager gate, no RPC.
 export function ComplaintsScreen() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const referencedComplaint = searchParams.get('complaint') || null;
   const isManager = useSessionStore((s) => s.profile?.role === 'manager');
   const myKey = useSessionStore((s) => s.profile?.key ?? '');
-  const { data: complaints, isLoading } = useComplaints();
+  const { data: complaints, isLoading, isError } = useComplaints();
   const { data: staff } = useStaffDirectory();
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(referencedComplaint);
   const period = usePeriodFilter();
+  useEffect(() => setExpanded(referencedComplaint), [referencedComplaint]);
 
   function ownerName(ownerKey: string | null): string | null {
     if (!ownerKey) return null;
     return staff?.find((s) => s.key === ownerKey)?.name ?? ownerKey;
   }
 
-  const filtered = (complaints ?? []).filter((c) => inPeriodRange(c.createdAt, period.range));
+  const filtered = (isError ? [] : complaints ?? []).filter((c) => referencedComplaint ? c.id === referencedComplaint : inPeriodRange(c.createdAt, period.range));
 
   return (
     <div className={styles.wrap}>
@@ -62,7 +65,9 @@ export function ComplaintsScreen() {
         </button>
       </div>
 
-      <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={complaints?.length} />
+      {referencedComplaint ? <button type="button" className="min-h-11 w-fit underline" onClick={() => navigate('/dashboard/complaints')}>All complaints</button> :
+        <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={complaints?.length} />}
+      {referencedComplaint && !isLoading && filtered.length === 0 && <p role="status" className={styles.emptyMsg}>Complaint unavailable.</p>}
 
       {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
       {filtered.map((c) => {
@@ -94,8 +99,8 @@ export function ComplaintsScreen() {
           </div>
         );
       })}
-      {complaints && complaints.length === 0 && !isLoading && <p className={styles.emptyMsg}>No complaints logged yet.</p>}
-      {complaints && complaints.length > 0 && filtered.length === 0 && !isLoading && (
+      {!referencedComplaint && complaints && complaints.length === 0 && !isLoading && <p className={styles.emptyMsg}>No complaints logged yet.</p>}
+      {!referencedComplaint && complaints && complaints.length > 0 && filtered.length === 0 && !isLoading && (
         <p className={styles.emptyMsg}>No complaints logged for {period.label}. Widen the filter above to see older ones.</p>
       )}
     </div>

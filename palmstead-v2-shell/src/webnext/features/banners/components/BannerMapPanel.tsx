@@ -16,6 +16,8 @@ import {
 } from "../lib/bannerLogic";
 import { stopLegs, straightLineKm, suggestStopOrder } from "../lib/bannerStopPlanner";
 import type { Banner, BannerStatus } from "../../../types/domain";
+import { BannerMapTools, type MapAppearance } from "./BannerMapTools";
+import { bannerTileOptions, bannerTileUrl, fitBannerPins, zoomBannerMap } from "../lib/bannerMapView";
 import styles from "./BannerMapPanel.module.css";
 
 // Keep the existing map filters while letting field staff choose an exact
@@ -31,6 +33,10 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<BannerStatus | "">("");
   const [mapError, setMapError] = useState<string | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const [appearance, setAppearance] = useState<MapAppearance>("atlas");
+  const [locatedId, setLocatedId] = useState("");
   const [routeLinks, setRouteLinks] = useState<{ label: string; url: string }[]>([]);
   const [fieldMode, setFieldMode] = useState(false);
   const [fieldPosition, setFieldPosition] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
@@ -48,6 +54,9 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const shown = withCoords.filter(
     (b) => (areaFilter === "All areas" || b.area === areaFilter) && (!statusFilter || b.status === statusFilter),
   );
+  const located = shown.find((banner) => banner.id === locatedId);
+  const shownPoints: [number, number][] = shown.map((banner) => [banner.lat!, banner.lng!]);
+  const locateBanner = (banner: Banner) => mapRef.current?.setView([banner.lat!, banner.lng!], 15, { animate: false });
   const selected = selectedIds
     .map((id) => withCoords.find((banner) => banner.id === id))
     .filter((banner): banner is Banner => !!banner);
@@ -169,6 +178,9 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
 
   useEffect(() => {
     let cancelled = false;
+    setMapReady(false);
+    setMapError(null);
+    if (!shown.length) return;
     ensureLeafletLoaded()
       .then(() => {
         if (cancelled || !containerRef.current || !window.L) return;
@@ -178,12 +190,14 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
         }
         markersRef.current.clear();
         routeLineRef.current = null;
-        const center: [number, number] = shown.length ? [shown[0].lat!, shown[0].lng!] : [5.6037, -0.187];
-        const map = window.L.map(containerRef.current).setView(center, shown.length ? 12 : 11);
-        window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          attribution: "© OpenStreetMap contributors",
-          maxZoom: 19,
-        }).addTo(map);
+        const center: [number, number] = [shown[0].lat!, shown[0].lng!];
+        const map = window.L.map(containerRef.current, {
+          zoomControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, scrollWheelZoom: false,
+        }).setView(center, 12);
+        mapRef.current = map;
+        const tiles = window.L.tileLayer(bannerTileUrl, bannerTileOptions);
+        tiles.on("tileerror", () => { if (!cancelled) setMapError("Some map tiles did not load."); });
+        tiles.addTo(map);
         shown.forEach((b) => {
           const st = BANNER_STATUS[b.status] || BANNER_STATUS.placed;
           const fillColor = colorMode === "area" ? bannerAreaColor(b.area, banners) : st.color;
@@ -212,14 +226,10 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
             { color: "#f5b51b", weight: 3, dashArray: "7 6" },
           ).addTo(map);
         }
-        if (shown.length > 1) {
-          map.fitBounds(window.L.latLngBounds(shown.map((b) => [b.lat!, b.lng!] as [number, number])), {
-            padding: [30, 30],
-          });
-        }
-        mapRef.current = map;
+        fitBannerPins(map, window.L, shownPoints);
+        setMapReady(true);
       })
-      .catch((e: Error) => setMapError(e.message || "Could not load the map"));
+      .catch(() => { if (!cancelled) setMapError("Could not open the map."); });
     return () => {
       cancelled = true;
       if (mapRef.current) {
@@ -230,7 +240,7 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
       routeLineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-runs on banner list, colour mode, or filter changes, not on every render
-  }, [banners, colorMode, areaFilter, statusFilter]);
+  }, [banners, colorMode, areaFilter, statusFilter, mapAttempt]);
 
   function getDirections() {
     const links = bannerRouteLinks(selected);
@@ -250,7 +260,12 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
 
   return (
     <>
-      <div className={styles.card}>
+      <section className={styles.atlas} aria-labelledby="tracker-atlas-title">
+        <header className={styles.atlasHeader}>
+          <div><p>Banner Tracker</p><h2 id="tracker-atlas-title">Coverage map</h2></div>
+          <span className={styles.atlasCount}>{shown.length} shown <span> / {withCoords.length} mapped</span></span>
+        </header>
+        <div className={styles.mapFilters}>
         <div className={styles.grid2}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="banner-map-colour">Colour by</label>
@@ -314,12 +329,33 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
             </select>
           </div>
         </div>
-        <p className={styles.hint}>
-          Select exact stops below or click map pins. Area and status change which pins are shown; stops you already
-          chose stay in your plan.
-        </p>
-      </div>
-      <div ref={containerRef} className={styles.mapContainer} />
+        </div>
+        <div className={styles.mapFrame} data-appearance={appearance}>
+          <div ref={containerRef} className={styles.mapContainer} aria-label="Banner coverage map" />
+          {shown.length > 0 ? <BannerMapTools appearance={appearance} setAppearance={setAppearance} ready={mapReady}
+            onFit={() => { if (mapRef.current && window.L) fitBannerPins(mapRef.current, window.L, shownPoints); }}
+            onZoom={(direction) => zoomBannerMap(mapRef.current, direction)}
+            onLocate={located ? () => locateBanner(located) : undefined} selectedName={located?.name} />
+            : <p className={styles.mapEmpty}>No saved locations match these filters.</p>}
+          {mapError && <div className={styles.mapNotice} role="alert">
+            {mapError} <button type="button" onClick={() => setMapAttempt((count) => count + 1)}>Retry map</button>
+          </div>}
+        </div>
+        <div className={styles.atlasFooter}>
+          <label className={styles.pinPicker}>Find a pin
+            <select className={styles.input} value={located?.id ?? ""} disabled={!shown.length} onChange={(event) => {
+              const banner = shown.find((item) => item.id === event.target.value);
+              setLocatedId(banner?.id ?? "");
+              if (banner) locateBanner(banner);
+            }}>
+              <option value="">Choose a banner</option>
+              {shown.map((banner) => <option key={banner.id} value={banner.id}>{banner.name} · {banner.area}</option>)}
+            </select>
+          </label>
+          {located && <a className={styles.routeLink} href={`/dashboard/banners/${encodeURIComponent(located.id)}`}>Open banner record</a>}
+          <p className={styles.hint}>Tap pins to add or remove route stops. Filters keep the stops already in your plan.</p>
+        </div>
+      </section>
       <section className={styles.card} aria-label="Nearby banner field mode">
         <div className={styles.plannerHeader}>
           <div>
@@ -497,7 +533,6 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
               ))}
         </div>
       )}
-      {mapError && <p className={styles.errorMsg}>{mapError}</p>}
       {noCoords > 0 && (
         <p className={styles.hint} style={{ marginTop: 10 }}>
           {noCoords} {noCoords === 1 ? "entry has" : "entries have"} no coordinates yet and won&apos;t show on the map.

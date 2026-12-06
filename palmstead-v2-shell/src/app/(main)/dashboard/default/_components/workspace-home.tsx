@@ -56,14 +56,14 @@ export function WorkspaceHome() {
 
   return (
     <section className={`grid gap-4 ${desktop.workspace}`} aria-label="Workspace overview">
-      <div className={`min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground ${desktop.hero}`}>
-        <div className={`flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2.5 sm:px-6 ${desktop.masthead}`}>
+      <div className={`min-w-0 ${agendaRegister.workspaceIntro}`}>
+        <div className={`${agendaRegister.workspaceDate}`}>
           <p className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-wide">
             <Image src="/trulander-logo.png" alt="" width={18} height={18} className="shrink-0 object-contain" /> Palmstead workspace
           </p>
           <time dateTime={start} className="text-right text-xs text-muted-foreground">{dateLabel}</time>
         </div>
-        <div className={`flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6 ${desktop.greeting}`}>
+        <div className={`${agendaRegister.workspaceGreeting}`}>
           <div>
             <h2 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h2>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
@@ -74,7 +74,7 @@ export function WorkspaceHome() {
             <CalendarDays className="size-4" aria-hidden="true" /> Open schedule
           </Link>}
         </div>
-        <div className={`flex flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-1 text-sm sm:px-6 ${desktop.shortcuts}`}>
+        <div className={`${agendaRegister.workspaceLinks}`}>
           {canViewOperations && <Link href="/dashboard/operations" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><ClipboardList className="size-4 text-primary" aria-hidden="true" />Operations</Link>}
           <Link href="/dashboard/site-visits" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><MapPinned className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
           <Link href="/dashboard/banners" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><FlagTriangleRight className="size-4 text-primary" aria-hidden="true" />Banners</Link>

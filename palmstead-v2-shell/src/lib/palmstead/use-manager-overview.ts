@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesPipelineBalance } from "@/lib/palmstead/home-drilldown";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -40,7 +41,7 @@ function collectLeads(leads: LeadRow[]) {
     pipelineValue += value;
     collected += paid;
     outstanding += Math.max(value - paid, 0);
-    if (value > 0 && paid >= value) fullyPaidCount += 1;
+    if (matchesPipelineBalance("fully-paid", value, paid)) fullyPaidCount += 1;
     stages.set(lead.stage, (stages.get(lead.stage) ?? 0) + 1);
     const current = byAgent.get(lead.agent_key);
     if (current) {
