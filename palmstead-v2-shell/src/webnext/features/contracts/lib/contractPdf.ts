@@ -391,17 +391,44 @@ function splitClausesBeforeMarkers(text: string, markers: string[]): string[] {
   return chunks.map((arr) => arr.join('\n\n'));
 }
 
-export async function prepareStandardContractPdf(lead: Lead, config: Config, acresOverride?: number): Promise<jsPDF> {
+export type ContractSite = 'royal-palm' | 'nova-royal';
+
+export const CONTRACT_SITES: Record<ContractSite, string> = {
+  'royal-palm': 'Royal Palm Enclave',
+  'nova-royal': 'Nova Royal Enclave',
+};
+
+function wordingForSite(config: Config, site: ContractSite): Config {
+  if (site === 'royal-palm') return config;
+  const replaceName = (text: string) => text.replace(/Royal Palm Enclave/gi, CONTRACT_SITES[site]);
+  const revised = {
+    ...config,
+    contractPreamble: replaceName(config.contractPreamble),
+    contractDefinitions: replaceName(config.contractDefinitions),
+    contractTerms: replaceName(config.contractTerms),
+  };
+  if (!/Nova Royal Enclave/i.test(revised.contractPreamble)) {
+    throw new Error('The Nova Royal Enclave legal description is missing. Review the contract wording before issuing.');
+  }
+  if (/Royal Palm/i.test(`${revised.contractPreamble}\n${revised.contractDefinitions}\n${revised.contractTerms}`)) {
+    throw new Error('Review the Nova Royal Enclave legal wording: a Royal Palm reference remains.');
+  }
+  return revised;
+}
+
+export async function prepareStandardContractPdf(lead: Lead, config: Config, acresOverride?: number, site: ContractSite = 'royal-palm'): Promise<jsPDF> {
   let cover: string | null = null;
   try {
-    cover = config.contractCoverImage || (await loadImageAsDataUri('/contract-cover.jpg'));
+    cover = site === 'nova-royal'
+      ? await loadImageAsDataUri('/contract-cover-nova.jpg')
+      : config.contractCoverImage || (await loadImageAsDataUri('/contract-cover.jpg'));
   } catch {
-    // A missing optional image must not prevent a legal document.
+    if (site === 'nova-royal') throw new Error('The Nova Royal Enclave cover could not be loaded. Please try again.');
   }
   // Client-facing contracts must carry the approved company mark.
   const wordmark = config.contractWordmarkImage || (await loadImageAsDataUri('/trulander-wordmark.png'));
   const fontBase64 = await loadContractFontBase64();
-  return buildContractOfSalePdf(lead, config, cover, wordmark, acresOverride, fontBase64);
+  return buildContractOfSalePdf(lead, wordingForSite(config, site), cover, wordmark, acresOverride, fontBase64);
 }
 
 export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri: string | null, wordmarkDataUri: string | null, acresOverride?: number, fontBase64?: string): jsPDF {
@@ -756,7 +783,8 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   return doc;
 }
 
-export function contractFilename(clientName: string): string {
-  return `ContractOfSale_${(clientName || 'client').replace(/\s+/g, '_')}.pdf`;
+export function contractFilename(clientName: string, site: ContractSite = 'royal-palm'): string {
+  const sitePart = site === 'nova-royal' ? 'NovaRoyalEnclave_' : '';
+  return `ContractOfSale_${sitePart}${(clientName || 'client').replace(/\s+/g, '_')}.pdf`;
 }
 
