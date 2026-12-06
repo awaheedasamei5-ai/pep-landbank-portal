@@ -57,8 +57,8 @@ export function SubscriberOverview() {
       {!ready ? <p className={styles.pipelineStatus} role="status">{isLoading ? "Loading pipeline…" : "Pipeline could not load."}</p> : (
         <div className={styles.pipelineBody}>
           <div className={styles.pipelineValue}>
-            <span>Pipeline value</span>
-            <strong>{data ? ghs(data.pipelineValue) : "Unavailable"}</strong>
+            <span>{mode === "team" ? "Pipeline value" : "Total leads"}</span>
+            <strong>{data ? mode === "team" ? ghs(data.pipelineValue) : data.totalLeads.toLocaleString("en-GH") : "Unavailable"}</strong>
           </div>
           <div className={styles.pipelineBalance}>
             {total > 0 && <div className={styles.pipelineBar} aria-hidden="true">
