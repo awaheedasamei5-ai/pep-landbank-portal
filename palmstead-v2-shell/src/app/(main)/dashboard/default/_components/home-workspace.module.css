@@ -32,23 +32,22 @@
 .secondary { display: grid; align-items: start; min-inline-size: 0; gap: 1rem; }
 .sales { display: grid; min-inline-size: 0; gap: 1rem; }
 .salesHeader {
-  background: linear-gradient(110deg, color-mix(in srgb, var(--primary) 12%, var(--card)), var(--card) 75%);
-  border: 1px solid var(--border);
-  border-radius: .85rem;
   display: grid;
-  gap: .5rem;
-  padding: clamp(.85rem, 3vw, 1.55rem);
+  gap: .3rem;
+  padding-block: .3rem .5rem;
 }
+.salesHeader p:not(.eyebrow) { color: var(--muted-foreground); font-size: .875rem; }
+
 .eyebrow { color: var(--muted-foreground); font-size: .73rem; font-weight: 670; letter-spacing: .1em; text-transform: uppercase; }
 .salesHeader :is(h1, p) { overflow-wrap: anywhere; }
-.salesHeader h1 { font-size: clamp(1.6rem, 4vw, 2.55rem); line-height: 1.06; letter-spacing: -.04em; font-weight: 660; }
+.salesHeader h1 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.06; letter-spacing: -.04em; font-weight: 660; }
 .salesGrid { display: grid; min-inline-size: 0; align-items: start; gap: 1rem; }
 .moneyPanel { min-inline-size: 0; background: var(--card); border: 1px solid var(--border); border-radius: .85rem; padding: clamp(.75rem, 2vw, 1.1rem); }
 .agenda.agenda { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
 .agenda.agenda > section { grid-area: auto; min-inline-size: 0; }
 @media (width >= 56rem) {
   .agenda.agenda:not([data-lanes="1"]), .secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .salesGrid { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+  .salesGrid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
 @media (width < 24rem) {
   .sectionLabel { inline-size: 100%; }

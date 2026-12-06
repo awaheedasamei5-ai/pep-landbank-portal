@@ -13,13 +13,13 @@ export function HomeSales() {
       <header className={styles.salesHeader}>
         <p className={styles.eyebrow}>{isManager ? "Management · Company view" : "Staff · Personal view"}</p>
         <h1 id="home-sales-title">{isManager ? "Company sales" : "My sales"}</h1>
-        <p className="text-sm text-muted-foreground">Approved collections are recorded cash. Pipeline value is shown separately.</p>
+        <p>Track approved payments and the value of leads separately.</p>
       </header>
+      <MetricCards />
       <div className={styles.salesGrid}>
         <div className={styles.moneyPanel}><PerformanceOverview /></div>
         <SubscriberOverview />
       </div>
-      <MetricCards />
     </section>
   );
 }
