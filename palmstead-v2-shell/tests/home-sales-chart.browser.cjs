@@ -55,14 +55,14 @@ function pageMarkup(manager, query) {
       await render({ data: rows });
       await expect(page.getByRole("heading", { name: manager ? "Company Sales Overview" : "My Sales Overview", exact: true })).toBeVisible();
       await expect(page.getByText(format.ghs(721.18), { exact:true }).first()).toBeVisible();
-      await expect(page.locator(".plot")).toHaveAttribute("aria-hidden", "true");
+      await expect(page.locator(".plot .axis")).toHaveAttribute("aria-hidden", "true");
       if (scale === 2) await expect(page.locator(".plot")).toBeHidden();
       else {
         await expect(page.locator(".plot")).toBeVisible();
         const bar = await page.locator('.bar[data-negative="true"]').boundingBox();
         const zero = await page.locator(".zero").first().boundingBox();
         assert.ok(Math.abs(bar.y - zero.y) < 2, "negative starts on the zero line");
-        await expect(page.locator('.bar[data-current="true"]')).toHaveAttribute("title", `December 2026: ${format.ghs(721.18)}`);
+        await expect(page.getByRole("button",{name:`December 2026: ${format.ghs(721.18)}`})).toHaveAttribute("aria-pressed","true");
       }
       const details = page.locator("summary");
       await details.focus();

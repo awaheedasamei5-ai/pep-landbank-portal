@@ -41,13 +41,14 @@ export function MetricCards() {
       {(leads.isError || complaints.isError) && <p role="status" className="text-xs text-destructive">Some sales figures couldn’t be loaded.</p>}
       <ul role="list" aria-label={isManager ? "Company sales figures" : "My sales figures"} className={styles.metricCells}>
         {cards.map(({ icon: Icon, label, value, metric }) => {
-          const { isError, isLoading } = metric === "complaints" ? complaints : leads;
+          const { isError, isLoading, isPaused } = metric === "complaints" ? complaints : leads;
           return (
             <li key={metric}>
               <Link href={`/dashboard/default/insights?metric=${metric}`} className={styles.metricCard}>
                 <span className={styles.metricIcon} data-metric={metric}><Icon size={18} aria-hidden="true" /></span>
-                <span className={styles.metricLabel}>{label}<ArrowUpRight size={15} aria-hidden="true" /></span>
-                <strong className={styles.metricValue}>{isError ? "Unavailable" : isLoading ? "Loading…" : value ?? "—"}</strong>
+                <span className={styles.metricLabel}>{label}</span>
+                <strong className={styles.metricValue}>{isError || isPaused ? "Unavailable" : isLoading ? "Loading…" : value ?? "—"}</strong>
+                <ArrowUpRight className={styles.metricArrow} size={15} aria-hidden="true" />
               </Link>
             </li>
           );
