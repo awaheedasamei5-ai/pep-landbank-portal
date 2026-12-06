@@ -25,7 +25,17 @@ export interface FinanceOverview {
   categoryBreakdown: { category: string; amount: number }[];
 }
 
-async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: string | undefined }): Promise<FinanceOverview> {
+// Each provider response is one bounded read. A capped or unverifiable source
+// must never be summed as if it contained the whole ledger. Do not page here:
+// row counts alone cannot detect a correction spanning multiple requests.
+export function completeOverviewRows<T>(response: { data: unknown; count: number | null; error: unknown }): T[] {
+  if (response.error || !Array.isArray(response.data) || response.count !== response.data.length) {
+    throw new Error("The Finance overview could not verify that it received all records.");
+  }
+  return response.data as T[];
+}
+
+async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: string | undefined }, signal: AbortSignal): Promise<FinanceOverview> {
   if (!scope.isManager && !scope.agentKey) {
     throw new Error("Accounting overview requires a signed-in staff profile.");
   }
@@ -34,9 +44,9 @@ async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: strin
   const monthStart = `${thisMonth}-01`;
   const sixMonthsAgoStart = `${shiftMonth(thisMonth, -5)}-01`;
 
-  let paymentsQuery = sb.from("payments").select("amount,status,payment_date,agent_key").gte("payment_date", sixMonthsAgoStart);
-  let leadsQuery = sb.from("leads").select("agent_key,grand_total,amt_paid").is("deleted_at", null);
-  let expensesQuery = sb.from("expenses").select("amount,status,expense_date,logged_by,category").gte("expense_date", sixMonthsAgoStart);
+  let paymentsQuery = sb.from("payments").select("amount,status,payment_date,agent_key", { count: "exact" }).gte("payment_date", sixMonthsAgoStart);
+  let leadsQuery = sb.from("leads").select("agent_key,grand_total,amt_paid", { count: "exact" }).is("deleted_at", null);
+  let expensesQuery = sb.from("expenses").select("amount,status,expense_date,logged_by,category", { count: "exact" }).gte("expense_date", sixMonthsAgoStart);
 
   if (!scope.isManager && scope.agentKey) {
     paymentsQuery = paymentsQuery.eq("agent_key", scope.agentKey);
@@ -44,14 +54,16 @@ async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: strin
     expensesQuery = expensesQuery.eq("logged_by", scope.agentKey);
   }
 
-  const [paymentsRes, leadsRes, expensesRes] = await Promise.all([paymentsQuery, leadsQuery, expensesQuery]);
-  if (paymentsRes.error) throw paymentsRes.error;
-  if (leadsRes.error) throw leadsRes.error;
-  if (expensesRes.error) throw expensesRes.error;
+  const [paymentsRes, leadsRes, expensesRes] = await Promise.all([
+    paymentsQuery.abortSignal(signal),
+    leadsQuery.abortSignal(signal),
+    expensesQuery.abortSignal(signal),
+  ]);
+  signal.throwIfAborted();
 
-  const payments = (paymentsRes.data ?? []) as { amount: number; status: string; payment_date: string }[];
-  const leads = (leadsRes.data ?? []) as { grand_total: number | null; amt_paid: number | null }[];
-  const expenses = (expensesRes.data ?? []) as { amount: number; status: string; expense_date: string; category: string }[];
+  const payments = completeOverviewRows<{ amount: number; status: string; payment_date: string }>(paymentsRes);
+  const leads = completeOverviewRows<{ grand_total: number | null; amt_paid: number | null }>(leadsRes);
+  const expenses = completeOverviewRows<{ amount: number; status: string; expense_date: string; category: string }>(expensesRes);
 
   const approvedPayments = payments.filter((p) => p.status === "approved");
   const approvedExpenses = expenses.filter((e) => e.status === "approved");
@@ -87,7 +99,7 @@ async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: strin
 export function useFinanceOverview(isManager: boolean, agentKey: string | undefined) {
   return useQuery({
     queryKey: ["finance-overview", isManager, agentKey],
-    queryFn: () => fetchFinanceOverview({ isManager, agentKey }),
+    queryFn: ({ signal }) => fetchFinanceOverview({ isManager, agentKey }, signal),
     enabled: isManager || Boolean(agentKey),
   });
 }
