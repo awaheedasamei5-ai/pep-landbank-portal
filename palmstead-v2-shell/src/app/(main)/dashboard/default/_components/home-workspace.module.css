@@ -45,10 +45,8 @@
 .salesHeader h2 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.06; letter-spacing: -.04em; font-weight: 660; }
 .salesGrid { display: grid; min-inline-size: 0; align-items: start; gap: 1rem; }
 .moneyPanel { min-inline-size: 0; background: var(--card); border: 1px solid var(--border); border-radius: .85rem; padding: clamp(.75rem, 2vw, 1.1rem); }
-.agenda.agenda { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
-.agenda.agenda > section { grid-area: auto; min-inline-size: 0; }
 @media (width >= 56rem) {
-  .agenda.agenda:not([data-lanes="1"]), .secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .salesGrid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
 @media (width < 24rem) {
@@ -58,3 +56,19 @@
 @media (prefers-reduced-motion: reduce) {
   .navLink { transition: none; }
 }
+
+.metrics { display:grid; gap:.55rem; min-inline-size:0; container-type:inline-size; }
+.metricCells { display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem; margin:0; padding:0; list-style:none; }
+.metricCells li { min-inline-size:0; }
+.metricCard { display:grid; align-content:start; height:100%; min-inline-size:0; gap:.43rem; border:1px solid var(--border); border-radius:.8rem; background:var(--card); color:var(--foreground); padding:.8rem; overflow-wrap:anywhere; transition:background-color 130ms ease-out,border-color 130ms ease-out; }
+.metricIcon { display:grid; place-items:center; inline-size:2rem; block-size:2rem; border-radius:.5rem; background:var(--muted); color:var(--foreground); }
+.metricIcon[data-metric="fully-paid"] { background:color-mix(in srgb,var(--primary) 13%,var(--card)); color:var(--primary); }
+.metricIcon[data-metric="complaints"] { background:color-mix(in srgb,var(--destructive) 12%,var(--card)); color:var(--destructive); }
+.metricLabel { display:flex; gap:.3rem; justify-content:space-between; align-items:flex-start; font-size:.79rem; font-weight:560; color:var(--muted-foreground); }
+.metricLabel svg { flex:none; }
+.metricValue { font-size:clamp(1.1rem,2.25vw,1.65rem); line-height:1.15; font-variant-numeric:tabular-nums; letter-spacing:-.025em; }
+.metricCard:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+@container (width >= 21rem) { .metricCells { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container (width >= 52rem) { .metricCells { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media (hover:hover) and (pointer:fine) { .metricCard:hover { border-color:var(--primary); background:color-mix(in srgb,var(--primary) 5%,var(--card)); } }
+@media (prefers-reduced-motion:reduce) { .metricCard { transition:none; } }

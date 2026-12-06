@@ -53,7 +53,7 @@ function pageMarkup(manager, query) {
       const page = await browser.newPage({ viewport: { width, height: 960 }, offline: true, reducedMotion: "reduce" });
       const render = (query) => page.setContent(`<style>:root{font-size:${scale*16}px;--card:white;--border:#ddd;--ring:#007d53;--muted-foreground:#505050;--primary:#146b50;--foreground:#111;--destructive:#b9262f}*{box-sizing:border-box}h1,h2,h3,p{margin:0}body{margin:0;padding:12px;font-family:system-ui}${workspaceCss}${chartCss}</style>${pageMarkup(manager,query)}`);
       await render({ data: rows });
-      await expect(page.getByRole("heading", { name: manager ? "Company sales" : "My sales", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: manager ? "Company Sales Overview" : "My Sales Overview", exact: true })).toBeVisible();
       await expect(page.getByText(format.ghs(721.18), { exact:true }).first()).toBeVisible();
       await expect(page.locator(".plot")).toHaveAttribute("aria-hidden", "true");
       if (scale === 2) await expect(page.locator(".plot")).toBeHidden();

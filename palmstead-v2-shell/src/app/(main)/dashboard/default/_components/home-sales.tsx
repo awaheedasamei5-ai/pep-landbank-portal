@@ -12,7 +12,7 @@ export function HomeSales() {
     <section className={styles.sales} aria-labelledby="home-sales-title">
       <header className={styles.salesHeader}>
         <p className={styles.eyebrow}>{isManager ? "Management · Company view" : "Staff · Personal view"}</p>
-        <h2 id="home-sales-title">{isManager ? "Company sales" : "My sales"}</h2>
+        <h2 id="home-sales-title">{isManager ? "Company Sales Overview" : "My Sales Overview"}</h2>
         <p>Track approved payments and the value of leads separately.</p>
       </header>
       <MetricCards />
