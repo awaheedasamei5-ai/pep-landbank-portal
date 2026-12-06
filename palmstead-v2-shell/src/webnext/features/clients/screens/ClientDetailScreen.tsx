@@ -160,6 +160,7 @@ export function ClientDetailScreen() {
   const issueReceiptLink = useIssueReceiptLink();
   const [copiedReceiptId, setCopiedReceiptId] = useState<string | null>(null);
   const [receiptLinks, setReceiptLinks] = useState<Record<string, string>>({});
+  const [proofError, setProofError] = useState<string | null>(null);
   const [dossierBusy, setDossierBusy] = useState(false);
   const [dossierError, setDossierError] = useState<string | null>(null);
   const clientLeads = useMemo(() => (leads ?? []).filter((l) => client?.leadIds.includes(l.id)), [leads, client]);
@@ -408,6 +409,21 @@ export function ClientDetailScreen() {
                     </div>
                     <div className={styles.paymentRight}>
                       <PaymentStatusChip status={p.status} />
+                      {p.receiptProofPath && <button type="button" className={styles.receiptLink}
+                        onClick={async () => {
+                          setProofError(null);
+                          const proofTab = window.open('about:blank', '_blank');
+                          if (!proofTab) { setProofError('Allow this site to open the proof.'); return; }
+                          proofTab.opener = null;
+                          const { data, error } = await requireSupabase().storage
+                            .from('payment-proofs').createSignedUrl(p.receiptProofPath!, 120);
+                          if (error || !data?.signedUrl) {
+                            proofTab.close();
+                            setProofError('The client payment proof could not be opened.');
+                            return;
+                          }
+                          proofTab.location.href = data.signedUrl;
+                        }}>Open client's original payment proof</button>}
                       {approved && lead && (
                         <div className={styles.paymentActions}>
                           <button
@@ -441,6 +457,7 @@ export function ClientDetailScreen() {
                   </div>
                 );
               })}
+              {proofError && <div className={styles.receiptError} role="alert">{proofError}</div>}
               {(downloadReceipt.error || issueReceiptLink.error) && (
                 <div className={styles.receiptError} role="alert">
                   {downloadReceipt.error?.message ?? issueReceiptLink.error?.message ?? 'The receipt could not be prepared. Please try again.'}
@@ -643,4 +660,5 @@ function PaymentStatusChip({ status }: { status?: string }) {
   const tone = status === 'approved' ? 'ok' : status === 'needs_correction' ? 'dgr' : 'warn';
   return <StatusChip tone={tone}>{status ?? 'pending'}</StatusChip>;
 }
+
 

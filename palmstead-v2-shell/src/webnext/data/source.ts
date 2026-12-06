@@ -2065,7 +2065,8 @@ function createLiveDataSource(): DataSource {
     },
     payments: {
       async listForAgent(agentKey) {
-        const { data, error } = await requireClient().from("payments").select("*").eq("agent_key", agentKey);
+        const { data, error } = await requireClient().from("payments")
+          .select("*,leads!inner(agent_key)").eq("leads.agent_key", agentKey);
         if (error) throw error;
         return (data ?? []).map(mapPaymentRow);
       },
@@ -2088,41 +2089,23 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return (data ?? []).map(mapPaymentRow);
       },
-      async create(input, leadName, leadAgentKey, requestedStatus) {
+      async create(input, leadName, leadAgentKey, _requestedStatus) {
         const client = requireClient();
-        const { data, error } = await client
-          .from("payments")
-          .insert({
-            lead_id: input.leadId,
-            agent_key: leadAgentKey,
-            client_name: leadName,
-            amount: input.amount,
-            payment_date: input.paymentDate ?? new Date().toISOString().slice(0, 10),
-            payment_method: input.paymentMethod ?? null,
-            note: input.note ?? null,
-            // Every real approval must pass through the same atomic RPC,
-            // including a manager's own payment entry. Inserting it as
-            // pending first keeps the RPC as the single balance/snapshot
-            // authority and leaves a reviewable pending row if approval fails.
-            status: "pending",
-            reference_number: input.referenceNumber ?? null,
-          })
-          .select()
-          .single();
+        const { data: paymentId, error } = await client.rpc("finance_log_client_payment", {
+          p_lead_id: input.leadId,
+          p_amount: input.amount,
+          p_payment_date: input.paymentDate ?? new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" }),
+          p_method: input.paymentMethod ?? "Cash",
+          p_reference: input.referenceNumber ?? null,
+          p_note: input.note ?? null,
+        });
         if (error) throw error;
-        let payment = mapPaymentRow(data);
-        if (requestedStatus === "approved") {
-          const { error: approveError } = await client.rpc("approve_payment", { p_payment_id: payment.id });
-          if (approveError) throw approveError;
-          const { data: approvedRow, error: readError } = await client
-            .from("payments")
-            .select("*")
-            .eq("id", payment.id)
-            .single();
-          if (readError) throw readError;
-          payment = mapPaymentRow(approvedRow);
-        }
-        return payment;
+        // A new payment remains pending even for Management. The client proof
+        // and a recorded review must precede the company receipt.
+        const { data, error: readError } = await client.from("payments")
+          .select("*").eq("id", paymentId).single();
+        if (readError) throw readError;
+        return mapPaymentRow(data);
       },
       // Deliberately the ONLY path that can move a payment out of
       // 'pending' -- both call the real production RPCs, never a raw
@@ -2196,33 +2179,22 @@ function createLiveDataSource(): DataSource {
       },
       async uploadProof(paymentId, agentKey, file) {
         const client = requireClient();
-        // Real gate, mirrored from the payments_ins/payments_upd RLS
-        // (has_permission('payments.manage'), i.e. manager or 'elias' --
-        // see useCanLogPayments()). Checked here independently of RLS
-        // because has_permission() is temporarily forced to true for the
-        // user's own ongoing all-access testing phase (see
-        // docs/plans/30-master-system-audit-and-unification-plan.md),
-        // and because every other sensitive write path in this codebase
-        // (approve_payment, restore_backup, generate_payroll_run) carries
-        // its own role guard independent of RLS -- this one didn't.
-        const { data: caller, error: callerError } = await client
-          .from("profiles")
-          .select("role, key")
-          .eq("key", agentKey)
-          .maybeSingle();
-        if (callerError) throw callerError;
-        if (!caller || (caller.role !== "manager" && caller.key !== "elias")) {
-          throw new Error("You are not authorized to upload payment proof.");
+        if (!["application/pdf", "image/png", "image/jpeg"].includes(file.type) ||
+          file.size === 0 || file.size > 5 * 1024 * 1024) {
+          throw new Error("Choose a PDF, PNG or JPEG proof up to 5 MB.");
         }
-        const ext = file.name.split(".").pop() || "jpg";
-        const path = `${agentKey}/${paymentId}.${ext}`;
-        const { error: uploadError } = await client.storage.from("payment-proofs").upload(path, file, { upsert: true });
+        const { data: callerKey, error: keyError } = await client.rpc("my_key");
+        if (keyError || !callerKey || callerKey !== agentKey) throw new Error("Staff identity could not be verified.");
+        const ext = file.type === "application/pdf" ? "pdf" : file.type === "image/png" ? "png" : "jpg";
+        const path = `${callerKey}/${paymentId}/${crypto.randomUUID()}.${ext}`;
+        const { error: uploadError } = await client.storage.from("payment-proofs").upload(path, file, {
+          upsert: false, contentType: file.type,
+        });
         if (uploadError) throw uploadError;
-        const { error: updError } = await client
-          .from("payments")
-          .update({ receipt_proof_path: path })
-          .eq("id", paymentId);
-        if (updError) throw updError;
+        const { error: attachError } = await client.rpc("finance_attach_client_payment_proof", {
+          p_payment_id: paymentId, p_object_path: path,
+        });
+        if (attachError) throw attachError;
         return path;
       },
       async resolveProofUrl(path) {
@@ -5582,4 +5554,5 @@ function createLiveDataSource(): DataSource {
     },
   };
 }
+
 

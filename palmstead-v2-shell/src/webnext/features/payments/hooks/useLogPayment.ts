@@ -6,12 +6,11 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import type { NewPaymentEntry, PaymentMethod } from '../../../types/domain';
 import { invalidatePaymentEvidence, invalidatePaymentLinkedPipeline } from '../lib/invalidatePaymentViews';
 
-// Real RLS (payments_ins, confirmed live): only manager or the 'elias'
-// key may log a payment at all. Screens use this to gate visibility, not
-// just to decide the resulting status.
+// Active staff can submit a pending payment for an assigned client. The
+// server checks payments.log and current lead ownership before recording it.
 export function useCanLogPayments(): boolean {
   const profile = useSessionStore((s) => s.profile);
-  return !!profile && (profile.role === 'manager' || profile.key === 'elias');
+  return !!profile;
 }
 
 export function useAllLeads(enabled = true) {
@@ -51,35 +50,19 @@ function useInvalidatePaymentEffects() {
   };
 }
 
-// Status is decided here, once, matching logNewPayment()'s exact real
-// rule -- a manager's own entry is immediately 'approved' (self-approve,
-// no review needed); 'elias' logging it is always 'pending' regardless
-// of who the lead's own agent is, since elias isn't Management and the
-// real RLS/RPC gate on approve_payment requires my_role()='manager'.
-// Approved payments now enqueue a receipt-linked thank-you SMS in the
-// database transaction. Keep this hook from sending a second, unlinked
-// browser SMS; the durable outbox owns the single delivery attempt.
-//
-// Known gap, deliberately not closed here: a manager's own self-approved
-// entry goes through payments.create() directly, not approve_payment --
-// so it does NOT auto-raise an allocation_requests row the way
-// useApprovePayment below does, even if this same payment pushes the
-// lead over config.allocationThresholdPct. Widening create()'s return
-// shape to carry that would touch both call sites' Payment-typed
-// results (LogPaymentScreen, PipelineDetailScreen); left for a
-// follow-up rather than bundled into this pass.
+// New entries stay pending until the original client proof is attached,
+// reviewed, and Management approves the payment. Approval is the only path
+// that changes the lead balance and queues a company receipt.
 export function useCreatePayment() {
   const demoMode = useSessionStore((s) => s.demoMode);
-  const profile = useSessionStore((s) => s.profile);
   const invalidate = useInvalidatePaymentEffects();
 
   return useMutation({
     mutationFn: async ({ input, leadName, leadAgentKey, leadContact }: { input: NewPaymentEntry; leadName: string; leadAgentKey: string; leadContact?: string }) => {
-      const status = profile?.role === 'manager' ? 'approved' : 'pending';
-      const payment = await getDataSource(demoMode).payments.create(input, leadName, leadAgentKey, status);
+      const payment = await getDataSource(demoMode).payments.create(input, leadName, leadAgentKey, 'pending');
       return payment;
     },
-    onSuccess: () => invalidate(profile?.role === 'manager'),
+    onSuccess: () => invalidate(),
   });
 }
 
@@ -150,10 +133,8 @@ export function useResubmitPayment() {
   });
 }
 
-// Uploads the agent's proof-of-payment photo -- called right after
-// useCreatePayment succeeds (needs the real payment id first), not
-// bundled into the same mutation, so a failed upload never blocks the
-// payment itself from being logged.
+// Uploads the original proof after payment creation. A failed upload leaves
+// the payment pending and unapprovable, ready for a retry.
 export function useUploadPaymentProof() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
@@ -164,3 +145,4 @@ export function useUploadPaymentProof() {
     onSuccess: () => invalidate(),
   });
 }
+
