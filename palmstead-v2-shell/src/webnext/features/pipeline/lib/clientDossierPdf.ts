@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 
 import { DOSSIER_SECTIONS, DossierReadError, type ClientDossier } from './clientDossier';
+import { ARCHIVE_LABEL, type DossierOriginal } from './clientDossierArchive';
 
 const navy = '#102647';
 const gold = '#F0D58B';
@@ -22,7 +23,9 @@ export async function loadDossierFont(signal: AbortSignal): Promise<string> {
   return btoa(binary);
 }
 
-export function buildPipelineClientDossierPdf(dossier: ClientDossier, font: string): jsPDF {
+type AppendixEntry = { file: DossierOriginal; pages: number };
+
+export function buildPipelineClientDossierPdf(dossier: ClientDossier, font: string, appendix: AppendixEntry[] = []): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   doc.setProperties({ title: 'Palmstead | Pipeline client record', subject: 'Confidential internal client record', author: 'Palmstead' });
   doc.addFileToVFS('DossierSans.ttf', font);
@@ -54,7 +57,7 @@ export function buildPipelineClientDossierPdf(dossier: ClientDossier, font: stri
     doc.setFillColor(navy).rect(0, 0, 210, first ? 42 : 27, 'F');
     doc.setFillColor(gold).rect(left, first ? 39 : 24, 21, 0.7, 'F');
     print('PALMSTEAD  /  PIPELINE', left, 12, 9, gold);
-    print('Client record', left, first ? 31 : 20, first ? 23 : 12, '#FFFFFF');
+    print('Client dossier', left, first ? 31 : 20, first ? 23 : 12, '#FFFFFF');
     print('CONFIDENTIAL', 160, 12, 8, '#FFFFFF');
     y = first ? 54 : 37;
   }
@@ -76,7 +79,13 @@ export function buildPipelineClientDossierPdf(dossier: ClientDossier, font: stri
   textLines(wrap(context, 18), 18, 8, navy);
   textLines(wrap(`Record ID: ${dossier.leadId}\nPrepared: ${issued} GMT (Accra)`, 9), 9, 5, gray);
   y += 3;
-  textLines(wrap('Internal summary of the selected sections and records available to this account. This export does not replace the signed agreement, an issued quotation or an official receipt.', 9), 9, 4.7, gray);
+  textLines(wrap('Confidential record of the selected sections and files available to this account. Current figures are not a historical document.', 9), 9, 4.7, gray);
+  y += 4;
+  const selectedLabels = dossier.sections.map(({ id }) => DOSSIER_SECTIONS.find((section) => section.id === id)?.label).filter(Boolean);
+  textLines(wrap(`Sections: ${selectedLabels.join('  /  ')}`, 9), 9, 4.7, gray);
+  textLines(wrap(appendix.length
+    ? `Saved originals included: ${appendix.length}. Page copies appear after the summary; extract the unchanged source files from Attachments.`
+    : 'No archived PDF files are included. See each selected section for availability.', 9), 9, 4.7, gray);
   y += 8;
 
   dossier.sections.forEach(({ id, blocks }, section) => {
@@ -95,12 +104,79 @@ export function buildPipelineClientDossierPdf(dossier: ClientDossier, font: stri
     }
     y += 6;
   });
+  if (appendix.length) {
+    addPage();
+    textLines(wrap('Saved document appendix', 19), 19, 8, navy);
+    textLines(wrap(
+      'The following pages are reading copies, not signature verification. Save this dossier and use a PDF reader’s Attachments panel to open the unchanged saved files. The original files may contain sensitive details not repeated in the summary.',
+      9.4,
+    ), 9.4, 4.7, gray);
+    y += 7;
+    for (const [index, { file, pages }] of appendix.entries()) {
+      if (y + 17 > bottom) addPage();
+      const detail = [file.filename, file.kind === 'receipt' ? `Receipt ${file.identifier}` : '', file.recordedAt, `${pages} page${pages === 1 ? '' : 's'}`].filter(Boolean);
+      textLines(wrap(`${String(index + 1).padStart(2, '0')}  /  ${ARCHIVE_LABEL[file.kind]}`, 11), 11, 6, navy);
+      textLines(wrap(detail.join('  |  '), 9), 9, 4.7, gray);
+      y += 4;
+    }
+  }
+
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
     doc.setDrawColor('#D5DCE6').line(left, 282, left + width, 282);
     print('PALMSTEAD  /  INTERNAL USE ONLY', left, 288, 8, gray);
-    print(`${page} / ${pages}`, 177, 288, 8, gray);
+    print(`Summary ${page} / ${pages}`, 163, 288, 8, gray);
   }
   return doc;
+}
+
+
+/** Page copies are for reading; file attachments preserve the source bytes,
+ * including whatever signature or document structure was actually saved. */
+export async function renderPipelineClientDossier(
+  dossier: ClientDossier, font: string, signal: AbortSignal,
+): Promise<Blob> {
+  signal.throwIfAborted();
+  if (!dossier.originals.length) return buildPipelineClientDossierPdf(dossier, font).output('blob');
+  const { PDFDocument, PDFName } = await import('pdf-lib');
+  try {
+    const originals: Array<AppendixEntry & { source: Awaited<ReturnType<typeof PDFDocument.load>> }> = [];
+    let totalPages = 0;
+    for (const file of dossier.originals) {
+      signal.throwIfAborted();
+      const source = await PDFDocument.load(file.bytes, { updateMetadata: false, throwOnInvalidObject: true });
+      const pages = source.getPageCount();
+      totalPages += pages;
+      if (pages < 1 || pages > 100 || totalPages > 250) {
+        throw new DossierReadError('Archived documents exceed the page limit or contain no pages. No PDF was saved. Choose fewer sections.');
+      }
+      originals.push({ file, source, pages });
+    }
+
+    const summary = buildPipelineClientDossierPdf(dossier, font, originals).output('arraybuffer');
+    const bundle = await PDFDocument.load(summary, { updateMetadata: false, throwOnInvalidObject: true });
+    for (const { file, source } of originals) {
+      signal.throwIfAborted();
+      const copies = await bundle.copyPages(source, source.getPageIndices());
+      for (const copy of copies) {
+        // Retain original bytes in Attachments; the visible page copies
+        // intentionally do not import interactive actions or annotations.
+        copy.node.delete(PDFName.of('Annots'));
+        copy.node.delete(PDFName.of('AA'));
+        bundle.addPage(copy);
+      }
+      await bundle.attach(file.bytes, file.filename, {
+        mimeType: 'application/pdf',
+        description: `Unchanged saved PDF: ${ARCHIVE_LABEL[file.kind]}`,
+      });
+    }
+    const bytes = await bundle.save();
+    signal.throwIfAborted();
+    return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
+  } catch (err) {
+    signal.throwIfAborted();
+    if (err instanceof DossierReadError) throw err;
+    throw new DossierReadError('An archived PDF could not be included safely. No PDF was saved. Try again or choose fewer sections.');
+  }
 }

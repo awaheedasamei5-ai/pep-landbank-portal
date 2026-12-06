@@ -6,6 +6,7 @@ import { AlertTriangle, BarChart3, Download, Eye, FileText, Pencil, Phone, Recei
 import { ghs } from '../../../shared/lib/format';
 import { PipelineOverview } from '../../pipeline/components/PipelineOverview';
 import { PipelineRegisterSearch } from '../../pipeline/components/PipelineRegisterSearch';
+import { useClientRegisterNavigation } from '../../pipeline/hooks/useClientRegisterNavigation';
 import { LeadRegisterCard } from '../../pipeline/components/LeadRegisterCard';
 import { StageBadge } from '../../pipeline/components/StageBadge';
 import { qtyOfType } from '../../pipeline/lib/pipelineLogic';
@@ -90,6 +91,7 @@ export function CompanyLeadsScreen() {
   // mounted (and, on desktop, visible) behind a lead's own detail drawer
   // instead of a sibling route unmounting it.
   const hasDetailOpen = /^\/dashboard\/company-leads\/[^/]+$/.test(location.pathname);
+  const openClient = useClientRegisterNavigation('/dashboard/company-leads', hasDetailOpen);
   const register = usePipelineRegister('company');
   const { data: leads, isLoading } = register;
   const visits = useScopedVisits(leads, 'company');
@@ -394,7 +396,7 @@ export function CompanyLeadsScreen() {
                         {canManage && <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />}
                       </td>
                       <td className={`${styles.td} ${styles.tdName}`}>
-                        <button type="button" className={styles.clientOpen} onClick={() => navigate(`/dashboard/company-leads/${l.id}`)}>{l.name}</button>
+                        <button type="button" className={styles.clientOpen} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>{l.name}</button>
                       </td>
                       <td className={styles.td}>{l.contact}</td>
                       <td className={styles.td}>
@@ -426,7 +428,7 @@ export function CompanyLeadsScreen() {
                         >
                           <Receipt className="size-3.5" aria-hidden="true" />
                         </button>
-                        <button type="button" className={styles.editIconBtn} title={canManage ? 'Edit' : 'View'} aria-label={`${canManage ? 'Edit' : 'View'} ${l.name}`} onClick={() => navigate(`/dashboard/company-leads/${l.id}`)}>
+                        <button type="button" className={styles.editIconBtn} title={canManage ? 'Edit' : 'View'} aria-label={`${canManage ? 'Edit' : 'View'} ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
                           {canManage ? <Pencil className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
                         </button>
                         {canManage && <button
@@ -460,7 +462,7 @@ export function CompanyLeadsScreen() {
           <LeadRegisterCard
             key={lead.id}
             lead={lead}
-            onOpen={() => navigate(`/dashboard/company-leads/${lead.id}`)}
+            onOpen={(event) => openClient(lead.id, event.currentTarget)}
             selection={canManage ? { checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) } : undefined}
             actions={[
               { label: 'Log a call', accessibleLabel: `Log a call with ${lead.name}`, icon: Phone, onClick: () => setCallLead(lead) },

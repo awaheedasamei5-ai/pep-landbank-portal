@@ -13,6 +13,7 @@ import { useAssignLead, useUpdateLead, useDeleteLead, useDeleteFullPipeline } fr
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getDataSource } from '../../../data/source';
+import { useClientRegisterNavigation } from '../hooks/useClientRegisterNavigation';
 import { LeadRegisterCard } from '../components/LeadRegisterCard';
 import { StageBadge } from '../components/StageBadge';
 import { StaffPipelineImportCard } from '../components/StaffPipelineImportCard';
@@ -105,6 +106,7 @@ export function PipelineListScreen() {
   // aren't lost) and fully visible again once desktop's own CSS takes
   // over.
   const hasDetailOpen = new RegExp(`^${basePath}/[^/]+$`).test(location.pathname);
+  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen);
   const workspace = isMaster ? 'master' : 'staff';
   const register = usePipelineRegister(workspace);
   const { data: leads, isLoading } = register;
@@ -535,7 +537,7 @@ export function PipelineListScreen() {
                       <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />
                     </td>
                     <td className={`${styles.td} ${styles.tdName}`}>
-                      <button type="button" className={styles.clientOpen} onClick={() => navigate(`${basePath}/${l.id}`)}>{l.name}</button>
+                      <button type="button" className={styles.clientOpen} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>{l.name}</button>
                     </td>
                     <td className={styles.td}>{l.contact}</td>
                     <td className={styles.td}>
@@ -564,7 +566,7 @@ export function PipelineListScreen() {
                       >
                         <Receipt className="size-4" aria-hidden="true" />
                       </button>
-                      <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} onClick={() => navigate(`${basePath}/${l.id}`)}>
+                      <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
                         <Pencil className="size-4" aria-hidden="true" />
                       </button>
                     </td>
@@ -581,7 +583,7 @@ export function PipelineListScreen() {
           <LeadRegisterCard
             key={lead.id}
             lead={lead}
-            onOpen={() => navigate(`${basePath}/${lead.id}`)}
+            onOpen={(event) => openClient(lead.id, event.currentTarget)}
             selection={{ checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) }}
             actions={[
               {
@@ -589,7 +591,7 @@ export function PipelineListScreen() {
                 disabled: !config || downloadLeadQuotation.isPending,
                 onClick: () => { if (config) downloadLeadQuotation.mutate({ lead, config }); },
               },
-              { label: 'Edit', accessibleLabel: `Edit ${lead.name}`, icon: Pencil, onClick: () => navigate(`${basePath}/${lead.id}`) },
+              { label: 'Edit', accessibleLabel: `Edit ${lead.name}`, icon: Pencil, opensClient: true, onClick: (event) => openClient(lead.id, event.currentTarget) },
             ]}
           />
         ))}
