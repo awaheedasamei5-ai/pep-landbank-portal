@@ -3,6 +3,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
+import { invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
 
 import {
   PENDING_APPROVAL_PAGE_SIZE,
@@ -338,11 +339,10 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
       };
       return payment;
     },
-    onSuccess: () => {
-      void Promise.all([
-        qc.invalidateQueries({ queryKey: ["finance-payments"] }),
-        qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
-      ]);
+    onSuccess: (payment) => {
+      void qc.invalidateQueries({ queryKey: ["finance-payments"] });
+      if (payment.status === "approved") void invalidatePostedPaymentViews(qc);
+      else void qc.invalidateQueries({ queryKey: ["finance-lead-search"] });
     },
   });
 }
@@ -350,11 +350,7 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
 function invalidateClientPaymentEffects(qc: ReturnType<typeof useQueryClient>) {
   return Promise.all([
     qc.invalidateQueries({ queryKey: ["finance-payments"] }),
-    qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
-    qc.invalidateQueries({ queryKey: ["finance-overview"] }),
-    qc.invalidateQueries({ queryKey: ["leads"] }),
-    qc.invalidateQueries({ queryKey: ["lead"] }),
-    qc.invalidateQueries({ queryKey: ["pipelineSummary"] }),
+    invalidatePostedPaymentViews(qc),
   ]);
 }
 
@@ -422,7 +418,12 @@ export function useApprovePayment() {
         approvalSnapshotIsLegacy,
       };
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+    onSuccess: () => {
+      // Preserve the approval queue's existing await; slower report reads must
+      // not hold up the confirmed receipt UI.
+      void invalidatePostedPaymentViews(qc);
+      return qc.invalidateQueries({ queryKey: ["finance-payments"] });
+    },
   });
 }
 

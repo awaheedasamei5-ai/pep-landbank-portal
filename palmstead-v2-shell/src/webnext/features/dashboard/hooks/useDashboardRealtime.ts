@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
+import { invalidatePaymentEvidence, invalidatePaymentLinkedPipeline } from '../../payments/lib/invalidatePaymentViews';
 
 // Genuine cross-device/cross-tab live sync for every dashboard number
 // this app shows -- mounted once at the app-shell level (same reasoning
@@ -40,13 +41,10 @@ export function useDashboardRealtime() {
       queryClient.invalidateQueries({ queryKey: ['todayStreak'] });
     };
     const invalidatePipeline = () => {
-      queryClient.invalidateQueries({ queryKey: ['pipelineSummary'] });
+      void invalidatePaymentLinkedPipeline(queryClient);
       queryClient.invalidateQueries({ queryKey: ['todayStreak'] });
       queryClient.invalidateQueries({ queryKey: ['myCommission'] });
-      queryClient.invalidateQueries({ queryKey: ['managerOverview'] });
       queryClient.invalidateQueries({ queryKey: ['companyCommission'] });
-      queryClient.invalidateQueries({ queryKey: ['leadsAll'] });
-      queryClient.invalidateQueries({ queryKey: ['reportsLeads'] });
       queryClient.invalidateQueries({ queryKey: ['leadsForConversion'] });
       queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
       // Master Spec Section 4's realtime gap: My Pipeline/Pipeline Detail/
@@ -55,8 +53,6 @@ export function useDashboardRealtime() {
       // one device previously left every other open session's pipeline
       // screens stale until a manual refresh, even though the dashboard's
       // own KPI numbers already updated live.
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead'] });
       queryClient.invalidateQueries({ queryKey: ['leadsArchived'] });
       queryClient.invalidateQueries({ queryKey: ['paymentsPending'] });
       queryClient.invalidateQueries({ queryKey: ['paymentsNeedsCorrection'] });
@@ -70,6 +66,11 @@ export function useDashboardRealtime() {
       // until a manual refresh, even though the lead itself synced live
       // everywhere else.
       queryClient.invalidateQueries({ queryKey: ['leadBannerCounts'] });
+    };
+    const invalidatePaymentChange = () => {
+      invalidatePipeline();
+      void invalidatePaymentEvidence(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['finance-payments'] });
     };
     const invalidateLeave = () => {
       queryClient.invalidateQueries({ queryKey: ['leaveRequests'] });
@@ -348,12 +349,12 @@ export function useDashboardRealtime() {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items' }, invalidateTodos)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, invalidatePipeline)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePipeline);
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePaymentChange);
     } else {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items', filter: `owner_key=eq.${myKey}` }, invalidateTodos)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'leads', filter: `agent_key=eq.${myKey}` }, invalidatePipeline)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `agent_key=eq.${myKey}` }, invalidatePipeline);
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `agent_key=eq.${myKey}` }, invalidatePaymentChange);
     }
     channel
       .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_requests' }, invalidateLeave)
@@ -419,7 +420,14 @@ export function useDashboardRealtime() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_policy' }, invalidateAttendancePolicy)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notice_board_reports' }, invalidateNoticeBoard)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, invalidateNotes);
-    channel.subscribe();
+    let subscribedBefore = false;
+    channel.subscribe((status) => {
+      if (status !== 'SUBSCRIBED') return;
+      // A live connection can recover while HTTP stayed online. Catch up on
+      // missed payment and lead changes even if focus/network events never fire.
+      if (subscribedBefore) invalidatePaymentChange();
+      subscribedBefore = true;
+    });
 
     return () => {
       client.removeChannel(channel);
