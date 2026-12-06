@@ -6,6 +6,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "../../auth/useSessionStore";
 import { mapActivityLogRow, mapLeadRow, mapPaymentRow, mapSiteVisitRow } from "../../data/mappers";
 import type { Lead } from "../../types/domain";
+import { PIPELINE_REGISTER_COLUMNS } from "../lib/pipelineRegisterColumns";
 import {
   engagementKey,
   isWorkspaceEnabled,
@@ -34,18 +35,18 @@ export function usePipelineRegister(workspace: Exclude<EngagementWorkspace, "rel
   const prefix = workspace === "staff" ? "leads" : workspace === "master" ? "leadsAll" : "companyLeads";
   const query = useQuery({
     // Keep existing prefix invalidation for edits, transfer, archive and import.
-    queryKey: [prefix, key, viewer?.role, "verified-pipeline-register", workspace],
+    queryKey: [prefix, key, viewer?.role, "projected-pipeline-register", workspace],
     enabled: !!viewer?.active && isWorkspaceEnabled(workspace, viewer),
     queryFn: async ({ signal }) => {
       if (!viewer || !viewer.active || !isWorkspaceEnabled(workspace, viewer)) throw new Error("The workspace is unavailable.");
       const rows = await readCompleteRows<DbRow>(async (offset, limit) => {
-        let request = requireSupabase().from("leads").select("*", { count: "exact" }).is("deleted_at", null);
+        let request = requireSupabase().from("leads").select(PIPELINE_REGISTER_COLUMNS, { count: "exact" }).is("deleted_at", null);
         if (workspace === "staff") request = request.eq("agent_key", viewer.key);
         if (workspace === "company") request = request.eq("agent_key", "company");
         const { data, count, error } = await request.order("id").range(offset, offset + limit - 1).abortSignal(signal);
         if (error || !data) throw new Error("The lead register could not be checked.");
         return { rows: verifyRows(data), total: count };
-      }, (row) => typeof row.agent_key === "string" && workspaceMatchesLead(workspace, viewer, row.agent_key));
+      }, (row) => row.deleted_at == null && typeof row.agent_key === "string" && workspaceMatchesLead(workspace, viewer, row.agent_key));
       const leads = rows.map(mapLeadRow);
       if (workspace === "company") return leads.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       return workspace === "master" ? leads.sort((a, b) => a.name.localeCompare(b.name)) : leads;

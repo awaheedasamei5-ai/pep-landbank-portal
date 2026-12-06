@@ -6,7 +6,6 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { downloadBlob, arrayBufferToDataUri } from '../../../shared/lib/download';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { today } from '../../../shared/lib/format';
-import { buildCanonicalPipelineWorkbook, canonicalPipelineFilename } from '../lib/pipelineCanonicalWorkbook';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -33,7 +32,7 @@ export function useDownloadMasterPipeline() {
     mutationFn: async () => {
       if (!profile) throw new Error('Not signed in.');
       const ds = getDataSource(demoMode);
-      const [leads, payments, allocations, staff] = await Promise.all([ds.leads.listAll(), ds.payments.listAll(), ds.allocationRequests.list(profile.key, profile.role), ds.staff.listAll()]);
+      const [leads, payments, allocations, staff, { buildCanonicalPipelineWorkbook, canonicalPipelineFilename }] = await Promise.all([ds.leads.listAll(), ds.payments.listAll(), ds.allocationRequests.list(profile.key, profile.role), ds.staff.listAll(), import('../lib/pipelineCanonicalWorkbook')]);
       const { buffer } = await buildCanonicalPipelineWorkbook({
         leads,
         payments,
@@ -64,7 +63,7 @@ export function useDownloadCompanyLeadsPipeline() {
     mutationFn: async () => {
       if (!profile) throw new Error('Not signed in.');
       const ds = getDataSource(demoMode);
-      const [allLeads, allPayments, allocations, staff] = await Promise.all([ds.leads.listAll(), ds.payments.listAll(), ds.allocationRequests.list(profile.key, profile.role), ds.staff.listAll()]);
+      const [allLeads, allPayments, allocations, staff, { buildCanonicalPipelineWorkbook, canonicalPipelineFilename }] = await Promise.all([ds.leads.listAll(), ds.payments.listAll(), ds.allocationRequests.list(profile.key, profile.role), ds.staff.listAll(), import('../lib/pipelineCanonicalWorkbook')]);
       const leads = allLeads.filter((l) => l.agent === 'company');
       const leadIds = new Set(leads.map((l) => l.id));
       const payments = allPayments.filter((p) => leadIds.has(p.leadId));
@@ -93,7 +92,7 @@ export function useDownloadAgentPipeline() {
     mutationFn: async ({ agentKey, agentName }: { agentKey: string; agentName: string }) => {
       if (!profile) throw new Error('Not signed in.');
       const ds = getDataSource(demoMode);
-      const [allLeads, allPayments, allocations, staff] = await Promise.all([ds.leads.listAll(), ds.payments.listAll(), ds.allocationRequests.list(profile.key, profile.role), ds.staff.listAll()]);
+      const [allLeads, allPayments, allocations, staff, { buildCanonicalPipelineWorkbook, canonicalPipelineFilename }] = await Promise.all([ds.leads.listAll(), ds.payments.listAll(), ds.allocationRequests.list(profile.key, profile.role), ds.staff.listAll(), import('../lib/pipelineCanonicalWorkbook')]);
       const leads = allLeads.filter((l) => l.agent === agentKey);
       const leadIds = new Set(leads.map((l) => l.id));
       const payments = allPayments.filter((p) => leadIds.has(p.leadId));

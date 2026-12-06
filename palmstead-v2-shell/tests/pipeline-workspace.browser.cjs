@@ -1,6 +1,8 @@
 /* Local production or dev app only. All API traffic is replaced by fictional fixtures. */
 const assert = require('node:assert/strict');
 const { chromium, expect } = require('@playwright/test');
+const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 const origin = process.env.PALMSTEAD_PIPELINE_ORIGIN || 'http://127.0.0.1:21720';
 const api = process.env.PALMSTEAD_PIPELINE_API || 'http://127.0.0.1:21721';
 assert.equal(new URL(origin).hostname, '127.0.0.1');
@@ -12,6 +14,9 @@ const b={id:id(2),agent_key:'fixture-b',name:'Staff B',role:'agent',email:'b@exa
 const m={id:id(3),agent_key:'fixture-m',name:'Manager M',role:'manager',email:'m@example.test',active:true};
 const actors=[a,b,m];
 const picked=process.env.PALMSTEAD_PIPELINE_ACTOR;
+const leanCheck=process.env.PALMSTEAD_PIPELINE_REGISTER_LEAN==='1';
+const baseline=process.env.PALMSTEAD_PIPELINE_REGISTER_BASELINE==='1';
+const syntheticNote='Fictional private bookkeeping narrative '.repeat(16);
 const profileNavigation=process.env.PALMSTEAD_PIPELINE_NAV_PROFILE==='1';
 const expectOverlap=process.env.PALMSTEAD_PIPELINE_NAV_EXPECT_OVERLAP==='1';
 const sleep=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -22,7 +27,10 @@ const rows=[
   {id:id(104),name:'Archived fixture',agent_key:a.agent_key,deleted_at:'2026-12-05T01:00:00Z'},
   {id:id(105),name:'Beacon Families',agent_key:a.agent_key,grand_total:42500,amt_paid:33200},
   {id:id(106),name:'Copper Ridge',agent_key:b.agent_key,grand_total:48000,amt_paid:0},
-].map((r,i)=>({date_added:'2026-11-12',created_at:'2026-11-12T09:20:00Z',stage:String(i%4+1),plot_type:'Full Plot',no_plots:1,unit_price:r.grand_total,contact:'020000000'+i,lead_source:'Referral',...r}));
+].map((r,i)=>({date_added:'2026-11-12',created_at:'2026-11-12T09:20:00Z',stage:String(i%4+1),plot_type:'Full Plot',no_plots:1,unit_price:r.grand_total,contact:'020000000'+i,lead_source:'Referral', ...(leanCheck ? {notes:syntheticNote, address:'Fictional private address',
+  kyc:{email:'fictional-kyc@example.test',birthDate:'1966-01-01'}, next_action:'Send verified update',
+  next_action_date:'2025-11-13', discount:4321, net_total:56894, deposit_target:19567, payment_plan:'6 Months',
+  last_modified_at:'2026-11-13T07:01:00Z'} : {}),...r}));
 
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_PIPELINE_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking']});
@@ -57,7 +65,9 @@ const rows=[
    if(table==='profiles'&&req.method()==='PATCH'&&Object.keys(req.postDataJSON()??{}).join()==='last_seen_at')return route.fulfill({status:204,headers:cors});
    if(table==='has_permission')return send(actor===m || actor===a&&req.postDataJSON()?.p_key==='company_leads.view');
    if(req.method()!=='GET')return send({message:'Fixture blocks all mutations'},405);
-   reads.push({table,owner,exact,leadId});
+   const select=url.searchParams.get('select');
+   const read={table,owner,exact,leadId,select};
+   reads.push(read);
    const visible=(items)=>{
     const offset=Number(url.searchParams.get('offset')??0), n=Number(url.searchParams.get('limit')??1000);
     const part=items.slice(offset,offset+n), total=(req.headers().prefer??'').includes('count=exact')?items.length:'*';
@@ -75,7 +85,13 @@ const rows=[
      await sleep(320);
      event.responded=Date.now();
     }
-    return visible(rows.filter(r=>!r.deleted_at&&(!owner||owner==='eq.'+r.agent_key)&&(!exact||exact==='eq.'+r.id)));
+    const selected=rows.filter(r=>!r.deleted_at&&(!owner||owner==='eq.'+r.agent_key)
+      &&(!exact||exact==='eq.'+r.id) && (!leanCheck || actor===m || ['company',actor.agent_key].includes(r.agent_key)));
+    const projection=select&&select!=='*'?select.split(','):null;
+    const result=projection?selected.map(r=>Object.fromEntries(projection.map(k=>[k,r[k]??null]))):selected;
+    read.registerCount=(req.headers().prefer??'').includes('count=exact')&&url.searchParams.get('order')==='id.asc';
+    read.payloadBytes=Buffer.byteLength(JSON.stringify(result));
+    return visible(result);
    }
    if(table==='payments'&&timing&&leadId==='eq.'+timing.leadId){
     timing.payments.push(Date.now());
@@ -91,6 +107,95 @@ const rows=[
    return visible([]);
   });
   const page=await context.newPage();
+  if(leanCheck){
+   const { Workbook }=require('exceljs');
+   const targetWorkspace=process.env.PALMSTEAD_PIPELINE_REGISTER_WORKSPACE??'pipeline';
+   const company=targetWorkspace==='company-leads';
+   assert.ok(!company||actor===m||actor===a);
+   const routeName=company?'Company Leads':actor===m?'Master Pipeline':'My pipeline';
+   const target=company?rows[2]:actor===b?rows[1]:rows[4];
+   const owner=company?'company':actor===m?null:actor.agent_key;
+   const expectedLeads=rows.filter(r=>!r.deleted_at&&(!owner||r.agent_key===owner));
+   let phase='cold';
+   const scripts=new Map();
+   page.on('response',response=>{
+    const url=new URL(response.url());
+    if(url.origin===origin && url.pathname.startsWith('/_next/static/') && url.pathname.endsWith('.js')) {
+     const p=phase;
+     scripts.set(url.pathname,{phase:p,body:response.body().catch(()=>Buffer.alloc(0))});
+    }
+   });
+   await page.goto(origin+'/dashboard/'+targetWorkspace,{timeout:100000});
+   await expect(page.getByRole('heading',{name:routeName,exact:true})).toBeVisible({timeout:25000});
+   const targetEntry=page.getByRole('button',{name:target.name,exact:true}).filter({visible:true});
+   await expect(targetEntry).toBeVisible({timeout:12000});
+   await expect(page.getByRole('heading',{name:/Engagement dashboard/i})).toBeVisible();
+   const register=reads.find(r=>r.table==='leads'&&r.registerCount&&r.owner===(owner?'eq.'+owner:null));
+   assert.ok(register,'complete scoped register was queried');
+   if (baseline) assert.equal(register.select,'*');
+   else {
+    assert.ok(register.select&&!register.select.includes('*'));
+    for(const column of ['kyc','notes','address','version','deleted_by','sms_opt_out']) assert.ok(!register.select.split(',').includes(column),column);
+    for(const column of ['contact','discount','net_total','deposit_target','next_action_date','tags','assigned_agent_key','last_modified_at']) assert.ok(register.select.split(',').includes(column),column);
+   }
+   const expectedExport=company?'Export Company Leads (.xlsx)':actor===m?'Export Master Pipeline (.xlsx)':'Export my pipeline (.xlsx)';
+   const expectedImport=company?'Import Company Leads (.xlsx)':actor===m?'Import Master Pipeline (.xlsx)':'Import my pipeline (.xlsx)';
+   await page.getByTitle(expectedImport,{exact:true}).click();
+   await expect(page.locator('input[type=file]')).toBeVisible();
+   // Leaving Import open and idle must not load ExcelJS.
+   await page.waitForTimeout(650);
+   const importFirst=process.env.PALMSTEAD_PIPELINE_IMPORT_FIRST==='1';
+   if(importFirst){
+    phase='scan';
+    const inputBook=new Workbook();
+    const inputSheet=inputBook.addWorksheet('LEADS');
+    inputSheet.addRow(['Lead ID','Client Name']);
+    inputSheet.addRow([target.id,target.name]);
+    await page.locator('input[type=file]').setInputFiles({name:'fictional-lean-register.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await inputBook.xlsx.writeBuffer())});
+    await expect(page.getByRole('button',{name:'Import now',exact:true})).toBeVisible({timeout:15000});
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+   }
+   phase='quotation';
+   const quoteButton=page.getByRole('button',{name:`Download quotation for ${target.name}`,exact:true})
+    .filter({visible:true});
+   const scopedQuoteButton=actor===m?page.getByRole('row').filter({hasText:target.contact}).getByRole('button',{name:`Download quotation for ${target.name}`,exact:true}):quoteButton;
+   const [quote]=await Promise.all([page.waitForEvent('download',{timeout:20000}),scopedQuoteButton.click()]);
+   const quoteFile=await quote.path();
+   assert.match(quote.suggestedFilename(),/\.pdf$/);
+   assert.equal(readFileSync(quoteFile).subarray(0,5).toString(),'%PDF-');
+   const quoteText=execFileSync('pdftotext',['-layout',quoteFile,'-'],{encoding:'utf8'});
+   for(const amount of ['4,321','56,894','19,567']) assert.ok(quoteText.includes(amount),`retains negotiated amount ${amount}`);
+   phase='export';
+   const [workbook]=await Promise.all([page.waitForEvent('download',{timeout:25000}),page.getByTitle(expectedExport,{exact:true}).click()]);
+   const workbookPath=await workbook.path();
+   const book=new Workbook();
+   await book.xlsx.readFile(workbookPath);
+   assert.deepEqual(book.worksheets.map(sheet=>sheet.name),['LEADS','PAYMENTS','ALLOCATIONS','INSTRUCTIONS','_METADATA']);
+   const leadSheet=book.getWorksheet('LEADS');
+   const actualIds=[];
+   leadSheet.eachRow((row,n)=>{ if(n>1) actualIds.push(row.getCell(1).value); });
+   assert.deepEqual(actualIds.sort(),expectedLeads.map(r=>r.id).sort());
+   assert.equal(leadSheet.getRow(2).getCell(20).value,syntheticNote,'full workbook still includes notes');
+   phase='scan';
+   await page.locator('input[type=file]').setInputFiles({name:workbook.suggestedFilename(),mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:readFileSync(workbookPath)});
+   await expect(page.getByRole('button',{name:'Import now',exact:true}).filter({visible:true}).first()).toBeVisible({timeout:15000});
+   const modules=[];
+   for(const {phase,body} of scripts.values()){
+    const bytes=await body;
+    const source=bytes.toString();
+    modules.push({phase,bytes:bytes.length,excel:source.includes('ExcelJS')&&source.includes('workbookPr'),pdf:source.includes('getNumberOfPages')&&source.includes('textWithLink')&&source.includes('__private__')});
+   }
+   const cold = modules.filter(entry=>entry.phase==='cold');
+   if (!baseline) {
+    assert.ok(!cold.some(m=>m.excel||m.pdf),'Excel/parsing/PDF code must not load before an explicit action');
+    assert.ok(modules.some(m=>m.phase==='quotation'&&m.pdf),'PDF engine fetched only at quotation action');
+    assert.ok(modules.some(m=>m.phase===(importFirst?'scan':'export')&&m.excel),'workbook engine fetched only at its first explicit use');
+   }
+   console.log('LEAN_REGISTER '+JSON.stringify({actor:actor.role,workspace:targetWorkspace,registerBytes:register.payloadBytes,
+    coldJS:cold.reduce((sum,entry)=>sum+entry.bytes,0),coldExcel:cold.filter(m=>m.excel).reduce((s,m)=>s+m.bytes,0),coldPdf:cold.filter(m=>m.pdf).reduce((s,m)=>s+m.bytes,0),byPhase:modules.filter(m=>m.excel||m.pdf)}));
+   await context.close();
+   continue;
+  }
   if(process.env.PALMSTEAD_PIPELINE_REPORT){
    const company = process.env.PALMSTEAD_PIPELINE_REPORT === 'company';
    const reportScope = company ? 'Company Leads' : actor===m ? 'Master Pipeline' : 'My Pipeline';
