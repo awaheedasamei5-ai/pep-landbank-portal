@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,9 +13,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { today } from "@/lib/palmstead/format";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useLogDownload } from "@/webnext/shared/hooks/useLogDownload";
+import { saveFreshReport } from "@/webnext/shared/lib/saveFreshSalesReport";
 
 import { useCommissionReportConfig } from "./use-finance-commission";
-import { type DateRange, useCommissionReport, useExpensesReport, usePaymentsReport, usePayrollReport } from "./use-finance-reports";
+import { financeReportKeys, type DateRange, useCommissionReport, useExpensesReport, usePaymentsReport, usePayrollReport } from "./use-finance-reports";
 import { buildCommissionReportRangePdf, buildExpensesReportPdf, buildPayrollReportPdf, buildPaymentsReportPdf, buildSummaryReportPdf } from "./reports-pdf";
 
 // Real cross-section Report Builder (Part B.10). Section picker + real
@@ -59,10 +61,13 @@ function presetRange(preset: string): DateRange {
 export function ReportsPanel() {
   const profile = useAuthStore((s) => s.profile);
   const isManager = profile?.role === "manager";
-  const { data: reportConfig } = useCommissionReportConfig();
+  const queryClient = useQueryClient();
+  const configQ = useCommissionReportConfig();
+  const reportConfig = configQ.data;
   const [section, setSection] = useState<Section>("summary");
   const [range, setRange] = useState<DateRange>(() => presetRange("this-month"));
   const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const logDownload = useLogDownload();
   const activeSection: Section = isManager ? section : section === "expenses" ? "expenses" : "payments";
   const personalKey = isManager ? undefined : profile?.key;
@@ -78,8 +83,19 @@ export function ReportsPanel() {
   const commissionQ = useCommissionReport(range, needsCommission);
   const payrollQ = usePayrollReport(range, needsPayroll);
 
-  const loading =
-    (needsPayments && paymentsQ.isLoading) || (needsExpenses && expensesQ.isLoading) || (needsCommission && commissionQ.isLoading) || (needsPayroll && payrollQ.isLoading);
+  const required = [
+    { enabled: needsPayments, query: paymentsQ, key: financeReportKeys.payments(range, personalKey) },
+    { enabled: needsExpenses, query: expensesQ, key: financeReportKeys.expenses(range, personalKey) },
+    { enabled: needsCommission, query: commissionQ, key: financeReportKeys.commission(range) },
+    { enabled: needsPayroll, query: payrollQ, key: financeReportKeys.payroll(range) },
+  ].filter(source => source.enabled);
+  const exportSources = [...required, { query: configQ, key: ["commission-report-config"] as const }];
+  const waiting = exportSources.some(({ query }) => query.fetchStatus !== "idle");
+  const paused = exportSources.some(({ query }) => query.isPaused);
+  const readFailed = required.some(({ query }) => query.isError);
+  const configFailed = configQ.isError;
+  const reportReady = required.length > 0 && required.every(({ query }) => query.isSuccess && query.fetchStatus === "idle");
+  const exportReady = reportReady && configQ.isSuccess && configQ.fetchStatus === "idle";
 
   const summary = useMemo(() => {
     const collected = (paymentsQ.data ?? []).filter((r) => r.status === "approved").reduce((s, r) => s + r.amount, 0);
@@ -90,31 +106,35 @@ export function ReportsPanel() {
   }, [paymentsQ.data, expensesQ.data, commissionQ.data, payrollQ.data]);
 
   async function download() {
-    if (!reportConfig || !validRange || (!isManager && !personalKey)) return;
+    if (!profile || !reportConfig || !validRange || !exportReady || downloading) return;
     setDownloading(true);
+    setDownloadError(null);
     try {
       const fname = `${isManager ? "" : "my_"}${activeSection}_report_${range.start}_${range.end}.pdf`;
-      if (activeSection === "payments") {
-        const doc = await buildPaymentsReportPdf(range, paymentsQ.data ?? [], reportConfig.companyName, profile?.name, reportConfig.logoImage);
-        doc.save(fname);
-        logDownload(fname, 'pdf', doc.output('datauristring'));
-      } else if (activeSection === "expenses") {
-        const doc = await buildExpensesReportPdf(range, expensesQ.data ?? [], reportConfig.companyName, profile?.name, reportConfig.logoImage);
-        doc.save(fname);
-        logDownload(fname, 'pdf', doc.output('datauristring'));
-      } else if (activeSection === "commission") {
-        const doc = await buildCommissionReportRangePdf(range, commissionQ.data ?? [], reportConfig.companyName, profile?.name, reportConfig.logoImage);
-        doc.save(fname);
-        logDownload(fname, 'pdf', doc.output('datauristring'));
-      } else if (activeSection === "payroll") {
-        const doc = await buildPayrollReportPdf(range, payrollQ.data ?? [], reportConfig.companyName, profile?.name, reportConfig.logoImage);
-        doc.save(fname);
-        logDownload(fname, 'pdf', doc.output('datauristring'));
-      } else {
-        const doc = await buildSummaryReportPdf(range, paymentsQ.data ?? [], expensesQ.data ?? [], commissionQ.data ?? [], payrollQ.data ?? [], reportConfig.companyName, profile?.name, reportConfig.logoImage);
-        doc.save(fname);
-        logDownload(fname, 'pdf', doc.output('datauristring'));
-      }
+      const { companyName, logoImage } = reportConfig;
+      await saveFreshReport({
+        sources: exportSources.map(({ query, key }) => ({
+          displayed: query.data,
+          read: () => queryClient.getQueryState(key),
+        })),
+        build: async () => {
+          if (activeSection === "payments") return buildPaymentsReportPdf(range, paymentsQ.data ?? [], companyName, profile.name, logoImage);
+          if (activeSection === "expenses") return buildExpensesReportPdf(range, expensesQ.data ?? [], companyName, profile.name, logoImage);
+          if (activeSection === "commission") return buildCommissionReportRangePdf(range, commissionQ.data ?? [], companyName, profile.name, logoImage);
+          if (activeSection === "payroll") return buildPayrollReportPdf(range, payrollQ.data ?? [], companyName, profile.name, logoImage);
+          return buildSummaryReportPdf(range, paymentsQ.data ?? [], expensesQ.data ?? [], commissionQ.data ?? [], payrollQ.data ?? [], companyName, profile.name, logoImage);
+        },
+        save: (doc) => {
+          const active = useAuthStore.getState().profile;
+          if (active?.key !== profile.key || active.role !== profile.role) {
+            throw new Error("Your sign-in changed. Please reopen the report before downloading.");
+          }
+          doc.save(fname);
+          logDownload(fname, "pdf", doc.output("datauristring"));
+        },
+      });
+    } catch (error) {
+      setDownloadError(error instanceof Error ? error.message : "Could not create the PDF.");
     } finally {
       setDownloading(false);
     }
@@ -169,20 +189,29 @@ export function ReportsPanel() {
               <Label>To</Label>
               <Input type="date" value={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} className="w-40" />
             </div>
-            <Button onClick={download} disabled={downloading || loading || !validRange || !reportConfig || (!isManager && !personalKey) || paymentsQ.isError || expensesQ.isError || commissionQ.isError || payrollQ.isError}>
+            <Button onClick={download} disabled={downloading || !validRange || !exportReady}>
               <Download data-icon="inline-start" />
-              {downloading ? "Preparing…" : "Download PDF"}
+              {downloading ? "Preparing PDF…" : paused ? "Waiting for connection…" : waiting ? "Updating report…" : "Download PDF"}
             </Button>
           </div>
           {!validRange && <p role="alert" className="text-sm text-destructive">Choose a valid date range with From on or before To.</p>}
-          {(paymentsQ.isError || expensesQ.isError || commissionQ.isError || payrollQ.isError) && (
-            <p role="alert" className="text-sm text-destructive">The report data could not be loaded. Check your connection and try again.</p>
+          {(readFailed || configFailed) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-sm text-destructive">The complete report could not be loaded. No PDF can be saved yet.</p>
+              <Button type="button" size="sm" variant="outline" disabled={waiting} onClick={() => {
+                setDownloadError(null);
+                for (const { query } of exportSources) {
+                  if (query.isError) void query.refetch();
+                }
+              }}>Retry report</Button>
+            </div>
           )}
+          {downloadError && <p role="alert" className="text-sm text-destructive">{downloadError}</p>}
         </CardContent>
       </Card>
 
-      {loading ? (
-        <Skeleton className="h-48 w-full" />
+      {!reportReady ? (
+        validRange && !readFailed && !paused && required.length > 0 ? <Skeleton className="h-48 w-full" /> : null
       ) : (
         <Card>
           <CardHeader>

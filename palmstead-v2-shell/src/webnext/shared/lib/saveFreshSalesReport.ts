@@ -10,12 +10,41 @@ function isCurrent<TData>(state: ReportRevision<TData> | undefined, displayed: T
     !state.isInvalidated && state.data === displayed;
 }
 
+type ReportSource = {
+  displayed: unknown;
+  read: () => ReportRevision<unknown> | undefined;
+};
+
 /**
- * Export the report the user actually selected, only if its source data is
- * still current. A realtime invalidation can arrive during asynchronous PDF
- * generation, so check the live query cache again immediately before saving.
+ * Export only the exact report source revisions that are currently readable.
+ * A realtime invalidation can arrive while generating the file, so recheck
+ * every source before the synchronous save. This never refetches by itself.
  */
-export async function saveFreshSalesReport<TData, TPdf>({
+export async function saveFreshReport<TPdf>({ sources, build, save }: {
+  sources: readonly ReportSource[];
+  build: () => Promise<TPdf>;
+  save: (pdf: TPdf) => void;
+}): Promise<void> {
+  if (!sources.length) throw new Error("No report data is available to download.");
+  const before = sources.map(({ displayed, read }) => {
+    const state = read();
+    if (!state || !isCurrent(state, displayed)) {
+      throw new Error("The report is updating or unavailable. Wait for the latest totals, then try again.");
+    }
+    return state;
+  });
+  const pdf = await build();
+  for (const [i, { displayed, read }] of sources.entries()) {
+    const after = read();
+    if (!after || !isCurrent(after, displayed) || after.dataUpdateCount !== before[i].dataUpdateCount ||
+        after.dataUpdatedAt !== before[i].dataUpdatedAt) {
+      throw new Error("The report changed while the PDF was preparing. Download it again to include the latest totals.");
+    }
+  }
+  save(pdf);
+}
+
+export function saveFreshSalesReport<TData, TPdf>({
   displayed,
   read,
   build,
@@ -26,15 +55,5 @@ export async function saveFreshSalesReport<TData, TPdf>({
   build: () => Promise<TPdf>;
   save: (pdf: TPdf) => void;
 }): Promise<void> {
-  const before = read();
-  if (!before || !isCurrent(before, displayed)) {
-    throw new Error("The report is updating or unavailable. Wait for the latest totals, then try again.");
-  }
-  const pdf = await build();
-  const after = read();
-  if (!after || !isCurrent(after, displayed) || after.dataUpdateCount !== before.dataUpdateCount ||
-      after.dataUpdatedAt !== before.dataUpdatedAt) {
-    throw new Error("The report changed while the PDF was preparing. Download it again to include the latest totals.");
-  }
-  save(pdf);
+  return saveFreshReport({ sources: [{ displayed, read }], build, save });
 }
