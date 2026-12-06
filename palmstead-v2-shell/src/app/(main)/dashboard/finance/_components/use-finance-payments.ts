@@ -150,6 +150,29 @@ export function useHasPaymentsManage() {
   });
 }
 
+export function useHasPaymentsLog() {
+  return useQuery({
+    queryKey: ["has-permission", "payments.log"],
+    queryFn: async () => {
+      const sb = requireSupabase();
+      const { data, error } = await sb.rpc("has_permission", { p_key: "payments.log" });
+      if (error) throw error;
+      return Boolean(data);
+    },
+  });
+}
+
+export function useCurrentPaymentUserId() {
+  return useQuery({
+    queryKey: ["finance-payment-user"],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().auth.getUser();
+      if (error) throw error;
+      return data.user?.id ?? null;
+    },
+  });
+}
+
 export function usePayments() {
   return useQuery({
     queryKey: ["finance-payments"],
