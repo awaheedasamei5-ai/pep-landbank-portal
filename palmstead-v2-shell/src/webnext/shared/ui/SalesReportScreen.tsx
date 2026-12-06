@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
@@ -23,6 +23,7 @@ import { useAuthStore } from "@/stores/auth/auth-store";
 import { useSessionStore } from "../../auth/useSessionStore";
 import { getDataSource } from "../../data/source";
 import { loadSalesReportData } from "../lib/salesReportData";
+import { saveFreshSalesReport } from "../lib/saveFreshSalesReport";
 import {
   buildSalesReport,
   compareSalesPeriods,
@@ -104,8 +105,10 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [pdfSections, setPdfSections] = useState<SalesPdfSection[]>(SALES_PDF_SECTIONS.map((section) => section.key));
+  const queryClient = useQueryClient();
+  const reportKey = ["salesReportData", scope, profile?.key, profile?.role] as const;
   const dataQuery = useQuery({
-    queryKey: ["salesReportData", scope, profile?.key, profile?.role],
+    queryKey: reportKey,
     queryFn: () => loadSalesReportData(scope, profile!),
     enabled: !!profile && (scope !== "master" || isManager),
     staleTime: 60_000,
@@ -163,20 +166,29 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
   ];
   const back = scope === "company" ? "/dashboard/company-leads" : "/dashboard/pipeline";
 
+  const refreshing = dataQuery.fetchStatus !== "idle";
+
   async function download() {
-    if (!report || !profile) return;
+    const displayedData = dataQuery.data;
+    if (!report || !profile || !displayedData || exporting || refreshing || activePdfSections.length === 0) return;
     setExporting(true);
     setExportError(null);
     try {
-      const pdf = await buildSalesReportPdf(report, profile.name, {
-        sections: activePdfSections,
-        comparison: comparison ?? undefined,
+      await saveFreshSalesReport({
+        displayed: displayedData,
+        read: () => queryClient.getQueryState<typeof displayedData>(reportKey),
+        build: () => buildSalesReportPdf(report, profile.name, {
+          sections: activePdfSections,
+          comparison: comparison ?? undefined,
+        }),
+        save: (pdf) => {
+          const activeProfile = useAuthStore.getState().profile;
+          if (activeProfile?.key !== profile.key || activeProfile.role !== profile.role) {
+            throw new Error("Your sign-in changed. Please reopen the report before downloading.");
+          }
+          pdf.save(`Palmstead-${scope}-sales-${filters.from}-to-${filters.to}.pdf`);
+        },
       });
-      const activeProfile = useAuthStore.getState().profile;
-      if (activeProfile?.key !== profile.key || activeProfile.role !== profile.role) {
-        throw new Error("Your sign-in changed. Please reopen the report before downloading.");
-      }
-      pdf.save(`Palmstead-${scope}-sales-${filters.from}-to-${filters.to}.pdf`);
     } catch (error) {
       setExportError(error instanceof Error ? error.message : "Could not create the PDF.");
     } finally {
@@ -204,9 +216,10 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
               <Link href="/dashboard/pipeline/daily-reports">Daily Management reports</Link>
             </Button>
           )}
-          <Button onClick={download} disabled={!report || exporting || activePdfSections.length === 0}>
+          <Button onClick={download} disabled={!report || exporting || refreshing || activePdfSections.length === 0}>
             <Download />
-            {exporting ? "Preparing PDF…" : "Download PDF"}
+            {exporting ? "Preparing PDF…" : dataQuery.isPaused ? "Waiting for connection…" :
+              report && dataQuery.isFetching ? "Updating totals…" : "Download PDF"}
           </Button>
         </div>
       </div>
