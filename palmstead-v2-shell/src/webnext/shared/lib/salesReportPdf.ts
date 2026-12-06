@@ -162,9 +162,21 @@ export async function buildSalesReportPdf(
       { label: "Paying clients", value: report.payingClients },
       { label: "Pipeline value", value: money(report.pipelineValue) },
       { label: "Outstanding", value: money(report.outstanding) },
-      { label: "Recorded visit cost", value: money(report.attributedVisitCost) },
+      { label: "Linked visit cost", value: money(report.attributedVisitCost) },
       { label: "Conversations", value: report.conversations.length },
     ]);
+    if (report.companyVisitCost) {
+      const summary = report.companyVisitCost;
+      const display = (value: number | null) => value === null ? "No verified cost" : money(value);
+      y = continuingSection(doc, y, "Client acquisition cost: Company Leads", "Approved visit spending only; separate from staff; not full acquisition cost", 54);
+      y = table(doc, y, ["Approved cost basis", "Amount / coverage"], [
+        ["Total approved Company visit cost", display(summary.visibleApprovedCost)],
+        ["Linked to Company client records", display(summary.linkedCost)],
+        ["Awaiting a Company client link", display(summary.withoutClientLinkCost)],
+        ["Linked to currently fully paid clients (part of linked costs)", display(summary.paidInFullLinkedCost)],
+        ["Excluded: awaiting approval / allocation exceptions", `${summary.awaitingApproval} / ${summary.allocationExceptions}`],
+      ]);
+    }
     y = continuingSection(doc, y, "Visit cost approval coverage", "Confirmed visits in selected dates", 36);
     y = table(doc, y, ["Awaiting approval", "Approved at zero", "Allocation exception"], [[
       report.awaitingVisitCostApproval, report.approvedZeroCostVisits, report.missingVisitCostAllocations,
@@ -201,7 +213,7 @@ export async function buildSalesReportPdf(
     doc.setFontSize(8);
     doc.text(
       doc.splitTextToSize(
-        "Only dated events are compared. Deal stage, pipeline value, balance and attributed cost are current snapshots and have no prior-period history.",
+        "Only the dated events shown here are compared. Deal stage, pipeline value and balance are current snapshots and have no prior-period history.",
         180,
       ),
       14,
@@ -425,7 +437,7 @@ export async function buildSalesReportPdf(
         ],
         [
           "Financial comparison",
-          "Receipts are approved client payments; visit cost is an attributed cost snapshot. Their difference is not company profit.",
+          "Receipts are approved client payments; visit cost is the approved linked allocation in the selected dates. Their difference is not company profit.",
         ],
       ],
     );
@@ -619,12 +631,12 @@ export async function buildSalesReportPdf(
         );
       }
       if (client.costs.length) {
-        y = continuingSection(doc, y, "Attributed site visit costs", "Current ledger snapshot", 38);
+        y = continuingSection(doc, y, "Approved linked site visit costs", "Selected visit dates", 38);
         table(
           doc,
           y,
-          ["Recorded (Ghana)", "Amount", "Basis"],
-          client.costs.map((cost) => [when(cost.createdAt), money(cost.amount), safe(cost.note)]),
+          ["Visit date (Ghana)", "Amount", "Basis"],
+          client.costs.map((cost) => [cost.createdAt, money(cost.amount), safe(cost.note)]),
           { 0: 35, 1: 35 },
         );
       }

@@ -18,6 +18,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
+import { useAuthStore } from "@/stores/auth/auth-store";
+
 import { useSessionStore } from "../../auth/useSessionStore";
 import { getDataSource } from "../../data/source";
 import { loadSalesReportData } from "../lib/salesReportData";
@@ -103,13 +105,13 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
   const [exportError, setExportError] = useState<string | null>(null);
   const [pdfSections, setPdfSections] = useState<SalesPdfSection[]>(SALES_PDF_SECTIONS.map((section) => section.key));
   const dataQuery = useQuery({
-    queryKey: ["salesReportData", profile?.key],
+    queryKey: ["salesReportData", profile?.key, profile?.role],
     queryFn: loadSalesReportData,
     enabled: !!profile,
     staleTime: 60_000,
   });
   const staffQuery = useQuery({
-    queryKey: ["salesReportStaff"],
+    queryKey: ["salesReportStaff", profile?.key, profile?.role],
     queryFn: () => getDataSource().staff.list(),
     enabled: !!isManager,
     staleTime: 60_000,
@@ -119,9 +121,9 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
     [staffQuery.data],
   );
   const report = useMemo(() => {
-    if (!dataQuery.data || !profile || (scope === "master" && !isManager) || filters.from > filters.to) return null;
+    if (!dataQuery.data || dataQuery.isError || !profile || (scope === "master" && !isManager) || filters.from > filters.to) return null;
     return buildSalesReport(dataQuery.data, scope, profile.key, !!isManager, filters, names);
-  }, [dataQuery.data, profile, scope, isManager, filters, names]);
+  }, [dataQuery.data, dataQuery.isError, profile, scope, isManager, filters, names]);
   const comparison = useMemo(() => {
     if (!report || !dataQuery.data || !profile) return null;
     const previous = buildSalesReport(
@@ -170,6 +172,10 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
         sections: activePdfSections,
         comparison: comparison ?? undefined,
       });
+      const activeProfile = useAuthStore.getState().profile;
+      if (activeProfile?.key !== profile.key || activeProfile.role !== profile.role) {
+        throw new Error("Your sign-in changed. Please reopen the report before downloading.");
+      }
       pdf.save(`Palmstead-${scope}-sales-${filters.from}-to-${filters.to}.pdf`);
     } catch (error) {
       setExportError(error instanceof Error ? error.message : "Could not create the PDF.");
@@ -377,7 +383,7 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
               ["Pipeline value", ghs(report.pipelineValue), "Current quoted deal totals"],
               ["Outstanding", ghs(report.outstanding), "Current deal balance snapshot"],
               ["Needs contact", report.needingContact.toLocaleString(), "Open clients with no recorded call or discussion for 14+ days; current snapshot"],
-              ["Attributed visit cost", ghs(report.attributedVisitCost), "Recorded attended-visit cost only"],
+              ["Linked visit costs", ghs(report.attributedVisitCost), "Sum of approved allocations linked to client records in the selected dates"],
               ["Visit costs awaiting approval", report.awaitingVisitCostApproval.toLocaleString(), "Confirmed visits in the selected dates; excluded from approved cost"],
               ["Approved at zero cost", report.approvedZeroCostVisits.toLocaleString(), "Management approved no spending for these visits"],
               ["Allocation exceptions", report.missingVisitCostAllocations.toLocaleString(), "Approved positive cost with no client allocation"],
@@ -401,6 +407,37 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
               </Card>
             ))}
           </div>
+          {report.companyVisitCost && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Client acquisition cost: Company Leads</CardTitle>
+                <CardDescription>
+                  Approved site-visit spending only, based on visits in the selected dates that you can access.
+                  This is one component of acquisition cost, not the full cost of acquiring a client.
+                  Company Leads costs are not charged to the staff member who booked the visit. Staff filtering uses the
+                  assigned handler for linked leads and the recorder for bookings awaiting a link.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {([
+                  ["Total approved Company visit cost", report.companyVisitCost.visibleApprovedCost],
+                  ["Linked to Company client records", report.companyVisitCost.linkedCost],
+                  ["Awaiting a Company client link", report.companyVisitCost.withoutClientLinkCost],
+                  ["Linked to currently fully paid clients", report.companyVisitCost.paidInFullLinkedCost],
+                ] as const).map(([label, amount]) => (
+                  <div key={label} className="min-w-0 rounded-lg border p-3">
+                    <div className="text-muted-foreground text-xs">{label}</div>
+                    <div className="mt-1 break-words font-semibold">{amount === null ? "No verified cost" : ghs(amount)}</div>
+                  </div>
+                ))}
+                <p className="text-muted-foreground text-xs sm:col-span-2 xl:col-span-4">
+                  The linked and not-yet-linked amounts make up the total above. The fully paid figure is part of the
+                  linked amount, not additional spending. Excluded: {report.companyVisitCost.awaitingApproval} awaiting approval
+                  {" · "}{report.companyVisitCost.allocationExceptions} allocation exceptions.
+                </p>
+              </CardContent>
+            </Card>
+          )}
           {comparison && (
             <Card>
               <CardHeader>
@@ -493,15 +530,15 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
               <CardHeader>
                 <CardTitle>Staff comparison</CardTitle>
                 <CardDescription>
-                  Deals and approved receipts are grouped by lead owner. Company-owned leads stay in the Company pool
-                  even when a staff handler is assigned. Calls and visits are linked to those clients.
+                  Deals, receipts and linked visit costs are grouped by client owner. Company visits without a client link
+                  are shown separately above, not charged to the staff handler.
                 </CardDescription>
               </CardHeader>
               <CardContent className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Staff</TableHead>
+                      <TableHead>Client pool / staff</TableHead>
                       <TableHead>New leads</TableHead>
                       <TableHead>Calls</TableHead>
                       <TableHead>Reached</TableHead>
@@ -513,7 +550,7 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
                       <TableHead>Need contact</TableHead>
                       <TableHead>Conversations</TableHead>
                       <TableHead>Outstanding</TableHead>
-                      <TableHead>Visit cost</TableHead>
+                      <TableHead>Linked visit cost</TableHead>
                       <TableHead>Visit to paying</TableHead>
                       <TableHead>Known cost / payer</TableHead>
                     </TableRow>
@@ -620,7 +657,7 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Ghana date</TableHead>
-                    <TableHead>Staff</TableHead>
+                    <TableHead>Client pool / staff</TableHead>
                     <TableHead>Client</TableHead>
                     <TableHead>Outcome</TableHead>
                     <TableHead>Follow-up</TableHead>
@@ -656,8 +693,8 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
             <CardHeader>
               <CardTitle>Client records</CardTitle>
               <CardDescription>
-                One deal at a time. Conversations, calls, visits and receipts use the selected dates; value, balance and
-                recorded visit cost are current snapshots.
+                One deal at a time. Conversations, calls, visits, approved visit costs and receipts use the selected dates;
+                deal value and balance are current snapshots.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -692,7 +729,7 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
                       Outstanding: <strong>{ghs(client.outstanding)}</strong>
                     </p>
                     <p>
-                      Attributed visit cost: <strong>{ghs(client.attributedVisitCost)}</strong>
+                      Approved linked visit cost: <strong>{ghs(client.attributedVisitCost)}</strong>
                     </p>
                   </div>
                   <p className="mt-2 text-xs">

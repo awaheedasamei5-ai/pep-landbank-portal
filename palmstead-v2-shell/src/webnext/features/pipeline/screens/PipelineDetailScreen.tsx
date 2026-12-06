@@ -24,6 +24,7 @@ import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { LogCallDialog } from '../../company-leads/components/LogCallDialog';
 import { useNotes, useNotesForLead, useSaveNote, type Note } from '@/app/(main)/dashboard/notes/_components/use-notes';
 import { LeadConversationTimeline } from '../components/LeadConversationTimeline';
+import { SiteVisitRouteLink } from '../../site-visits/components/SiteVisitRouteLink';
 import styles from './PipelineDetailScreen.module.css';
 
 const PRIORITIES = ['High', 'Medium', 'Low'] as const;
@@ -1102,23 +1103,23 @@ function FollowUpDraftBox({ lead }: { lead: Lead }) {
 // site_visits.lead_id FK (see SiteVisit.leadId's own comment), not a
 // name-match guess at read time.
 export function SiteVisitsSection({ lead }: { lead: Lead }) {
-  const navigate = useNavigate();
-  const { data: visits } = useSiteVisitsForLead(lead.id);
+  const history = useSiteVisitsForLead(lead.id);
 
   return (
     <div className={styles.section}>
       <div className={styles.sectionHeadRow}>
         <h2 className={styles.sectionTitle}>Site visits</h2>
-        <button
-          type="button"
+        <SiteVisitRouteLink
           className={styles.editLink}
-          onClick={() => navigate(`/dashboard/site-visits/new?leadId=${lead.id}&name=${encodeURIComponent(lead.name)}&contact=${encodeURIComponent(lead.contact)}`)}
+          href={`/dashboard/site-visits/new?leadId=${encodeURIComponent(lead.id)}`}
         >
           Log a visit
-        </button>
+        </SiteVisitRouteLink>
       </div>
-      {(!visits || visits.length === 0) && <p className={styles.emptyMsg}>No site visits logged for this lead yet.</p>}
-      {visits?.map((v) => (
+      {history.isPending && <p className={styles.emptyMsg} role="status">Loading site visits…</p>}
+      {history.isError && <p className={styles.emptyMsg} role="alert">Could not verify site visits for this lead. <button type="button" className={styles.editLink} onClick={() => void history.refetch()}>Retry</button></p>}
+      {history.isSuccess && history.data.length === 0 && <p className={styles.emptyMsg}>No site visits logged for this lead yet.</p>}
+      {history.isSuccess && history.data.map((v) => (
         <div className={styles.readRow} key={v.id}>
           <span className={styles.readLabel}>
             {v.visitDate} {v.visitTime ? `· ${v.visitTime}` : ''}

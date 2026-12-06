@@ -51,7 +51,7 @@ export function buildSveExecutiveReportPdf(
 ): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const budget = report.weeklyVisitForm;
-  const approved = budget?.status === 'Finalized' && !!budget.approvedBy;
+  const approved = budget?.status === 'Finalized' && !!budget.approvedBy && !!budget.actualSubmittedAt;
   const booked = report.entries.length;
   const outcomes = report.entries.map((entry) => attendanceByVisitId[entry.siteVisitId] ?? 'unconfirmed');
   const attended = outcomes.filter((outcome) => outcome === 'attended').length;
@@ -322,18 +322,19 @@ export function buildSveExecutiveReportPdf(
   });
 
   header('Financial allocation');
-  section('Staff and client cost ledger', '05');
+  section('Cost ledger by client ownership', '05');
   paragraph('Allocation basis', approved
-    ? 'Only the Management-approved daily actual is distributed to confirmed attendees. A booked client who did not attend carries no visit allocation. Client and staff amounts come from the visit-level ledger.'
-    : 'No approved actual is linked to this visit date. Staff and client costs remain unassigned, even if estimated or provisional actual amounts were entered.');
-  const groups = new Map<string, SveReportCostAllocation[]>();
+    ? 'Only the Management-approved daily actual is distributed to confirmed attendees. Company Lead costs are shown separately from staff client totals. Ownership not verified is never credited to a staff member.'
+    : 'No submitted, approved actual is linked to this visit date. Costs remain unassigned, even if estimated or provisional actual amounts were entered.');
+  const groups = new Map<string, { label: string; rows: SveReportCostAllocation[] }>();
   for (const row of roster) {
-    const group = groups.get(row.agentName) ?? [];
-    group.push(row);
-    groups.set(row.agentName, group);
+    const { key, label } = row.chargeGroup ?? { key: 'unknown', label: 'Ownership unverified' };
+    const group = groups.get(key) ?? { label, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
   }
   if (groups.size === 0) paragraph('Visit roster', 'No accessible bookings were found for this day.');
-  for (const [agent, rows] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const { label, rows } of [...groups.values()].sort((a, b) => a.label.localeCompare(b.label))) {
     ensure(19, 'FINANCIAL ALLOCATION CONTINUED');
     const subtotal = rows.reduce((sum, row) => sum + (row.amount ?? 0), 0);
     doc.setFillColor(...NAVY);
@@ -341,7 +342,7 @@ export function buildSveExecutiveReportPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(...WHITE);
-    doc.text(clean(agent), LEFT + 4, y + 6.5);
+    doc.text(clean(label), LEFT + 4, y + 6.5);
     doc.text(approved ? money(subtotal) : 'Unassigned', PAGE_W - LEFT - 4, y + 6.5, { align: 'right' });
     y += 13;
     for (const row of rows.sort((a, b) => a.clientName.localeCompare(b.clientName))) {
@@ -369,7 +370,7 @@ export function buildSveExecutiveReportPdf(
   section('Reconciliation', '06');
   pair('Approved day actual', approved ? money(actual) : 'Not approved', 'Allocated to attendees', approved ? money(allocated) : 'Not allocated');
   paragraph('Difference and status', approved
-    ? `${money(actual - allocated)}  /  ${Math.abs(actual - allocated) < 0.005 ? 'Balanced to the pesewa.' : 'Not balanced. Check missing bookings or ledger access before using staff totals.'}`
+    ? `${money(actual - allocated)}  /  ${Math.abs(actual - allocated) < 0.005 ? 'Balanced to the pesewa.' : 'Not balanced. Check missing bookings or ledger access before using client-group totals.'}`
     : 'Cost allocation awaits Management approval. This report does not treat provisional spending as an approved acquisition cost.');
 
   const pages = doc.getNumberOfPages();

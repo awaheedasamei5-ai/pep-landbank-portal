@@ -8,10 +8,14 @@ const { chromium, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 
-const origin = 'http://127.0.0.1:21568';
-const api = 'http://127.0.0.1:21569';
+const origin = new URL(process.env.BOOKING_ORIGIN ?? 'http://127.0.0.1:21568').origin;
+const api = new URL(process.env.BOOKING_API ?? 'http://127.0.0.1:21569').origin;
+assert.equal(new URL(origin).hostname, '127.0.0.1');
+assert.equal(new URL(api).hostname, '127.0.0.1');
+assert.notEqual(origin, api);
 const path = '/dashboard/site-visits';
 const uid = 'b0000000-0000-4000-8000-000000000001';
+const companyLeadId = 'b0000000-0000-4000-8000-000000000003';
 const visitId = 'b0000000-0000-4000-8000-000000000002';
 const expires = Math.floor(Date.now() / 1000) + 3600;
 const jwt = ['eyJhbGciOiJIUzI1NiJ9', Buffer.from(JSON.stringify({ exp: expires, sub: uid, role: 'authenticated' })).toString('base64url'), 'local-only'].join('.');
@@ -24,9 +28,9 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
     executablePath: process.env.BOOKING_CHROMIUM || undefined,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
   });
-  async function scenario({ mode, detail = false, reducedMotion = false }, run) {
+  async function scenario({ mode, detail = false, register = false, reducedMotion = false, query = '', companyView = false, existingCompany = false }, run) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: reducedMotion ? 'reduce' : 'no-preference', serviceWorkers: 'block' });
-    const calls = { booking: 0, sms: [], attendance: 0 };
+    const calls = { booking: 0, sms: [], attendance: 0, payloads: [], companyCreates: [], exactLeadReads: 0 };
     let didAttend;
     let responseRelease, directoryRelease;
     const firstResponse = new Promise((resolve) => { responseRelease = resolve; });
@@ -54,11 +58,13 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
         return respond([profile]);
       }
       if (table === 'site_visits' && request.method() === 'POST') {
+        const payload = request.postDataJSON();
+        calls.payloads.push(payload);
         const attempt = ++calls.booking;
         if (attempt === 1) await firstResponse;
         if (mode === 'lost') return route.abort('failed');
         if (mode === 'rejected' && attempt === 1) return respond({ code: '23514', message: 'fixture rejection' }, 400);
-        return respond({ ...visit, ...request.postDataJSON(), id: visitId }, 201);
+        return respond({ ...visit, ...payload, id: visitId, ...(mode === 'wrong-pool' ? { client_pool: 'personal' } : {}) }, 201);
       }
       if (table === 'site_visits') return respond(detail ? [{ ...visit, attended: didAttend ?? null }] : []);
       if (table === 'send-sms') {
@@ -72,7 +78,15 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
         return respond(null);
       }
       if (table === 'app_config') return respond({ id: 1, company_phone: '' });
-      if (table === 'has_permission') return respond(false);
+      if (table === 'has_permission') return respond(companyView && request.postDataJSON()?.p_key === 'company_leads.view');
+      if (table === 'leads' && url.searchParams.get('id') === `eq.${companyLeadId}`) {
+        calls.exactLeadReads++;
+        return respond(companyView ? [{ id: companyLeadId, agent_key: 'company', name: visit.name, contact: visit.contact }] : []);
+      }
+      if (table === 'leads' && url.searchParams.get('agent_key') === 'eq.company' && existingCompany) {
+        return respond([{ id: companyLeadId, agent_key: 'company', name: visit.name, contact: visit.contact, date_added: '2026-01-02', plot_type: 'Full Plot', stage: 'New' }]);
+      }
+      if (table === 'create_site_visit_with_lead') calls.companyCreates.push(request.postDataJSON());
       if (request.method() !== 'GET' && !['sms_log', 'download_log', 'activity_log'].includes(table)) {
         return respond({ message: 'Fictional fixture: write blocked' }, 405);
       }
@@ -80,7 +94,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
     });
     const page = await context.newPage();
     try {
-      const response = await page.goto(origin + path + (detail ? '/' + visitId : '/new'), { timeout: 120000 });
+      const response = await page.goto(origin + path + (detail ? '/' + visitId : register ? '' : '/new' + query), { timeout: 120000 });
       assert.equal(response.status(), 200);
       await run(page, calls, responseRelease, directoryRelease);
     } catch (error) {
@@ -93,6 +107,9 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
     }
   }
   const press = async (page) => {
+    await expect(page.getByLabel('Full name')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Submit request' })).toBeDisabled();
+    await page.getByRole('radio', { name: /Not assigned/ }).check();
     await page.getByLabel('Full name').fill(visit.name);
     await page.getByLabel('Contact').fill(visit.contact);
     await page.getByRole('button', { name: 'Sun', exact: true }).click();
@@ -131,6 +148,8 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       assert.match((await fs.readFile(await file.path())).subarray(0, 8).toString(), /^%PDF-/);
       await expect(page.getByRole('status').filter({ hasText: 'sent to your browser' })).toBeVisible();
       await page.getByRole('button', { name: 'Log another' }).click();
+      await expect(page.getByLabel('Full name')).toHaveCount(0);
+      await page.getByRole('radio', { name: /Personal client/ }).check();
       await expect(page.getByLabel('Full name')).toHaveValue('');
       await expect(page.getByLabel('Contact')).toHaveValue('');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
@@ -158,6 +177,83 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       assert.equal(calls.booking, 1);
       assert.equal(calls.sms.length, 0);
     });
+    await scenario({ mode: 'saved', companyView: true, query: `?leadId=${companyLeadId}&name=Ignored&contact=Ignored` }, async (page, calls, release) => {
+      await expect(page.getByLabel('Full name')).toHaveValue(visit.name);
+      await expect(page.getByLabel('Contact')).toHaveValue(visit.contact);
+      await expect(page.getByText('Linked to an existing Company Leads record.', { exact: false })).toBeVisible();
+      assert.equal(calls.exactLeadReads, 1);
+      await page.getByRole('button', { name: 'Submit request' }).click();
+      release();
+      await expect(heading(page)).toBeVisible();
+      assert.equal(calls.payloads[0].client_pool, 'company');
+      assert.equal(calls.payloads[0].agent_key, profile.agent_key);
+      assert.equal(calls.payloads[0].lead_id, companyLeadId);
+      await expect(page.getByRole('link', { name: 'Done' })).toHaveAttribute('href', `/dashboard/company-leads/${companyLeadId}`);
+    });
+    await scenario({ mode: 'saved', query: `?leadId=${companyLeadId}` }, async (page, calls) => {
+      await expect(page.getByRole('alert').filter({ hasText: 'pipeline record is not available' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Submit request' })).toBeDisabled();
+      assert.equal(calls.booking, 0);
+    });
+    await scenario({ register: true, companyView: true }, async (page) => {
+      const shortcut = page.getByRole('link', { name: 'Book for a Company Lead' });
+      await expect(shortcut).toHaveAttribute('href', path + '/new?pool=company');
+      await shortcut.click();
+      await expect(page.getByRole('radio', { name: /Company client/ })).toBeChecked();
+      await expect(page.getByLabel('Full name')).toBeVisible();
+    });
+    await scenario({ query: '?pool=company' }, async (page, calls) => {
+      await expect(page.getByRole('alert').filter({ hasText: 'This shortcut requires Company Leads access' })).toBeVisible();
+      await expect(page.getByRole('radio', { name: /Company client/ })).toBeDisabled();
+      await expect(page.getByLabel('Full name')).toHaveCount(0);
+      await page.getByRole('radio', { name: /Personal client/ }).check();
+      await expect(page.getByLabel('Full name')).toBeVisible();
+      assert.equal(calls.booking, 0);
+    });
+    await scenario({ mode: 'saved', companyView: true, existingCompany: true }, async (page, calls, release) => {
+      await page.getByRole('radio', { name: /Personal client/ }).check();
+      await page.getByLabel('Full name').fill(visit.name);
+      await page.getByLabel('Contact').fill(visit.contact);
+      await expect(page.getByText(/match an existing record in a different client source/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Submit request' })).toBeDisabled();
+      assert.equal(calls.booking, 0);
+      await page.getByRole('radio', { name: /Company client/ }).check();
+      await page.getByRole('combobox', { name: /Choose the pipeline record/ }).selectOption(companyLeadId);
+      await page.getByRole('button', { name: 'Submit request' }).click();
+      release();
+      await expect(heading(page)).toBeVisible();
+      assert.equal(calls.payloads[0].client_pool, 'company');
+      assert.equal(calls.payloads[0].lead_id, companyLeadId);
+    });
+    for (const mode of ['saved', 'wrong-pool']) {
+      await scenario({ mode, companyView: true, query: mode === 'wrong-pool' ? '?pool=company' : '' }, async (page, calls, release) => {
+        const companyOption = page.getByRole('radio', { name: /Company client/ });
+        if (mode === 'saved') {
+          await expect(page.getByLabel('Full name')).toHaveCount(0);
+          await companyOption.check();
+        }
+        await expect(companyOption).toBeChecked();
+        await page.getByLabel('Full name').fill(visit.name);
+        await page.getByLabel('Contact').fill('0000000001');
+        await expect(companyOption).toBeChecked();
+        await page.getByLabel('Contact').fill(visit.contact);
+        await expect(page.getByRole('checkbox', { name: /Add Fictional to Company Leads/ })).toHaveCount(0);
+        await page.getByRole('button', { name: 'Submit request' }).click();
+        release();
+        if (mode === 'saved') {
+          await expect(heading(page)).toBeVisible();
+          await expect(page.getByText('Filed under Company Leads.', { exact: false })).toBeVisible();
+        } else {
+          await expect(page.getByRole('alert').filter({ hasText: 'could not verify whether' })).toBeVisible();
+          await expect(heading(page)).toHaveCount(0);
+          assert.equal(calls.sms.length, 0);
+        }
+        assert.equal(calls.payloads[0].client_pool, 'company');
+        assert.equal(calls.payloads[0].agent_key, profile.agent_key);
+        assert.equal(calls.payloads[0].lead_id, null);
+        assert.deepEqual(calls.companyCreates, []);
+      });
+    }
     await scenario({ detail: true }, async (page, calls, release) => {
       await page.getByRole('radio', { name: 'Client attended', exact: true }).click({ timeout: 30000 });
       await page.getByRole('button', { name: 'Save attendance', exact: true }).click();
@@ -167,8 +263,9 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       await expect(page.getByText('Attendance saved.', { exact: true })).toBeVisible();
       await expect(page.getByText('Attended', { exact: true }).first()).toBeVisible();
       assert.equal(calls.attendance, 1);
+      await expect(page.getByRole('link', { name: 'Open authorization for this date' })).toHaveAttribute('href', '/dashboard/site-visit-authorization?date=2026-01-03');
     });
-    console.log('PASS: fictional pending booking, held notification lookup, double-submit, PDF, reset, rejection/retry, reduced motion, lost response, signed-in attendance.');
+    console.log('PASS: fictional pending booking, held notification lookup, double-submit, PDF, reset, rejection/retry, reduced motion, lost response, Company owner readback, view-only Company booking, unavailable exact lead, signed-in attendance and exact-date Authorization link.');
   } finally {
     await browser.close();
   }

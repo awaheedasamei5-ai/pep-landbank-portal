@@ -16,12 +16,14 @@ import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { conversionReadState } from '../lib/conversionReadState';
 import { readSveConversionVisits, sveConversionVisitsKey, sveFeedbackVisitsKey } from '../lib/sveVisitReadPlan';
-import { visitCostStatus, type ApprovedDayCost, type VisitCostStatus } from '../lib/visitCostStatus';
+import type { ApprovedDayCost } from '../lib/visitCostStatus';
+import { allPages, readByIds } from '../../site-visits/lib/reportPaging';
+import { buildSvePerformanceRows, performanceLeadIds, reportChargeGroup, scopedPerformanceVisits, type PerformanceAllocation, type PerformanceIdentity, type PerformanceLead } from '../lib/svePerformanceCohorts';
 import type { SveReportAttendance, SveReportCostAllocation } from '../lib/sveReportPdf';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
-import type { Lead, SiteVisit, SveDayReport, SveDayReportEntry, SveDayReportPatch, SveSubmissionRecord } from '../../../types/domain';
+import type { SiteVisit, SveDayReport, SveDayReportEntry, SveDayReportPatch, SveSubmissionRecord } from '../../../types/domain';
 
 // {token} substitution against a DB-editable sms_templates.body_template
 // (Outgoing SMS app, docs/plans/47) -- a fallback is used if the row is
@@ -69,31 +71,32 @@ async function loadReportCostAllocations(report: SveDayReport, demoMode: boolean
   if (demoMode) return report.entries.map((entry) => ({ visitId: entry.siteVisitId, clientName: entry.clientName, agentName: 'Demo staff', amount: null, linkedLead: false, attendance: 'unconfirmed' as const }));
   const client = getSupabaseClient();
   if (!client) throw new Error('Approved site-visit costs are unavailable.');
-  const approved = report.weeklyVisitForm?.status === 'Finalized' && !!report.weeklyVisitForm.approvedBy;
-  const visitRows: { id: string; name: string; agent_name: string | null; agent_key: string; lead_id: string | null; attended: boolean | null }[] = [];
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await client.from('site_visits')
-      .select('id,name,agent_name,agent_key,lead_id,attended')
-      .eq('visit_date', report.visitDate).is('deleted_at', null).order('id').range(offset, offset + 999);
-    if (error) throw error;
-    visitRows.push(...(data ?? []));
-    if ((data ?? []).length < 1000) break;
-  }
-  const ids = visitRows.map((visit) => visit.id);
-  const costByVisit = new Map<string, number>();
-  if (approved) {
-    for (let index = 0; index < ids.length; index += 100) {
-      const { data, error } = await client.from('site_visit_cost_allocations')
-        .select('visit_id,amount').in('visit_id', ids.slice(index, index + 100));
-      if (error) throw error;
-      for (const row of data ?? []) costByVisit.set(row.visit_id, Number(row.amount));
-    }
-  }
-  return visitRows.map((visit) => ({
-    visitId: visit.id, clientName: visit.name, agentName: visit.agent_name || visit.agent_key || 'Unassigned',
-    amount: costByVisit.get(visit.id) ?? null, linkedLead: !!visit.lead_id,
-    attendance: visit.attended === true ? 'attended' : visit.attended === false ? 'no-show' : 'unconfirmed',
-  }));
+  const form = report.weeklyVisitForm;
+  const approved = form?.status === 'Finalized' && !!form.approvedBy && !!form.actualSubmittedAt;
+  const visitRows = await allPages<{
+    id: string; name: string; agent_name: string | null; agent_key: string; lead_id: string | null;
+    attended: boolean | null; client_pool: SiteVisit['clientPool'];
+  }>('bookings on this date', (row) => row.id, (from, to, count) => client.from('site_visits')
+    .select('id,name,agent_name,agent_key,lead_id,attended,client_pool', count ? { count: 'exact' } : undefined)
+    .eq('visit_date', report.visitDate).is('deleted_at', null).order('id').range(from, to),
+  );
+  const ids = visitRows.filter((visit) => visit.attended === true).map((visit) => visit.id);
+  const allocationRows = approved ? await readByIds(ids, (chunk) => allPages<PerformanceAllocation>(
+    'approved daily allocations', (row) => row.visit_id, (from, to, count) => client.from('site_visit_cost_allocations')
+      .select('visit_id,amount,charge_pool,charge_agent_key', count ? { count: 'exact' } : undefined)
+      .eq('form_id', form.id).in('visit_id', chunk).order('visit_id').range(from, to),
+  )) : [];
+  const costByVisit = new Map(allocationRows.map((row) => [row.visit_id, row]));
+  return visitRows.map((visit) => {
+    const allocation = costByVisit.get(visit.id);
+    const recorderName = visit.agent_name || visit.agent_key || 'Unassigned';
+    return {
+      visitId: visit.id, clientName: visit.name, agentName: recorderName,
+      chargeGroup: reportChargeGroup({ agentKey: visit.agent_key, leadId: visit.lead_id, clientPool: visit.client_pool }, recorderName, allocation),
+      amount: allocation ? Number(allocation.amount) : null, linkedLead: !!visit.lead_id,
+      attendance: visit.attended === true ? 'attended' : visit.attended === false ? 'no-show' : 'unconfirmed',
+    };
+  });
 }
 
 async function sveFeedbackThankYouTemplate(): Promise<string | null> {
@@ -490,192 +493,104 @@ export function useSetSiteVisitAttendance() {
   });
 }
 
-// Real user ask (2026-11-05, Phase D, docs/plans/43 section 2.3): "which
-// salesperson is converting their site goers and who isn't." Pure
-// read-side analytics -- no new mutation, reuses data already fetched
-// elsewhere (site_visits via useSveVisits, every lead via leads.listAll(),
-// the real per-day actual-spend figure via the new weeklyVisitForms.
-// listAll()). The "purchased" predicate below is byte-for-byte the same
-// one useEngagementDashboard's boughtClients metric already uses --
-// deliberately not re-derived, so "converted" means the same thing here
-// as it does on the Pipeline/Client Database/Company Leads dashboards.
-export interface SalespersonConversionStats {
-  agentKey: string;
-  agentName: string;
-  visitorsBrought: number;
-  attended: number;
-  noShow: number;
-  unconfirmed: number;
-  matchedLeads: number;
-  converted: number;
-  paidValue: number;
-  costedVisits: number;
-  awaitingCostApproval: number;
-  approvedZeroCost: number;
-  allocationMissing: number;
-  attributedCost: number | null;
-  costPerConversion: number | null;
-  clients: {
-    visitId: string; name: string; contact: string; visitDate: string; bookedAt: string; site: string; plot: string | null;
-    outcome: string; leadLinked: boolean; amountPaid: number | null;
-    dealValue: number | null; leadDate: string | null; leadStage: string | null; approvedVisitCost: number | null;
-    costStatus: VisitCostStatus;
-  }[];
-}
+// Keep the commercial attribution report separate from operational booking and Day Reports.
+export type { SalespersonConversionStats } from '../lib/svePerformanceCohorts';
 
-function useAllLeadsForConversion() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['leadsForConversion'], queryFn: () => getDataSource(demoMode).leads.listAll() });
-}
-
-function useApprovedVisitAllocations() {
-  const demoMode = useSessionStore((s) => s.demoMode);
+function useLeadsForConversion(profile: PerformanceIdentity | null | undefined, demoMode: boolean, leadIds: string[] | undefined) {
   return useQuery({
-    queryKey: ['sveApprovedVisitAllocations'],
-    queryFn: async (): Promise<{ visit_id: string; amount: number }[]> => {
-      if (demoMode) return [];
+    queryKey: ['leadsForConversion', profile?.key, profile?.role, demoMode, leadIds],
+    enabled: !!profile?.key && leadIds !== undefined,
+    queryFn: async ({ signal }): Promise<PerformanceLead[]> => {
+      if (!leadIds?.length) return [];
+      if (demoMode) return (await getDataSource(true).leads.listAll()).filter((lead) => leadIds.includes(lead.id));
       const client = getSupabaseClient();
-      if (!client) throw new Error('Approved site-visit costs are unavailable.');
-      const rows: { visit_id: string; amount: number }[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await client.from('site_visit_cost_allocations')
-          .select('visit_id,amount').order('visit_id').range(offset, offset + 999);
-        if (error) throw error;
-        rows.push(...(data ?? []));
-        if ((data ?? []).length < 1000) return rows;
-      }
+      if (!client) throw new Error('Linked leads are unavailable.');
+      type LeadRow = { id: string; agent_key: string; amt_paid: number; grand_total: number; date_added: string; stage: PerformanceLead['stage'] };
+      const rows = await readByIds(leadIds, (ids) => allPages<LeadRow>(
+        'linked leads', (row) => row.id, (from, to, count) => client.from('leads')
+          .select('id,agent_key,amt_paid,grand_total,date_added,stage', count ? { count: 'exact' } : undefined)
+          .in('id', ids).is('deleted_at', null).order('id').range(from, to).abortSignal(signal),
+      ));
+      return rows.map((row) => ({
+        id: row.id, agent: row.agent_key, amtPaid: Number(row.amt_paid ?? 0),
+        grandTotal: Number(row.grand_total ?? 0), date: row.date_added, stage: row.stage,
+      }));
     },
   });
 }
 
-function useApprovedDayCosts() {
-  const demoMode = useSessionStore((s) => s.demoMode);
+function useApprovedVisitAllocations(profile: PerformanceIdentity | null | undefined, demoMode: boolean, visitIds: string[] | undefined) {
   return useQuery({
-    queryKey: ['sveApprovedDayCosts'],
-    queryFn: async (): Promise<{ visitDate: string; decision: ApprovedDayCost }[]> => {
+    queryKey: ['sveApprovedVisitAllocations', profile?.key, profile?.role, demoMode, visitIds],
+    enabled: !!profile?.key && visitIds !== undefined,
+    queryFn: async ({ signal }): Promise<PerformanceAllocation[]> => {
+      if (demoMode || !visitIds?.length) return [];
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Approved site-visit costs are unavailable.');
+      return readByIds(visitIds, (ids) => allPages<PerformanceAllocation>(
+        'visit allocations', (row) => row.visit_id, (from, to, count) => client.from('site_visit_cost_allocations')
+          .select('visit_id,amount,charge_pool,charge_agent_key', count ? { count: 'exact' } : undefined)
+          .in('visit_id', ids).order('visit_id').range(from, to).abortSignal(signal),
+      ));
+    },
+  });
+}
+
+function useApprovedDayCosts(profile: PerformanceIdentity | null | undefined, demoMode: boolean) {
+  return useQuery({
+    queryKey: ['sveApprovedDayCosts', profile?.key, profile?.role, demoMode],
+    enabled: !!profile?.key,
+    queryFn: async ({ signal }): Promise<{ visitDate: string; decision: ApprovedDayCost }[]> => {
       if (demoMode) return [];
       const client = getSupabaseClient();
       if (!client) throw new Error('Site-visit approvals are unavailable.');
-      const rows: { visitDate: string; decision: ApprovedDayCost }[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await client.from('weekly_visit_forms')
-          .select('id,visit_date,status,approved_by,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act')
-          .eq('status', 'Finalized').not('visit_date', 'is', null).order('id').range(offset, offset + 999);
-        if (error) throw error;
-        rows.push(...(data ?? []).filter((row) => row.visit_date).map((row) => ({
-          visitDate: row.visit_date as string,
-          decision: { status: row.status, approvedBy: row.approved_by,
-            actualTotal: Number(row.vehicle_rental_act ?? 0) + Number(row.drivers_tip_act ?? 0)
-              + Number(row.fuel_act ?? 0) + Number(row.refreshment_act ?? 0) + Number(row.tnt_act ?? 0) },
-        })));
-        if ((data ?? []).length < 1000) return rows;
-      }
+      type DayRow = {
+        id: string; visit_date: string; status: string; approved_by: string;
+        vehicle_rental_act: number | null; drivers_tip_act: number | null; fuel_act: number | null;
+        refreshment_act: number | null; tnt_act: number | null;
+      };
+      const rows = await allPages<DayRow>('approved day costs', (row) => row.id, (from, to, count) =>
+        client.from('weekly_visit_forms')
+          .select('id,visit_date,status,approved_by,vehicle_rental_act,drivers_tip_act,fuel_act,refreshment_act,tnt_act', count ? { count: 'exact' } : undefined)
+          .eq('status', 'Finalized').not('visit_date', 'is', null).not('actual_submitted_at', 'is', null)
+          .not('approved_by', 'is', null).order('finalized_at', { ascending: false, nullsFirst: false }).order('id')
+          .range(from, to).abortSignal(signal),
+      );
+      return rows.map((row) => ({
+        visitDate: row.visit_date,
+        decision: { status: row.status, approvedBy: row.approved_by,
+          actualTotal: Number(row.vehicle_rental_act ?? 0) + Number(row.drivers_tip_act ?? 0)
+            + Number(row.fuel_act ?? 0) + Number(row.refreshment_act ?? 0) + Number(row.tnt_act ?? 0) },
+      }));
     },
   });
 }
 
 export function useConversionAnalytics(range: PeriodRange | null) {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const profile = useSessionStore((s) => s.profile);
   const visitRead = useSveConversionVisits();
-  const leadRead = useAllLeadsForConversion();
+  const visibleVisits = useMemo(() => visitRead.data && profile
+    ? scopedPerformanceVisits(visitRead.data, profile) : undefined, [visitRead.data, profile]);
+  const leadIds = useMemo(() => visibleVisits ? performanceLeadIds(visibleVisits) : undefined, [visibleVisits]);
+  const visitIds = useMemo(() => visibleVisits
+    ?.filter((visit) => visit.attended === true).map((visit) => visit.id).sort(), [visibleVisits]);
+  const leadRead = useLeadsForConversion(profile, demoMode, leadIds);
   const staffRead = useStaffDirectory();
-  const allocationRead = useApprovedVisitAllocations();
-  const approvalRead = useApprovedDayCosts();
+  const allocationRead = useApprovedVisitAllocations(profile, demoMode, visitIds);
+  const approvalRead = useApprovedDayCosts(profile, demoMode);
   const reads = [visitRead, leadRead, staffRead, allocationRead, approvalRead] as const;
   const readState = conversionReadState(reads);
-  const { data: visitStatuses } = visitRead;
   const { data: leads } = leadRead;
   const { data: staff } = staffRead;
   const { data: allocations } = allocationRead;
   const { data: approvedDays } = approvalRead;
 
-  const stats = useMemo<SalespersonConversionStats[]>(() => {
-    if (readState !== 'ready' || !visitStatuses || !leads || !staff || !allocations || !approvedDays) return [];
-
-    const visitsInPeriod = visitStatuses
-      .filter((v) => !v.deletedAt && inPeriodRange(v.visitDate, range));
-
-    const leadsById = new Map<string, Lead>(leads.map((l) => [l.id, l]));
-    const isPurchased = (l: Lead) => l.grandTotal > 0 && l.amtPaid >= l.grandTotal;
-
-    // The database ledger contains only approved actuals and accounts for
-    // every attendee (including visitors without a linked pipeline lead).
-    // Never divide a form total over this filtered subset: that would
-    // misattribute spending when dates or staff access are filtered.
-    const costByVisit = new Map(allocations.map((row) => [row.visit_id, Number(row.amount)]));
-    const decisionByDate = new Map(approvedDays.map((row) => [row.visitDate, row.decision]));
-    const costStateFor = (visit: SiteVisit) => visitCostStatus(
-      visit.attended === true, costByVisit.get(visit.id), decisionByDate.get(visit.visitDate));
-
-    const byAgent = new Map<string, SiteVisit[]>();
-    for (const v of visitsInPeriod) {
-      const list = byAgent.get(v.agentKey) ?? [];
-      list.push(v);
-      byAgent.set(v.agentKey, list);
-    }
-
-    const staffNameByKey = new Map(staff.map((s) => [s.key, s.name]));
-    // Start with the directory, so a colleague with no bookings is visible
-    // in Management's comparison. Keep historical bookers after departure.
-    for (const colleague of staff) {
-      if (colleague.role === 'agent' && !byAgent.has(colleague.key)) byAgent.set(colleague.key, []);
-    }
-
-    return [...byAgent.entries()]
-      .map(([agentKey, visits]): SalespersonConversionStats => {
-        const matchedLeadIds = new Set(visits.map((v) => v.leadId).filter((id): id is string => !!id));
-        const matchedLeads = [...matchedLeadIds].map((id) => leadsById.get(id)).filter((l): l is Lead => !!l);
-        const converted = matchedLeads.filter(isPurchased).length;
-
-        let attributedCost = 0;
-        let costedVisits = 0;
-        let awaitingCostApproval = 0;
-        let approvedZeroCost = 0;
-        let allocationMissing = 0;
-        for (const v of visits) {
-          if (v.attended !== true) continue;
-          const state = costStateFor(v);
-          if (state === 'awaiting-approval') awaitingCostApproval += 1;
-          if (state === 'approved-zero') approvedZeroCost += 1;
-          if (state === 'allocation-missing') allocationMissing += 1;
-          const visitCost = costByVisit.get(v.id);
-          if (visitCost === undefined) continue;
-          costedVisits += 1;
-          attributedCost += visitCost;
-        }
-
-        return {
-          agentKey,
-          agentName: staffNameByKey.get(agentKey) ?? agentKey,
-          visitorsBrought: visits.length,
-          attended: visits.filter((v) => v.attended === true).length,
-          noShow: visits.filter((v) => v.attended === false).length,
-          unconfirmed: visits.filter((v) => v.attended === null).length,
-          matchedLeads: matchedLeads.length,
-          converted,
-          paidValue: matchedLeads.reduce((sum, lead) => sum + Math.max(0, lead.amtPaid), 0),
-          costedVisits,
-          awaitingCostApproval,
-          approvedZeroCost,
-          allocationMissing,
-          attributedCost: costedVisits + approvedZeroCost > 0 ? attributedCost : null,
-          costPerConversion: costedVisits + approvedZeroCost > 0 && converted > 0 ? attributedCost / converted : null,
-          clients: visits.map((visit) => {
-            const lead = visit.leadId ? leadsById.get(visit.leadId) : undefined;
-            const costStatus = costStateFor(visit);
-            return {
-              visitId: visit.id, name: visit.name, contact: visit.contact, visitDate: visit.visitDate,
-              bookedAt: visit.createdAt, site: visit.site, plot: visit.plot,
-              outcome: visit.attended === true ? 'Attended' : visit.attended === false ? 'Did not attend' : 'Unconfirmed',
-              leadLinked: !!visit.leadId, amountPaid: lead ? lead.amtPaid : null,
-              dealValue: lead ? lead.grandTotal : null, leadDate: lead?.date ?? null, leadStage: lead?.stage ?? null,
-              approvedVisitCost: costStatus === 'approved-zero' ? 0 : visit.attended === true ? costByVisit.get(visit.id) ?? null : null,
-              costStatus,
-            };
-          }).sort((a, b) => b.visitDate.localeCompare(a.visitDate)),
-        };
-      })
-      .sort((a, b) => b.visitorsBrought - a.visitorsBrought);
-  }, [readState, visitStatuses, leads, staff, allocations, approvedDays, range]);
+  const stats = useMemo(() => {
+    if (readState !== 'ready' || !profile || !visibleVisits || !leads || !staff || !allocations || !approvedDays) return [];
+    const visitsInPeriod = visibleVisits.filter((visit) => inPeriodRange(visit.visitDate, range));
+    return buildSvePerformanceRows(visitsInPeriod, profile, staff, leads, allocations, approvedDays);
+  }, [readState, profile, visibleVisits, leads, staff, allocations, approvedDays, range]);
 
   function retry() {
     void Promise.all(reads.filter((source) => source.status === 'error' || source.fetchStatus === 'paused')

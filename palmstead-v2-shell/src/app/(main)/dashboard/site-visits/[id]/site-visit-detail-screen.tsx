@@ -56,18 +56,25 @@ export function SiteVisitDetailScreen() {
   });
   const visit = query.data;
   const leadOwner = useQuery({
-    queryKey: ['site-visit-lead-owner', visit?.leadId, profile?.key],
+    queryKey: ['site-visit-lead-owner', visit?.leadId, profile?.key, profile?.role],
     enabled: !!visit?.leadId && !demoMode,
     queryFn: async () => {
-      const { data, error } = await requireSupabase().from('leads').select('agent_key').eq('id', visit!.leadId!).maybeSingle();
+      const { data, error } = await requireSupabase().from('leads').select('agent_key').eq('id', visit!.leadId!).is('deleted_at', null).maybeSingle();
       if (error) throw error;
       return data?.agent_key ?? null;
     },
   });
   const leadRoute = visit?.leadId ? (demoMode ? `/dashboard/pipeline/${visit.leadId}` : leadDestination(visit.leadId, leadOwner.data)) : null;
-  const companyCreateAccess = useQuery({
-    queryKey: ['siteVisitCompanyLeadCreate', profile?.key],
-    enabled: !!visit && !visit.leadId && !!profile?.key && profile.role !== 'manager' && !demoMode,
+  const clientPool = visit?.clientPool ?? (visit?.leadId ? 'unknown' : 'unlinked');
+  const clientPoolLabel = {
+    personal: 'Staff pipeline',
+    company: 'Company Leads',
+    unlinked: 'Not assigned',
+    unknown: 'Ownership not verified',
+  }[clientPool];
+  const companyAccess = useQuery({
+    queryKey: ['siteVisitDetailCompanyAccess', profile?.key],
+    enabled: !!visit && !visit.leadId && clientPool !== 'personal' && !!profile?.key && profile.role !== 'manager' && !demoMode,
     queryFn: async () => {
       const db = requireSupabase();
       const [view, create] = await Promise.all([
@@ -75,19 +82,21 @@ export function SiteVisitDetailScreen() {
         db.rpc('has_permission', { p_key: 'company_leads.create' }),
       ]);
       if (view.error || create.error) throw view.error ?? create.error;
-      return view.data === true && create.data === true;
+      return { view: view.data === true, create: view.data === true && create.data === true };
     },
   });
-  const canCreateCompanyLead = demoMode || profile?.role === 'manager' || companyCreateAccess.data === true;
+  const canViewCompanyLead = clientPool !== 'personal' && (demoMode || profile?.role === 'manager' || companyAccess.data?.view === true);
+  const canCreateCompanyLead = canViewCompanyLead && (demoMode || profile?.role === 'manager' || companyAccess.data?.create === true);
   const canCreateLeadFromVisit = !!visit && !visit.deletedAt && (profile?.role === 'manager' || visit.agentKey === profile?.key);
+  const allowPersonal = clientPool !== 'company';
   const eligibleLeads = useQuery({
-    queryKey: ['siteVisitEligibleLeads', visit?.id, visit?.agentKey, profile?.key, canCreateCompanyLead],
-    enabled: !!visit && !visit.leadId && canCreateLeadFromVisit && !demoMode,
+    queryKey: ['siteVisitEligibleLeads', visit?.id, visit?.agentKey, profile?.key, profile?.role, allowPersonal, canViewCompanyLead],
+    enabled: !!visit && !visit.leadId && canCreateLeadFromVisit && !demoMode && (allowPersonal || canViewCompanyLead),
     queryFn: async () => {
-      const keys = canCreateCompanyLead ? [visit!.agentKey, 'company'] : [visit!.agentKey];
+      const keys = [...(allowPersonal ? [visit!.agentKey] : []), ...(canViewCompanyLead ? ['company'] : [])];
       const { data, error } = await requireSupabase().from('leads')
         .select('id,name,contact,agent_key').in('agent_key', [...new Set(keys)])
-        .is('deleted_at', null).order('name');
+        .is('deleted_at', null).order('name').order('id');
       if (error) throw error;
       return (data ?? []) as { id: string; name: string; contact: string | null; agent_key: string }[];
     },
@@ -101,7 +110,7 @@ export function SiteVisitDetailScreen() {
   const selectedLead = eligibleLeads.data?.find((lead) => lead.id === selectedLeadId);
   async function attachExistingLead() {
     if (!visit || !canCreateLeadFromVisit || !selectedLead || visit.leadId || linkLock.current) return;
-    if (selectedLead.agent_key !== visit.agentKey && !(selectedLead.agent_key === 'company' && canCreateCompanyLead)) return;
+    if (!(allowPersonal && selectedLead.agent_key === visit.agentKey) && !(selectedLead.agent_key === 'company' && canViewCompanyLead)) return;
     setLeadLinkError('');
     linkLock.current = true;
     try {
@@ -118,7 +127,7 @@ export function SiteVisitDetailScreen() {
     }
   }
   const addToPipeline = (company: boolean) => {
-    if (!visit || !canCreateLeadFromVisit || (company && !canCreateCompanyLead)) return;
+    if (!visit || !canCreateLeadFromVisit || (company ? !canCreateCompanyLead : !allowPersonal)) return;
     navigate('/dashboard/pipeline/new', { state: {
       name: visit.name, contact: visit.contact,
       returnTo: `/dashboard/site-visits/${visit.id}`,
@@ -174,7 +183,7 @@ export function SiteVisitDetailScreen() {
     {visit && !query.error && <>
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-4">
         <div className="min-w-0"><p className="text-sm font-medium text-primary">Site visit record</p><h1 className="break-words text-2xl font-semibold tracking-tight md:text-3xl">{visit.name}</h1><p className="mt-1 text-sm text-muted-foreground">{visit.visitDate}{visit.visitTime ? ` at ${visit.visitTime}` : ''} · {visit.site}</p></div>
-        <div className="flex flex-wrap gap-2"><Badge variant="outline">{outcome(visit)}</Badge><Badge variant="secondary">{visit.leadId ? 'Linked to pipeline' : 'No linked lead'}</Badge></div>
+        <div className="flex flex-wrap gap-2"><Badge variant="outline">{outcome(visit)}</Badge><Badge variant="secondary">{clientPoolLabel}</Badge><Badge variant="outline">{visit.leadId ? 'Linked to pipeline' : 'No linked lead'}</Badge></div>
       </header>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card><CardContent className="pt-5"><p className="text-xs uppercase tracking-wide text-muted-foreground">Scheduled</p><p className="mt-1 text-lg font-semibold">{visit.visitDate}</p><p className="text-sm text-muted-foreground">{visit.visitTime || 'Time not recorded'}</p></CardContent></Card>
@@ -216,9 +225,46 @@ export function SiteVisitDetailScreen() {
         </CardContent></Card>
         <Card><CardHeader><CardTitle>Connected records</CardTitle></CardHeader><CardContent className="space-y-4 text-sm">
           <div><p className="font-medium">Visit report</p><Button asChild variant="outline" className="mt-2"><SiteVisitRouteLink href={`/dashboard/site-visits/reports?from=${visit.visitDate}&to=${visit.visitDate}`}><ExternalLink className="size-4" /> View this visit date in reports</SiteVisitRouteLink></Button><p className="mt-2 text-muted-foreground">The report shows visits you can access on this date and uses recorded attendance outcomes.</p></div>
-          <div id="pipeline-lead"><p className="font-medium">Pipeline lead</p>{leadRoute ? <Button asChild variant="outline" className="mt-2"><SiteVisitRouteLink href={leadRoute}><ExternalLink data-icon="inline-start" /> Open {leadOwner.data === 'company' ? 'Company Lead' : 'pipeline lead'}</SiteVisitRouteLink></Button> : <><p className="mt-1 text-muted-foreground">{visit.leadId ? leadOwner.isLoading ? 'Checking linked lead…' : 'Linked lead unavailable to this account.' : 'No exact lead link has been recorded for this visit. Payments or sales cannot be attributed to it yet.'}</p>{!visit.leadId && canCreateLeadFromVisit && <><div className="mt-3 flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={() => addToPipeline(false)}>{profile?.key === visit.agentKey ? 'Add to my pipeline' : `Add to ${visit.agentName || 'staff'}’s pipeline`}</Button>{canCreateCompanyLead && <Button type="button" variant="outline" onClick={() => addToPipeline(true)}>Add to Company Leads</Button>}</div><div className="mt-4 rounded-md border bg-background p-3"><p className="font-medium">Already in a pipeline?</p><p className="mt-1 text-xs text-muted-foreground">Search and choose the exact existing lead. Only this visit’s staff pipeline and Company Leads you can access are shown.</p><label className="mt-3 grid gap-1 text-xs">Find existing lead<input type="search" className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm" value={leadSearch} onChange={(event) => { setLeadSearch(event.target.value); setSelectedLeadId(''); }} placeholder="Client name or phone" /></label><label className="mt-3 grid gap-1 text-xs">Choose matching lead<select className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm" value={selectedLeadId} onChange={(event) => setSelectedLeadId(event.target.value)} disabled={eligibleLeads.isLoading || !!eligibleLeads.error}><option value="">Select a lead</option>{matchingLeads.slice(0, 50).map((lead) => <option key={lead.id} value={lead.id}>{lead.name} · {lead.agent_key === 'company' ? 'Company Leads' : 'Staff pipeline'}{lead.contact ? ` · ${lead.contact}` : ''}</option>)}</select></label>{matchingLeads.length > 50 && <p className="mt-1 text-xs text-muted-foreground">Showing the first 50 matches. Refine your search to find a specific lead.</p>}{eligibleLeads.error && <p role="alert" className="mt-2 text-xs text-destructive">Could not load eligible leads. Refresh and try again.</p>}<Button type="button" className="mt-3" disabled={!selectedLead || linkExistingLead.isPending} onClick={() => void attachExistingLead()}>{linkExistingLead.isPending ? 'Linking…' : 'Link selected lead'}</Button>{leadLinkError && <p role="alert" className="mt-2 text-xs text-destructive">{leadLinkError}</p>}</div></>}</>}</div>
+          <div id="pipeline-lead">
+            <p className="font-medium">Pipeline lead</p>
+            {leadRoute ? (
+              <Button asChild variant="outline" className="mt-2">
+                <SiteVisitRouteLink href={leadRoute}><ExternalLink data-icon="inline-start" /> Open {leadOwner.data === 'company' ? 'Company Lead' : 'pipeline lead'}</SiteVisitRouteLink>
+              </Button>
+            ) : <>
+              <p className="mt-1 text-muted-foreground">
+                {visit.leadId ? leadOwner.isLoading ? 'Checking linked lead…' : 'Linked lead unavailable to this account.'
+                  : 'No exact lead is linked. Payments and sales cannot be attributed to this visit yet.'}
+              </p>
+              {!visit.leadId && canCreateLeadFromVisit && <>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {allowPersonal && <Button type="button" variant="outline" onClick={() => addToPipeline(false)}>{profile?.key === visit.agentKey ? 'Add to my pipeline' : `Add to ${visit.agentName || 'staff'}’s pipeline`}</Button>}
+                  {canCreateCompanyLead && <Button type="button" variant="outline" onClick={() => addToPipeline(true)}>Add to Company Leads</Button>}
+                </div>
+                {companyAccess.error && <p role="alert" className="mt-2 text-xs text-destructive">Could not check Company Leads access. <button type="button" className="underline" onClick={() => void companyAccess.refetch()}>Retry access check</button></p>}
+                {clientPool === 'company' && !canViewCompanyLead && !companyAccess.isPending && !companyAccess.error && <p className="mt-2 text-xs text-muted-foreground">Company Leads access is required to link this visit.</p>}
+                {(allowPersonal || canViewCompanyLead) && <div className="mt-4 rounded-md border bg-background p-3">
+                  <p className="font-medium">Already in a pipeline?</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Choose the exact lead. Only records that match the visit’s client source and your access are shown.</p>
+                  <label className="mt-3 grid gap-1 text-xs">Find existing lead
+                    <input type="search" className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm" value={leadSearch} onChange={(event) => { setLeadSearch(event.target.value); setSelectedLeadId(''); }} placeholder="Client name or phone" />
+                  </label>
+                  <label className="mt-3 grid gap-1 text-xs">Choose matching lead
+                    <select className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm" value={selectedLeadId} onChange={(event) => setSelectedLeadId(event.target.value)} disabled={eligibleLeads.isLoading || !!eligibleLeads.error}>
+                      <option value="">Select a lead</option>
+                      {matchingLeads.slice(0, 50).map((lead) => <option key={lead.id} value={lead.id}>{lead.name} · {lead.agent_key === 'company' ? 'Company Leads' : 'Staff pipeline'}{lead.contact ? ` · ${lead.contact}` : ''}</option>)}
+                    </select>
+                  </label>
+                  {matchingLeads.length > 50 && <p className="mt-1 text-xs text-muted-foreground">Showing the first 50 matches. Refine your search to find a specific lead.</p>}
+                  {eligibleLeads.error && <p role="alert" className="mt-2 text-xs text-destructive">Could not load eligible leads. <button type="button" className="underline" onClick={() => void eligibleLeads.refetch()}>Retry lead search</button></p>}
+                  <Button type="button" className="mt-3" disabled={!selectedLead || linkExistingLead.isPending} onClick={() => void attachExistingLead()}>{linkExistingLead.isPending ? 'Linking…' : 'Link selected lead'}</Button>
+                  {leadLinkError && <p role="alert" className="mt-2 text-xs text-destructive">{leadLinkError}</p>}
+                </div>}
+              </>}
+            </>}
+          </div>
           <div><p className="font-medium">Client feedback and site manager review</p><div className="mt-2 flex flex-wrap gap-2"><Button asChild variant="outline"><SiteVisitRouteLink href={`/dashboard/site-visits/experience?date=${visit.visitDate}&visit=${visit.id}`}><ExternalLink className="size-4" /> Open this client’s feedback</SiteVisitRouteLink></Button><Button asChild variant="outline"><SiteVisitRouteLink href={`/dashboard/site-visits/experience/reports?date=${visit.visitDate}`}><ExternalLink className="size-4" /> Open this day’s report</SiteVisitRouteLink></Button></div><p className="mt-2 text-muted-foreground">Review the separate client response and the site manager day report there.</p></div>
-          <div><p className="font-medium">Visit authorization and cost</p><Button asChild variant="outline" className="mt-2"><SiteVisitRouteLink href="/dashboard/site-visit-authorization"><ExternalLink className="size-4" /> Open authorization</SiteVisitRouteLink></Button><p className="mt-2 text-muted-foreground">Cost is recorded by the authorization workflow; this view does not infer an amount from the visit request.</p></div>
+          <div><p className="font-medium">Visit authorization and cost</p><Button asChild variant="outline" className="mt-2"><SiteVisitRouteLink href={`/dashboard/site-visit-authorization?date=${encodeURIComponent(visit.visitDate)}`}><ExternalLink className="size-4" /> Open authorization for this date</SiteVisitRouteLink></Button><p className="mt-2 text-muted-foreground">Cost is recorded by the authorization workflow; this view does not infer an amount from the visit request.</p></div>
         </CardContent></Card>
       </div>
     </>}

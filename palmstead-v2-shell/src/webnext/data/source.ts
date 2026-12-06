@@ -2933,6 +2933,7 @@ function createLiveDataSource(): DataSource {
             accompanied: input.accompanied ?? null,
             notes: input.notes ?? null,
             lead_id: input.leadId ?? null,
+            ...(input.clientPool ? { client_pool: input.clientPool } : {}),
           })
           .select()
           .single();

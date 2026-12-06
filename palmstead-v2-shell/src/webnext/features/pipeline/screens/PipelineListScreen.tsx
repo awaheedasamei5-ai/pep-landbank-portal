@@ -148,7 +148,8 @@ export function PipelineListScreen() {
   const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
   const filtered = filterLeads(searched, filters);
 
-  const kpis = computePipelineKpis(all, siteVisits?.length ?? 0);
+  const staffedVisits = (siteVisits ?? []).filter((visit) => visit.clientPool === 'personal' && !visit.deletedAt);
+  const kpis = computePipelineKpis(all, staffedVisits.length);
   const paidCount = all.filter((l) => l.stage === '4').length;
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
 

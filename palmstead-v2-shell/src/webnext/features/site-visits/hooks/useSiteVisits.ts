@@ -55,7 +55,7 @@ export function useAllSiteVisits({ cancelled = false, enabled = true } = {}) {
       if (!db) throw new Error('The Site Visit register is not connected.');
       const rows = await readVisitRegister<Record<string, unknown>>((start, end) => {
         const query = db.from('site_visits').select(
-          'id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,lead_id,attended,deleted_at,rescheduled_at',
+          'id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,lead_id,client_pool,attended,deleted_at,rescheduled_at',
           { count:'exact' },
         );
         const visible = cancelled ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null);
