@@ -8,6 +8,7 @@ import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ghs } from "@/lib/palmstead/format";
+import { completeHomeRows } from "@/lib/palmstead/home-reporting-period";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
@@ -37,23 +38,21 @@ const metrics: { key: Metric; title: string; description: string }[] = [
   { key: "complaints", title: "Open complaints", description: "Complaints awaiting resolution" },
 ];
 
-async function loadInsight(staffKey: string, isManager: boolean, metric: Metric) {
+async function loadInsight(staffKey: string, isManager: boolean, metric: Metric, signal: AbortSignal) {
   const client = requireSupabase();
   if (metric === "complaints") {
     const query = client.from("complaints")
-      .select("id,name,agent_key,category,status,created_at")
+      .select("id,name,agent_key,category,status,created_at", { count: "exact" })
       .order("created_at", { ascending: false });
-    const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey));
-    if (error) throw error;
-    return { leads: [] as LeadRow[], complaints: ((data ?? []) as ComplaintRow[]).filter((row) => row.status !== "Resolved") };
+    const read = await (isManager ? query : query.eq("agent_key", staffKey)).abortSignal(signal);
+    return { leads: [] as LeadRow[], complaints: completeHomeRows<ComplaintRow>(read).filter((row) => row.status !== "Resolved") };
   }
   const query = client.from("leads")
-    .select("id,name,agent_key,stage,date_added,grand_total,amt_paid")
+    .select("id,name,agent_key,stage,date_added,grand_total,amt_paid", { count: "exact" })
     .is("deleted_at", null)
     .order("date_added", { ascending: false });
-  const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey));
-  if (error) throw error;
-  const leads = ((data ?? []) as LeadRow[]).filter((lead) => {
+  const read = await (isManager ? query : query.eq("agent_key", staffKey)).abortSignal(signal);
+  const leads = completeHomeRows<LeadRow>(read).filter((lead) => {
     const total = Number(lead.grand_total ?? 0);
     const paid = Number(lead.amt_paid ?? 0);
     if (metric === "outstanding") return total > paid;
@@ -69,11 +68,14 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
   const staffKey = profile?.key;
   const isManager = profile?.role === "manager";
   const [search, setSearch] = useState("");
-  const { data, isLoading, error } = useQuery({
+  const insight = useQuery({
     queryKey: ["homeInsight", metric, staffKey, isManager],
     enabled: Boolean(staffKey),
-    queryFn: () => loadInsight(staffKey as string, isManager, metric),
+    queryFn: ({ signal }) => loadInsight(staffKey as string, isManager, metric, signal),
   });
+  const { isLoading } = insight;
+  const unavailable = insight.isError || insight.isPaused;
+  const data = unavailable ? undefined : insight.data;
   const selected = metrics.find((item) => item.key === metric)!;
   const term = search.trim().toLowerCase();
   const rows = useMemo(() => metric === "complaints"
@@ -86,7 +88,7 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
 
   return (
     <main className="flex w-full min-w-0 flex-col gap-6 px-4 py-6 sm:px-6">
-      <Link href="/dashboard/default" className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Home</Link>
+      <Link href="/dashboard/default?view=sales" className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Home</Link>
       <div>
         <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Workspace insights · {isManager ? "Company-wide" : "My records"}</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">{selected.title}</h1>
@@ -97,12 +99,17 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
       </nav>
       <Card>
         <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
-          <div><p className="text-sm text-muted-foreground">{metric === "outstanding" ? "Balance across listed clients" : "Matching records"}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{isLoading ? "…" : metric === "outstanding" ? ghs(outstanding) : rows.length}</p></div>
+          <div><p className="text-sm text-muted-foreground">{metric === "outstanding" ? "Balance across listed clients" : "Matching records"}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{isLoading ? "…" : !data ? "Unavailable" : metric === "outstanding" ? ghs(outstanding) : rows.length}</p></div>
           <div className="relative block w-full sm:max-w-xs"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label={`Search ${selected.title.toLowerCase()}`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records" className="pl-9" /></div>
         </CardContent>
       </Card>
-      {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">Could not load these records. Please try again.</p>}
-      {!isLoading && !error && rows.length === 0 && <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">No records match this view.</p>}
+      {unavailable && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm">
+          <p>Could not verify these records.</p>
+          <button type="button" className="text-primary underline underline-offset-4" disabled={insight.isFetching || insight.isPaused} onClick={() => void insight.refetch()}>Retry</button>
+        </div>
+      )}
+      {data && !isLoading && rows.length === 0 && <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">No records match this view.</p>}
       <div className="grid gap-3">
         {metric === "complaints" ? (rows as ComplaintRow[]).map((row) => (
           <Link key={row.id} href="/dashboard/complaints" className="flex min-w-0 items-center justify-between gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-primary">

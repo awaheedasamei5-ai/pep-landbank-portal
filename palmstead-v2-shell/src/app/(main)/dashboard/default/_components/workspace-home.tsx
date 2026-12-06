@@ -15,10 +15,9 @@ import { useMySchedule } from "../../operations/_components/use-my-schedule";
 import { useSiteVisits } from "@/webnext/features/site-visits/hooks/useSiteVisits";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
-import { MetricCards } from "./metric-cards";
-import { PerformanceOverview } from "./performance-overview";
 import desktop from "./home-desktop.module.css";
 import agendaRegister from "./home-agenda-register.module.css";
+import home from "./home-workspace.module.css";
 
 function weekEnd(start: string): string {
   const date = new Date(`${start}T12:00:00Z`);
@@ -84,10 +83,9 @@ export function WorkspaceHome() {
         </div>
       </div>
 
-      <MetricCards />
       <Card className={`min-w-0 ${desktop.agenda}`}>
         <CardHeader className={desktop.agendaHead}><CardTitle>Today and next</CardTitle></CardHeader>
-        <CardContent className={`grid min-w-0 gap-5 lg:grid-cols-3 lg:divide-x ${desktop.agendaGrid} ${canViewSchedule ? "" : desktop.noTasks}`}>
+        <CardContent data-lanes={canViewSchedule ? "2" : "1"} className={`grid min-w-0 gap-3 ${desktop.agendaGrid} ${home.agenda}`}>
           {canViewSchedule && (
             <section aria-labelledby="home-operations-agenda" className={`min-w-0 lg:pr-5 ${desktop.taskLane} ${desktop.lane} ${agendaRegister.operations} ${agendaRegister.register}`}>
               <p className={`${desktop.sourceLabel} ${agendaRegister.source}`}><ClipboardList aria-hidden="true" />Operations Tracker</p>
@@ -172,7 +170,6 @@ export function WorkspaceHome() {
               )}
             </div>
           </section>
-        <div className={`min-w-0 lg:pl-5 ${desktop.chartLane}`}><PerformanceOverview /></div>
         </CardContent>
       </Card>
     </section>

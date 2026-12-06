@@ -1,18 +1,28 @@
+import { Suspense } from "react";
+
+import { BannerOverview } from "./_components/banner-overview";
+import { HomeSales } from "./_components/home-sales";
+import { HomeWorkspace } from "./_components/home-workspace";
 import { SubscriberOverview } from "./_components/subscriber-overview";
 import { CompanyUpdates, WorkspaceHome } from "./_components/workspace-home";
-import { BannerOverview } from "./_components/banner-overview";
+import styles from "./_components/home-workspace.module.css";
 
 export default function Page() {
   return (
-    <div className="@container/main flex flex-col gap-4 md:gap-6">
-      <WorkspaceHome />
-      <div className="grid min-w-0 items-stretch gap-4 xl:grid-cols-2">
-        <SubscriberOverview />
-        <BannerOverview />
-      </div>
-      <CompanyUpdates />
-    </div>
+    <Suspense fallback={<div role="status" className="py-4 text-sm text-muted-foreground">Loading Home…</div>}>
+      <HomeWorkspace
+        overview={
+          <div className={styles.overview}>
+            <WorkspaceHome />
+            <div className={styles.secondary}>
+              <SubscriberOverview />
+              <BannerOverview />
+            </div>
+            <CompanyUpdates />
+          </div>
+        }
+        sales={<HomeSales />}
+      />
+    </Suspense>
   );
 }
-
-

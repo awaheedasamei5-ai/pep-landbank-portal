@@ -17,9 +17,17 @@ export function invalidatePaymentLinkedPipeline(qc: QueryClient): Promise<void> 
 
 /** Cash evidence and aggregates are separate queries from the lead balance. */
 export function invalidatePaymentEvidence(qc: QueryClient): Promise<void> {
-  return invalidatePrefixes(qc, [
-    'payments', 'finance-overview', 'finance-lead-search', 'report-payments',
-  ]);
+  return Promise.all([
+    invalidatePrefixes(qc, ['payments', 'finance-overview', 'finance-lead-search', 'report-payments']),
+    qc.invalidateQueries({
+      queryKey: ['homeInsight'],
+      predicate: (query) => ['leads', 'outstanding', 'fully-paid'].includes(String(query.queryKey[1])),
+    }),
+    qc.invalidateQueries({
+      queryKey: ['homeOverview'],
+      predicate: (query) => query.queryKey[3] === 'collections' || query.queryKey[3] === 'leads',
+    }),
+  ]).then(() => undefined);
 }
 
 export function invalidatePostedPaymentViews(qc: QueryClient): Promise<void> {

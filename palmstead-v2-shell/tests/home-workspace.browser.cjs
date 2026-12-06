@@ -1,0 +1,58 @@
+/* The exact Home navigation component and styles; fictional panels, no network backend. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+const { chromium, expect } = require("@playwright/test");
+const dir=path.resolve(__dirname,"../src/app/(main)/dashboard/default/_components");
+const css=fs.readFileSync(path.join(dir,"home-workspace.module.css"),"utf8");
+const app=fs.readFileSync(path.join(dir,"home-workspace.tsx"),"utf8");
+const read=(pkg, filename)=>fs.readFileSync(path.join(path.dirname(require.resolve(pkg+"/package.json")),filename),"utf8");
+const modules={
+  react:read("react","cjs/react.production.js"),
+  "react/jsx-runtime":read("react","cjs/react-jsx-runtime.production.js"),
+  "react-dom":read("react-dom","cjs/react-dom.production.js"),
+  "react-dom/client":read("react-dom","cjs/react-dom-client.production.js"),
+  scheduler:read("scheduler","cjs/scheduler.production.js"),
+  "lucide-react":"module.exports={ChartNoAxesCombined:()=>null,LayoutDashboard:()=>null};",
+  "next/link":`const React=require("react"); module.exports={__esModule:true, default:({onNavigate,prefetch,...props})=>React.createElement("a",{...props,onClick:e=>{
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return; onNavigate?.({preventDefault:()=>e.preventDefault()});
+  }})};`,
+  "next/navigation":`const React=require("react"); const sub=cb=>{window.addEventListener("popstate",cb);window.addEventListener("test-history",cb);return()=>{window.removeEventListener("popstate",cb);window.removeEventListener("test-history",cb);};};
+     exports.useSearchParams=()=>new URLSearchParams(React.useSyncExternalStore(sub,()=>location.search));`,
+  "./home-workspace.module.css":`module.exports={__esModule:true,default:${JSON.stringify(Object.fromEntries([...css.matchAll(/\.([a-zA-Z]\w*)/g)].map(([,key])=>[key,key])))}};`,
+  app:ts.transpileModule(app,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText,
+};
+const runtime=`const mods=${JSON.stringify(modules)}, memo={};function req(name){if(memo[name])return memo[name].exports;const m=memo[name]={exports:{}};new Function("module","exports","require","process",mods[name])(m,m.exports,req,{env:{NODE_ENV:"production"}});return m.exports;}
+  const old=history.pushState.bind(history);history.pushState=(...args)=>{old(...args);window.dispatchEvent(new Event("test-history"));};
+  const {createElement:el}=req("react");const {HomeWorkspace}=req("app");req("react-dom/client").createRoot(document.getElementById("root")).render(el(HomeWorkspace,{
+    overview:el("h1",null,"Operations Tracker fixture"),
+    sales:el("h1",null,"Company sales fixture")
+  }));`;
+(async()=>{ for(const [width,scale] of [[320,2],[390,1],[1440,1]]) {
+  const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage","--no-zygote","--single-process"]});
+  try{
+    const page=await browser.newPage({viewport:{width,height:930},reducedMotion:"reduce",serviceWorkers:"block"});
+    await page.route("**/*",route=>route.request().url().startsWith("http://home.example.invalid/") ? route.fulfill({
+      contentType:"text/html",
+      body:`<style>:root{font-size:${16*scale}px;--border:#ddd;--foreground:#111;--muted-foreground:#555;--ring:green;--primary:green;--muted:#eee}*{box-sizing:border-box}body{margin:0;padding:10px;font-family:system-ui}${css}</style><div id="root"></div><script>${runtime.replace(/<\/script/gi,"<\\/script")}</script>`
+    }) : route.abort());
+    await page.goto("http://home.example.invalid/dashboard/default");
+    const nav=page.getByRole("navigation",{name:"Home views"});
+    const sales=nav.getByRole("link",{name:"Sales"});
+    await expect(page.getByRole("heading",{name:"Operations Tracker fixture"})).toBeVisible();
+    await sales.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading",{name:"Company sales fixture"})).toBeVisible();
+    await expect(sales).toHaveAttribute("aria-current","page");
+    assert.equal(new URL(page.url()).searchParams.get("view"),"sales");
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+    assert.equal(await sales.evaluate(el=>getComputedStyle(el).transitionDuration),"0s");
+    assert.ok((await sales.boundingBox()).height>=44);
+    await page.reload();
+    await expect(page.getByRole("heading",{name:"Company sales fixture"})).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("heading",{name:"Operations Tracker fixture"})).toBeVisible();
+    console.log(`${width}px at ${scale*100}%: keyboard, deep link, Back, focus size and reduced motion passed`);
+  }finally{await browser.close();}
+}})().catch(error=>{console.error(error);process.exitCode=1;});
