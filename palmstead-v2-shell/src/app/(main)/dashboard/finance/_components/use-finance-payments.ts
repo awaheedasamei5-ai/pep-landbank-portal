@@ -342,7 +342,10 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
     onSuccess: (payment) => {
       void qc.invalidateQueries({ queryKey: ["finance-payments"] });
       if (payment.status === "approved") void invalidatePostedPaymentViews(qc);
-      else void qc.invalidateQueries({ queryKey: ["finance-lead-search"] });
+      else {
+        void invalidateUnpostedPaymentViews(qc);
+        void qc.invalidateQueries({ queryKey: ["finance-lead-search"] });
+      }
     },
   });
 }
@@ -427,6 +430,15 @@ export function useApprovePayment() {
   });
 }
 
+// These actions update pending counts and ledger status, not collected
+// cash or the linked Pipeline balance.
+function invalidateUnpostedPaymentViews(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ["finance-overview"] }),
+    qc.invalidateQueries({ queryKey: ["report-payments"] }),
+  ]);
+}
+
 export function useDeclinePayment() {
   const qc = useQueryClient();
   return useMutation({
@@ -435,7 +447,10 @@ export function useDeclinePayment() {
       const { error } = await sb.rpc("decline_payment", { p_payment_id: paymentId, p_reason: reason || null });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+    onSuccess: () => {
+      void invalidateUnpostedPaymentViews(qc);
+      return qc.invalidateQueries({ queryKey: ["finance-payments"] });
+    },
   });
 }
 
@@ -447,7 +462,10 @@ export function useFlagPaymentCorrection() {
       const { error } = await sb.rpc("flag_payment_needs_correction", { p_payment_id: paymentId, p_reason: reason });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+    onSuccess: () => {
+      void invalidateUnpostedPaymentViews(qc);
+      return qc.invalidateQueries({ queryKey: ["finance-payments"] });
+    },
   });
 }
 
@@ -465,7 +483,10 @@ export function useResubmitPayment() {
       });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+    onSuccess: () => {
+      void invalidateUnpostedPaymentViews(qc);
+      return qc.invalidateQueries({ queryKey: ["finance-payments"] });
+    },
   });
 }
 
