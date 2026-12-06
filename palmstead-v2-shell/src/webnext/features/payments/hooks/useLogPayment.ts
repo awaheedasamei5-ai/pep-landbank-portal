@@ -62,7 +62,7 @@ export function useCreatePayment() {
       const payment = await getDataSource(demoMode).payments.create(input, leadName, leadAgentKey, 'pending');
       return payment;
     },
-    onSuccess: () => invalidate(profile?.role === 'manager'),
+    onSuccess: () => invalidate(),
   });
 }
 
