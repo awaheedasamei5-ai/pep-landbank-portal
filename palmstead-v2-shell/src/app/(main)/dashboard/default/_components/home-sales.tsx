@@ -12,7 +12,7 @@ export function HomeSales() {
     <section className={styles.sales} aria-labelledby="home-sales-title">
       <header className={styles.salesHeader}>
         <p className={styles.eyebrow}>{isManager ? "Management · Company view" : "Staff · Personal view"}</p>
-        <h1 id="home-sales-title">{isManager ? "Company sales" : "My sales"}</h1>
+        <h2 id="home-sales-title">{isManager ? "Company sales" : "My sales"}</h2>
         <p className="text-sm text-muted-foreground">Approved collections are recorded cash. Pipeline value is shown separately.</p>
       </header>
       <div className={styles.salesGrid}>
