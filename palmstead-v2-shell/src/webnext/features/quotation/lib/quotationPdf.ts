@@ -167,8 +167,8 @@ export interface QuotationClientInfo {
 // discountTotal/interestTotal back down to a real per-unit figure for the
 // "Original Plot Price"/"Discount"/"Interest" rows below; the caller
 // converts from noPlots since this function has no plotType of its own.
-export function buildQuotationPdf(q: QuotationTotals, qtyOfType: number, client: QuotationClientInfo, config: Config, logoDataUri: string | null, preparedByName: string, preparerSignature: string | null): jsPDF {
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+export function buildQuotationPdf(q: QuotationTotals, qtyOfType: number, client: QuotationClientInfo, config: Config, logoDataUri: string | null, preparedByName: string, preparerSignature: string | null, options?: { compress: boolean }): jsPDF {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', ...(options ? { compress: options.compress } : {}) });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const dateStr = new Date().toLocaleDateString();

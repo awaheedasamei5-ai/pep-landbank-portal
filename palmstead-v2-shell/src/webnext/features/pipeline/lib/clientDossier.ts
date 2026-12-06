@@ -1,11 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readDossierArchives, type ArchiveCandidate, type ArchiveResult, type DossierOriginal } from './clientDossierArchive';
+import { privateQuotationArchiveEnabled, listArchivedLeadQuotations, readArchivedLeadQuotation } from '../../quotation/lib/privateQuotationArchive';
 
 export const DOSSIER_SECTIONS = [
   { id: 'identity', label: 'Identity and address', help: 'Client name, contact and recorded address' },
   { id: 'kyc', label: 'KYC details (sensitive)', help: 'Recorded due-diligence fields. Government ID number is masked.' },
   { id: 'plots', label: 'Plots and allocations', help: 'Plot requirements and records linked to this lead' },
-  { id: 'quotations', label: 'Quotations', help: 'Current terms and any exact archived quotation accessible to Management' },
+  { id: 'quotations', label: 'Quotations', help: 'Exact archived quotation PDFs accessible to Management' },
   { id: 'contracts', label: 'Contracts of sale', help: 'Generation history and accessible saved contract PDFs from this record' },
   { id: 'conversations', label: 'Conversations and service dates', help: 'Shared discussion text, contact activity and visit dates; no personal notes' },
   { id: 'schedule', label: 'Follow-ups and scheduled visits', help: 'Recorded follow-up and visit dates; no payment forecasts' },
@@ -266,7 +267,13 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   const lead = await readLead(db, leadId, projection, staff, signal);
   requireLeadScope(lead, staff);
 
-  const [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes] = await Promise.all([
+  const mayReadQuotations = sections.has('quotations') && staff.role === 'manager';
+  const usePrivateQuotations = mayReadQuotations && privateQuotationArchiveEnabled;
+  const readPrivateQuoteInventory = () => listArchivedLeadQuotations(db, leadId, signal).catch(() => {
+    signal.throwIfAborted();
+    throw new DossierReadError('The quotation archive could not be verified. No PDF was saved. Retry or deselect Quotations.');
+  });
+  const [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes, privateQuotes] = await Promise.all([
     sections.has('plots') ? readLinked(db, leadId, PLOTS, signal) : [],
     sections.has('plots') ? readLinked(db, leadId, ALLOCATIONS, signal) : [],
     sections.has('contracts') ? readLinked(db, leadId, CONTRACTS, signal) : [],
@@ -275,10 +282,11 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     sections.has('conversations') ? readLinked(db, leadId, ACTIVITIES, signal) : [],
     sections.has('conversations') || sections.has('schedule') ? readLinked(db, leadId, VISITS, signal) : [],
     sections.has('payments') ? readLinked(db, leadId, PAYMENTS, signal) : [],
-    sections.has('quotations') && staff.role === 'manager' ? readLinked(db, leadId, QUOTATIONS, signal) : [],
+    mayReadQuotations && !usePrivateQuotations ? readLinked(db, leadId, QUOTATIONS, signal) : [],
+    usePrivateQuotations ? readPrivateQuoteInventory() : [],
   ]);
   const numberedPayments = staff.role === 'manager' ? ascending(payments.filter(approvedReceipt), 'payment_date') : [];
-  const rowCount = [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes]
+  const rowCount = [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes, privateQuotes]
     .reduce((total, rows) => total + rows.length, 0);
   if (rowCount > MAX_ROWS) throw new DossierReadError('The selected record exceeds the export limit. Choose fewer sections.');
   // Receipt queries are authorized only for Management in this export. No
@@ -331,6 +339,23 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     }
   }
   const archive = await readDossierArchives(db, candidates, signal);
+  const originals = archive.results.flatMap((item) => item.kind === 'included' ? [item.file] : []);
+  if (originals.length + privateQuotes.length > 40
+    || originals.reduce((sum, file) => sum + file.bytes.byteLength, 0)
+      + privateQuotes.reduce((sum, entry) => sum + entry.byteLength, 0) > 24 * 1024 * 1024) {
+    throw new DossierReadError('The selected original documents exceed the export limit. Choose fewer sections.');
+  }
+  const privateQuoteBlocks: DossierBlock[] = [];
+  for (const entry of privateQuotes) {
+    // Exact immutable lead + archive ID, digest and metadata are verified on read.
+    const original = await readArchivedLeadQuotation(db, entry, signal).catch(() => {
+      signal.throwIfAborted();
+      throw new DossierReadError('An archived quotation version could not be verified. No PDF was saved. Retry or deselect Quotations.');
+    });
+    originals.push({ kind: 'quotation', identifier: String(entry.version), filename: original.filename,
+      mediaType: 'application/pdf', bytes: original.bytes, recordedAt: date(entry.archivedAt) });
+    privateQuoteBlocks.push({ title: `Saved quotation · version ${entry.version}`, documents: [original.filename] });
+  }
   const at = (indexes: Map<string, number>, id: unknown) => {
     const index = indexes.get(String(id));
     return index === undefined ? undefined : archive.results[index];
@@ -378,7 +403,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     },
     quotations: () => staff.role !== 'manager'
       ? [{ title: 'Access unavailable', detail: 'Only Management can retrieve archived quotation PDFs in this export.' }]
-      : archivedQuotes.length ? ascending(archivedQuotes, 'created_at').map((row) => ({
+      : privateQuoteBlocks.length ? privateQuoteBlocks : archivedQuotes.length ? ascending(archivedQuotes, 'created_at').map((row) => ({
         title: 'Quotation original', ...archived(at(quoteIndexes, row.id)),
       })) : [{ title: 'No exact quotation archive found', detail: 'No original quotation is linked to this client record.' }],
     contracts: () => {
@@ -432,7 +457,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     clientName: sections.has('identity') ? value(lead.name) : undefined,
     generatedAt: new Date(),
     sections: DOSSIER_SECTIONS.filter(({ id }) => sections.has(id)).map(({ id }) => ({ id, blocks: build[id]() })),
-    originals: archive.results.flatMap((item) => item.kind === 'included' ? [item.file] : []),
+    originals,
   };
   if (dossier.sections.flatMap((section) => section.blocks).reduce((sum, block) => sum + block.title.length + (block.detail?.length ?? 0)
     + (block.fields ?? []).reduce((length, field) => length + field.label.length + field.value.length, 0)
@@ -453,7 +478,17 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
         throw new DossierReadError('The client record changed while preparing the PDF. Please try again.');
       }
       const currentGenerations = sections.has('contracts') ? await readLinked(db, leadId, GENERATIONS, signal) : [];
-      const currentQuotes = sections.has('quotations') && staff.role === 'manager' ? await readLinked(db, leadId, QUOTATIONS, signal) : [];
+      const currentQuotes = mayReadQuotations && !usePrivateQuotations ? await readLinked(db, leadId, QUOTATIONS, signal) : [];
+      if (usePrivateQuotations) {
+        const currentVersions = await readPrivateQuoteInventory();
+        if (currentVersions.length !== privateQuotes.length || currentVersions.some((entry, i) => {
+          const before = privateQuotes[i];
+          return entry.archiveId !== before.archiveId || entry.version !== before.version || entry.sha256 !== before.sha256
+            || entry.archivedAt !== before.archivedAt || entry.leadVersion !== before.leadVersion || entry.byteLength !== before.byteLength;
+        })) {
+          throw new DossierReadError('The quotation archive changed while preparing the PDF. Please try again.');
+        }
+      }
       const currentPayments = sections.has('payments') ? await readLinked(db, leadId, PAYMENTS, signal) : [];
       const currentAllocations = sections.has('plots') ? await readLinked(db, leadId, ALLOCATIONS, signal) : [];
       const currentPlots = sections.has('plots') ? await readLinked(db, leadId, PLOTS, signal) : [];

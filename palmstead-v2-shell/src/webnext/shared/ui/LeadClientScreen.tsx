@@ -13,6 +13,8 @@ import { useCanManageCompanyLeads } from "../../features/company-leads/hooks/use
 import { usePayments } from "../../features/pipeline/hooks/usePayments";
 import { ClientDossierDialog } from "../../features/pipeline/components/ClientDossierDialog";
 import { useSessionStore } from "../../auth/useSessionStore";
+import { privateQuotationArchiveEnabled } from "../../features/quotation/lib/privateQuotationArchive";
+import { SaveLeadQuotationOriginal } from "../../features/quotation/screens/SaveLeadQuotationOriginal";
 import { StageBadge } from "../../features/pipeline/components/StageBadge";
 import { LeadConversationTimeline } from "../../features/pipeline/components/LeadConversationTimeline";
 import {
@@ -81,6 +83,8 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
   const { data: config } = useConfig();
   const canManageCompanyLeads = useCanManageCompanyLeads();
   const role = useSessionStore((state) => state.profile?.role);
+  const quotationArchiver = useSessionStore((state) =>
+    privateQuotationArchiveEnabled && !state.demoMode && state.profile?.active && state.profile.role === "manager" ? state.profile.key : null);
   const [selection, setSelection] = useState<{ leadId: string | undefined; section: Section }>({ leadId: id, section: "overview" });
   if (selection.leadId !== id) setSelection({ leadId: id, section: "overview" });
   const selectedSection = selection.leadId === id ? selection.section : "overview";
@@ -232,6 +236,11 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
             <>
               <ContractStatusSection lead={verifiedLead} />
               <DocumentationSection lead={verifiedLead} />
+              {quotationArchiver && config && <SaveLeadQuotationOriginal
+                key={JSON.stringify([quotationArchiver, verifiedLead.id, verifiedLead.agent, verifiedLead.version])}
+                lead={verifiedLead}
+                config={config}
+              />}
             </>
           )}
         </TabsContent>
