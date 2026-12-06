@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertTriangle, ArrowUpRight, type LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 
 import { ghs } from '../../../shared/lib/format';
 import type { Lead } from '../../../types/domain';
@@ -13,14 +13,15 @@ type LeadAction = {
   label: string;
   accessibleLabel: string;
   icon: LucideIcon;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  opensClient?: boolean;
   disabled?: boolean;
   expanded?: boolean;
 };
 
 type LeadRegisterCardProps = {
   lead: Lead;
-  onOpen: () => void;
+  onOpen: (event: MouseEvent<HTMLButtonElement>) => void;
   selection?: { checked: boolean; onChange: () => void };
   actions: LeadAction[];
   children?: ReactNode;
@@ -38,7 +39,7 @@ export function LeadRegisterCard({ lead, onOpen, selection, actions, children }:
             <input type="checkbox" aria-label={`Select ${lead.name}`} checked={selection.checked} onChange={selection.onChange} />
           </label>
         )}
-        <button type="button" className={styles.rowBody} onClick={onOpen}>
+        <button type="button" className={styles.rowBody} data-client-entry="true" onClick={onOpen}>
           <span className={styles.avatar} aria-hidden="true">{initials}</span>
           <span className={styles.name}>{lead.name}</span>
           <ArrowUpRight className={styles.openArrow} size={16} aria-hidden="true" />
@@ -57,8 +58,8 @@ export function LeadRegisterCard({ lead, onOpen, selection, actions, children }:
         {lead.nextAction && <span>{lead.nextAction}</span>}
       </div>}
       <div className={styles.rowActions}>
-        {actions.map(({ label, accessibleLabel, icon: Icon, onClick, disabled, expanded }) => (
-          <button key={label} type="button" className={styles.action} aria-label={accessibleLabel} disabled={disabled} aria-expanded={expanded} onClick={onClick}>
+        {actions.map(({ label, accessibleLabel, icon: Icon, onClick, disabled, expanded, opensClient }) => (
+          <button key={label} type="button" className={styles.action} aria-label={accessibleLabel} disabled={disabled} aria-expanded={expanded} data-client-entry={opensClient ? "true" : undefined} onClick={onClick}>
             <Icon size={15} aria-hidden="true" /><span>{label}</span>
           </button>
         ))}

@@ -91,14 +91,92 @@ const rows=[
   if(process.env.PALMSTEAD_PIPELINE_IMAGES&&actor!==b)await page.screenshot({path:process.env.PALMSTEAD_PIPELINE_IMAGES+'/'+(actor===m?'master-pipeline.png':'staff-pipeline.png'),fullPage:false,animations:'disabled'});
   console.log('PASS '+actor.role+' '+actor.agent_key+': register cohort and layout');
   const own = actor===b?rows[1]:rows[0];
-  const recordLink=actor===m ? page.getByRole('row').filter({hasText:own.contact}).getByText(own.name,{exact:true}) : page.getByText(own.name,{exact:true}).filter({visible:true}).first();
+  const search=page.getByRole('searchbox',{name:'Search leads by name or contact'});
+  await search.fill(own.name);
+  const recordLink=actor===m ? page.getByRole('row').filter({hasText:own.contact}).getByRole('button',{name:own.name,exact:true}) : page.getByRole('button',{name:own.name,exact:true});
   await recordLink.click({timeout:20000});
-  await expect(page.getByRole('heading',{name:own.name,exact:true})).toBeVisible({timeout:22000});
+  await expect(page).toHaveURL(origin+'/dashboard/pipeline/'+own.id);
+  const record=page.getByRole('region',{name:own.name,exact:true});
+  const heading=record.getByRole('heading',{name:own.name,exact:true});
+  await expect(heading).toBeVisible({timeout:22000});
+  await expect(heading).toBeFocused();
+  if(actor!==m){
+   const unblocked=(el)=>{
+    const rect=el.getBoundingClientRect();
+    const topmost=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+    return rect.height>=44 && !!topmost && el.contains(topmost);
+   };
+   await expect.poll(()=>record.getByRole('button',{name:'Back to leads'}).evaluate(unblocked)).toBe(true);
+   await expect.poll(()=>record.getByRole('button',{name:'Export client PDF'}).evaluate(unblocked)).toBe(true);
+  }
   assert.ok(reads.some(r=>r.table==='leads'&&r.exact==='eq.'+own.id&&(actor===m?!r.owner:r.owner==='eq.'+actor.agent_key)));
+  await expect(record.locator('header').first().getByText(own.contact,{exact:true})).toBeVisible();
+  const tablist = record.getByRole('tablist',{name:'Client record sections'});
+  await expect(tablist.getByRole('tab')).toHaveCount(6);
+  assert.equal(await tablist.getByRole('tab',{name:'Conversations'}).evaluate(el=>{
+   const text=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE);
+   if(!text)return -1;
+   const range=document.createRange();
+   range.selectNode(text);
+   return range.getClientRects().length;
+  }),1);
+  const tab=(name)=>tablist.getByRole('tab',{name,exact:true});
+  await tab('Overview').focus();
+  await tab('Overview').press('ArrowRight');
+  await expect(tab('Conversations')).toBeFocused();
+  await expect(tab('Overview')).toHaveAttribute('aria-selected','true');
+  await tab('Conversations').press('Enter');
+  await expect(record.getByRole('heading',{name:'Conversation history'})).toBeVisible();
+  await tab('Payments').click();
+  await expect(record.getByRole('heading',{name:'Payment history'})).toBeVisible();
+  await tab('Visits & allocation').click();
+  await expect(record.getByRole('heading',{name:'Site visits'})).toBeVisible();
+  await tab('Documents').click();
+  await expect(record.getByRole('tabpanel',{name:'Documents'}).getByText('Contract of Sale',{exact:true})).toBeVisible();
+  await expect(record.getByRole('heading',{name:'Documentation & allocation'})).toHaveCount(actor===m?1:0);
+  await tab('Activity & notes').click();
+  await expect(record.getByRole('heading',{name:'Activity',exact:true})).toBeVisible();
+  await expect(record.getByRole('heading',{name:'Audit trail'})).toHaveCount(actor===m?1:0);
+  assert.equal(await record.evaluate(el=>getComputedStyle(el).animationName),'none');
+  if(actor!==m){
+   await page.setViewportSize({width:320,height:800});
+   await page.addStyleTag({content:'html {font-size:200%}'});
+   for(const name of ['Overview','Conversations','Payments','Visits & allocation','Documents','Activity & notes']){
+    await expect(tab(name)).toBeVisible();
+   }
+   const layout=await tablist.evaluate(el=>({pane:el.clientWidth,scroll:el.scrollWidth,document:document.documentElement.clientWidth}));
+   assert.ok(layout.pane > 0 && layout.scroll <= layout.pane && layout.pane <= layout.document,JSON.stringify(layout));
+   await page.setViewportSize({width:390,height:844});
+   await page.addStyleTag({content:'html {font-size:100%}'});
+  }
+  await tab('Overview').click();
+  if(process.env.PALMSTEAD_PIPELINE_IMAGES && actor!==b){
+   await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
+   await record.evaluate(el=>{el.scrollTop=0;});
+   await page.screenshot({path:process.env.PALMSTEAD_PIPELINE_IMAGES+'/'+(actor===m?'client-workspace-manager.png':'client-workspace-staff.png'),fullPage:false,animations:'disabled'});
+  }
+  await record.getByRole('button',{name:'Back to leads'}).click();
+  await expect(page).toHaveURL(origin+'/dashboard/pipeline');
+  await expect(search).toHaveValue(own.name);
+  await expect(recordLink).toBeFocused();
   if(actor!==b){
-   await page.goto(origin+'/dashboard/company-leads/'+rows[2].id,{timeout:70000,waitUntil:'domcontentloaded'});
-   await expect(page.getByRole('heading',{name:rows[2].name,exact:true})).toBeVisible({timeout:22000});
+   await page.goto(origin+'/dashboard/company-leads',{timeout:70000,waitUntil:'domcontentloaded'});
+   const companyRecord=page.getByRole('button',{name:rows[2].name,exact:true});
+   await companyRecord.click({timeout:22000});
+   await expect(page).toHaveURL(origin+'/dashboard/company-leads/'+rows[2].id);
+   const company=page.getByRole('region',{name:rows[2].name,exact:true});
+   await expect(company.getByRole('heading',{name:rows[2].name,exact:true})).toBeVisible({timeout:22000});
    assert.ok(reads.some(r=>r.table==='leads'&&r.exact==='eq.'+rows[2].id&&r.owner==='eq.company'));
+   if(actor===a){
+    await expect(company.getByRole('heading',{name:'Shared company lead'})).toBeVisible();
+    await company.getByRole('tab',{name:'Conversations',exact:true}).click();
+    await expect(company.getByRole('button',{name:'Record discussion'})).toHaveCount(0);
+    await company.getByRole('tab',{name:'Payments',exact:true}).click();
+    await expect(company.getByRole('heading',{name:'Payment summary'})).toBeVisible();
+   }
+   await company.getByRole('button',{name:'Back to leads'}).click();
+   await expect(page).toHaveURL(origin+'/dashboard/company-leads');
+   await expect(companyRecord).toBeFocused();
   }
   console.log('PASS '+actor.role+' '+actor.agent_key+': exact cohort, narrow related record entry, same-name fixture and width');
   await context.close();

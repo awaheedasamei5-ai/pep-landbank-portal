@@ -9,6 +9,7 @@ import { requireSupabase } from '@/lib/supabase.client';
 
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { downloadBlob } from '../../../shared/lib/download';
+import { DossierArchiveError } from '../lib/clientDossierArchive';
 import { DOSSIER_SECTIONS, DossierReadError, prepareClientDossier, type DossierSectionId } from '../lib/clientDossier';
 
 export function ClientDossierDialog({ leadId }: { leadId: string }) {
@@ -48,14 +49,14 @@ function ClientDossierPanel({ leadId }: { leadId: string }) {
         import('../lib/clientDossierPdf'),
       ]);
       const font = await render.loadDossierFont(controller.signal);
-      const pdf = render.buildPipelineClientDossierPdf(dossier, font);
+      const pdf = await render.renderPipelineClientDossier(dossier, font, controller.signal);
       await verifyBeforeDownload();
       controller.signal.throwIfAborted();
-      downloadBlob(pdf.output('blob'), 'Palmstead_Pipeline_Client_Record.pdf');
+      downloadBlob(pdf, 'Palmstead_Pipeline_Client_Dossier.pdf');
       onOpenChange(false);
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause instanceof DossierReadError ? cause.message : 'The client record could not be prepared. No PDF was saved. Try again.');
+        setError(cause instanceof DossierReadError || cause instanceof DossierArchiveError ? cause.message : 'The client record could not be prepared. No PDF was saved. Try again.');
       }
     } finally {
       if (request.current === controller) {
@@ -78,7 +79,7 @@ function ClientDossierPanel({ leadId }: { leadId: string }) {
         <DialogHeader>
           <DialogTitle>Export this Pipeline record</DialogTitle>
           <DialogDescription>
-            Choose what to include in one confidential PDF. This covers only the lead you opened and the information your account can view.
+            Choose what to include in one confidential PDF for this exact client. Access is checked again before download.
           </DialogDescription>
         </DialogHeader>
         <fieldset disabled={busy} className="space-y-1">
@@ -104,7 +105,7 @@ function ClientDossierPanel({ leadId }: { leadId: string }) {
             </label>
           ))}
         </fieldset>
-        <p className="text-muted-foreground text-xs">Personal notes, ID documents and original quotation, contract or receipt files are not included.</p>
+        <p className="text-muted-foreground text-xs">Saved PDFs appear as reading copies after the summary and as unchanged file attachments when available. Original files may contain sensitive information. Personal notes and separate identity-document photos are excluded.</p>
         {error && <p role="alert" className="font-medium text-destructive text-sm">{error}</p>}
         {busy && <p role="status" className="sr-only">Preparing the selected sections</p>}
         <DialogFooter>
