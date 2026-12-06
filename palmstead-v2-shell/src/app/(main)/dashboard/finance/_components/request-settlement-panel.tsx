@@ -12,7 +12,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 type Advance = {
   id: string; request_id: string; source_vault_id: string; amount: number;
   paid_on: string; evidence_reference: string; proof_path: string;
-  recorded_at: string; recorded_by: string;
+  recorded_at: string; recorded_by: string; journal_id: string;
 };
 type Reversal = { advance_id: string; reason: string; evidence_reference: string; recorded_at: string; recorded_by: string };
 type Retirement = { advance_id: string; amount: number; reviewed_at: string; reviewed_by: string };
@@ -24,7 +24,16 @@ type Receipt = {
 };
 type Vault = { id: string; name: string; code: string; balance: number; active: boolean };
 type Props = {
-  request: { id: string; amount: number; status: string; requester_id: string };
+  request: {
+    id: string; amount: number; status: string; requester_id: string;
+    category: string; purpose: string; needed_by: string; created_at: string;
+    approved_at: string | null;
+  };
+  department: string;
+  events: {
+    actor_id: string; event_type: string; to_status: string;
+    note: string; occurred_at: string;
+  }[] | undefined;
   financeHead: boolean; manager: boolean; userId: string;
   person: (id: string) => string;
 };
@@ -55,7 +64,7 @@ async function downloadProof(path: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function RequestSettlementPanel({ request, financeHead, manager, userId, person }: Props) {
+export function RequestSettlementPanel({ request, department, events, financeHead, manager, userId, person }: Props) {
   const qc = useQueryClient();
   const [vaultId, setVaultId] = useState("");
   const [amount, setAmount] = useState("");
@@ -76,13 +85,14 @@ export function RequestSettlementPanel({ request, financeHead, manager, userId, 
   const [reverseReference, setReverseReference] = useState("");
   const [reverseReason, setReverseReason] = useState("");
   const [message, setMessage] = useState("");
+  const [packetPending, setPacketPending] = useState(false);
   const query = useQuery({
     queryKey: ["finance-request-settlement", request.id],
     enabled: request.status === "approved",
     queryFn: async () => {
       const sb = requireSupabase();
       const advanceResult = await sb.from("finance_request_advances")
-        .select("id,request_id,source_vault_id,amount,paid_on,evidence_reference,proof_path,recorded_at,recorded_by")
+        .select("id,request_id,source_vault_id,amount,paid_on,evidence_reference,proof_path,recorded_at,recorded_by,journal_id")
         .eq("request_id", request.id).order("recorded_at");
       if (advanceResult.error) throw advanceResult.error;
       const advances = (advanceResult.data ?? []) as Advance[];
@@ -216,6 +226,60 @@ export function RequestSettlementPanel({ request, financeHead, manager, userId, 
     },
     onError: (error) => setMessage(error instanceof Error ? error.message : "Advance could not be reversed."),
   });
+  const downloadPacket = async () => {
+    if (!data || !events || packetPending) return;
+    setPacketPending(true);
+    setMessage("");
+    try {
+      const sb = requireSupabase();
+      const sources = [
+        ...data.advances.map((a) => ({ label: "Payment proof", reference: a.evidence_reference,
+          status: data.reversals.some((v) => v.advance_id === a.id) ? "Reversed" : "Posted", path: a.proof_path })),
+        ...data.receipts.map((r) => ({ label: "Expense receipt", reference: r.receipt_reference,
+          status: r.status, path: r.receipt_path })),
+      ];
+      const evidence = [] as {
+        label: string; reference: string; status: string; kind: "pdf" | "jpg" | "png"; blob: Blob;
+      }[];
+      for (const source of sources) {
+        const kind = source.path.toLowerCase().split(".").at(-1);
+        if (kind !== "pdf" && kind !== "jpg" && kind !== "jpeg" && kind !== "png")
+          throw new Error(`Unsupported proof format for ${source.reference}.`);
+        const result = await sb.storage.from("finance-request-proofs").download(source.path);
+        if (result.error || !result.data)
+          throw new Error(`Could not include ${source.reference}: ${result.error?.message ?? "file missing"}. No packet was saved.`);
+        evidence.push({ label: source.label, reference: source.reference, status: source.status,
+          kind: kind === "jpeg" ? "jpg" : kind, blob: result.data });
+      }
+      const { buildRequestRetirementPdf } = await import("./request-retirement-pdf");
+      const bytes = await buildRequestRetirementPdf({
+        request: { ...request, requester: person(request.requester_id), department },
+        events: events.map((e) => ({ ...e, actor: person(e.actor_id) })),
+        advances: data.advances.map((a) => ({ ...a,
+          vault: data.vaults.find((v) => v.id === a.source_vault_id)?.name ?? "Finance vault",
+          recorded_by: person(a.recorded_by),
+          reversed: data.reversals.some((v) => v.advance_id === a.id),
+        })),
+        reversals: data.reversals.map((v) => ({ ...v, recorded_by: person(v.recorded_by) })),
+        receipts: data.receipts.map((r) => ({ ...r,
+          submitted_by: person(r.submitted_by),
+          reviewed_by: r.reviewed_by ? person(r.reviewed_by) : null,
+        })),
+        evidence,
+      });
+      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Palmstead-request-retirement-${request.id.slice(0, 8)}.pdf`;
+      document.body.append(link); link.click(); link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage(`Downloaded settlement packet with ${evidence.length} original proof file${evidence.length === 1 ? "" : "s"}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not create the complete packet.");
+    } finally {
+      setPacketPending(false);
+    }
+  };
   if (request.status !== "approved") return null;
   return <Card className="min-w-0">
     <CardHeader><CardTitle>Payment and receipt retirement</CardTitle>
@@ -226,6 +290,9 @@ export function RequestSettlementPanel({ request, financeHead, manager, userId, 
       {query.isError && <p role="alert" className="text-sm text-destructive">{query.error.message}</p>}
       {message && <p role="status" className="text-sm">{message}</p>}
       {data && <>
+        <Button type="button" variant="outline" disabled={!events || packetPending} onClick={downloadPacket}>
+          {packetPending ? "Preparing full packet…" : "Download settlement and evidence PDF"}
+        </Button>
         <div className="grid gap-2 sm:grid-cols-3">
           <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved</p><p className="font-semibold tabular-nums">{money(Number(request.amount))}</p></div>
           <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Paid advances</p><p className="font-semibold tabular-nums">{money(paid / 100)}</p></div>

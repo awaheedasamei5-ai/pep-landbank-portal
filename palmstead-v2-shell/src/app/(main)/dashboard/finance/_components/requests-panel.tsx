@@ -475,6 +475,8 @@ export function RequestsPanel() {
                 <RequestSettlementPanel
                   key={selected.id}
                   request={selected}
+                  department={department(selected.department_id)}
+                  events={history.data}
                   financeHead={Boolean(financeHead)}
                   manager={management}
                   userId={data.userId}
