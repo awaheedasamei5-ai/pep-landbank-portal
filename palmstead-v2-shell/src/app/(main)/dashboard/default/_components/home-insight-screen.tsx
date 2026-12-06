@@ -7,6 +7,7 @@ import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { complaintRecordHref } from "@/lib/palmstead/home-drilldown";
 import { ghs } from "@/lib/palmstead/format";
 import { completeHomeRows } from "@/lib/palmstead/home-reporting-period";
 import { requireSupabase } from "@/lib/supabase.client";
@@ -112,7 +113,7 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
       {data && !isLoading && rows.length === 0 && <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">No records match this view.</p>}
       <div className="grid gap-3">
         {metric === "complaints" ? (rows as ComplaintRow[]).map((row) => (
-          <Link key={row.id} href="/dashboard/complaints" className="flex min-w-0 items-center justify-between gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-primary">
+          <Link key={row.id} href={complaintRecordHref(row.id)} className="flex min-w-0 items-center justify-between gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-primary">
             <div className="min-w-0"><p className="truncate font-medium">{row.name || "Unnamed client"}</p><p className="mt-1 text-sm text-muted-foreground">{row.category || "Complaint"} · {row.status} · {row.created_at.slice(0, 10)}</p></div><ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
           </Link>
         )) : (rows as LeadRow[]).map((row) => (

@@ -9,9 +9,10 @@ const example=(id,more={})=>({id,visitDate:"2099-06-16",visitTime:"09:00",status
 const long="Long location name and additional instructions ".repeat(12)+"Last visible text";
 function markup(role,schedule,visits,sales){
  const mocks={
-   "next/image":{default:empty}, "@/app/(main)/dashboard/_components/portal-route-link":{default:p=>el("a",p)},
+   "next/image":{default:empty}, "@/app/(main)/dashboard/_components/portal-route-link":{default:({prefetch,...p})=>el("a",p)},
    "lucide-react":new Proxy({},{get:()=>empty}),"@tanstack/react-query":{useQuery:()=>visits},
    "@/components/ui/badge":{Badge:box},"@/components/ui/card":{Card:box,CardContent:box,CardHeader:box,CardTitle:box},
+   "@/lib/palmstead/home-drilldown":require("../src/lib/palmstead/home-drilldown.ts"),
    "@/lib/palmstead/format":{today:()=>"2099-06-15",ghs:v=>`GHS ${v}`},
    "@/lib/permissions/use-navigation-access":{canOpenNavigationItem:()=>true,useNavigationAccess:()=>({data:{}})},
    "@/stores/auth/auth-store":{useAuthStore:fn=>fn({profile:{role,key:"fictional",name:"Sample Staff"}})},
@@ -74,8 +75,8 @@ function markup(role,schedule,visits,sales){
    assert.equal(await page.locator(".metricCard svg").count(),0);
    assert.equal(await saleHeader.locator("p").count(),0);
    assert.equal(await saleHeader.evaluate(el=>el.nextElementSibling?.classList.contains("salesSummary")),true);
-   const refs=await page.locator(".metricCard").evaluateAll(els=>els.map(a=>new URL(a.href,"http://fixture.invalid").searchParams.get("metric")));
-   assert.deepEqual(refs,["leads","fully-paid","outstanding","complaints"]);
+   const refs=await page.locator(".metricCard").evaluateAll(els=>els.map(a=>a.getAttribute("href")));
+   assert.deepEqual(refs,["/dashboard/pipeline","/dashboard/pipeline?balance=fully-paid","/dashboard/pipeline?balance=outstanding","/dashboard/default/insights?metric=complaints"]);
    await expect(page.getByText("Unavailable",{exact:true})).toBeVisible();
    await expect(page.locator(".metricCard").nth(1)).toContainText("0");
    assert.ok((await page.locator(".metricCells").boundingBox()).y < (await page.getByRole("heading",{name:"Collections fixture"}).boundingBox()).y);

@@ -2,6 +2,7 @@
 
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useState } from "react";
+import { pipelineGroupHref } from "@/lib/palmstead/home-drilldown";
 import { ghs } from "@/lib/palmstead/format";
 import { useOverviewPipeline } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
@@ -41,10 +42,11 @@ export function SubscriberOverview() {
   const ready = isReady && !isLoading && !isError;
   const renderChoice = (segment: (typeof segments)[number]) => (
     <li key={segment.key}>
-      <button type="button" aria-label={`${segment.name}: ${segment.value}`} aria-pressed={active?.key === segment.key} onClick={() => setSelected(segment.key)}>
+      <Link prefetch={false} href={pipelineGroupHref(mode,segment.key)} aria-label={`Open ${segment.name}: ${segment.value}`} data-highlight={active?.key === segment.key}
+        onFocus={() => setSelected(segment.key)} onPointerEnter={(event) => { if (event.pointerType === "mouse") setSelected(segment.key); }}>
         <span className={styles.pipelineSwatch} aria-hidden="true" style={{ backgroundColor:segment.color }} /><span className={styles.pipelineName}>{segment.label}</span>
         <span className={styles.pipelineShare}>{percentage(segment.amount,total)}</span>
-      </button>
+      </Link>
     </li>
   );
 
@@ -61,7 +63,7 @@ export function SubscriberOverview() {
         <div className={styles.pipelineBody}>
           <div className={styles.pipelineValue}>
             <span>{mode === "team" ? "Pipeline value" : "Total leads"}</span>
-            <strong>{data ? mode === "team" ? ghs(data.pipelineValue) : data.totalLeads.toLocaleString("en-GH") : "Unavailable"}</strong>
+            {data ? <Link href="/dashboard/pipeline" className={styles.pipelineValueLink} aria-label={mode === "team" ? "Open Master Pipeline" : "Open pipeline leads"}><strong>{mode === "team" ? ghs(data.pipelineValue) : data.totalLeads.toLocaleString("en-GH")}</strong></Link> : <strong>Unavailable</strong>}
           </div>
           <div className={styles.pipelineBalance}>
             {total > 0 && (

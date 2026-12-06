@@ -15,7 +15,7 @@
 .trendHeading p { color:var(--muted-foreground); font-size:.75rem; }
 .readout { display:flex; flex-wrap:wrap; gap:.25rem .55rem; align-items:baseline; border:1px solid color-mix(in srgb, var(--collections-blue) 22%, var(--border)); background:var(--collections-blue-soft); padding:.35rem .55rem; border-radius:.42rem; font-variant-numeric:tabular-nums; }
 .readout strong { color:var(--foreground); font-size:.83rem; }
-.plot { --axis-width:2.55rem; --plot-height:10.25rem; position:relative; min-inline-size:0; margin-block-start:.65rem; }
+.plot { --axis-width:2.55rem; --plot-height:9.15rem; position:relative; min-inline-size:0; margin-block-start:.65rem; }
 .axis,.guides { position:absolute; inset-block-start:0; height:var(--plot-height); pointer-events:none; }
 .axis { inset-inline:0 auto; inline-size:calc(var(--axis-width) - .45rem); }
 .axis span { position:absolute; inset-inline-end:0; transform:translateY(-50%); color:var(--muted-foreground); font-size:.72rem; font-variant-numeric:tabular-nums; }

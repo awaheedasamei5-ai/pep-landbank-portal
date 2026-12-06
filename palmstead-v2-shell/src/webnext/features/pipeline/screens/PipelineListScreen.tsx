@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { matchesPipelineBalance, pipelineBalanceFilter, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
@@ -91,7 +92,7 @@ function exportLeadsCsv(leads: Lead[]) {
 export function PipelineListScreen() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
   const basePath = '/dashboard/pipeline';
@@ -122,12 +123,32 @@ export function PipelineListScreen() {
   const demoMode = useSessionStore((s) => s.demoMode);
 
   const [query, setQuery] = useState('');
-  // Seeded once from Manager Home's own drill-down links
-  // (?stage=/&agent=, the only two entry points that ever set these) --
-  // local state afterward, matching every other filter on this screen,
-  // not continuously URL-synced.
-  const [filters, setFilters] = useState<PipelineFilters>(() => ({ ...EMPTY_FILTERS, stage: (searchParams.get('stage') as PipelineFilters['stage']) ?? '' }));
-  const [staffFilter, setStaffFilter] = useState(() => searchParams.get('agent') ?? '');
+  const wantedStage = pipelineStageFilter(searchParams.get('stage'));
+  const wantedStaff = isMaster ? searchParams.get('agent') ?? '' : '';
+  const wantedBalance = pipelineBalanceFilter(searchParams.get('balance'));
+  const [filters, setFilters] = useState<PipelineFilters>(() => ({ ...EMPTY_FILTERS, stage: wantedStage }));
+  const [staffFilter, setStaffFilter] = useState(wantedStaff);
+  const [balanceFilter, setBalanceFilter] = useState(wantedBalance);
+  // This list remains mounted when the client drawer opens. Only new
+  // drill-down parameters reset its filters; drawer navigation retains them.
+  const lastDrilldown = useRef({ stage: wantedStage, staff: wantedStaff, balance: wantedBalance });
+  useEffect(() => {
+    if (hasDetailOpen) return;
+    if (lastDrilldown.current.stage === wantedStage && lastDrilldown.current.staff === wantedStaff && lastDrilldown.current.balance === wantedBalance) return;
+    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance };
+    if (!wantedStage && !wantedStaff && !wantedBalance) return;
+    setQuery('');
+    setFilters({ ...EMPTY_FILTERS, stage: wantedStage });
+    setStaffFilter(wantedStaff);
+    setBalanceFilter(wantedBalance);
+  }, [hasDetailOpen, lastDrilldown, wantedStage, wantedStaff, wantedBalance]);
+  function clearBalanceFilter() {
+    setBalanceFilter('');
+    const next = new URLSearchParams(searchParams);
+    next.delete('balance');
+    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: '' };
+    setSearchParams(next);
+  }
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -155,7 +176,7 @@ export function PipelineListScreen() {
 
   const q = query.trim().toLowerCase();
   const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
-  const filtered = filterLeads(searched, filters);
+  const filtered = filterLeads(searched, filters).filter((lead) => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
 
   const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
@@ -335,10 +356,15 @@ export function PipelineListScreen() {
         heading={isMaster && !staffFilter ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
       />)}
 
+      {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
+        <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
+        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
+      </div>}
       <PipelineRegisterSearch value={query} onChange={setQuery}>
         {isMaster && (
           <select className={styles.staffSelect} aria-label="Filter leads by staff" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
             <option value="">All staff</option>
+              {staffFilter && !(staff ?? []).some((s) => s.role === 'agent' && s.key === staffFilter) && <option value={staffFilter}>Selected staff member</option>}
             {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
               <option key={s.key} value={s.key}>
                 {s.name}

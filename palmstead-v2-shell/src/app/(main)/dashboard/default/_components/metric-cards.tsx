@@ -2,6 +2,7 @@
 
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
+import { homeMetricHref, type HomeMetric } from "@/lib/palmstead/home-drilldown";
 import { ghs } from "@/lib/palmstead/format";
 import { useOverviewComplaints, useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
@@ -13,7 +14,7 @@ export function MetricCards() {
   const { data } = leads;
   const isManager = useAuthStore((state) => state.profile?.role === "manager");
 
-  const cards = [
+  const cards: { label: string; value: number | string | null | undefined; metric: HomeMetric }[] = [
     { label: isManager ? "Total leads" : "My leads", value: data?.totalLeads, metric: "leads" },
     {
       label: isManager ? "Fully paid clients" : "My fully paid clients",
@@ -40,7 +41,7 @@ export function MetricCards() {
           const { isError, isLoading, isPaused } = metric === "complaints" ? complaints : leads;
           return (
             <li key={metric}>
-              <Link href={`/dashboard/default/insights?metric=${metric}`} className={styles.metricCard} data-metric={metric}>
+              <Link prefetch={false} href={homeMetricHref(metric)} className={styles.metricCard} data-metric={metric}>
                 <span className={styles.metricLabel}>{label}</span>
                 <strong className={styles.metricValue}>{isError || isPaused ? "Unavailable" : isLoading ? "Loading…" : value ?? "—"}</strong>
               </Link>
