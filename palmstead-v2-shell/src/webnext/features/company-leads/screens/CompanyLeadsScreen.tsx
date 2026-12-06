@@ -4,7 +4,8 @@ import { Fragment, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { AlertTriangle, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, Upload, UserPlus } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
-import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
+import { PipelineOverview } from '../../pipeline/components/PipelineOverview';
+import { PipelineRegisterSearch } from '../../pipeline/components/PipelineRegisterSearch';
 import { LeadRegisterCard } from '../../pipeline/components/LeadRegisterCard';
 import { StageBadge } from '../../pipeline/components/StageBadge';
 import { qtyOfType } from '../../pipeline/lib/pipelineLogic';
@@ -25,9 +26,11 @@ import {
   isLeadOverdue,
   type PipelineFilters,
 } from '../../pipeline/lib/pipelineListLogic';
-import { useAgentRoster, useAssignCompanyLead, useAssignCompanyLeadHandler, useCanManageCompanyLeads, useCompanyLeads, useSetLeadSource } from '../hooks/useCompanyLeads';
+import { useAgentRoster, useAssignCompanyLead, useAssignCompanyLeadHandler, useCanManageCompanyLeads, useSetLeadSource } from '../hooks/useCompanyLeads';
 import { LogCallDialog } from '../components/LogCallDialog';
 import { CompanyLeadsDashboardPanel } from '../components/CompanyLeadsDashboardPanel';
+import { usePipelineRegister, useScopedVisits } from '../../../shared/hooks/useScopedActivity';
+import { EngagementUnavailable } from '../../../shared/ui/EngagementUnavailable';
 import type { Lead } from '../../../types/domain';
 import styles from './CompanyLeadsScreen.module.css';
 
@@ -87,7 +90,9 @@ export function CompanyLeadsScreen() {
   // mounted (and, on desktop, visible) behind a lead's own detail drawer
   // instead of a sibling route unmounting it.
   const hasDetailOpen = /^\/dashboard\/company-leads\/[^/]+$/.test(location.pathname);
-  const { data: leads, isLoading } = useCompanyLeads();
+  const register = usePipelineRegister('company');
+  const { data: leads, isLoading } = register;
+  const visits = useScopedVisits(leads, 'company');
   const { data: staff } = useStaffDirectory();
   const assignLead = useAssignLead();
   const updateLead = useUpdateLead();
@@ -114,11 +119,7 @@ export function CompanyLeadsScreen() {
   const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
   const filtered = filterLeads(searched, filters);
 
-  // Same 7-metric KPI strip as Pipeline -- "Site visits" here counts each
-  // lead's own siteVisit flag rather than a separate site_visits table
-  // query (Pipeline's version), since company leads aren't agent-scoped
-  // the way that table's own real RLS/queries are keyed.
-  const kpis = computePipelineKpis(all, all.filter((l) => l.siteVisit === 'Yes').length);
+  const kpis = computePipelineKpis(all, visits.data?.length ?? 0);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
 
   function toggleSelect(id: string) {
@@ -207,23 +208,13 @@ export function CompanyLeadsScreen() {
       {downloadCompanyLeads.isError && <p className={styles.emptyMsg}>{friendlyError(downloadCompanyLeads.error, 'Could not build the export.')}</p>}
       {canManage && showImport && <StaffPipelineImportCard companyOnly />}
 
-      <CompanyLeadsDashboardPanel />
+      <PipelineOverview kpis={leads ? kpis : null} siteVisits={leads && visits.data ? kpis.siteVisits : null} loading={isLoading} />
 
-      <div className={styles.searchRow}>
-        <input className={styles.search} placeholder="Search by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
-      </div>
+      {register.isError
+        ? <EngagementUnavailable register onRetry={() => { void register.refetch(); }} />
+        : <CompanyLeadsDashboardPanel leads={leads} />}
 
-      <div className={styles.kpiWrap}>
-        <PipePillStrip variant="register">
-          <PipePill tone="blue" value={ghs(kpis.pipelineValue)} label="Pipeline value" isMoney />
-          <PipePill tone="green" value={ghs(kpis.collected)} label="Collected" isMoney />
-          <PipePill tone="orange" value={ghs(kpis.outstanding)} label="Outstanding" isMoney />
-          <PipePill tone="gold" value={kpis.fullyPaid} label="Fully paid" />
-          <PipePill tone="blue" value={kpis.siteVisits} label="Site visits" />
-          <PipePill tone="red" value={kpis.highPriority} label="High priority" />
-          <PipePill tone="green" value={kpis.allocationReady} label="Allocation ready" />
-        </PipePillStrip>
-      </div>
+      <PipelineRegisterSearch value={query} onChange={setQuery} />
 
       <div className={styles.stageTabsRow}>
       <div className={styles.stageTabs}>
@@ -371,7 +362,7 @@ export function CompanyLeadsScreen() {
       )}
 
       {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!isLoading && filtered.length === 0 && (
+      {leads && !isLoading && filtered.length === 0 && (
         <p className={styles.emptyMsg}>{all.length === 0 ? 'No company leads yet -- clients who come to the company directly land here until assigned.' : 'No leads match these filters.'}</p>
       )}
 
@@ -402,8 +393,8 @@ export function CompanyLeadsScreen() {
                       <td className={styles.td}>
                         {canManage && <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />}
                       </td>
-                      <td className={`${styles.td} ${styles.tdName}`} onClick={() => navigate(`/dashboard/company-leads/${l.id}`)}>
-                        {l.name}
+                      <td className={`${styles.td} ${styles.tdName}`}>
+                        <button type="button" className={styles.clientOpen} onClick={() => navigate(`/dashboard/company-leads/${l.id}`)}>{l.name}</button>
                       </td>
                       <td className={styles.td}>{l.contact}</td>
                       <td className={styles.td}>

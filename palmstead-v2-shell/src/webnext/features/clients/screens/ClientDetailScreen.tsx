@@ -6,6 +6,7 @@ import { requireSupabase } from '@/lib/supabase.client';
 // biome-ignore lint/correctness/noUndeclaredDependencies: this resolves through the local webnext router shim.
 import { useNavigate, useParams } from 'react-router';
 import { ghs, fmtLongDate } from '../../../shared/lib/format';
+import { CallTimingSummary } from '../../../shared/ui/CallTimingSummary';
 import { Icon, type IconName } from '../../../shared/ui/Icon';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
@@ -20,7 +21,7 @@ import { clientKey } from '../lib/groupClients';
 import { buildClientDossierPdf, type DossierConversation } from '../lib/clientDossierPdf';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { downloadBlob } from '../../../shared/lib/download';
-import type { ContractGeneration, SiteVisit } from '../../../types/domain';
+import type { ActivityLogEntry, ContractGeneration, SiteVisit } from '../../../types/domain';
 import styles from './ClientDetailScreen.module.css';
 
 function initials(name: string): string {
@@ -37,7 +38,7 @@ function StatusChip({ tone, children }: { tone: 'ok' | 'warn' | 'dgr' | 'muted';
 }
 
 type JourneyKind = 'contact' | 'visit' | 'payment' | 'allocation' | 'contract' | 'case';
-type JourneyEvent = { id: string; kind: JourneyKind; at: string; title: string; detail: string };
+type JourneyEvent = { id: string; kind: JourneyKind; at: string; title: string; detail: string; activity?: ActivityLogEntry };
 const journeyFilters: Array<{ value: 'all' | JourneyKind; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'contact', label: 'Contact' },
@@ -83,9 +84,10 @@ function ClientJourney({ events, loading }: { events: JourneyEvent[]; loading: b
             <div className={styles.journeyContent}>
               <div className={styles.journeyItemHead}>
                 <strong>{event.title}</strong>
-                <time dateTime={event.at}>{eventDate(event.at)}</time>
+                {!event.activity && <time dateTime={event.at}>{eventDate(event.at)}</time>}
               </div>
               <div className={styles.journeyDetail}>{event.detail}</div>
+              {event.activity && <CallTimingSummary entry={event.activity} />}
             </div>
           </div>
         ))}
@@ -149,8 +151,8 @@ export function ClientDetailScreen() {
   const profile = useSessionStore((s) => s.profile);
   const { data: clients } = useClients();
   const client = (clients ?? []).find((c) => clientKey(c.name, c.contact) === key);
-  const ownLeads = useLeads();
-  const allLeads = useAllLeads();
+  const ownLeads = useLeads(!!profile && !(profile?.role === 'manager'));
+  const allLeads = useAllLeads(profile?.role === 'manager');
   const { data: leads } = profile?.role === 'manager' ? allLeads : ownLeads;
   const { data: related, isLoading: relatedLoading, error: relatedError } = useClientRelatedData(client?.leadIds ?? []);
   const { data: config } = useConfig();
@@ -212,7 +214,7 @@ export function ClientDetailScreen() {
     for (const lead of clientLeads) events.push({ id: `lead-${lead.id}`, kind: 'contact', at: lead.date, title: 'Lead opened', detail: `${lead.plotType} · ${ghs(lead.grandTotal)}` });
     for (const entry of related?.activity ?? []) {
       if (!entry.leadId || !leadIdSet.has(entry.leadId)) continue;
-      events.push({ id: `activity-${entry.id}`, kind: 'contact', at: entry.createdAt, title: entry.action || 'Client contact', detail: [entry.outcome, entry.detail, entry.note, entry.agentName].filter(Boolean).join(' · ') });
+      events.push({ id: `activity-${entry.id}`, kind: 'contact', at: entry.createdAt, activity: entry, title: entry.action || 'Client contact', detail: [entry.outcome, entry.detail, entry.note, entry.agentName].filter(Boolean).join(' · ') });
     }
     for (const visit of siteVisits) events.push({ id: `visit-${visit.id}`, kind: 'visit', at: visit.visitDate || visit.createdAt, title: `Site visit · ${visit.status}`, detail: [visit.site, visit.plot, visit.agentName].filter(Boolean).join(' · ') });
     for (const payment of payments) events.push({ id: `payment-${payment.id}`, kind: 'payment', at: payment.date, title: `${ghs(payment.amount)} payment`, detail: [payment.status ?? 'approved', payment.paymentMethod, payment.receiptNumber].filter(Boolean).join(' · ') });

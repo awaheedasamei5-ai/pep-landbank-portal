@@ -1,30 +1,30 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { getDataSource } from "../../../data/source";
-import { useSessionStore } from "../../../auth/useSessionStore";
+import { useScopedActivity, useScopedPayments, useScopedVisits } from "../../../shared/hooks/useScopedActivity";
 import { EngagementDashboardPanel } from "../../../shared/ui/EngagementDashboardPanel";
-import { useCompanyLeads } from "../hooks/useCompanyLeads";
-import { useCompanyWideActivity } from "../hooks/useCallLog";
+import { EngagementUnavailable } from "../../../shared/ui/EngagementUnavailable";
+import type { Lead } from "../../../types/domain";
 
-// docs/plans/29-company-leads-full-system-blueprint.md Section 7.2 -- thin
-// Company-Leads-scoped wrapper around the shared EngagementDashboardPanel
-// (sits above the existing pipeline-value KPI strip rather than replacing
-// it -- that strip stays for parity with Master Pipeline's own screen).
-export function CompanyLeadsDashboardPanel() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const { data: companyLeads, isLoading: leadsLoading } = useCompanyLeads();
-  const { data: activity, isLoading: activityLoading } = useCompanyWideActivity();
-  const siteVisitsQuery = useQuery({ queryKey: ["companyLeadsSiteVisits"], queryFn: () => getDataSource(demoMode).siteVisits.listAll() });
-  const paymentsQuery = useQuery({ queryKey: ["companyLeadsPayments"], queryFn: () => getDataSource(demoMode).payments.listAll() });
+export function CompanyLeadsDashboardPanel({ leads }: { leads: Lead[] | undefined }) {
+  const activity = useScopedActivity(leads, "company");
+  const visits = useScopedVisits(leads, "company");
+  const payments = useScopedPayments(leads, "company");
 
+  if (activity.isError || visits.isError || payments.isError) {
+    return <EngagementUnavailable onRetry={() => {
+      void activity.refetch();
+      void visits.refetch();
+      void payments.refetch();
+    }} />;
+  }
   return (
     <EngagementDashboardPanel
-      leads={companyLeads ?? []}
-      activity={activity ?? []}
-      visits={siteVisitsQuery.data ?? []}
-      payments={paymentsQuery.data ?? []}
-      isLoading={leadsLoading || activityLoading || siteVisitsQuery.isLoading || paymentsQuery.isLoading}
+      leads={leads ?? []}
+      activity={activity.data}
+      visits={visits.data ?? []}
+      payments={payments.data ?? []}
+      cashVerified={payments.cashVerified}
+      isLoading={!leads || activity.isPending || visits.isPending || payments.isPending}
     />
   );
 }

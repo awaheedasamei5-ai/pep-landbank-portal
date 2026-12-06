@@ -15,6 +15,7 @@ import {
   type PeriodFilter,
 } from "../lib/engagementPeriod";
 import { today } from "../lib/format";
+import { summarizeRegisterBalances } from "../lib/scopedEngagementRead";
 
 // Phase A, docs/plans/43-site-manager-report-and-client-id-integration-master-plan.md
 // -- the dashboard already filters by period; what's missing is exposing the
@@ -70,7 +71,7 @@ export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry
     const boughtCount = purchased.length;
     const notBoughtCount = leads.length - boughtCount;
 
-    const outstandingBalance = leads.reduce((s, l) => s + Math.max(l.grandTotal - l.amtPaid, 0), 0);
+    const outstandingBalance = summarizeRegisterBalances(leads).outstanding;
     const activeDeals = leads.filter((l) => l.amtPaid > 0 && l.amtPaid < l.grandTotal).length;
 
     const openFollowUps = getOpenFollowUps(activity);

@@ -12,5 +12,5 @@ import { LeadClientScreen } from "../../../shared/ui/LeadClientScreen";
 export function PipelineClientScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === "manager";
-  return <LeadClientScreen backHref="/dashboard/pipeline" eyebrow={isMaster ? "Master Pipeline Lead" : "Pipeline Lead"} />;
+  return <LeadClientScreen workspace="pipeline" backHref="/dashboard/pipeline" eyebrow={isMaster ? "Master Pipeline Lead" : "Pipeline Lead"} />;
 }

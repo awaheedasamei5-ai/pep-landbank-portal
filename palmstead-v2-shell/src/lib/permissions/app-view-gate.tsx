@@ -18,7 +18,7 @@ export function AppViewGate({ children, permission, label }: {
   const isManager = profile?.role === "manager";
   const access = useNavigationAccess(profile?.key, isManager);
 
-  if (isManager || access.data?.[permission] === true) return <>{children}</>;
+  if (profile?.active !== false && (isManager || (!access.isError && access.fetchStatus !== "paused" && access.data?.[permission] === true))) return <>{children}</>;
 
   if (!profile || access.isPending) {
     return <div className="p-6 text-sm text-muted-foreground">Checking {label} access…</div>;

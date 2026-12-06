@@ -4,12 +4,10 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
+import { usePipelineRegister, useScopedActivity, useScopedVisits } from "../../../shared/hooks/useScopedActivity";
+import { EngagementUnavailable } from "../../../shared/ui/EngagementUnavailable";
 import { useSessionStore } from "../../../auth/useSessionStore";
-import { useScopedActivity } from "../../../shared/hooks/useScopedActivity";
 import { EngagementCallLogPanel } from "../../../shared/ui/EngagementCallLogPanel";
-import { useLeads } from "../hooks/useLeads";
-import { useAllLeads } from "../../payments/hooks/useLogPayment";
-import { useSiteVisits } from "../../site-visits/hooks/useSiteVisits";
 
 // docs/plans/29-company-leads-full-system-blueprint.md, generalized --
 // the real Call Log (every real call, outcome, follow-up, period trends,
@@ -19,11 +17,13 @@ import { useSiteVisits } from "../../site-visits/hooks/useSiteVisits";
 export function PipelineCallLogScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === "manager";
-  const mine = useLeads();
-  const master = useAllLeads();
-  const { data: leads, isLoading: leadsLoading } = isMaster ? master : mine;
-  const activity = useScopedActivity(leads ?? []);
-  const { data: siteVisits, isLoading: visitsLoading } = useSiteVisits();
+  const workspace = isMaster ? "master" : "staff";
+  const register = usePipelineRegister(workspace);
+  const leads = register.data;
+  const activity = useScopedActivity(leads, workspace);
+  const visits = useScopedVisits(leads, workspace);
+  const incomplete = register.isError || activity.isError || visits.isError;
+  const loading = !leads || activity.isPending || visits.isPending;
 
   return (
     <div>
@@ -41,15 +41,25 @@ export function PipelineCallLogScreen() {
         />
       </div>
 
-      <EngagementCallLogPanel
-        leads={leads ?? []}
-        activity={activity.data}
-        visits={siteVisits ?? []}
-        isLoading={leadsLoading || activity.isLoading || visitsLoading}
-        viewerKey={profile?.key}
-        detailBasePath="/dashboard/pipeline"
-        clientLabel={isMaster ? "clients company-wide" : "your clients"}
-      />
+      {incomplete ? (
+        <EngagementUnavailable register={register.isError} onRetry={() => {
+          void register.refetch();
+          if (leads) {
+            void activity.refetch();
+            void visits.refetch();
+          }
+        }} />
+      ) : (
+        <EngagementCallLogPanel
+          leads={leads ?? []}
+          activity={activity.data}
+          visits={visits.data ?? []}
+          isLoading={loading}
+          viewerKey={profile?.key}
+          detailBasePath="/dashboard/pipeline"
+          clientLabel={isMaster ? "clients company-wide" : "your clients"}
+        />
+      )}
     </div>
   );
 }

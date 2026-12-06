@@ -1,0 +1,107 @@
+/* Local production or dev app only. All API traffic is replaced by fictional fixtures. */
+const assert = require('node:assert/strict');
+const { chromium, expect } = require('@playwright/test');
+const origin = process.env.PALMSTEAD_PIPELINE_ORIGIN || 'http://127.0.0.1:21720';
+const api = process.env.PALMSTEAD_PIPELINE_API || 'http://127.0.0.1:21721';
+assert.equal(new URL(origin).hostname, '127.0.0.1');
+assert.equal(new URL(api).hostname, '127.0.0.1');
+assert.notEqual(origin, api);
+const id = n => 'cd101010-1234-4abc-8010-'+String(n).padStart(12,'0');
+const a={id:id(1),agent_key:'fixture-a',name:'Staff A',role:'agent',email:'a@example.test',active:true};
+const b={id:id(2),agent_key:'fixture-b',name:'Staff B',role:'agent',email:'b@example.test',active:true};
+const m={id:id(3),agent_key:'fixture-m',name:'Manager M',role:'manager',email:'m@example.test',active:true};
+const actors=[a,b,m];
+const picked=process.env.PALMSTEAD_PIPELINE_ACTOR;
+const rows=[
+  {id:id(101),name:'Aster Development',agent_key:a.agent_key,grand_total:65000,amt_paid:25000},
+  {id:id(102),name:'Aster Development',agent_key:b.agent_key,grand_total:42000,amt_paid:8000},
+  {id:id(103),name:'Cedar Company Prospect',agent_key:'company',assigned_agent_key:a.agent_key,grand_total:85000,amt_paid:18000},
+  {id:id(104),name:'Archived fixture',agent_key:a.agent_key,deleted_at:'2026-12-05T01:00:00Z'},
+  {id:id(105),name:'Beacon Families',agent_key:a.agent_key,grand_total:42500,amt_paid:33200},
+  {id:id(106),name:'Copper Ridge',agent_key:b.agent_key,grand_total:48000,amt_paid:0},
+].map((r,i)=>({date_added:'2026-11-12',created_at:'2026-11-12T09:20:00Z',stage:String(i%4+1),plot_type:'Full Plot',no_plots:1,unit_price:r.grand_total,contact:'020000000'+i,lead_source:'Referral',...r}));
+
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_PIPELINE_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking']});
+ try{
+ for(const actor of picked?actors.filter(actor=>actor.agent_key===picked):[a,m,b]){
+  const context=await browser.newContext({viewport:actor===m?{width:1440,height:960}:{width:390,height:844},serviceWorkers:'block',reducedMotion:'reduce'});
+  const exp=Math.floor(Date.now()/1000)+3600;
+  const token=['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({exp,sub:actor.id,role:'authenticated'})).toString('base64url'),'local-only'].join('.');
+  const session={access_token:token,refresh_token:'local-only',token_type:'bearer',expires_in:3600,expires_at:exp,user:{id:actor.id,email:actor.email,app_metadata:{},user_metadata:{},role:'authenticated',aud:'authenticated'}};
+  const reads=[];
+  await context.addInitScript(({session,actor})=>{
+   localStorage.setItem('sb-127-auth-token',JSON.stringify(session));
+   localStorage.setItem('palmstead_v2_session',JSON.stringify({state:{profile:{key:actor.agent_key,name:actor.name,role:actor.role,active:true}},version:0}));
+  },{session,actor});
+  await context.routeWebSocket(u=>u.hostname==='127.0.0.1'&&u.port===new URL(api).port,s=>s.close());
+  await context.route('**/*',async route=>{
+   const req=route.request(), url=new URL(req.url());
+   if(url.origin===origin) return req.method()==='GET'||req.method()==='HEAD'?route.continue():route.abort();
+   if(url.origin!==api)return route.abort();
+   const cors={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,PATCH,OPTIONS','access-control-expose-headers':'content-range'};
+   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+   const send=(json,status=200,headers={})=>route.fulfill({status,headers:{...cors,...headers},json});
+   if(url.pathname==='/auth/v1/user')return send(session.user);
+   const table=url.pathname.split('/').at(-1), owner=url.searchParams.get('agent_key'), exact=url.searchParams.get('id'), leadId=url.searchParams.get('lead_id');
+   if(table==='profiles'&&req.method()==='PATCH'&&Object.keys(req.postDataJSON()??{}).join()==='last_seen_at')return route.fulfill({status:204,headers:cors});
+   if(table==='has_permission')return send(actor===m || actor===a&&req.postDataJSON()?.p_key==='company_leads.view');
+   if(req.method()!=='GET')return send({message:'Fixture blocks all mutations'},405);
+   reads.push({table,owner,exact,leadId});
+   const visible=(items)=>{
+    const offset=Number(url.searchParams.get('offset')??0), n=Number(url.searchParams.get('limit')??1000);
+    const part=items.slice(offset,offset+n), total=(req.headers().prefer??'').includes('count=exact')?items.length:'*';
+    return send(part,200,{'content-range':(part.length?offset+'-'+(offset+part.length-1):'*')+'/'+total});
+   };
+   if(table==='profiles')return req.headers().accept?.includes('vnd.pgrst.object')?send(actor):visible(url.searchParams.has('id')?[actor]:actors);
+   if(table==='leads')return visible(rows.filter(r=>!r.deleted_at&&(!owner||owner==='eq.'+r.agent_key)&&(!exact||exact==='eq.'+r.id)));
+   if(table==='payments')return visible(rows.filter((row)=>row.amt_paid && row.id && (!leadId || leadId.includes(row.id))).map((row,i)=>({
+    id:id(200+i), lead_id:row.id, agent_key:row.agent_key, amount:row.amt_paid, payment_date:'2026-12-03', status:'approved', client_name:row.name,
+   })));
+   if(table==='activity_log')return visible(rows.filter((row)=>!row.deleted_at && (!leadId || leadId.includes(row.id))).map((row,i)=>({
+    id:id(300+i), lead_id:row.id, agent_key:row.agent_key, client:row.name, action:'Call made', method:'Phone', created_at:'2026-12-0'+(i+1)+'T08:00:00Z',
+   })));
+   if(table==='app_config' &&req.headers().accept?.includes('vnd.pgrst.object'))return send({});
+   return visible([]);
+  });
+  const page=await context.newPage();
+  if(process.env.PALMSTEAD_PIPELINE_REPORT){
+   const company = process.env.PALMSTEAD_PIPELINE_REPORT === 'company';
+   const reportScope = company ? 'Company Leads' : actor===m ? 'Master Pipeline' : 'My Pipeline';
+   await page.goto(origin+'/dashboard/'+(company?'company-leads':'pipeline')+'/reports',{timeout:100000,waitUntil:'domcontentloaded'});
+   await expect(page.getByRole('heading',{name:reportScope+' Report',exact:true})).toBeVisible({timeout:25000});
+   const selected = rows.filter(row=>!row.deleted_at&&(company?row.agent_key==='company':actor===m||row.agent_key===actor.agent_key));
+   await expect.poll(() => reads.some(r=>r.table==='payments'&&r.leadId?.startsWith('in.')&&selected.every(row=>r.leadId.includes(row.id))),{timeout:12000}).toBe(true);
+   const reportReads=reads.filter(r=>r.table==='leads');
+   assert.ok(reportReads.some(r=>!r.exact&&(company?r.owner==='eq.company':actor===m?!r.owner:r.owner==='eq.'+actor.agent_key)));
+   const paymentReads=reads.filter(r=>r.table==='payments');
+   assert.ok(paymentReads.every(r=>r.leadId&&rows.filter(row=>!selected.includes(row)).every(row=>!r.leadId.includes(row.id))));
+   console.log('PASS '+actor.role+' '+actor.agent_key+': '+reportScope+' report requests only its exact linked payment cohort');
+   await context.close();
+   continue;
+  }
+  await page.goto(origin+'/dashboard/pipeline',{timeout:100000});
+  await expect(page.getByRole('heading',{name:actor===m?'Master Pipeline':'My pipeline',exact:true})).toBeVisible({timeout:25000});
+  await expect(page.getByText('Beacon Families',{exact:true}).first()).toHaveCount(actor===b?0:1,{timeout:12000});
+  await expect(page.getByText('Copper Ridge',{exact:true}).first()).toHaveCount(actor===a?0:1,{timeout:12000});
+  await expect(page.getByText('Cedar Company Prospect',{exact:true}).first()).toHaveCount(actor===m?1:0);
+  await expect(page.getByText('Archived fixture',{exact:true})).toHaveCount(0);
+  assert.ok(reads.some(r=>r.table==='leads'&&!r.exact&&(actor===m ? !r.owner : r.owner==='eq.'+actor.agent_key)));
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),true);
+  if(process.env.PALMSTEAD_PIPELINE_IMAGES&&actor!==b)await page.screenshot({path:process.env.PALMSTEAD_PIPELINE_IMAGES+'/'+(actor===m?'master-pipeline.png':'staff-pipeline.png'),fullPage:false,animations:'disabled'});
+  console.log('PASS '+actor.role+' '+actor.agent_key+': register cohort and layout');
+  const own = actor===b?rows[1]:rows[0];
+  const recordLink=actor===m ? page.getByRole('row').filter({hasText:own.contact}).getByText(own.name,{exact:true}) : page.getByText(own.name,{exact:true}).filter({visible:true}).first();
+  await recordLink.click({timeout:20000});
+  await expect(page.getByRole('heading',{name:own.name,exact:true})).toBeVisible({timeout:22000});
+  assert.ok(reads.some(r=>r.table==='leads'&&r.exact==='eq.'+own.id&&(actor===m?!r.owner:r.owner==='eq.'+actor.agent_key)));
+  if(actor!==b){
+   await page.goto(origin+'/dashboard/company-leads/'+rows[2].id,{timeout:70000,waitUntil:'domcontentloaded'});
+   await expect(page.getByRole('heading',{name:rows[2].name,exact:true})).toBeVisible({timeout:22000});
+   assert.ok(reads.some(r=>r.table==='leads'&&r.exact==='eq.'+rows[2].id&&r.owner==='eq.company'));
+  }
+  console.log('PASS '+actor.role+' '+actor.agent_key+': exact cohort, narrow related record entry, same-name fixture and width');
+  await context.close();
+ }
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});

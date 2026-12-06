@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ghs } from "../lib/format";
 import { qtyOfType } from "../../features/pipeline/lib/pipelineLogic";
 import { useConfig } from "../../features/manager/hooks/useConfigSettings";
+import type { LeadWorkspace } from "../../features/pipeline/lib/pipelineWorkspace";
 import { useLead } from "../../features/pipeline/hooks/useLead";
 import { useCanManageCompanyLeads } from "../../features/company-leads/hooks/useCompanyLeads";
 import { usePayments } from "../../features/pipeline/hooks/usePayments";
@@ -47,18 +48,19 @@ function initialsOf(name: string): string {
 // sections -- no new data logic, no fork of payment/allocation/KYC
 // behavior. The caller supplies where "Close"/delete should navigate back
 // to and how this client is labeled (Company Lead / Pipeline Lead).
-export function LeadClientScreen({ backHref, eyebrow = "Client" }: { backHref: string; eyebrow?: string }) {
+export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { backHref: string; workspace: LeadWorkspace; eyebrow?: string }) {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { data: lead, isLoading, isPlaceholderData, isFetching, isError, refetch } = useLead(id ?? "");
-  const { data: payments } = usePayments(id ?? "");
+  const { data: lead, isPending, isFetchedAfterMount, isFetching, isError, refetch } = useLead(id ?? "", workspace);
+  const verifiedLead = isFetchedAfterMount && !isError ? lead : null;
+  const { data: payments } = usePayments(verifiedLead?.id ?? "");
   const { data: config } = useConfig();
   const canManageCompanyLeads = useCanManageCompanyLeads();
   const role = useSessionStore((state) => state.profile?.role);
 
-  if (isLoading) return <div className={pipelineStyles.wrap}>Loading…</div>;
-  if (!lead && isError) return <div className={pipelineStyles.wrap} role="alert">Could not load this client. <button type="button" onClick={() => { void refetch(); }}>Retry</button></div>;
-  if (!lead) return <div className={pipelineStyles.wrap}>Lead not found.</div>;
+  if (isPending || (!isFetchedAfterMount && isFetching)) return <div className={pipelineStyles.wrap}>Loading…</div>;
+  if (isError) return <div className={pipelineStyles.wrap} role="alert">Could not load this client. <button type="button" onClick={() => { void refetch(); }}>Retry</button></div>;
+  if (!lead || !verifiedLead) return <div className={pipelineStyles.wrap}>Lead not found.</div>;
 
   const leadPayments = (payments ?? []).filter((p) => p.leadId === lead.id).sort((a, b) => b.date.localeCompare(a.date));
   const initials = initialsOf(lead.name);
@@ -135,7 +137,7 @@ export function LeadClientScreen({ backHref, eyebrow = "Client" }: { backHref: s
                 </div>
               ) : (
                 <>
-                  <ClientSection key={lead.id} lead={lead} verifying={isPlaceholderData || isFetching} verificationFailed={isError} retry={() => { void refetch(); }} />
+                  <ClientSection key={lead.id} lead={lead} verifying={isFetching} verificationFailed={isError} retry={() => { void refetch(); }} />
                   <LeadDetailsSection lead={lead} />
                   {config && <PlotPricingSection lead={lead} config={config} />}
                   <FollowUpSection lead={lead} />

@@ -26,20 +26,22 @@ export function EngagementAnalyticsTabs({
   visits,
   payments,
   isLoading,
+  cashVerified = true,
 }: {
   leads: Lead[];
   activity: ActivityLogEntry[];
   visits: SiteVisit[];
   payments: Payment[];
   isLoading?: boolean;
+  cashVerified?: boolean;
 }) {
   const { filter, setFilter, dayRows, monthRows, yearRows, activityDates } = useEngagementAnalytics(leads, activity, visits, payments);
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
 
   const dayChartData = dayRows.map((r) => ({ label: String(r.day), calls: r.calls }));
-  const monthChartData = monthRows.map((r) => ({ label: r.month, calls: r.calls, cashIn: r.cashIn }));
-  const yearChartData = yearRows.map((r) => ({ label: String(r.year), calls: r.calls, cashIn: r.cashIn }));
+  const monthChartData = monthRows.map((r) => ({ label: r.month, calls: r.calls, cashIn: cashVerified ? r.cashIn : null }));
+  const yearChartData = yearRows.map((r) => ({ label: String(r.year), calls: r.calls, cashIn: cashVerified ? r.cashIn : null }));
 
   return (
     <div>
@@ -47,6 +49,7 @@ export function EngagementAnalyticsTabs({
         <EngagementPeriodFilterBar filter={filter} onChange={setFilter} activityDates={activityDates} showGranularityTabs={false} />
       </div>
 
+      {!cashVerified && <p className="mb-3 text-sm text-muted-foreground" role="status">Cash totals are unavailable because the visible payments do not reconcile with the register.</p>}
       <Tabs defaultValue="day">
         <TabsList>
           <TabsTrigger value="day">Day</TabsTrigger>
@@ -154,7 +157,7 @@ export function EngagementAnalyticsTabs({
                       <TableCell className="text-right font-mono">{r.activeDays}</TableCell>
                       <TableCell className="text-right font-mono">{r.avgCallsPerActiveDay.toFixed(1)}</TableCell>
                       <TableCell className="text-right font-mono">{r.siteVisits}</TableCell>
-                      <TableCell className="text-right font-mono">{ghs(r.cashIn)}</TableCell>
+                      <TableCell className="text-right font-mono">{cashVerified ? ghs(r.cashIn) : "—"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -219,7 +222,7 @@ export function EngagementAnalyticsTabs({
                       <TableCell className="text-right font-mono">{r.newClients}</TableCell>
                       <TableCell className="text-right font-mono">{r.calls}</TableCell>
                       <TableCell className="text-right font-mono">{r.siteVisits}</TableCell>
-                      <TableCell className="text-right font-mono">{ghs(r.cashIn)}</TableCell>
+                      <TableCell className="text-right font-mono">{cashVerified ? ghs(r.cashIn) : "—"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

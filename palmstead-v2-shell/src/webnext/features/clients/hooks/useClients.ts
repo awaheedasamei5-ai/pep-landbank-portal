@@ -16,8 +16,8 @@ import { groupLeadsByClient } from '../lib/groupClients';
 export function useClients() {
   const profile = useSessionStore((s) => s.profile);
   const isMgr = profile?.role === 'manager';
-  const own = useLeads();
-  const all = useAllLeads();
+  const own = useLeads(!!profile && !(isMgr));
+  const all = useAllLeads(isMgr);
   const { data: leads, isLoading } = isMgr ? all : own;
   const clients = useMemo(() => groupLeadsByClient(leads ?? []), [leads]);
   return { data: clients, isLoading };

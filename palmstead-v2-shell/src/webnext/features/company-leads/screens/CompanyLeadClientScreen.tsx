@@ -7,5 +7,5 @@ import { LeadClientScreen } from "../../../shared/ui/LeadClientScreen";
 // pipeline/screens/PipelineClientScreen.tsx for the analogous Pipeline
 // wrapper -- My/Master Pipeline get the same layered tabs now too).
 export function CompanyLeadClientScreen() {
-  return <LeadClientScreen backHref="/dashboard/company-leads" eyebrow="Company Lead" />;
+  return <LeadClientScreen workspace="company" backHref="/dashboard/company-leads" eyebrow="Company Lead" />;
 }

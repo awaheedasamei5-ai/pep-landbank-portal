@@ -105,9 +105,9 @@ export function SalesReportScreen({ scope }: { scope: SalesReportScope }) {
   const [exportError, setExportError] = useState<string | null>(null);
   const [pdfSections, setPdfSections] = useState<SalesPdfSection[]>(SALES_PDF_SECTIONS.map((section) => section.key));
   const dataQuery = useQuery({
-    queryKey: ["salesReportData", profile?.key, profile?.role],
-    queryFn: loadSalesReportData,
-    enabled: !!profile,
+    queryKey: ["salesReportData", scope, profile?.key, profile?.role],
+    queryFn: () => loadSalesReportData(scope, profile!),
+    enabled: !!profile && (scope !== "master" || isManager),
     staleTime: 60_000,
   });
   const staffQuery = useQuery({

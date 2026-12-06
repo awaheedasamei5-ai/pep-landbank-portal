@@ -268,7 +268,7 @@ export interface DataSource {
     create(agentKey: string, input: NewLead): Promise<Lead>;
     get(agentKey: string, id: string): Promise<Lead | undefined>;
     // A single RLS-scoped lookup for company-wide viewers opening a detail page.
-    getVisible(id: string): Promise<Lead | undefined>;
+    getVisible(id: string, owner?: string): Promise<Lead | undefined>;
     // Real RLS carve-out `leads_upd_company` (confirmed live): manager or
     // elias/emmanuel/elizabeth can UPDATE a lead ONLY when its agent_key is
     // literally 'company' -- clients who came to the company directly, not
@@ -723,9 +723,8 @@ export interface DataSource {
   // new manual entry point (Company Leads' own "Log a call" action);
   // log() is kept unchanged for the existing system-auto-write call
   // sites (payment decisions, stage changes) that never set these
-  // fields. listCompanyWide() backs the new company-wide Call Log page
-  // -- real activity_log_sel RLS (own-agent-or-manager) already scopes
-  // it correctly, same as every other company-wide list in this app.
+  // fields. Call Log registers read through the scoped engagement hook;
+  // this interface only handles lead-level reads and writes.
   activityLog: {
     listForLead(leadId: string): Promise<ActivityLogEntry[]>;
     log(
@@ -746,8 +745,8 @@ export interface DataSource {
       method: string | null;
       note: string | null;
       follow: string | null;
+      callTiming?: { startedAt: string; endedAt: string };
     }): Promise<ActivityLogEntry>;
-    listCompanyWide(): Promise<ActivityLogEntry[]>;
   };
   // Real table `client_cost_attributions` (docs/plans/43 §4.2, Phase G).
   // Read-only from the client -- every row is written server-side by the
@@ -1877,13 +1876,13 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return data ? mapLeadRow(data) : undefined;
       },
-      async getVisible(id) {
-        const { data, error } = await requireClient()
+      async getVisible(id, owner) {
+        const query = requireClient()
           .from("leads")
           .select("*")
           .eq("id", id)
-          .is("deleted_at", null)
-          .maybeSingle();
+          .is("deleted_at", null);
+        const { data, error } = await (owner === undefined ? query : query.eq("agent_key", owner)).maybeSingle();
         if (error) throw error;
         return data ? mapLeadRow(data) : undefined;
       },
@@ -3037,21 +3036,14 @@ function createLiveDataSource(): DataSource {
             method: input.method,
             note: input.note,
             follow: input.follow,
+            ...(input.callTiming
+              ? { call_started_at: input.callTiming.startedAt, call_ended_at: input.callTiming.endedAt }
+              : {}),
           })
           .select()
           .single();
         if (error) throw error;
         return mapActivityLogRow(data);
-      },
-      async listCompanyWide() {
-        const { data, error } = await requireClient()
-          .from("activity_log")
-          .select("*")
-          .not("lead_id", "is", null)
-          .order("created_at", { ascending: false })
-          .limit(1000);
-        if (error) throw error;
-        return (data ?? []).map(mapActivityLogRow);
       },
     },
     costAttributions: {

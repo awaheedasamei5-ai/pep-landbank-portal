@@ -92,44 +92,20 @@
   white-space: nowrap;
 }
 
-.search {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 11px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--c-line);
-  background: var(--c-card);
-  color: var(--c-text);
-  font-size: 13.5px;
-  margin-bottom: 14px;
-}
-
-/* Master Pipeline only: staff filter sits beside search rather than
-   stealing its own row -- this is the one real difference from My
-   Pipeline's own layout, everything else (KPIs, stage tabs, table/cards)
-   stays byte-identical between the two modes. */
-.searchRow { display: flex; gap: 10px; margin-bottom: 14px; }
-.searchRow .search { margin-bottom: 0; flex: 1; }
 .staffSelect {
-  flex: 0 0 auto;
-  min-width: 170px;
+  flex: 0 1 13rem;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
   box-sizing: border-box;
-  padding: 11px 14px;
-  border-radius: 12px;
+  padding: .5rem .7rem;
+  border-radius: .65rem;
   border: 1px solid var(--c-line);
   background: var(--c-card);
   color: var(--c-text);
-  font-size: 13.5px;
-  font-family: inherit;
+  font: inherit;
 }
-
-@media (width < 640px) {
-  .searchRow { flex-wrap: wrap; }
-  .staffSelect { flex: 1 1 100%; }
-}
-
-.kpiWrap { container-type: inline-size; margin-bottom: 16px; }
+.staffSelect:focus-visible { outline: 2px solid var(--c-text); outline-offset: 2px; }
 
 /* Stage funnel tabs -- real spec vocabulary (New/Discovery/Qualified/
    Negotiation/Closed-Won/Lost), horizontally scrollable so it never wraps
@@ -322,8 +298,10 @@
 }
 .tr:hover { background: var(--c-paper); }
 .td { padding: 10px; border-bottom: 1px solid var(--c-line); font-size: 12.5px; color: var(--c-text); white-space: nowrap; }
-.tdName { font-weight: 700; cursor: pointer; }
-.tdName:hover { color: var(--c-accent); }
+.tdName { font-weight: 700; }
+.clientOpen { text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.clientOpen:hover { color: var(--c-accent); text-decoration: underline; }
+.clientOpen:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
 .tdMono { font-family: var(--font-mono); }
 .tdOverdue { color: var(--c-danger); font-weight: 700; }
 
@@ -351,6 +329,7 @@
 }
 
 .rowCheck { flex-shrink: 0; }
+.archiveActions { margin-block-start: 14px; padding-block-start: 5px; border-top: 1px solid var(--c-line, currentColor); }
 .archivedLink {
   display: block;
   width: 100%;

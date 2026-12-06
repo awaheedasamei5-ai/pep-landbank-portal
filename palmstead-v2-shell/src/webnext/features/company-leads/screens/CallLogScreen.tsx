@@ -4,11 +4,9 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
+import { usePipelineRegister, useScopedActivity, useScopedVisits } from "../../../shared/hooks/useScopedActivity";
+import { EngagementUnavailable } from "../../../shared/ui/EngagementUnavailable";
 import { useSessionStore } from "../../../auth/useSessionStore";
-import { useCompanyLeads } from "../hooks/useCompanyLeads";
-import { useCompanyWideActivity } from "../hooks/useCallLog";
-import { useQuery } from "@tanstack/react-query";
-import { getDataSource } from "../../../data/source";
 import { EngagementCallLogPanel } from "../../../shared/ui/EngagementCallLogPanel";
 
 // docs/plans/28-company-leads-engagement-upgrade-plan.md Phase 1 -- the
@@ -19,10 +17,13 @@ import { EngagementCallLogPanel } from "../../../shared/ui/EngagementCallLogPane
 // activity_log_sel RLS, unchanged).
 export function CallLogScreen() {
   const profile = useSessionStore((s) => s.profile);
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const { data: companyLeads, isLoading: leadsLoading } = useCompanyLeads();
-  const { data: activity, isLoading: activityLoading } = useCompanyWideActivity();
-  const siteVisitsQuery = useQuery({ queryKey: ["companyLeadsSiteVisits"], queryFn: () => getDataSource(demoMode).siteVisits.listAll() });
+  const workspace = "company";
+  const register = usePipelineRegister(workspace);
+  const leads = register.data;
+  const activity = useScopedActivity(leads, workspace);
+  const visits = useScopedVisits(leads, workspace);
+  const incomplete = register.isError || activity.isError || visits.isError;
+  const loading = !leads || activity.isPending || visits.isPending;
 
   return (
     <div>
@@ -37,15 +38,25 @@ export function CallLogScreen() {
         <PageHeader title="Call Log" description="Every real call, message and contact attempt logged for Company Leads clients." />
       </div>
 
-      <EngagementCallLogPanel
-        leads={companyLeads ?? []}
-        activity={activity ?? []}
-        visits={siteVisitsQuery.data ?? []}
-        isLoading={leadsLoading || activityLoading || siteVisitsQuery.isLoading}
-        viewerKey={profile?.key}
-        detailBasePath="/dashboard/company-leads"
-        clientLabel="Company Leads clients"
-      />
+      {incomplete ? (
+        <EngagementUnavailable register={register.isError} onRetry={() => {
+          void register.refetch();
+          if (leads) {
+            void activity.refetch();
+            void visits.refetch();
+          }
+        }} />
+      ) : (
+        <EngagementCallLogPanel
+          leads={leads ?? []}
+          activity={activity.data}
+          visits={visits.data ?? []}
+          isLoading={loading}
+          viewerKey={profile?.key}
+          detailBasePath="/dashboard/company-leads"
+          clientLabel="Company Leads clients"
+        />
+      )}
     </div>
   );
 }
