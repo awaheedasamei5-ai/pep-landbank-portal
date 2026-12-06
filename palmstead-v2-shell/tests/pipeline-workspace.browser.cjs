@@ -19,6 +19,7 @@ const baseline=process.env.PALMSTEAD_PIPELINE_REGISTER_BASELINE==='1';
 const syntheticNote='Fictional private bookkeeping narrative '.repeat(16);
 const profileNavigation=process.env.PALMSTEAD_PIPELINE_NAV_PROFILE==='1';
 const expectOverlap=process.env.PALMSTEAD_PIPELINE_NAV_EXPECT_OVERLAP==='1';
+const registerSync=process.env.PALMSTEAD_PIPELINE_REGISTER_SYNC==='1';
 const sleep=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
 const rows=[
   {id:id(101),name:'Aster Development',agent_key:a.agent_key,grand_total:65000,amt_paid:25000},
@@ -27,7 +28,7 @@ const rows=[
   {id:id(104),name:'Archived fixture',agent_key:a.agent_key,deleted_at:'2026-12-05T01:00:00Z'},
   {id:id(105),name:'Beacon Families',agent_key:a.agent_key,grand_total:42500,amt_paid:33200},
   {id:id(106),name:'Copper Ridge',agent_key:b.agent_key,grand_total:48000,amt_paid:0},
-].map((r,i)=>({date_added:'2026-11-12',created_at:'2026-11-12T09:20:00Z',stage:String(i%4+1),plot_type:'Full Plot',no_plots:1,unit_price:r.grand_total,contact:'020000000'+i,lead_source:'Referral', ...(leanCheck ? {notes:syntheticNote, address:'Fictional private address',
+].map((r,i)=>({version:1,date_added:'2026-11-12',created_at:'2026-11-12T09:20:00Z',stage:String(i%4+1),plot_type:'Full Plot',no_plots:1,unit_price:r.grand_total,contact:'020000000'+i,lead_source:'Referral', ...(leanCheck ? {notes:syntheticNote, address:'Fictional private address',
   kyc:{email:'fictional-kyc@example.test',birthDate:'1966-01-01'}, next_action:'Send verified update',
   next_action_date:'2025-11-13', discount:4321, net_total:56894, deposit_target:19567, payment_plan:'6 Months',
   last_modified_at:'2026-11-13T07:01:00Z'} : {}),...r}));
@@ -41,6 +42,7 @@ const rows=[
   const token=['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({exp,sub:actor.id,role:'authenticated'})).toString('base64url'),'local-only'].join('.');
   const session={access_token:token,refresh_token:'local-only',token_type:'bearer',expires_in:3600,expires_at:exp,user:{id:actor.id,email:actor.email,app_metadata:{},user_metadata:{},role:'authenticated',aud:'authenticated'}};
   const reads=[];
+  const writes=[];
   let timing=null;
   await context.addInitScript(({session,actor})=>{
    localStorage.setItem('sb-127-auth-token',JSON.stringify(session));
@@ -64,6 +66,16 @@ const rows=[
    const table=url.pathname.split('/').at(-1), owner=url.searchParams.get('agent_key'), exact=url.searchParams.get('id'), leadId=url.searchParams.get('lead_id');
    if(table==='profiles'&&req.method()==='PATCH'&&Object.keys(req.postDataJSON()??{}).join()==='last_seen_at')return route.fulfill({status:204,headers:cors});
    if(table==='has_permission')return send(actor===m || actor===a&&req.postDataJSON()?.p_key==='company_leads.view');
+   if(registerSync&&table==='leads'&&req.method()==='PATCH'){
+    const row=rows.find(r=>exact==='eq.'+r.id && (actor===m||r.agent_key===actor.agent_key));
+    const patch=req.postDataJSON();
+    assert.ok(row && (row.id===id(101)||row.id===id(103)));
+    assert.equal(url.searchParams.get('version'),'eq.'+row.version);
+    assert.deepEqual(patch,{name:row.name+' verified'});
+    Object.assign(row,patch,{version:row.version+1});
+    writes.push(row.id);
+    return send(row);
+   }
    if(req.method()!=='GET')return send({message:'Fixture blocks all mutations'},405);
    const select=url.searchParams.get('select');
    const read={table,owner,exact,leadId,select};
@@ -107,6 +119,45 @@ const rows=[
    return visible([]);
   });
   const page=await context.newPage();
+  if(registerSync){
+   assert.ok(actor===a||actor===m,'choose one fixture with editing permissions');
+   const company=process.env.PALMSTEAD_PIPELINE_REGISTER_WORKSPACE==='company-leads';
+   assert.ok(!company||actor===m,'company edit scope requires Management in this fixture');
+   const workspace=company?'company-leads':'pipeline';
+   const source=company?rows[2]:rows[0];
+   const originalName=source.name;
+   const updatedName=originalName+' verified';
+   const owner=company?'eq.company':actor===m?null:'eq.'+a.agent_key;
+   const countReads=()=>reads.filter(r=>r.table==='leads'&&r.registerCount&&r.owner===owner).length;
+   await page.goto(origin+'/dashboard/'+workspace,{timeout:100000});
+   await expect(page.getByRole('heading',{name:company?'Company Leads':actor===m?'Master Pipeline':'My pipeline',exact:true})).toBeVisible({timeout:25000});
+   const search=page.getByRole('searchbox',{name:'Search leads by name or contact'});
+   await search.fill(source.contact);
+   const oldEntry=page.getByRole('button',{name:originalName,exact:true});
+   await expect(oldEntry).toBeVisible({timeout:15000});
+   await oldEntry.click();
+   const region=page.getByRole('region',{name:originalName,exact:true});
+   await expect(region.getByRole('heading',{name:originalName,exact:true})).toBeVisible({timeout:25000});
+   const before=countReads();
+   assert.ok(before>0,'initial scoped register loaded');
+   await region.getByRole('heading',{name:'Client',exact:true}).locator('..').getByRole('button',{name:'Edit',exact:true}).click();
+   await region.getByRole('textbox',{name:'Full name'}).fill(updatedName);
+   await region.getByRole('button',{name:'Save',exact:true}).click();
+   const updated=page.getByRole('region',{name:updatedName,exact:true});
+   await expect(updated.getByRole('heading',{name:updatedName,exact:true})).toBeVisible({timeout:12000});
+   await updated.getByRole('button',{name:'Back to leads'}).click();
+   await expect(page).toHaveURL(origin+'/dashboard/'+workspace);
+   await expect(search).toHaveValue(source.contact);
+   const newEntry=page.getByRole('button',{name:updatedName,exact:true});
+   await expect(newEntry).toBeVisible({timeout:10000});
+   await expect(newEntry).toBeFocused();
+   await expect(oldEntry).toHaveCount(0);
+   assert.ok(countReads()>before,'returning to the warm register uses a new scoped read');
+   assert.deepEqual(writes,[source.id]);
+   console.log('REGISTER_SYNC_PASS '+JSON.stringify({actor:actor.role, workspace, before, after:countReads(), focusRestored:true}));
+   await context.close();
+   continue;
+  }
   if(leanCheck){
    const { Workbook }=require('exceljs');
    const targetWorkspace=process.env.PALMSTEAD_PIPELINE_REGISTER_WORKSPACE??'pipeline';

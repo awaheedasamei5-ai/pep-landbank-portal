@@ -6,6 +6,7 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, LeadUpdate } from '../../../types/domain';
 
 import { createPipelineLeadIntent } from '../lib/pipelineLeadIntent';
+import { invalidateLeadRegisters } from '../lib/invalidateLeadRegisters';
 import { readWorkspaceLead, type LeadWorkspace, type PipelineViewer } from '../lib/pipelineWorkspace';
 
 const exactLeadIntent = createPipelineLeadIntent<Lead | null>();
@@ -66,11 +67,7 @@ export function useUpdateLead() {
     mutationFn: ({ id, patch }: { id: string; patch: LeadUpdate }) => getDataSource(demoMode).leads.update(id, patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
-      qc.invalidateQueries({ queryKey: ['leads'] });
-      // Company Leads (2026-09-11 UI-parity rebuild) reuses this same
-      // generic mutation for its own bulk "Tag" action -- a company lead
-      // is still a real row in this same `leads` table.
-      qc.invalidateQueries({ queryKey: ['companyLeads'] });
+      void invalidateLeadRegisters(qc);
     },
   });
 }
@@ -85,11 +82,7 @@ export function useAssignLead() {
     mutationFn: ({ id, agentKey }: { id: string; agentKey: string }) => getDataSource(demoMode).leads.assign(id, agentKey),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
-      qc.invalidateQueries({ queryKey: ['leads'] });
-      // Same reasoning as useUpdateLead above -- Company Leads' own bulk
-      // "Assign" (a real ownership transfer, matching Pipeline's bulk
-      // semantics exactly) uses this same mutation.
-      qc.invalidateQueries({ queryKey: ['companyLeads'] });
+      void invalidateLeadRegisters(qc);
     },
   });
 }
@@ -113,12 +106,9 @@ export function useDeleteLead() {
     mutationFn: ({ id, reason }: { id: string; reason: string }) => getDataSource(demoMode).leads.remove(id, reason, profile?.key ?? '', profile?.name ?? ''),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
-      qc.invalidateQueries({ queryKey: ['leads'] });
+      void invalidateLeadRegisters(qc);
       qc.invalidateQueries({ queryKey: ['leadsArchived'] });
       qc.invalidateQueries({ queryKey: ['auditForLead'] });
-      // Same reasoning as useUpdateLead/useAssignLead above -- Company
-      // Leads' own bulk "Archive" uses this same mutation.
-      qc.invalidateQueries({ queryKey: ['companyLeads'] });
     },
   });
 }
@@ -134,9 +124,8 @@ export function useDeleteFullPipeline() {
       getDataSource(demoMode).leads.removeAllForAgent(agentKey, reason, profile?.key ?? '', profile?.name ?? ''),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
-      qc.invalidateQueries({ queryKey: ['leads'] });
+      void invalidateLeadRegisters(qc);
       qc.invalidateQueries({ queryKey: ['leadsArchived'] });
-      qc.invalidateQueries({ queryKey: ['companyLeads'] });
       qc.invalidateQueries({ queryKey: ['plots'] });
       qc.invalidateQueries({ queryKey: ['allocationRequests'] });
     },
@@ -162,7 +151,7 @@ export function useRestoreLead() {
     mutationFn: (id: string) => getDataSource(demoMode).leads.restore(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
-      qc.invalidateQueries({ queryKey: ['leads'] });
+      void invalidateLeadRegisters(qc);
       qc.invalidateQueries({ queryKey: ['leadsArchived'] });
     },
   });
