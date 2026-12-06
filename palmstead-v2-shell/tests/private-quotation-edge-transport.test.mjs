@@ -17,7 +17,7 @@ test('Edge archive uses the authenticated actor, bounded private transport, and 
   const digest = Buffer.from(await crypto.subtle.digest('SHA-256', pdf)).toString('hex');
   const record = { archive_id: archive, lead_id: lead, version_no: 1, archived_at: '2026-12-06T09:12:00Z',
     source_lead_version: 4, content_sha256: digest, byte_length: pdf.length };
-  let handler, object = null, writes = 0, reads = 0, quotaFull = false;
+  let handler, object = null, writes = 0, reads = 0, bucketCreated = false, incompatibleBucket = false, quotaFull = false;
   const originalFetch = globalThis.fetch;
   const originalDeno = globalThis.Deno;
   try {
@@ -57,6 +57,17 @@ test('Edge archive uses the authenticated actor, bounded private transport, and 
         assert.ok(u.pathname.endsWith('lookup_pipeline_quotation_object'));
         return Response.json([{...record, storage_object_id:storageObject}]);
       }
+      if (u.pathname === '/storage/v1/bucket/pipeline-quotation-originals') {
+        return bucketCreated ? Response.json({id:'pipeline-quotation-originals',public:incompatibleBucket,
+          file_size_limit:2097152,allowed_mime_types:['application/pdf']}) :
+          Response.json({code:'NoSuchBucket'}, {status:404});
+      }
+      if (u.pathname === '/storage/v1/bucket') {
+        assert.equal(options.method,'POST');
+        assert.equal(JSON.parse(options.body).public,false);
+        bucketCreated=true;
+        return Response.json({});
+      }
       assert.equal(u.pathname, `/storage/v1/object/pipeline-quotation-originals/${lead}/${archive}.pdf`);
       if (options.method === 'POST') {
         assert.equal(headers.get('x-upsert'), 'false');
@@ -82,6 +93,7 @@ test('Edge archive uses the authenticated actor, bounded private transport, and 
     assert.equal((await call('staff', read)).status,403);
     assert.equal(writes,0);
     assert.equal(reads,0);
+    assert.equal(bucketCreated,false);
     quotaFull = true;
     assert.equal((await call('manager', save)).status,409);
     assert.equal(writes,0);
@@ -91,6 +103,9 @@ test('Edge archive uses the authenticated actor, bounded private transport, and 
     assert.equal(saved.headers.get('cache-control'),'no-store');
     assert.deepEqual(await saved.json(),[record]);
     assert.equal((await call('manager',save)).status,200);
+    assert.equal(writes,1);
+    incompatibleBucket=true;
+    assert.equal((await call('manager',save)).status,503);
     assert.equal(writes,1);
     assert.equal((await call('staff',read)).status,403);
     const verified = await call('manager',read);

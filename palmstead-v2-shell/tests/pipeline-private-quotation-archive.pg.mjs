@@ -127,7 +127,7 @@ try {
       ('${leads.other}','Same fictional client','beta',9,null), ('${leads.company}','Fictional company lead','company',2,null),
       ('${leads.archived}','Archived','alpha',4,now());
   `);
-  await db.exec(await readFile(new URL('../docs/prototypes/private-pipeline-quotation-archive.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206095116_private_quotation_archive_restricted_pilot.sql', import.meta.url), 'utf8'));
   // PGlite has no Storage service; model the row the real Storage API creates.
   await run("insert into storage.buckets (id,name,public,file_size_limit,allowed_mime_types) values ($1,$1,false,2097152,array['application/pdf'])", [bucket]);
   await run('insert into app_quotation_private.pilot_access values ($1,$2),($3,$2),($3,$4)', [people.manager, leads.own, people.manager2, leads.company]);

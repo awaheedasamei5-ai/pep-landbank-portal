@@ -3,14 +3,15 @@
 import { bucket, maxRequest, StorageSaveFailure, readBounded, saveVerifiedQuotation, readVerifiedQuotation } from './quotation-original-storage-protocol.mjs';
 
 Deno.serve(async (request) => {
-  const configuredOrigin = Deno.env.get('PALMSTEAD_QUOTATION_ARCHIVE_ORIGIN');
+  const url = Deno.env.get('SUPABASE_URL');
+  const configuredOrigin = Deno.env.get('PALMSTEAD_QUOTATION_ARCHIVE_ORIGIN') ||
+    (url === 'https://sbydzrlzqxcdbudjaube.supabase.co' ? 'https://palmstead-v2-shell.vercel.app' : null);
   const origin = request.headers.get('origin');
   const cors = { 'access-control-allow-origin': configuredOrigin ?? 'null', 'vary': 'origin',
     'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
   const send = (body, status) => Response.json(body, { status, headers: { ...cors, 'cache-control': 'no-store' } });
   if (!configuredOrigin || origin !== configuredOrigin) return send({ error: 'Archive unavailable' }, 403);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-  const url = Deno.env.get('SUPABASE_URL');
   const anon = Deno.env.get('SUPABASE_ANON_KEY');
   const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !anon || !service) return send({ error: 'Archive unavailable' }, 503);
@@ -35,6 +36,31 @@ Deno.serve(async (request) => {
     }
     return data;
   }
+  // Called only after the exact pilot account/client reservation is authorized.
+  // Do not modify any existing bucket or accept public/incompatible settings.
+  async function ensurePrivateBucket() {
+    const authorization = 'Bearer ' + service;
+    const path = '/storage/v1/bucket/' + bucket;
+    let current = await ask(path, service, authorization);
+    if (current.status === 404 || current.status === 400) {
+      const reason = await current.json().catch(() => null);
+      if (reason?.error !== 'Bucket not found' && reason?.code !== 'NoSuchBucket' && reason?.statusCode !== '404') {
+        throw new StorageSaveFailure(503);
+      }
+      const created = await ask('/storage/v1/bucket', service, authorization, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: bucket, name: bucket, public: false, file_size_limit: 2097152, allowed_mime_types: ['application/pdf'] }),
+      });
+      await created.body?.cancel();
+      // A concurrent authorized save may have created the same bucket.
+      current = await ask(path, service, authorization);
+    }
+    const settings = await current.json().catch(() => null);
+    if (!current.ok || settings?.id !== bucket || settings.public !== false ||
+        Number(settings.file_size_limit) !== 2097152 || settings.allowed_mime_types?.length !== 1 ||
+        settings.allowed_mime_types[0] !== 'application/pdf') throw new StorageSaveFailure(503);
+  }
+
   try {
     const user = await ask('/auth/v1/user', anon, auth);
     if (!user.ok) throw new StorageSaveFailure(403);
@@ -43,7 +69,11 @@ Deno.serve(async (request) => {
     try { payload = JSON.parse(new TextDecoder().decode(await readBounded(request.body, maxRequest, signal))); }
     catch { throw new StorageSaveFailure(422); }
     const transport = {
-      reserve: body => rpc('reserve_pipeline_quotation_original', body, true),
+      reserve: async body => {
+        const result = await rpc('reserve_pipeline_quotation_original', body, true);
+        await ensurePrivateBucket();
+        return result;
+      },
       async insertOnly(path, bytes) {
         const result = await ask(`/storage/v1/object/${bucket}/${path}`, service, 'Bearer ' + service,
           { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-upsert': 'false' }, body: bytes });

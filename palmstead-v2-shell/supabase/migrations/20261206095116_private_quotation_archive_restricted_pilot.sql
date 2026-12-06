@@ -1,5 +1,6 @@
--- PROTOTYPE ONLY. Never apply this file to a live project as-is.
+-- Disabled by default: do not populate pilot_access until a fictional-record test is ready.
 begin;
+set local lock_timeout = '1200ms';
 create schema app_quotation_private;
 revoke all on schema app_quotation_private from public, anon, authenticated, service_role;
 

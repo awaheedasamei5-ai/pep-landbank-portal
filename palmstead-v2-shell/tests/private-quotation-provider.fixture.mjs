@@ -44,15 +44,7 @@ try {
  insert into public.profiles values (:'manager','fixture-manager','manager',true),(:'staff','fixture-owner','agent',true),(:'outside','fixture-second-manager','manager',true);
  insert into public.leads values (:'lead','fixture-owner',7,null),(:'other','fixture-other',4,null);
  `,['-v','manager='+manager.id,'-v','staff='+staff.id,'-v','outside='+outside.id,'-v','lead='+lead,'-v','other='+otherLead]);
- sql(readFileSync(new URL('../docs/prototypes/private-pipeline-quotation-archive.sql',import.meta.url),'utf8'));
- const bucket=await fetch(url+'/storage/v1/bucket',{
-   method:'POST',headers:headers(service),body:JSON.stringify({
-     id:'pipeline-quotation-originals',name:'pipeline-quotation-originals',public:false,
-     file_size_limit:2097152,allowed_mime_types:['application/pdf']
-   })
- });
- assert.equal(bucket.ok,true,'Official Storage API did not provision the private PDF bucket.');
- assert.equal(sql("select not public and file_size_limit = 2097152 and allowed_mime_types = array['application/pdf'] from storage.buckets where id='pipeline-quotation-originals';"),'t');
+ sql(readFileSync(new URL('../supabase/migrations/20261206095116_private_quotation_archive_restricted_pilot.sql',import.meta.url),'utf8'));
  // Include a permissive policy like ones that can coexist on a shared project.
  // The archive's restrictive policy must still hold.
  sql("create policy fixture_generic_object_read on storage.objects for select to authenticated using (true);");
@@ -84,6 +76,7 @@ try {
  assert.equal(await canUse(staff),false);
  const saved=await call(manager,payload);
  assert.equal(saved.status,200,'Provider did not confirm the fictional Manager archive save.');
+ assert.equal(sql("select not public and file_size_limit = 2097152 and allowed_mime_types = array['application/pdf'] from storage.buckets where id='pipeline-quotation-originals';"),'t');
  const [version]=await saved.json();
  assert.equal(version.content_sha256,hash);
  assert.equal(version.version_no,1);
