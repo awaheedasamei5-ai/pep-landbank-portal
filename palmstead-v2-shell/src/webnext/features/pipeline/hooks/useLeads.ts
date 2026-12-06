@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, NewLead } from '../../../types/domain';
-import { friendlyError } from '../../../shared/lib/friendlyError';
 import { isoPlusDays, today } from '../../../shared/lib/format';
 
 export function useLeads(enabled = true) {
@@ -62,16 +61,7 @@ export function useCreateLead(agentKeyOverride?: string, agentNameOverride?: str
       }
       let depositError: string | null = null;
       if (input.amtPaid > 0) {
-        const canLog = profile?.role === 'manager' || profile?.key === 'elias';
-        if (canLog) {
-          try {
-            await ds.payments.create({ leadId: lead.id, amount: input.amtPaid }, lead.name, agentKey, profile?.role === 'manager' ? 'approved' : 'pending');
-          } catch (e) {
-            depositError = friendlyError(e, 'The lead was saved, but the opening deposit could not be recorded. Log it as a payment from the lead’s page.');
-          }
-        } else {
-          depositError = "The lead was saved, but only Elias or Management can log a payment -- ask them to record the opening deposit.";
-        }
+        depositError = "The lead was saved with no credited deposit. Open Accounting → Payments to record the opening payment with the client's bank or mobile-money proof. Management must verify it before the balance changes.";
       }
       return { lead, depositError };
     },
@@ -90,3 +80,4 @@ export function useCreateLead(agentKeyOverride?: string, agentNameOverride?: str
     },
   });
 }
+
