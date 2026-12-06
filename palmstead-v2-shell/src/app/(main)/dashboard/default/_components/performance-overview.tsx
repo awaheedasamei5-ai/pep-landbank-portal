@@ -35,7 +35,6 @@ export function PerformanceOverview() {
     <section className={styles.panel} aria-labelledby="home-collections-title">
       <header className={styles.heading}>
         <div>
-          <p className={styles.kicker}>Cash collections</p>
           <h2 id="home-collections-title">Collected this month</h2>
           <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : ghs(current.collected)}</p>
         </div>
@@ -48,13 +47,6 @@ export function PerformanceOverview() {
         </div>
       ) : (
         <div className={styles.trend}>
-          <div className={styles.trendHeading}>
-            <div><h3>Collections over time</h3><p>Approved payments · last six months</p></div>
-            {displayPoint && span > 0 && <p className={styles.readout}>
-              <span>{homeMonthLabel(displayPoint.month)}</span>
-              <strong>{ghs(displayPoint.collected)}</strong>
-            </p>}
-          </div>
           {span > 0 ? (
             <div className={styles.plot} onPointerLeave={() => setPointed(null)}>
               <div className={styles.axis} aria-hidden="true">{marks.map((value) => <span key={value} data-zero={value === 0} style={{ top: `${level(value)}%` }}>{axisMarks.format(value)}</span>)}</div>
@@ -80,6 +72,12 @@ export function PerformanceOverview() {
               </div>
             </div>
           ) : <p className={styles.status}>Approved collections totalled zero in each of these months.</p>}
+          <div className={styles.trendHeading}>
+            {displayPoint && displayPoint.month !== period && span > 0 && <p className={styles.readout}>
+              <span>{homeMonthLabel(displayPoint.month)}</span>
+              <strong>{ghs(displayPoint.collected)}</strong>
+            </p>}
+          </div>
           <details className={styles.values}>
             <summary>View monthly amounts</summary>
             <dl>

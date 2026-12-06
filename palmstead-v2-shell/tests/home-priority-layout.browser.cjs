@@ -71,6 +71,8 @@ function markup(role,schedule,visits,sales){
    assert.equal(await saleHeader.evaluate(el=>getComputedStyle(el).backgroundImage),"none");
    assert.equal(await saleHeader.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
    assert.equal(await saleHeader.locator(".metricCard").count(),0);
+   assert.equal(await page.locator(".metricCard svg").count(),0);
+   assert.equal(await saleHeader.locator("p").count(),0);
    assert.equal(await saleHeader.evaluate(el=>el.nextElementSibling?.classList.contains("metrics")),true);
    const refs=await page.locator(".metricCard").evaluateAll(els=>els.map(a=>new URL(a.href,"http://fixture.invalid").searchParams.get("metric")));
    assert.deepEqual(refs,["leads","fully-paid","outstanding","complaints"]);

@@ -11,9 +11,7 @@ export function HomeSales() {
   return (
     <section className={styles.sales} aria-labelledby="home-sales-title">
       <header className={styles.salesHeader}>
-        <p className={styles.eyebrow}>{isManager ? "Management · Company view" : "Staff · Personal view"}</p>
         <h2 id="home-sales-title">{isManager ? "Company Sales Overview" : "My Sales Overview"}</h2>
-        <p>Track approved collections separately from pipeline value.</p>
       </header>
       <MetricCards />
       <div className={styles.salesGrid}>
