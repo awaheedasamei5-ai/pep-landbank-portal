@@ -16,6 +16,7 @@ import { useLogDownload } from "@/webnext/shared/hooks/useLogDownload";
 import { saveFreshReport } from "@/webnext/shared/lib/saveFreshSalesReport";
 
 import { useCommissionReportConfig } from "./use-finance-commission";
+import { financeLedgerSnapshotEnabled } from "./finance-ledger-snapshot";
 import { financeReportKeys, type DateRange, useCommissionReport, useExpensesReport, usePaymentsReport, usePayrollReport } from "./use-finance-reports";
 import { buildCommissionReportRangePdf, buildExpensesReportPdf, buildPayrollReportPdf, buildPaymentsReportPdf, buildSummaryReportPdf } from "./reports-pdf";
 
@@ -78,14 +79,17 @@ export function ReportsPanel() {
   const needsCommission = validRange && isManager && (activeSection === "commission" || activeSection === "summary");
   const needsPayroll = validRange && isManager && (activeSection === "payroll" || activeSection === "summary");
 
-  const paymentsQ = usePaymentsReport(range, needsPayments, personalKey);
-  const expensesQ = useExpensesReport(range, needsExpenses, personalKey);
+  // Do not imply independent sources in Financial summary share a snapshot.
+  const paymentsSnapshot = financeLedgerSnapshotEnabled && activeSection === "payments";
+  const expensesSnapshot = financeLedgerSnapshotEnabled && activeSection === "expenses";
+  const paymentsQ = usePaymentsReport(range, needsPayments, personalKey, paymentsSnapshot);
+  const expensesQ = useExpensesReport(range, needsExpenses, personalKey, expensesSnapshot);
   const commissionQ = useCommissionReport(range, needsCommission);
   const payrollQ = usePayrollReport(range, needsPayroll);
 
   const required = [
-    { enabled: needsPayments, query: paymentsQ, key: financeReportKeys.payments(range, personalKey) },
-    { enabled: needsExpenses, query: expensesQ, key: financeReportKeys.expenses(range, personalKey) },
+    { enabled: needsPayments, query: paymentsQ, key: financeReportKeys.payments(range, personalKey, paymentsSnapshot) },
+    { enabled: needsExpenses, query: expensesQ, key: financeReportKeys.expenses(range, personalKey, expensesSnapshot) },
     { enabled: needsCommission, query: commissionQ, key: financeReportKeys.commission(range) },
     { enabled: needsPayroll, query: payrollQ, key: financeReportKeys.payroll(range) },
   ].filter(source => source.enabled);

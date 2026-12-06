@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
 import { readForLeadIds } from "@/webnext/shared/lib/scopedEngagementRead";
 import { readFinanceReportPages } from "./read-finance-report-pages";
+import { readFinanceLedgerSnapshot } from "./finance-ledger-snapshot";
 
 // Real cross-section Report Builder (Accounting app, Part B.10 --
 // docs/plans/05-accounting-app-blueprint.md). Real domain research: a
@@ -23,8 +24,8 @@ export interface DateRange {
 }
 
 export const financeReportKeys = {
-  payments: (range: DateRange, owner?: string) => ["report-payments", range, owner ?? "company"] as const,
-  expenses: (range: DateRange, owner?: string) => ["report-expenses", range, owner ?? "company"] as const,
+  payments: (range: DateRange, owner?: string, snapshot = false) => ["report-payments", range, owner ?? "company", ...(snapshot ? ["snapshot-v1"] : [])] as const,
+  expenses: (range: DateRange, owner?: string, snapshot = false) => ["report-expenses", range, owner ?? "company", ...(snapshot ? ["snapshot-v1"] : [])] as const,
   commission: (range: DateRange) => ["report-commission", range] as const,
   payroll: (range: DateRange) => ["report-payroll", range] as const,
 };
@@ -42,12 +43,13 @@ export interface PaymentsReportRow {
   paymentDate: string;
 }
 
-export function usePaymentsReport(range: DateRange, enabled: boolean, agentKey?: string) {
+export function usePaymentsReport(range: DateRange, enabled: boolean, agentKey?: string, snapshot = false) {
   return useQuery({
-    queryKey: financeReportKeys.payments(range, agentKey),
+    queryKey: financeReportKeys.payments(range, agentKey, snapshot),
     enabled,
     queryFn: async ({ signal }): Promise<PaymentsReportRow[]> => {
       const sb = requireSupabase();
+      if (snapshot) return readFinanceLedgerSnapshot(sb, "payments", range, agentKey, signal);
       type Raw = { id: string; client_name: string | null; agent_key: string; amount: number; payment_method: string | null; status: string; payment_date: string; leads: { name: string } | { name: string }[] | null };
       const rows = await readFinanceReportPages<Raw>((from, to) => {
         let query = sb.from("payments").select("id,client_name,agent_key,amount,payment_method,status,payment_date,leads(name)", { count: "exact" })
@@ -76,12 +78,13 @@ export interface ExpensesReportRow {
   loggedByName: string | null;
 }
 
-export function useExpensesReport(range: DateRange, enabled: boolean, loggedBy?: string) {
+export function useExpensesReport(range: DateRange, enabled: boolean, loggedBy?: string, snapshot = false) {
   return useQuery({
-    queryKey: financeReportKeys.expenses(range, loggedBy),
+    queryKey: financeReportKeys.expenses(range, loggedBy, snapshot),
     enabled,
     queryFn: async ({ signal }): Promise<ExpensesReportRow[]> => {
       const sb = requireSupabase();
+      if (snapshot) return readFinanceLedgerSnapshot(sb, "expenses", range, loggedBy, signal);
       type Raw = { id: string; category: string; amount: number; payment_method: string | null; status: string; expense_date: string; logged_by: string | null; logged_by_name: string | null };
       const rows = await readFinanceReportPages<Raw>((from, to) => {
         let query = sb.from("expenses").select("id,category,amount,payment_method,status,expense_date,logged_by,logged_by_name", { count: "exact" })
