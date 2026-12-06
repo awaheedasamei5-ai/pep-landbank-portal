@@ -20,7 +20,10 @@ import { useFinanceOverview } from "./use-finance-overview";
 export function OverviewPanel() {
   const profile = useAuthStore((s) => s.profile);
   const isManager = profile?.role === "manager";
-  const { data, isLoading } = useFinanceOverview(isManager, profile?.key);
+  const overview = useFinanceOverview(isManager, profile?.key);
+  const { isLoading } = overview;
+  const unavailable = overview.isError || overview.isPaused;
+  const data = unavailable ? undefined : overview.data;
 
   const pendingCount = (data?.pendingPaymentsCount ?? 0) + (data?.pendingExpensesCount ?? 0);
 
@@ -44,25 +47,37 @@ export function OverviewPanel() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs sm:grid-cols-2 xl:grid-cols-4 dark:*:data-[slot=card]:bg-card">
-        {cards.map((c) => (
-          <Card key={c.label}>
-            <CardHeader>
-              <CardTitle>
-                <div className="flex size-7 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-                  <c.icon className="size-4" />
+      {unavailable ? (
+        <Alert variant="destructive" role="alert">
+          <AlertTitle>Finance totals unavailable</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>Not all records could be verified. Totals and charts are hidden to avoid showing incomplete figures.</span>
+            <Button type="button" variant="outline" size="sm" disabled={overview.isFetching || overview.isPaused} onClick={() => void overview.refetch()}>
+              {overview.isFetching ? "Retrying…" : "Retry"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs sm:grid-cols-2 xl:grid-cols-4 dark:*:data-[slot=card]:bg-card">
+          {cards.map((c) => (
+            <Card key={c.label}>
+              <CardHeader>
+                <CardTitle>
+                  <div className="flex size-7 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+                    <c.icon className="size-4" />
+                  </div>
+                </CardTitle>
+                <CardDescription>{c.label}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-1">
+                <div className="font-medium text-3xl tabular-nums leading-none tracking-tight">
+                  {isLoading ? <span className="text-lg text-muted-foreground">Loading…</span> : c.value}
                 </div>
-              </CardTitle>
-              <CardDescription>{c.label}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-1">
-              <div className="font-medium text-3xl tabular-nums leading-none tracking-tight">
-                {isLoading ? <span className="text-lg text-muted-foreground">Loading…</span> : c.value}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
       {isManager && (
         <Alert>
