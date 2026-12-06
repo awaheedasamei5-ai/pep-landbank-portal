@@ -33,7 +33,7 @@ const resolution = registerHooks({
     }
   },
 });
-const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useLogPayment } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
+const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useLogPayment, PaymentApprovalUnconfirmed } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
 const keys = {
@@ -195,4 +195,30 @@ test('a new staff payment refreshes the unposted report and count without touchi
     paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:''});
   assert.equal(saved.status,'pending');
   assert.deepEqual(env.needed.sort(),['finance','financeReport','queue']);
+});
+
+for (const failure of ['server rejection', 'transport interruption']) test('a saved entry with unconfirmed approval never looks retryable: ' + failure, async t => {
+  const env = environment(t);
+  const sb = globalThis[namespace].client;
+  const commands = [];
+  sb.from = table => {
+    assert.equal(table,'payments');
+    return {
+      insert(row) {commands.push(['insert', row.status]); return this;},
+      select(column) {assert.equal(column,'id'); return this;},
+      async single() {return {data:{id:'fictional-saved-payment'},error:null};}
+    };
+  };
+  sb.rpc = async (name, params) => {
+    commands.push([name,params.p_payment_id]);
+    if (failure === 'transport interruption') throw new Error('Synthetic connection loss');
+    return {error:new Error('Synthetic approval refused')};
+  };
+  await assert.rejects(useLogPayment('manager').mutate({lead:{id:'fixture-lead',name:'Fixture',agentKey:'fixture-agent'},amount:100,
+    paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:''}), error =>
+    error instanceof PaymentApprovalUnconfirmed && error.paymentId==='fictional-saved-payment');
+  assert.deepEqual(commands,[['insert','pending'],['approve_payment','fictional-saved-payment']]);
+  assert.ok(env.needed.includes('queue'));
+  assert.ok(env.needed.includes('finance'));
+  assert.ok(env.needed.includes('financeReport'));
 });

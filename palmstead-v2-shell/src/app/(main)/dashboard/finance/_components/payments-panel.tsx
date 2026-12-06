@@ -32,6 +32,7 @@ import { ReceiptModal } from "./receipt-modal";
 import {
   type LeadOption,
   PAYMENT_METHODS,
+  PaymentApprovalUnconfirmed,
   type Payment,
   useEditClientPayment,
   useVoidClientPayment,
@@ -167,6 +168,8 @@ function LogPaymentDialog({
   const searchInput = useRef<HTMLInputElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   const restoreSearchFocus = useRef(false);
+  const loggingInFlight = useRef(false);
+  const [logIssue, setLogIssue] = useState<{ paymentId?: string } | null>(null);
 
   const { data: leads, isFetching: searching, isError: searchFailed, refetch: retrySearch } = useLeadSearch(
     search,
@@ -200,20 +203,30 @@ function LogPaymentDialog({
     setMethod("Cash");
     setReference("");
     setNote("");
+    setLogIssue(null);
   }
 
   async function submit() {
-    if (!selectedLead) return;
+    if (!selectedLead || loggingInFlight.current || logIssue) return;
     const parsed = Number(amount);
     if (!parsed || parsed <= 0 || !paymentDate || paymentDate > new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })) return;
-    const result = await logPayment.mutateAsync({
-      lead: selectedLead,
-      amount: parsed,
-      paymentDate,
-      paymentMethod: method,
-      note,
-      referenceNumber: reference,
-    });
+    loggingInFlight.current = true;
+    let result: Payment;
+    try {
+      result = await logPayment.mutateAsync({
+        lead: selectedLead,
+        amount: parsed,
+        paymentDate,
+        paymentMethod: method,
+        note,
+        referenceNumber: reference,
+      });
+    } catch (error) {
+      setLogIssue(error instanceof PaymentApprovalUnconfirmed ? { paymentId: error.paymentId } : {});
+      return;
+    } finally {
+      loggingInFlight.current = false;
+    }
     reset();
     setOpen(false);
     if (result.status === "approved") onApproved(result);
@@ -225,6 +238,7 @@ function LogPaymentDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (!next && loggingInFlight.current) return;
         setOpen(next);
         if (!next) reset();
       }}
@@ -389,11 +403,22 @@ function LogPaymentDialog({
             </p>
           )}
         </div>
+        {logIssue && (
+          <div role="alert" className="rounded-md border border-amber-600/40 bg-amber-500/10 p-3 text-sm">
+            <p className="font-medium">{logIssue.paymentId ? "Payment saved; approval not confirmed" : "Payment submission not confirmed"}</p>
+            <p className="mt-1">Check the payment ledger before trying again. Do not log this payment twice.</p>
+            {logIssue.paymentId && <p className="mt-1 break-all text-xs">Entry ID: {logIssue.paymentId}</p>}
+          </div>
+        )}
         <DialogFooter>
-          <SubmitButton onClick={submit} loading={logPayment.isPending}
-            disabled={!selectedLead || !amount || !paymentDate}>
-            Log payment
-          </SubmitButton>
+          {logIssue ? (
+            <Button type="button" onClick={() => { reset(); setOpen(false); }}>Return to payments</Button>
+          ) : (
+            <SubmitButton onClick={submit} loading={logPayment.isPending}
+              disabled={!selectedLead || !amount || !paymentDate}>
+              Log payment
+            </SubmitButton>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
