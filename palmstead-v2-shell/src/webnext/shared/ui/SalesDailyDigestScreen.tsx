@@ -105,24 +105,24 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
   const [evening, setEvening] = useState("18:00");
   const [editingTimes, setEditingTimes] = useState(false);
   const runs = useQuery({
-    queryKey: ["salesDailyDigestRuns"],
+    queryKey: ["salesDailyDigestRuns", profile?.key],
     queryFn: loadRuns,
-    enabled: profile?.role === "manager" && !runId,
+    enabled: profile?.role === "manager" && profile.active !== false && !runId,
   });
   const detail = useQuery({
-    queryKey: ["salesDailyDigestRun", runId],
+    queryKey: ["salesDailyDigestRun", runId, profile?.key],
     queryFn: () => loadRun(runId ?? ""),
-    enabled: profile?.role === "manager" && !!runId,
+    enabled: profile?.role === "manager" && profile.active !== false && !!runId,
   });
   const settings = useQuery({
-    queryKey: ["salesDailyDigestSettings"],
+    queryKey: ["salesDailyDigestSettings", profile?.key],
     queryFn: loadSettings,
-    enabled: profile?.role === "manager" && !runId,
+    enabled: profile?.role === "manager" && profile.active !== false && !runId,
   });
   const deliveries = useQuery({
-    queryKey: ["salesDailyDigestDeliveries", runId],
+    queryKey: ["salesDailyDigestDeliveries", runId, profile?.key],
     queryFn: () => loadDeliveries(runId ?? ""),
-    enabled: profile?.role === "manager" && !!runId,
+    enabled: profile?.role === "manager" && profile.active !== false && !!runId,
   });
   const run = detail.data;
 
@@ -150,7 +150,7 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     if (saveError) setError(saveError.message);
     else {
       setEditingTimes(false);
-      await queryClient.invalidateQueries({ queryKey: ["salesDailyDigestSettings"] });
+      await queryClient.invalidateQueries({ queryKey: ["salesDailyDigestSettings", profile?.key] });
     }
     setBusy(false);
   }
@@ -161,7 +161,7 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     setError(null);
     const { error: retryError } = await client.rpc("requeue_sales_daily_digest_delivery", { p_delivery: deliveryId });
     if (retryError) setError(retryError.message);
-    else await queryClient.invalidateQueries({ queryKey: ["salesDailyDigestDeliveries", runId] });
+    else await queryClient.invalidateQueries({ queryKey: ["salesDailyDigestDeliveries", runId, profile?.key] });
   }
 
   async function download() {
@@ -191,7 +191,7 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     setBusy(false);
   }
 
-  if (profile?.role !== "manager") return <p className="p-4">Management access is required for daily reports.</p>;
+  if (profile?.role !== "manager" || profile.active === false) return <p className="p-4">Management access is required for daily reports.</p>;
   if ((!runId && runs.isLoading) || (runId && (detail.isLoading || deliveries.isLoading)))
     return <p className="p-4">Loading daily reports…</p>;
   if (runs.error || detail.error || deliveries.error)

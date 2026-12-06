@@ -68,23 +68,6 @@
   white-space: nowrap;
 }
 
-.search {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 11px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--c-line);
-  background: var(--c-card);
-  color: var(--c-text);
-  font-size: 13.5px;
-  margin-bottom: 14px;
-}
-.searchRow { display: flex; gap: 10px; margin-bottom: 14px; }
-.searchRow .search { margin-bottom: 0; flex: 1; }
-
-.kpiWrap { container-type: inline-size; margin-bottom: 16px; }
-
 .stageTabsRow { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stageTabs {
   display: flex;
@@ -184,8 +167,10 @@
 .th { text-align: left; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--c-muted); padding: 12px 10px; border-bottom: 1px solid var(--c-line); white-space: nowrap; }
 .tr:hover { background: var(--c-paper); }
 .td { padding: 10px; border-bottom: 1px solid var(--c-line); font-size: 12.5px; color: var(--c-text); white-space: nowrap; }
-.tdName { font-weight: 700; cursor: pointer; }
-.tdName:hover { color: var(--c-accent); }
+.tdName { font-weight: 700; }
+.clientOpen { text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.clientOpen:hover { color: var(--c-accent); text-decoration: underline; }
+.clientOpen:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
 .tdMono { font-family: var(--font-mono); }
 .tdOverdue { color: var(--c-danger); font-weight: 700; }
 .expandedTd { white-space: normal; background: var(--c-paper); }

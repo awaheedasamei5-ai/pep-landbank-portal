@@ -2,16 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
-import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
+import { PipelineOverview } from '../components/PipelineOverview';
+import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
 import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
-import { useScopedActivity } from '../../../shared/hooks/useScopedActivity';
-import { useLeads } from '../hooks/useLeads';
-import { useAllLeads } from '../../payments/hooks/useLogPayment';
+import { usePipelineRegister, useScopedActivity, useScopedPayments, useScopedVisits } from '../../../shared/hooks/useScopedActivity';
+import { EngagementUnavailable } from '../../../shared/ui/EngagementUnavailable';
 import { useAssignLead, useUpdateLead, useDeleteLead, useDeleteFullPipeline } from '../hooks/useLead';
-import { useSiteVisits } from '../../site-visits/hooks/useSiteVisits';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getDataSource } from '../../../data/source';
@@ -107,15 +105,10 @@ export function PipelineListScreen() {
   // aren't lost) and fully visible again once desktop's own CSS takes
   // over.
   const hasDetailOpen = new RegExp(`^${basePath}/[^/]+$`).test(location.pathname);
-  // Both hooks stay mounted, but only fetch the register this role uses.
-  const mine = useLeads(!isMaster);
-  const master = useAllLeads(isMaster);
-  const { data: leads, isLoading } = isMaster ? master : mine;
-  const { data: siteVisits } = useSiteVisits();
+  const workspace = isMaster ? 'master' : 'staff';
+  const register = usePipelineRegister(workspace);
+  const { data: leads, isLoading } = register;
   const { data: staff } = useStaffDirectory();
-  const scopedActivity = useScopedActivity(leads ?? []);
-  const demoModeForDashboard = useSessionStore((s) => s.demoMode);
-  const paymentsQuery = useQuery({ queryKey: ['pipelinePayments'], queryFn: () => getDataSource(demoModeForDashboard).payments.listAll() });
   const assignLead = useAssignLead();
   const updateLead = useUpdateLead();
   const deleteLead = useDeleteLead();
@@ -142,13 +135,27 @@ export function PipelineListScreen() {
 
   const byAgent = useMemo(() => (leads ?? []).filter((l) => !isMaster || !staffFilter || l.agent === staffFilter), [leads, isMaster, staffFilter]);
   const all = byAgent;
+  const engagementLeads = leads ? all : undefined;
+  const scopedActivity = useScopedActivity(engagementLeads, workspace);
+  const visitsQuery = useScopedVisits(engagementLeads, workspace);
+  const paymentsQuery = useScopedPayments(engagementLeads, workspace);
+  const siteVisits = visitsQuery.data;
+  const pipelineEngagementLoading = !leads || scopedActivity.isPending || visitsQuery.isPending || paymentsQuery.isPending;
+  const pipelineEngagementError = register.isError || scopedActivity.isError || visitsQuery.isError || paymentsQuery.isError;
+  function retryPipelineEngagement() {
+    void register.refetch();
+    if (!leads) return;
+    void scopedActivity.refetch();
+    void visitsQuery.refetch();
+    void paymentsQuery.refetch();
+  }
   const sources = useMemo(() => Array.from(new Set(all.map((l) => l.leadSource).filter(Boolean))) as string[], [all]);
 
   const q = query.trim().toLowerCase();
   const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
   const filtered = filterLeads(searched, filters);
 
-  const staffedVisits = (siteVisits ?? []).filter((visit) => visit.clientPool === 'personal' && !visit.deletedAt);
+  const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
   const paidCount = all.filter((l) => l.stage === '4').length;
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
@@ -215,24 +222,31 @@ export function PipelineListScreen() {
   // underlying delete is soft (archive_lead_and_vacate), not V1's hard
   // DELETE.
   async function confirmDeleteFullPipeline() {
-    if (!profile || isMaster) return;
-    const mineCount = (mine.data ?? []).length;
+    if (!profile || isMaster || !leads) return;
+    const mineCount = leads.length;
     if (mineCount === 0) {
       window.alert('Your pipeline is already empty');
       return;
     }
     const sure = window.confirm(
-      `Delete your ENTIRE pipeline? This permanently removes all ${mineCount} of your leads and their records — this can't be undone. Management will be notified by SMS.`
+      `Archive all ${mineCount} leads in My Pipeline? They will leave the active register, and Management can restore them. Management will be notified by SMS after records are archived.`
     );
     if (!sure) return;
-    const archived = await deleteFullPipeline.mutateAsync({ agentKey: profile.key, reason: 'Staff deleted their entire pipeline' });
+    let archived: number;
+    try {
+      archived = await deleteFullPipeline.mutateAsync({ agentKey: profile.key, reason: 'Staff archived their entire pipeline' });
+    } catch {
+      return; // The mutation error is displayed beside the action.
+    }
+    if (archived !== mineCount) window.alert(`Archived ${archived} of ${mineCount} leads. Check the register for remaining records.`);
+    if (archived === 0) return;
 
     const ds = getDataSource(demoMode);
     const managers = await ds.staff.list().catch(() => []);
     const toManagers = managers.filter((m) => m.role === 'manager');
     const phones = new Set(toManagers.map((m) => m.phone).filter((p): p is string => !!p));
     if (config?.companyPhone) phones.add(config.companyPhone);
-    const body = `${profile.name} just deleted their entire pipeline on Palmstead — ${archived} lead(s) permanently removed.`;
+    const body = `${profile.name} archived ${archived} lead(s) from their Palmstead pipeline.`;
     for (const phone of phones) ds.sms.send(phone, body, 'pipeline_deleted', profile.key).catch(() => {});
   }
 
@@ -297,18 +311,6 @@ export function PipelineListScreen() {
           <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath } })}>
             + Add lead
           </button>
-          {!isMaster && (
-            <button
-              type="button"
-              id="deletePipelineBtn"
-              className={styles.bulkBtnDanger}
-              disabled={deleteFullPipeline.isPending}
-              title="Permanently delete your entire pipeline"
-              onClick={confirmDeleteFullPipeline}
-            >
-              {deleteFullPipeline.isPending ? 'Deleting…' : 'Delete pipeline'}
-            </button>
-          )}
         </div>
       </div>
 
@@ -317,19 +319,23 @@ export function PipelineListScreen() {
 
       {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
 
-      <EngagementDashboardPanel
+      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null} loading={isLoading} />
+
+      {pipelineEngagementError ? (
+        <EngagementUnavailable register={register.isError} onRetry={retryPipelineEngagement} />
+      ) : (<EngagementDashboardPanel
         leads={all}
         activity={scopedActivity.data}
         visits={siteVisits ?? []}
         payments={paymentsQuery.data ?? []}
-        isLoading={isLoading || scopedActivity.isLoading || paymentsQuery.isLoading}
-        heading={isMaster ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
-      />
+        cashVerified={paymentsQuery.cashVerified}
+        isLoading={pipelineEngagementLoading}
+        heading={isMaster && !staffFilter ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
+      />)}
 
-      <div className={styles.searchRow}>
-        <input className={styles.search} placeholder="Search by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <PipelineRegisterSearch value={query} onChange={setQuery}>
         {isMaster && (
-          <select className={styles.staffSelect} value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
+          <select className={styles.staffSelect} aria-label="Filter leads by staff" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
             <option value="">All staff</option>
             {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
               <option key={s.key} value={s.key}>
@@ -338,19 +344,7 @@ export function PipelineListScreen() {
             ))}
           </select>
         )}
-      </div>
-
-      <div className={styles.kpiWrap}>
-        <PipePillStrip variant="register">
-          <PipePill tone="blue" value={ghs(kpis.pipelineValue)} label="Pipeline value" isMoney />
-          <PipePill tone="green" value={ghs(kpis.collected)} label="Collected" isMoney />
-          <PipePill tone="orange" value={ghs(kpis.outstanding)} label="Outstanding" isMoney />
-          <PipePill tone="gold" value={kpis.fullyPaid} label="Fully paid" />
-          <PipePill tone="blue" value={kpis.siteVisits} label="Site visits" />
-          <PipePill tone="red" value={kpis.highPriority} label="High priority" />
-          <PipePill tone="green" value={kpis.allocationReady} label="Allocation ready" />
-        </PipePillStrip>
-      </div>
+      </PipelineRegisterSearch>
 
       {/* Real fix, caught live by the user: "Filters" used to sit inside
           the same horizontally-scrolling stage-pill row, so it scrolled
@@ -508,7 +502,7 @@ export function PipelineListScreen() {
       )}
 
       {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!isLoading && filtered.length === 0 && <p className={styles.emptyMsg}>{all.length === 0 ? 'No leads yet — add your first one.' : 'No leads match these filters.'}</p>}
+      {leads && !isLoading && filtered.length === 0 && <p className={styles.emptyMsg}>{all.length === 0 ? 'No leads yet — add your first one.' : 'No leads match these filters.'}</p>}
 
       {/* Desktop: dense table (Section 4.1). Mobile: stacked cards (4.2).
           Both render off the same `filtered` array -- CSS toggles which
@@ -540,8 +534,8 @@ export function PipelineListScreen() {
                     <td className={styles.td}>
                       <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />
                     </td>
-                    <td className={`${styles.td} ${styles.tdName}`} onClick={() => navigate(`${basePath}/${l.id}`)}>
-                      {l.name}
+                    <td className={`${styles.td} ${styles.tdName}`}>
+                      <button type="button" className={styles.clientOpen} onClick={() => navigate(`${basePath}/${l.id}`)}>{l.name}</button>
                     </td>
                     <td className={styles.td}>{l.contact}</td>
                     <td className={styles.td}>
@@ -601,6 +595,17 @@ export function PipelineListScreen() {
         ))}
       </div>
 
+      {!isMaster && !!leads?.length && (
+        <div className={styles.archiveActions}>
+          <button type="button" id="deletePipelineBtn" className={styles.archivedLink}
+            disabled={deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
+            {deleteFullPipeline.isPending ? 'Archiving…' : 'Archive all my leads'}
+          </button>
+          {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>
+            {friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}
+          </p>}
+        </div>
+      )}
       {profile?.role === 'manager' && (
         <button type="button" className={styles.archivedLink} onClick={() => navigate('/dashboard/pipeline/archived')}>
           View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />

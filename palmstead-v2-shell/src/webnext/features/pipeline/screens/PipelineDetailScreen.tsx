@@ -22,6 +22,7 @@ import { usePayments } from '../hooks/usePayments';
 import { useFollowUpDraft } from '../hooks/useFollowUpDraft';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { LogCallDialog } from '../../company-leads/components/LogCallDialog';
+import { CallTimingSummary } from '../../../shared/ui/CallTimingSummary';
 import { useNotes, useNotesForLead, useSaveNote, type Note } from '@/app/(main)/dashboard/notes/_components/use-notes';
 import { LeadConversationTimeline } from '../components/LeadConversationTimeline';
 import { SiteVisitRouteLink } from '../../site-visits/components/SiteVisitRouteLink';
@@ -82,12 +83,12 @@ export function PipelineDetailScreen() {
   // here) -- the real two-way branch (Company Leads vs Pipeline) is
   // unchanged.
   const backTo = location.pathname.startsWith('/dashboard/company-leads') ? '/dashboard/company-leads' : '/dashboard/pipeline';
-  const { data: lead, isLoading, isPlaceholderData, isFetching, isError, refetch } = useLead(id ?? '');
-  const { data: payments } = usePayments(id ?? '');
+  const { data: lead, isLoading, isFetching, isError, isFetchedAfterMount, refetch } = useLead(id ?? '', backTo === '/dashboard/company-leads' ? 'company' : 'pipeline');
+  const { data: payments } = usePayments(isFetchedAfterMount && !isError ? lead?.id ?? '' : '');
   const { data: config } = useConfig();
 
-  if (isLoading) return <div className={styles.wrap}>Loading…</div>;
-  if (!lead && isError) return <div className={styles.wrap} role="alert">Could not load this client. <button type="button" onClick={() => { void refetch(); }}>Retry</button></div>;
+  if (isLoading || (!isFetchedAfterMount && isFetching)) return <div className={styles.wrap}>Loading…</div>;
+  if (isError) return <div className={styles.wrap} role="alert">Could not load this client. <button type="button" onClick={() => { void refetch(); }}>Retry</button></div>;
   if (!lead) return <div className={styles.wrap}>Lead not found.</div>;
 
   const balance = Math.max(lead.grandTotal - lead.amtPaid, 0);
@@ -149,7 +150,7 @@ export function PipelineDetailScreen() {
       </div>
 
       <div id="lead-client-section">
-        <ClientSection key={lead.id} lead={lead} verifying={isPlaceholderData || isFetching} verificationFailed={isError} retry={() => { void refetch(); }} />
+        <ClientSection key={lead.id} lead={lead} verifying={isFetching} verificationFailed={isError} retry={() => { void refetch(); }} />
       </div>
       <LeadDetailsSection lead={lead} />
       {config && <PlotPricingSection lead={lead} config={config} />}
@@ -1144,7 +1145,7 @@ export function SiteVisitsSection({ lead }: { lead: Lead }) {
 // from any lead's detail page, not just Company Leads' own list/Call
 // Log screens.
 export function ActivitySection({ lead }: { lead: Lead }) {
-  const { data: entries } = useActivityForLead(lead.id);
+  const { data: entries, isPending, isError, refetch } = useActivityForLead(lead.id);
   const [logOpen, setLogOpen] = useState(false);
 
   return (
@@ -1155,8 +1156,15 @@ export function ActivitySection({ lead }: { lead: Lead }) {
           Log a call
         </button>
       </div>
-      {(!entries || entries.length === 0) && <p className={styles.emptyMsg}>No activity recorded for this lead yet.</p>}
-      {entries?.map((a) => (
+      {isPending && <p className={styles.emptyMsg} role="status">Loading activity…</p>}
+      {isError && (
+        <div className={styles.emptyMsg} role="alert">
+          Could not load activity.{" "}
+          <button type="button" className={styles.editLink} onClick={() => { void refetch(); }}>Retry</button>
+        </div>
+      )}
+      {!isPending && !isError && entries?.length === 0 && <p className={styles.emptyMsg}>No activity recorded for this lead yet.</p>}
+      {!isError && entries?.map((a) => (
         <div className={styles.historyRow} key={a.id}>
           <div className={styles.historyMain}>
             <div className={styles.historyDate}>
@@ -1167,7 +1175,7 @@ export function ActivitySection({ lead }: { lead: Lead }) {
             {(a.note || a.detail) && <div className={styles.readLabel}>{a.note || a.detail}</div>}
             {a.follow && <div className={styles.readLabel}>Follow up: {a.follow}</div>}
           </div>
-          <span className={styles.readLabel}>{a.createdAt.slice(0, 10)}</span>
+          <CallTimingSummary entry={a} />
         </div>
       ))}
       <LogCallDialog lead={lead} open={logOpen} onOpenChange={setLogOpen} />

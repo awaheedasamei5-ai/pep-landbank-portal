@@ -1,5 +1,7 @@
 "use client";
 
+import { summarizeRegisterBalances } from "../../../shared/lib/scopedEngagementRead";
+
 import type { Lead, Stage } from '../../../types/domain';
 import { today } from '../../../shared/lib/format';
 import { getInsightLists } from '../../smart-insights/lib/smartInsightsLogic';
@@ -107,12 +109,8 @@ export interface PipelineKpis {
 // in separately (from useSiteVisits(), a different table with its own
 // query) rather than derived from `leads` here.
 export function computePipelineKpis(leads: Lead[], siteVisitsCount: number): PipelineKpis {
-  const pipelineValue = leads.reduce((s, l) => s + l.grandTotal, 0);
-  const collected = leads.reduce((s, l) => s + l.amtPaid, 0);
   return {
-    pipelineValue,
-    collected,
-    outstanding: Math.max(pipelineValue - collected, 0),
+    ...summarizeRegisterBalances(leads),
     fullyPaid: leads.filter((l) => l.stage === '4').length,
     siteVisits: siteVisitsCount,
     highPriority: leads.filter((l) => (l.priority || 'Low') === 'High').length,

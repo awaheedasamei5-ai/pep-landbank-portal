@@ -1158,6 +1158,9 @@ export interface ActivityLogEntry {
   // column (migration activity_log_call_log_upgrade), the real Call
   // Log's outcome field (e.g. "Reached — interested", "No answer").
   outcome: string | null;
+  /** Optional staff-reported time, distinct from createdAt (when the record was saved). */
+  callStartedAt?: string | null;
+  callEndedAt?: string | null;
   createdAt: string;
   leadId: string | null;
 }

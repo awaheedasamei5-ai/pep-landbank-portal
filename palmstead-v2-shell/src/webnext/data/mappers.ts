@@ -443,6 +443,8 @@ export function mapActivityLogRow(r: Record<string, unknown>): ActivityLogEntry 
     method: (r.method as string) ?? null,
     follow: (r.follow as string) ?? null,
     outcome: (r.outcome as string) ?? null,
+    callStartedAt: typeof r.call_started_at === "string" ? r.call_started_at : null,
+    callEndedAt: typeof r.call_ended_at === "string" ? r.call_ended_at : null,
     createdAt: r.created_at as string,
     leadId: (r.lead_id as string) ?? null,
   };

@@ -1,32 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
-import { getDataSource } from "../../../data/source";
+import { usePipelineRegister, useScopedActivity, useScopedVisits, useScopedPayments } from "../../../shared/hooks/useScopedActivity";
+import { EngagementUnavailable } from "../../../shared/ui/EngagementUnavailable";
 import { useSessionStore } from "../../../auth/useSessionStore";
-import { useScopedActivity } from "../../../shared/hooks/useScopedActivity";
 import { EngagementAnalyticsTabs } from "../../../shared/ui/EngagementAnalyticsTabs";
-import { useLeads } from "../hooks/useLeads";
-import { useAllLeads } from "../../payments/hooks/useLogPayment";
-import { useSiteVisits } from "../../site-visits/hooks/useSiteVisits";
 
 // docs/plans/29-company-leads-full-system-blueprint.md, generalized --
 // same real Day/Month/Year Analytics every Company Leads client gets,
 // scoped to My Pipeline (own leads) or Master Pipeline (company-wide),
 // same role-derived branch PipelineListScreen itself already uses.
 export function PipelineAnalyticsScreen() {
-  const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === "manager";
-  const mine = useLeads();
-  const master = useAllLeads();
-  const { data: leads, isLoading: leadsLoading } = isMaster ? master : mine;
-  const activity = useScopedActivity(leads ?? []);
-  const { data: siteVisits, isLoading: visitsLoading } = useSiteVisits();
-  const paymentsQuery = useQuery({ queryKey: ["pipelinePayments"], queryFn: () => getDataSource(demoMode).payments.listAll() });
+  const workspace = isMaster ? "master" : "staff";
+  const register = usePipelineRegister(workspace);
+  const leads = register.data;
+  const activity = useScopedActivity(leads, workspace);
+  const visits = useScopedVisits(leads, workspace);
+  const payments = useScopedPayments(leads, workspace);
+  const incomplete = register.isError || activity.isError || visits.isError || payments.isError;
+  const loading = !leads || activity.isPending || visits.isPending || payments.isPending;
 
   return (
     <div>
@@ -44,13 +41,25 @@ export function PipelineAnalyticsScreen() {
         />
       </div>
 
-      <EngagementAnalyticsTabs
-        leads={leads ?? []}
-        activity={activity.data}
-        visits={siteVisits ?? []}
-        payments={paymentsQuery.data ?? []}
-        isLoading={leadsLoading || activity.isLoading || visitsLoading || paymentsQuery.isLoading}
-      />
+      {incomplete ? (
+        <EngagementUnavailable register={register.isError} onRetry={() => {
+          void register.refetch();
+          if (leads) {
+            void activity.refetch();
+            void visits.refetch();
+            void payments.refetch();
+          }
+        }} />
+      ) : (
+        <EngagementAnalyticsTabs
+          leads={leads ?? []}
+          activity={activity.data}
+          visits={visits.data ?? []}
+          payments={payments.data ?? []}
+          cashVerified={payments.cashVerified}
+          isLoading={loading}
+        />
+      )}
     </div>
   );
 }

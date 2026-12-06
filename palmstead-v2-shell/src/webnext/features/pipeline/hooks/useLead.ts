@@ -5,40 +5,19 @@ import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, LeadUpdate } from '../../../types/domain';
 
-// Fetch one RLS-visible lead by ID. The prior manager path fetched the
-// entire company pipeline on each detail click; the regular staff path
-// could make a second request for company leads. A scoped cached register
-// row fills the first frame while the one-record query refreshes it.
-export function useLead(id: string) {
+import { readWorkspaceLead, type LeadWorkspace } from '../lib/pipelineWorkspace';
+
+// Scope the actual query as well as the UI. A staff profile with rights in
+// Company Leads (or an operational app) must never widen My Pipeline.
+export function useLead(id: string, workspace: LeadWorkspace = 'authorized-record') {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  const agentKey = profile?.key ?? '';
-  const viewAll = !!profile && (profile.role === 'manager' || ['elias', 'emmanuel', 'elizabeth'].includes(profile.key));
-  const queryClient = useQueryClient();
-  const listKeys = profile?.role === 'manager'
-    ? [['leadsAll', agentKey, demoMode]]
-    : [['leads', agentKey, demoMode], ['companyLeads', agentKey, demoMode]];
-  const cachedLead = () => listKeys.map((key) => ({
-    key, lead: queryClient.getQueryData<Lead[]>(key)?.find((item) => item.id === id),
-  })).find((entry) => entry.lead);
-
   return useQuery({
-    queryKey: ['lead', agentKey, id, viewAll, demoMode],
-    enabled: !!agentKey && !!id,
-    // The register row is a fast read-only first frame, not an edit baseline.
-    placeholderData: () => cachedLead()?.lead,
-    queryFn: async () => {
-      // React Query disallows a queryFn resolving to undefined (logs
-      // "Query data cannot be undefined") -- surfaced for real by the
-      // leads soft-delete fix: deleting a lead now correctly makes it
-      // vanish from a subsequent refetch instead of erroring, and this
-      // screen's own `if (!lead) return <div>Lead not found.</div>` guard
-      // needs a real null, not undefined, to satisfy that contract.
-      // The single-record lookup applies the same database RLS as the list.
-      // Fetching listAll here made every lead click download the entire
-      // company pipeline again, while own + listCompany made two requests.
-      return (await getDataSource(demoMode).leads.getVisible(id)) ?? null;
-    },
+    queryKey: ['lead', profile?.key, profile?.role, workspace, id, demoMode],
+    enabled: !!profile?.key && !!id,
+    refetchOnMount: 'always',
+    retry: false,
+    queryFn: () => readWorkspaceLead((leadId, owner) => getDataSource(demoMode).leads.getVisible(leadId, owner), id, workspace, profile!),
   });
 }
 
@@ -140,8 +119,9 @@ export function useArchivedLeads() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   return useQuery({
-    queryKey: ['leadsArchived'],
-    enabled: profile?.role === 'manager',
+    queryKey: ['leadsArchived', profile?.key, profile?.role, demoMode],
+    enabled: profile?.role === 'manager' && profile.active !== false,
+    refetchOnMount: 'always',
     queryFn: () => getDataSource(demoMode).leads.listArchived(),
   });
 }
@@ -165,13 +145,15 @@ export function useRestoreLead() {
 // audit_events for the lead itself with events for its own payments --
 // two queries, since RLS/entity_type doesn't let one request span both).
 export function useSiteVisitsForLead(leadId: string) {
+  const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['siteVisitsForLead', leadId], enabled: !!leadId, queryFn: () => getDataSource(demoMode).siteVisits.listForLead(leadId) });
+  return useQuery({ queryKey: ['siteVisitsForLead', leadId, viewer?.key, viewer?.role, demoMode], enabled: !!leadId && !!viewer?.key, queryFn: () => getDataSource(demoMode).siteVisits.listForLead(leadId) });
 }
 
 export function useActivityForLead(leadId: string) {
+  const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['activityForLead', leadId], enabled: !!leadId, queryFn: () => getDataSource(demoMode).activityLog.listForLead(leadId) });
+  return useQuery({ queryKey: ['activityForLead', leadId, viewer?.key, viewer?.role, demoMode], enabled: !!leadId && !!viewer?.key, queryFn: () => getDataSource(demoMode).activityLog.listForLead(leadId) });
 }
 
 // docs/plans/41-complete-system-findings-and-phased-fix-plan.md Phase 4
@@ -179,22 +161,25 @@ export function useActivityForLead(leadId: string) {
 // their real lead_id FK (added Phase 3). Same query-key-per-lead shape as
 // useSiteVisitsForLead/useActivityForLead above.
 export function useComplaintsForLead(leadId: string) {
+  const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['complaintsForLead', leadId], enabled: !!leadId, queryFn: () => getDataSource(demoMode).complaints.listForLead(leadId) });
+  return useQuery({ queryKey: ['complaintsForLead', leadId, viewer?.key, viewer?.role, demoMode], enabled: !!leadId && !!viewer?.key, queryFn: () => getDataSource(demoMode).complaints.listForLead(leadId) });
 }
 
 export function useEnquiriesForLead(leadId: string) {
+  const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['enquiriesForLead', leadId], enabled: !!leadId, queryFn: () => getDataSource(demoMode).enquiries.listForLead(leadId) });
+  return useQuery({ queryKey: ['enquiriesForLead', leadId, viewer?.key, viewer?.role, demoMode], enabled: !!leadId && !!viewer?.key, queryFn: () => getDataSource(demoMode).enquiries.listForLead(leadId) });
 }
 
 // docs/plans/43-site-manager-report-and-client-id-integration-master-plan.md
 // §4.2 (Phase G) -- real per-client cost-attribution ledger, same
 // per-lead query-key shape as the hooks above.
 export function useCostAttributionsForLead(leadId: string) {
+  const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   return useQuery({
-    queryKey: ['costAttributionsForLead', leadId],
+    queryKey: ['costAttributionsForLead', leadId, viewer?.key, viewer?.role, demoMode],
     enabled: !!leadId,
     queryFn: () => getDataSource(demoMode).costAttributions.listForLead(leadId),
   });
@@ -222,7 +207,7 @@ export function useAuditForLead(leadId: string, paymentIds: string[]) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   return useQuery({
-    queryKey: ['auditForLead', leadId, paymentIds.join(',')],
+    queryKey: ['auditForLead', leadId, profile?.key, profile?.role, demoMode, paymentIds.join(',')],
     enabled: !!leadId && profile?.role === 'manager',
     queryFn: async () => {
       const ds = getDataSource(demoMode);

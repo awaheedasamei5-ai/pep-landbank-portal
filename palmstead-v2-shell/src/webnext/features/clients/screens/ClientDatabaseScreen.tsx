@@ -42,8 +42,8 @@ export function ClientDatabaseScreen() {
   // Same real raw-lead pool useClients() itself groups from -- the
   // Engagement dashboard needs the underlying Lead[], not the aggregated
   // Client[] view.
-  const ownLeads = useLeads();
-  const allLeads = useAllLeads();
+  const ownLeads = useLeads(!!profile && !(isMgr));
+  const allLeads = useAllLeads(isMgr);
   const { data: rawLeads, isLoading: rawLeadsLoading } = isMgr ? allLeads : ownLeads;
   const scopedActivity = useScopedActivity(rawLeads ?? []);
   const siteVisitsQuery = useQuery({ queryKey: ['clientsSiteVisits'], queryFn: () => getDataSource(demoMode).siteVisits.listAll() });

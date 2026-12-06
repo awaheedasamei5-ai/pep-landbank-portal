@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { requireSupabase } from '@/lib/supabase.client';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { sanitizePdfText } from '@/webnext/shared/lib/pdfText';
 
 type Conversation = {
@@ -33,6 +34,7 @@ function readableNotes(value: string) {
 
 export function LeadConversationTimeline({ leads, legacyNotes }: { leads: LeadOption[]; legacyNotes?: string | null }) {
   const queryClient = useQueryClient();
+  const viewer = useAuthStore((state) => state.profile);
   const idsKey = [...new Set(leads.map((lead) => lead.id))].sort().join(',');
   const ids = useMemo(() => idsKey ? idsKey.split(',') : [], [idsKey]);
   const [selectedLead, setSelectedLead] = useState('');
@@ -47,7 +49,7 @@ export function LeadConversationTimeline({ leads, legacyNotes }: { leads: LeadOp
   const labels = useMemo(() => new Map(leads.map((lead) => [lead.id, lead.label])), [leads]);
 
   async function downloadHistory() {
-    if (!history.data) return;
+    if (!history.data || history.isError || !viewer?.key) return;
     setExporting(true);
     setExportError(false);
     try {
@@ -108,13 +110,15 @@ export function LeadConversationTimeline({ leads, legacyNotes }: { leads: LeadOp
         doc.text('PEP LANDBANK LTD  |  Confidential client record', 14, 289);
         doc.text(`${page} / ${pages}`, 196, 289, { align: 'right' });
       }
+      const current = useAuthStore.getState().profile;
+      if (current?.key !== viewer.key || current?.role !== viewer.role || current.active === false) return;
       doc.save(`client-conversations-${activeLead}.pdf`);
     } catch { setExportError(true); }
     finally { setExporting(false); }
   }
 
   const history = useQuery({
-    queryKey: ['lead-conversations', idsKey], enabled: ids.length > 0, staleTime: 15000,
+    queryKey: ['lead-conversations', idsKey, viewer?.key, viewer?.role], enabled: ids.length > 0 && !!viewer?.key, staleTime: 15000,
     queryFn: async () => {
       const db = requireSupabase();
       const people = await db.from('profiles').select('agent_key,name');
@@ -137,7 +141,7 @@ export function LeadConversationTimeline({ leads, legacyNotes }: { leads: LeadOp
   });
 
   useEffect(() => {
-    if (!ids.length) return;
+    if (!ids.length || !viewer?.key) return;
     const db = requireSupabase();
     const subscription = db.channel(`lead-conversations-${idsKey}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'lead_conversations' }, (event) => {
@@ -146,7 +150,7 @@ export function LeadConversationTimeline({ leads, legacyNotes }: { leads: LeadOp
         }
       }).subscribe();
     return () => { void db.removeChannel(subscription); };
-  }, [ids, idsKey, queryClient]);
+  }, [ids, idsKey, queryClient, viewer?.key]);
 
   const add = useMutation({
     mutationFn: async () => {

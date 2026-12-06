@@ -22,8 +22,8 @@ export function ClientsCallLogScreen() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   const isMgr = profile?.role === "manager";
-  const own = useLeads();
-  const all = useAllLeads();
+  const own = useLeads(!!profile && !(isMgr));
+  const all = useAllLeads(isMgr);
   const { data: leads, isLoading: leadsLoading } = isMgr ? all : own;
   const activity = useScopedActivity(leads ?? []);
   const siteVisitsQuery = useQuery({ queryKey: ["clientsSiteVisits"], queryFn: () => getDataSource(demoMode).siteVisits.listAll() });

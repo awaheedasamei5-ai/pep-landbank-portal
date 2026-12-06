@@ -5,6 +5,7 @@ import { ArrowLeft, Check } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { ghs } from '../../../shared/lib/format';
 import { useArchivedLeads, useRestoreLead } from '../hooks/useLead';
+import { useSessionStore } from '../../../auth/useSessionStore';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import styles from './ArchivedLeadsScreen.module.css';
 
@@ -15,7 +16,12 @@ import styles from './ArchivedLeadsScreen.module.css';
 // useArchivedLeads() query is simply disabled rather than erroring.
 export function ArchivedLeadsScreen() {
   const navigate = useNavigate();
-  const { data: leads, isLoading } = useArchivedLeads();
+  const profile = useSessionStore((s) => s.profile);
+  const { data, isLoading, isError, isFetchedAfterMount, refetch } = useArchivedLeads();
+  const leads = isFetchedAfterMount && !isError ? data : undefined;
+  if (profile?.role !== 'manager' || profile.active === false) {
+    return <p className={styles.emptyMsg}>Management access is required for archived leads.</p>;
+  }
 
   return (
     <div className={styles.wrap}>
@@ -23,9 +29,10 @@ export function ArchivedLeadsScreen() {
         <ArrowLeft className="size-4" aria-hidden="true" /> Back
       </button>
       <h1 className={styles.title}>Archived leads</h1>
-      <p className={styles.sub}>{leads?.length ?? 0} archived · restore brings a lead back to the active pipeline</p>
+      <p className={styles.sub}>{leads ? leads.length + ' archived · ' : ''}Restore brings a lead back to the active pipeline.</p>
 
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
+      {!isError && (isLoading || !isFetchedAfterMount) && <p className={styles.emptyMsg}>Loading…</p>}
+      {isError && <div role="alert" className={styles.emptyMsg}>Archived leads could not be loaded. <button type="button" onClick={() => void refetch()}>Retry</button></div>}
       {leads && leads.length === 0 && !isLoading && <p className={styles.emptyMsg}>Nothing archived.</p>}
       <div className={styles.list}>
         {leads?.map((l) => (
@@ -61,7 +68,7 @@ function ArchivedRow({ lead }: { lead: NonNullable<ReturnType<typeof useArchived
         type="button"
         className={styles.restoreBtn}
         disabled={restore.isPending || restored}
-        onClick={() => restore.mutateAsync(lead.id).then(() => setRestored(true))}
+        onClick={() => restore.mutate(lead.id, { onSuccess: () => setRestored(true) })}
       >
         {restore.isPending ? 'Restoring…' : restored ? (<span className="inline-flex items-center gap-1">Restored <Check className="size-3" aria-hidden="true" /></span>) : 'Restore to pipeline'}
       </button>

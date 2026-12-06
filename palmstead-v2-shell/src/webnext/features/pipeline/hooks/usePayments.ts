@@ -12,11 +12,12 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 // correctly for everyone (see its DataSource comment), so this needs no
 // role branching at all.
 export function usePayments(leadId: string) {
+  const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
 
   return useQuery({
-    queryKey: ['payments', leadId],
-    enabled: !!leadId,
+    queryKey: ['payments', leadId, viewer?.key, viewer?.role, demoMode],
+    enabled: !!leadId && !!viewer?.key,
     queryFn: () => getDataSource(demoMode).payments.listForLead(leadId),
   });
 }
