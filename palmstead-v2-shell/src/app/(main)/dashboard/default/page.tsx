@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 
 import { BannerOverview } from "./_components/banner-overview";
+import { HomeSatisfactionPanel } from "./_components/home-satisfaction-panel";
 import { HomeSales } from "./_components/home-sales";
 import { HomeWorkspace } from "./_components/home-workspace";
 import { SubscriberOverview } from "./_components/subscriber-overview";
@@ -18,6 +19,7 @@ export default function Page() {
               <SubscriberOverview />
               <BannerOverview />
             </div>
+            <HomeSatisfactionPanel />
             <CompanyUpdates />
           </div>
         }
