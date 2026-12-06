@@ -6,7 +6,7 @@ import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { getDataSource } from '../../../data/source';
 import { requireSupabase } from '@/lib/supabase.client';
-import { buildQuotationPdf, quotationFilename, type QuotationClientInfo } from '../lib/quotationPdf';
+import type { buildQuotationPdf, QuotationClientInfo } from '../lib/quotationPdf';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { computeLeadQuotationTotals, pricingFor } from '../lib/quotationLogic';
 import type { Config, Lead, PlotType } from '../../../types/domain';
@@ -41,6 +41,7 @@ async function quotationThankYouTemplate(): Promise<string | null> {
 
 async function tryShareQuotationWithClient(
   doc: ReturnType<typeof buildQuotationPdf>,
+  filename: string,
   client: QuotationClientInfo,
   plotType: string,
   paymentPlan: string,
@@ -51,7 +52,7 @@ async function tryShareQuotationWithClient(
   try {
     const ds = getDataSource();
     const pdfBlob = doc.output('blob') as Blob;
-    const storagePath = `${leadId ?? 'walk-in'}/${quotationFilename(client.name)}-${Date.now()}.pdf`;
+    const storagePath = `${leadId ?? 'walk-in'}/${filename}-${Date.now()}.pdf`;
     const uploadedPath = await ds.quotationPdfs.uploadPdf(storagePath, pdfBlob);
     const token = await ds.quotationShareLinks.create({
       leadId,
@@ -91,14 +92,10 @@ export function useDownloadQuotationPdf() {
       // replace the current logo" -- config.quoteLogoImage is already a
       // full data URI once uploaded (see useUploadQuoteLogo), so it needs
       // no async load; only the real bundled default does.
-      let logo: string | null = config.quoteLogoImage;
-      if (!logo) {
-        try {
-          logo = await loadImageAsDataUri('/trulander-logo.png');
-        } catch {
-          // Missing/blocked logo shouldn't stop the quotation from generating.
-        }
-      }
+      const [{ buildQuotationPdf, quotationFilename }, logo] = await Promise.all([
+        import('../lib/quotationPdf'),
+        config.quoteLogoImage || loadImageAsDataUri('/trulander-logo.png').catch(() => null),
+      ]);
       // noPlots is a full-plot-equivalent count -- buildQuotationPdf needs
       // qty of the SELECTED type instead (see its own comment).
       const qtyOfType = (noPlots || 1) / pricingFor(config, plotType).eq;
@@ -106,7 +103,7 @@ export function useDownloadQuotationPdf() {
       const filename = quotationFilename(client.name);
       doc.save(filename);
       logDownload(filename, 'pdf', doc.output('datauristring'));
-      await tryShareQuotationWithClient(doc, client, plotType, plan, null, profile?.key ?? null);
+      await tryShareQuotationWithClient(doc, filename, client, plotType, plan, null, profile?.key ?? null);
     },
   });
 }
@@ -125,14 +122,10 @@ export function useDownloadLeadQuotationPdf() {
     mutationFn: async ({ lead, config }: { lead: Lead; config: Config }) => {
       const totals = computeLeadQuotationTotals(config, lead);
       const client: QuotationClientInfo = { name: lead.name, contact: lead.contact };
-      let logo: string | null = config.quoteLogoImage;
-      if (!logo) {
-        try {
-          logo = await loadImageAsDataUri('/trulander-logo.png');
-        } catch {
-          // Missing/blocked logo shouldn't stop the quotation from generating.
-        }
-      }
+      const [{ buildQuotationPdf, quotationFilename }, logo] = await Promise.all([
+        import('../lib/quotationPdf'),
+        config.quoteLogoImage || loadImageAsDataUri('/trulander-logo.png').catch(() => null),
+      ]);
       const qtyOfType = (lead.noPlots || 1) / pricingFor(config, lead.plotType).eq;
       const doc = buildQuotationPdf(totals, qtyOfType, client, config, logo, profile?.name ?? '', profile?.signatureData ?? null);
       const filename = quotationFilename(lead.name);
