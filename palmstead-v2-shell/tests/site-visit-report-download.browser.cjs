@@ -82,6 +82,8 @@ const payments = Array.from({length:1001}, (_, n)=>({
             pageRows(url.searchParams.has('id')||url.searchParams.has('email')?[profile]:[staff,other]);
           if(table==='site_visits'){
             await initialHold;
+            const recordId=url.searchParams.get('id')?.replace(/^eq\./,'');
+            if(recordId) return pageRows(visits.filter((row)=>row.id===recordId&&(profile===manager||row.agent_key===staff.agent_key)));
             calls.push({table,offset,exact,order:url.searchParams.get('order'),scope:url.searchParams.get('agent_key')});
             return pageRows(url.searchParams.getAll('visit_date').some((value)=>value.startsWith('lte.2026-10'))?[]:profile===staff?visits.filter((row)=>row.agent_key===staff.agent_key):visits);
           }
@@ -96,6 +98,8 @@ const payments = Array.from({length:1001}, (_, n)=>({
 
         const page=await ctx.newPage();
         const errors=[];
+        const chartWarnings=[];
+        page.on('console',(message)=>{ if(message.text().includes('of chart should be greater than 0')) chartWarnings.push(message.text()); });
         page.on('pageerror',(error)=>errors.push(error.message));
         await page.goto(origin+reportPath,{timeout:120000});
         const exportButton=page.getByRole('button',{name:'Download selected PDF sections'});
@@ -111,12 +115,15 @@ const payments = Array.from({length:1001}, (_, n)=>({
         }
         await expect(exportButton).toBeEnabled({timeout:30000});
         await expect(page.getByText('GHS 1,050.75',{exact:true}).first()).toBeVisible();
+        await expect(page.locator('svg.recharts-surface').first()).toBeVisible();
+        assert.deepEqual(chartWarnings,[]);
         const range=page.getByRole('navigation',{name:'Visit register pages'});
         await expect(range).toContainText(profile===manager?'1–50 of 56 visits':'1–50 of 55 visits');
-        assert.equal(await page.getByText('Fixture client 55',{exact:true}).count(),0);
+        const register=page.getByRole('table',{name:'Visit register'});
+        await expect(register.getByText('Fixture client 55',{exact:true})).toHaveCount(0);
         await range.getByRole('button',{name:'Next'}).click();
-        await expect(page.getByText('Fixture client 55',{exact:true}).first()).toBeVisible();
-        assert.equal(await page.getByText('Colleague only visit',{exact:true}).count()>0,profile===manager);
+        await expect(register.getByRole('link',{name:'Fixture client 55',exact:true})).toBeVisible();
+        await expect(register.getByText('Colleague only visit',{exact:true})).toHaveCount(profile===manager?1:0);
         await page.getByLabel('Compare previous equal-length period').check();
         await expect(exportButton).toBeEnabled({timeout:30000});
 
@@ -138,6 +145,11 @@ const payments = Array.from({length:1001}, (_, n)=>({
         assert.deepEqual(errors,[]);
         const dimensions=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}));
         assert.equal(dimensions.content,dimensions.viewport);
+        await page.evaluate(()=>{ window.siteVisitReportTestMarker=true; });
+        await register.getByRole('link',{name:'Fixture client 55',exact:true}).click();
+        await expect(page.getByRole('heading',{name:'Fixture client 55',exact:true})).toBeVisible({timeout:20000});
+        assert.equal(new URL(page.url()).pathname,'/dashboard/site-visits/'+id(154));
+        assert.equal(await page.evaluate(()=>window.siteVisitReportTestMarker),true);
         console.log(`PASS ordinary Reports: ${profile.role}, ${profile===manager?1440:375}px, loading + full-payment pagination + register pagination + real downloaded PDF${profile===staff?' + failed-read/Retry':''}`);
       } finally {
         restore();

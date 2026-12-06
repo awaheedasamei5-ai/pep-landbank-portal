@@ -20,22 +20,33 @@ export function sveConversionVisitsKey(profileKey: string | undefined, role: str
 
 // Read within the existing role/RLS scope. PostgREST limits every response;
 // order by a unique tie-breaker so shared visit dates don't skip an entry.
-export async function readAllSveRows<Row>(
-  readPage: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: unknown }>,
+export async function readAllSveRows<Row extends { id: string }>(
+  readPage: (from: number, to: number, count: boolean) => PromiseLike<{ data: Row[] | null; error: unknown; count: number | null }>,
 ) {
   const pageSize = 500;
   const rows: Row[] = [];
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await readPage(offset, offset + pageSize - 1);
+  const ids = new Set<string>();
+  let expected: number | null = null;
+  do {
+    const first = expected === null;
+    const { data, error, count } = await readPage(rows.length, rows.length + pageSize - 1, first);
     if (error) throw error;
-    rows.push(...(data ?? []));
-    if ((data?.length ?? 0) < pageSize) return rows;
-  }
+    if (first) expected = count;
+    if (expected === null || !data || rows.length + data.length > expected || (!data.length && rows.length < expected)) {
+      throw new Error('Could not verify the full Site Visit Experience list. Please retry.');
+    }
+    for (const row of data) {
+      if (!row.id || ids.has(row.id)) throw new Error('The Site Visit Experience list changed while loading. Please retry.');
+      ids.add(row.id);
+      rows.push(row);
+    }
+  } while (rows.length < expected);
+  return rows;
 }
 
 /** Keep the same visible visit cohort and ordering as the feedback source. */
 export function readSveConversionVisits(client: Pick<SupabaseClient, 'from'>) {
-  return readAllSveRows((from, to) => client.from('site_visits').select('*')
+  return readAllSveRows((from, to, count) => client.from('site_visits').select('*', count ? { count: 'exact' } : undefined)
     .order('visit_date', { ascending: false }).order('id').range(from, to));
 }
 

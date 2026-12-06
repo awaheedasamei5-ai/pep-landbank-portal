@@ -5303,8 +5303,8 @@ function createLiveDataSource(): DataSource {
         const client = requireClient();
         const [visits, invites, submissions] = await Promise.all([
           readSveConversionVisits(client),
-          readAllSveRows((from, to) => client.from("site_visit_experience_invites").select("*").order("created_at", { ascending: false }).order("id").range(from, to)),
-          readAllSveRows((from, to) => client.from("site_visit_experience_submissions").select("*").order("id").range(from, to)),
+          readAllSveRows((from, to, count) => client.from("site_visit_experience_invites").select("*", count ? { count: "exact" } : undefined).order("created_at", { ascending: false }).order("id").range(from, to)),
+          readAllSveRows((from, to, count) => client.from("site_visit_experience_submissions").select("*", count ? { count: "exact" } : undefined).order("id").range(from, to)),
         ]);
         return joinSveFeedbackRecords(visits.map(mapSiteVisitRow), invites.map(mapSveInviteRow), submissions.map(mapSveSubmissionRow));
       },

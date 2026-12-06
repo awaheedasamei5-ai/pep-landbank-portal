@@ -35,7 +35,8 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       localStorage.setItem('sb-127-auth-token', JSON.stringify(session));
       localStorage.setItem('palmstead_v2_session', JSON.stringify({ state: { profile: { key: profile.agent_key, name: profile.name, role: profile.role, active: true } }, version: 0 }));
     }, { session, profile });
-    await context.routeWebSocket(/.*/, (socket) => socket.close());
+    // Suppress fixture Supabase realtime without interrupting Next's dev transport.
+    await context.routeWebSocket((url) => url.hostname === '127.0.0.1' && url.port === new URL(api).port, (socket) => socket.close());
     await context.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -158,7 +159,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       assert.equal(calls.sms.length, 0);
     });
     await scenario({ detail: true }, async (page, calls, release) => {
-      await page.getByRole('button', { name: 'Client attended', exact: true }).click({ timeout: 30000 });
+      await page.getByRole('radio', { name: 'Client attended', exact: true }).click({ timeout: 30000 });
       await page.getByRole('button', { name: 'Save attendance', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Saving attendance…' })).toBeDisabled();
       await expect(page.getByText('Attendance saved.', { exact: true })).toHaveCount(0);

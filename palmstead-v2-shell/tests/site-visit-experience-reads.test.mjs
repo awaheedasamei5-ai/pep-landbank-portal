@@ -29,7 +29,7 @@ test('Performance reads only the original visit cohort, not invites or submissio
           calls.push(['select', ...args]);
           const read = {
             order: (...args) => { calls.push(['order', ...args]); return read; },
-            range: async (...args) => { calls.push(['range', ...args]); return { data: visits, error: null }; },
+            range: async (...args) => { calls.push(['range', ...args]); return { data: visits, error: null, count: visits.length }; },
           };
           return read;
         },
@@ -39,7 +39,7 @@ test('Performance reads only the original visit cohort, not invites or submissio
   assert.deepEqual(await readSveConversionVisits(fixture), visits);
   assert.deepEqual(calls, [
     ['from', 'site_visits'],
-    ['select', '*'],
+    ['select', '*', { count: 'exact' }],
     ['order', 'visit_date', { ascending: false }],
     ['order', 'id'],
     ['range', 0, 499],
@@ -48,10 +48,10 @@ test('Performance reads only the original visit cohort, not invites or submissio
 
 test('Performance distinguishes an empty result from a failed visit read', async () => {
   const fixture = (data, error) => {
-    const read = { order: () => read, range: async () => ({ data, error }) };
+    const read = { order: () => read, range: async () => ({ data, error, count: data?.length ?? null }) };
     return { from: () => ({ select: () => read }) };
   };
-  assert.deepEqual(await readSveConversionVisits(fixture(null, null)), []);
+  assert.deepEqual(await readSveConversionVisits(fixture([], null)), []);
   const failure = new Error('fictional permission denial');
   await assert.rejects(readSveConversionVisits(fixture(null, failure)), (error) => error === failure);
 });
@@ -77,16 +77,19 @@ test('conversion cache separates roles and still refreshes on the existing visit
 
 
 test('staff feedback and Performance do not stop at the API response limit', async () => {
-  const rows = Array.from({ length: 1007 }, (_, id) => ({ id }));
+  const rows = Array.from({ length: 1007 }, (_, id) => ({ id: String(id) }));
   const calls = [];
-  const read = async (from, to) => {
-    calls.push([from, to]);
-    return { data: rows.slice(from, to + 1), error: null };
+  const read = async (from, to, count) => {
+    calls.push([from, to, count]);
+    return { data: rows.slice(from, Math.min(from + 350, to + 1)), error: null, count: count ? rows.length : null };
   };
   assert.deepEqual(await readAllSveRows(read), rows);
-  assert.deepEqual(calls, [[0, 499], [500, 999], [1000, 1499]]);
+  assert.deepEqual(calls, [[0, 499, true], [350, 849, false], [700, 1199, false]]);
   const failure = new Error('second page unavailable');
-  await assert.rejects(readAllSveRows((from, to) => from ? Promise.resolve({ data: null, error: failure }) : read(from, to)), (err) => err === failure);
+  await assert.rejects(readAllSveRows((from, to, count) => from ? Promise.resolve({ data: null, error: failure, count: null }) : read(from, to, count)), (err) => err === failure);
+  await assert.rejects(readAllSveRows(async (from, to, count) => from ? {data:[], error:null, count:null} : read(from,to,count)), /full Site Visit Experience list/);
+  await assert.rejects(readAllSveRows(async (from, to, count) => from ? {data:[rows[0]], error:null, count:null} : read(from,to,count)), /list changed/);
+  await assert.rejects(readAllSveRows(async () => ({data:[], error:null, count:null})), /full Site Visit Experience list/);
 });
 
 test('Completed feedback is not hidden by an unanswered duplicate legacy invite', () => {
