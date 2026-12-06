@@ -26,6 +26,18 @@ export function pipelineBalanceFilter(value: string | null): BalanceFilter {
   return value === "fully-paid" || value === "outstanding" ? value : "";
 }
 
+/** Keep only drill-down filters when moving between the register and a client. */
+export function pipelineDrilldownSearch(search: Pick<URLSearchParams, "get">, isManager: boolean): string {
+  const next = new URLSearchParams();
+  const stage = pipelineStageFilter(search.get("stage"));
+  const balance = pipelineBalanceFilter(search.get("balance"));
+  const agent = isManager ? search.get("agent") : null;
+  if (stage) next.set("stage", stage);
+  if (agent) next.set("agent", agent);
+  if (balance) next.set("balance", balance);
+  return next.size ? `?${next}` : "";
+}
+
 export function matchesPipelineBalance(filter: BalanceFilter, total: number, paid: number): boolean {
   if (!filter) return true;
   return filter === "fully-paid" ? total > 0 && paid >= total : total > paid;

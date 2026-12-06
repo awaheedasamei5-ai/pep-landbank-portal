@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { matchesPipelineBalance, pipelineBalanceFilter, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
+import { matchesPipelineBalance, pipelineBalanceFilter, pipelineDrilldownSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
@@ -107,7 +107,7 @@ export function PipelineListScreen() {
   // aren't lost) and fully visible again once desktop's own CSS takes
   // over.
   const hasDetailOpen = new RegExp(`^${basePath}/[^/]+$`).test(location.pathname);
-  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen);
+  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen, pipelineDrilldownSearch(searchParams, isMaster));
   const workspace = isMaster ? 'master' : 'staff';
   const register = usePipelineRegister(workspace);
   const { data: leads, isLoading } = register;
@@ -130,13 +130,13 @@ export function PipelineListScreen() {
   const [staffFilter, setStaffFilter] = useState(wantedStaff);
   const [balanceFilter, setBalanceFilter] = useState(wantedBalance);
   // This list remains mounted when the client drawer opens. Only new
-  // drill-down parameters reset its filters; drawer navigation retains them.
+  // drill-down parameters reset its filters; drawer navigation carries them.
+  // An explicit bare register URL also clears the previous drill-down.
   const lastDrilldown = useRef({ stage: wantedStage, staff: wantedStaff, balance: wantedBalance });
   useEffect(() => {
     if (hasDetailOpen) return;
     if (lastDrilldown.current.stage === wantedStage && lastDrilldown.current.staff === wantedStaff && lastDrilldown.current.balance === wantedBalance) return;
     lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance };
-    if (!wantedStage && !wantedStaff && !wantedBalance) return;
     setQuery('');
     setFilters({ ...EMPTY_FILTERS, stage: wantedStage });
     setStaffFilter(wantedStaff);
@@ -180,8 +180,16 @@ export function PipelineListScreen() {
 
   const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
-  const paidCount = all.filter((l) => l.stage === '4').length;
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
+
+  const registerFiltered = Boolean(q || activeFilterCount || staffFilter || balanceFilter);
+  const shownCount = filtered.length;
+  const shownPaidCount = registerFiltered
+    ? filtered.filter((lead) => matchesPipelineBalance('fully-paid', lead.grandTotal, lead.amtPaid)).length
+    : kpis.fullyPaid;
+  const registerSubtitle = isLoading ? 'Loading leads…'
+    : register.isError || !leads ? 'Lead count unavailable'
+    : `${shownCount} ${registerFiltered ? 'matching ' : ''}lead${shownCount === 1 ? '' : 's'}${isMaster && !registerFiltered ? ' company-wide' : ''} · ${shownPaidCount} paid in full`;
 
   function toggleSelect(id: string) {
     setSelected((prev) => {
@@ -293,10 +301,7 @@ export function PipelineListScreen() {
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>{isMaster ? 'Master Pipeline' : 'My pipeline'}</h1>
-          <p className={styles.sub}>
-            {all.length} lead{all.length === 1 ? '' : 's'}
-            {isMaster ? ' company-wide' : ''} · {paidCount} paid in full
-          </p>
+          <p className={styles.sub}>{registerSubtitle}</p>
         </div>
         <div className={styles.headActions}>
           {/* Real gap the user caught live: this screen used to only offer
