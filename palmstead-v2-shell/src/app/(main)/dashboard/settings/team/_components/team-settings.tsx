@@ -87,6 +87,13 @@ export function TeamSettings() {
     };
   }, [load]);
 
+  useEffect(() => {
+    if (!managerKey || window.location.hash !== "#invite-staff") return;
+    const section = document.getElementById("invite-staff");
+    section?.scrollIntoView({ block: "start", behavior: "instant" });
+    section?.focus({ preventScroll: true });
+  }, [managerKey]);
+
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !managerKey) return;
@@ -247,7 +254,7 @@ export function TeamSettings() {
                 )) : <p className="text-muted-foreground text-sm">No work roles awaiting review.</p>}
               </CardContent>
             </Card>
-            <Card>
+            <Card id="invite-staff" tabIndex={-1} className="scroll-mt-4">
               <CardHeader>
                 <CardTitle>Invite staff</CardTitle>
                 <CardDescription>Approve a staff email, then share the registration link. Only approved emails can create an account.</CardDescription>
