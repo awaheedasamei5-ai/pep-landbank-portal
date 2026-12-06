@@ -141,6 +141,21 @@ async function evidencePage(target: PDFDocument, label: string, reference: strin
 }
 
 export async function buildRequestRetirementPdf(packet: RetirementPacket): Promise<Uint8Array> {
+  const reversed = new Set(packet.reversals.map((r) => r.advance_id));
+  const active = packet.advances.filter((a) => !reversed.has(a.id));
+  const paidCents = active.reduce((sum, a) => sum + Math.round(Number(a.amount) * 100), 0);
+  const approvedCents = Math.round(Number(packet.request.amount) * 100);
+  const retiredCents = packet.receipts.filter((r) => r.status === "accepted")
+    .reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0);
+  if (!Number.isFinite(approvedCents) || approvedCents < 0 || paidCents > approvedCents || retiredCents > paidCents)
+    throw new Error("Request payment totals do not reconcile. Review the ledger before downloading.");
+  for (const advance of packet.advances) {
+    const retiredForAdvance = packet.receipts.filter((r) => r.advance_id === advance.id && r.status === "accepted")
+      .reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0);
+    if ((reversed.has(advance.id) && retiredForAdvance > 0)
+      || retiredForAdvance > Math.round(Number(advance.amount) * 100))
+      throw new Error(`Receipts do not reconcile with payment ${advance.evidence_reference}.`);
+  }
   const target = await PDFDocument.load(summaryPdf(packet));
   for (const [i, evidence] of packet.evidence.entries()) {
     await evidencePage(target, evidence.label, evidence.reference, i + 1);
