@@ -240,9 +240,9 @@ export function usePendingApprovalQueue(agentKey: string | null, canManage: bool
   };
 }
 
-export function useLeadSearch(search: string, enabled = true) {
+export function useLeadSearch(search: string, enabled = true, ownerKey?: string) {
   return useQuery({
-    queryKey: ["finance-lead-search", search],
+    queryKey: ["finance-lead-search", search, ownerKey],
     queryFn: async (): Promise<LeadOption[]> => {
       const sb = requireSupabase();
       let query = sb
@@ -251,6 +251,7 @@ export function useLeadSearch(search: string, enabled = true) {
         .is("deleted_at", null)
         .order("name", { ascending: true })
         .limit(25);
+      if (ownerKey) query = query.eq("agent_key", ownerKey);
       if (search.trim()) query = query.ilike("name", `%${search.trim()}%`);
       const { data, error } = await query;
       if (error) throw error;
