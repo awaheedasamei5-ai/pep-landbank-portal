@@ -72,6 +72,7 @@
     "next": "^16.3.4",
     "next-themes": "^0.4.6",
     "pdf-lib": "1.17.1",
+    "pdfjs-dist": "5.4.530",
     "radix-ui": "^1.6.7",
     "react": "^19.3.0",
     "react-day-picker": "^10.0.1",
@@ -90,6 +91,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
     "temporal-polyfill": "^1.0.4",
+    "tesseract.js": "7.0.0",
     "topojson-client": "^3.1.0",
     "unified": "^11.0.5",
     "uuid": "^14.0.2",
@@ -116,3 +118,4 @@
     "typescript": "^5.9.3"
   }
 }
+
