@@ -157,7 +157,9 @@ export interface LeafletGlobal {
   latLngBounds(points: [number, number][]): unknown;
 }
 export interface LeafletMapInstance {
-  setView(center: [number, number], zoom: number): LeafletMapInstance;
+  setView(center: [number, number], zoom: number, options?: Record<string, unknown>): LeafletMapInstance;
+  zoomIn(delta?: number, options?: Record<string, unknown>): void;
+  zoomOut(delta?: number, options?: Record<string, unknown>): void;
   fitBounds(bounds: unknown, opts: Record<string, unknown>): void;
   remove(): void;
   removeLayer(layer: LeafletPolyline): void;
@@ -189,7 +191,12 @@ export function ensureLeafletLoaded(): Promise<void> {
     const script = document.createElement('script');
     script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Could not load the map library — check your connection.'));
+    script.onerror = () => {
+      delete window.__leafletLoading;
+      script.remove();
+      link.remove();
+      reject(new Error('Could not load the map library — check your connection.'));
+    };
     document.head.appendChild(script);
   });
   return window.__leafletLoading;

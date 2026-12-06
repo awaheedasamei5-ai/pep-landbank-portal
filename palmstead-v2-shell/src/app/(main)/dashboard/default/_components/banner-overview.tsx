@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
-import { useRouter } from "next/navigation";
-import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
 import { ArrowUpRight, MapPinned } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import footprint from "./home-banner-footprint.module.css";
 import { type FootprintRow, useHomeBannerFootprint } from "./use-home-banner-footprint";
+import { BannerMapTools, type MapAppearance } from "@/webnext/features/banners/components/BannerMapTools";
+import { bannerTileOptions, bannerTileUrl, fitBannerPins, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
 import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance } from "@/webnext/features/banners/lib/bannerLogic";
 
 type Filter = "all" | "attention" | "placed" | "scouted";
@@ -23,53 +23,83 @@ function matchesFilter(banner: FootprintRow, filter: Filter): boolean {
 function MiniMap({ banners }: { banners: FootprintRow[] }) {
   const container = useRef<HTMLElement>(null);
   const map = useRef<LeafletMapInstance | null>(null);
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const [appearance, setAppearance] = useState<MapAppearance>("atlas");
+  const [error, setError] = useState<"tiles" | "library" | null>(null);
+  const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const plotted = useMemo(() => banners.filter((banner) => validBannerCoordinates(banner.lat, banner.lng)), [banners]);
+  const points = useMemo(() => plotted.map((banner): [number, number] => [banner.lat!, banner.lng!]), [plotted]);
+  const selected = plotted.find((banner) => banner.id === selectedId);
 
   useEffect(() => {
     let disposed = false;
-    if (!plotted.length) return;
+    setReady(false);
+    setError(null);
+    if (!points.length) return;
     ensureLeafletLoaded().then(() => {
       if (disposed || !container.current || !window.L) return;
       const leaflet = window.L;
-      // This preview is re-created by status filters. Disable Leaflet's zoom
-      // transition so its callback cannot run after React removes the map.
-      const instance = leaflet.map(container.current, { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView([plotted[0].lat!, plotted[0].lng!], 11);
+      const instance = leaflet.map(container.current, {
+        zoomControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, scrollWheelZoom: false,
+      }).setView(points[0], 12);
       map.current = instance;
-      const tiles = leaflet.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "© OpenStreetMap contributors",
-        maxZoom: 19,
-      });
-      tiles.on("tileerror", () => {
-        if (!disposed) setError("Some map tiles did not load. You can still open any banner from the register.");
-      });
+      const tiles = leaflet.tileLayer(bannerTileUrl, bannerTileOptions);
+      tiles.on("tileerror", () => { if (!disposed) setError("tiles"); });
       tiles.addTo(instance);
       for (const banner of plotted) {
         leaflet.circleMarker([banner.lat!, banner.lng!], {
-          radius: banner.status === "needs_maintenance" || banner.status === "being_replaced" ? 8 : 6,
-          color: "#fff",
-          weight: 2,
-          fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B",
-          fillOpacity: 0.95,
-        }).addTo(instance).on("click", () => {
-          const href = `/dashboard/banners/${encodeURIComponent(banner.id)}`;
-          announceDashboardNavigation(href);
-          router.push(href);
-        });
+          radius: banner.status === "needs_maintenance" || banner.status === "being_replaced" ? 10 : 8,
+          color: "#fff", weight: 3, fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B", fillOpacity: 1,
+        }).addTo(instance).on("click", () => setSelectedId(banner.id));
       }
-      if (plotted.length > 1) {
-        instance.fitBounds(leaflet.latLngBounds(plotted.map((banner) => [banner.lat!, banner.lng!] as [number, number])), { padding: [28, 28], animate: false });
-      }
-    }).catch(() => { if (!disposed) setError("Map tiles are unavailable. Open Banner Tracker to view the records."); });
+      fitBannerPins(instance, leaflet, points);
+      setReady(true);
+    }).catch(() => { if (!disposed) setError("library"); });
     return () => { disposed = true; map.current?.remove(); map.current = null; };
-  }, [plotted, router]);
+  }, [points, plotted, attempt]);
 
-  if (!plotted.length) return <div className="flex h-56 items-center justify-center rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground sm:h-60">No mapped banners match this view.</div>;
-  return <div className={footprint.mapFrame}>
-    <section ref={container} className={footprint.mapCanvas} aria-label={`Map of ${plotted.length} banner locations. Use the full tracker link for the accessible register.`} />
-    {error && <p role="alert" className={footprint.mapError}>{error}</p>}
-  </div>;
+  if (!points.length) return <div className={footprint.mapEmpty}>No saved locations match these filters.</div>;
+  function locateSelected() {
+    if (selected) map.current?.setView([selected.lat!, selected.lng!], 15, { animate: false });
+  }
+  return (
+    <div className={footprint.mapShell}>
+      <div className={footprint.mapFrame} data-appearance={appearance}>
+        <section ref={container} className={footprint.mapCanvas} aria-label={`Map of ${plotted.length} banner locations`} />
+        <div className={footprint.mapCount}><MapPinned size={16} aria-hidden="true" /> {plotted.length} mapped</div>
+        <BannerMapTools appearance={appearance} setAppearance={setAppearance} ready={ready}
+          onZoom={(direction) => zoomBannerMap(map.current, direction)}
+          onFit={() => { if (map.current && window.L) fitBannerPins(map.current, window.L, points); }}
+          onLocate={locateSelected} selectedName={selected?.name} />
+        {error && <div role="alert" className={footprint.mapError}>
+          {error === "tiles" ? "Some map tiles did not load." : "Could not open the map."} The banner register is still available.
+          <button type="button" onClick={() => setAttempt((count) => count + 1)}>Retry map</button>
+        </div>}
+      </div>
+      <div className={footprint.mapDetails}>
+        <div className={footprint.legend} aria-label="Pin legend">
+          {Object.entries(BANNER_STATUS).map(([status, { color, label }]) => (
+            <span key={status}><i aria-hidden="true" style={{ background: color }} />{label}</span>
+          ))}
+        </div>
+        <label className={footprint.area}>Find a pin
+          <select value={selected?.id ?? ""} onChange={(event) => {
+            const banner = plotted.find((item) => item.id === event.target.value);
+            setSelectedId(banner?.id ?? null);
+            if (banner) map.current?.setView([banner.lat!, banner.lng!], 15, { animate: false });
+          }}>
+            <option value="">Choose a banner</option>
+            {plotted.map((banner) => <option key={banner.id} value={banner.id}>{banner.name}{banner.area ? ` · ${banner.area}` : ""}</option>)}
+          </select>
+        </label>
+        {selected && <aside className={footprint.selection} aria-label="Selected banner">
+          <div><strong>{selected.name}</strong><p>{selected.area || "Area not recorded"} · {BANNER_STATUS[selected.status]?.label ?? "Condition not recorded"}</p></div>
+          <Link href={`/dashboard/banners/${encodeURIComponent(selected.id)}`} className={footprint.action}>Open banner <ArrowUpRight size={15} aria-hidden="true" /></Link>
+        </aside>}
+      </div>
+    </div>
+  );
 }
 
 const conditionOptions = [
@@ -82,6 +112,7 @@ export function BannerOverview() {
   const [area, setArea] = useState("");
   const [showMap, setShowMap] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     try {
@@ -101,7 +132,11 @@ export function BannerOverview() {
   const all = useMemo(() => unavailable ? [] : banners.data ?? [], [banners.data, unavailable]);
   const hasVerifiedView = !unavailable && banners.data !== undefined;
   const areas = useMemo(() => Array.from(new Set(all.map((b) => b.area?.trim()).filter((name): name is string => Boolean(name)))).sort(), [all]);
-  const shown = useMemo(() => all.filter((b) => matchesFilter(b, filter) && (!area || b.area?.trim() === area)), [all, area, filter]);
+  const query = search.trim().toLowerCase();
+  const shown = useMemo(() => all.filter((b) =>
+    matchesFilter(b, filter) && (!area || b.area?.trim() === area) &&
+    (!query || b.name.toLowerCase().includes(query) || (b.area ?? "").toLowerCase().includes(query)),
+  ), [all, area, filter, query]);
   const withLocation = shown.filter((b) => validBannerCoordinates(b.lat, b.lng)).length;
   const visibleRows = shown.slice(0, expanded ? 6 : 3);
   const counts = [
@@ -126,7 +161,7 @@ export function BannerOverview() {
         </div>
       )}
       {!unavailable && banners.data && (
-        <div className={footprint.body}>
+        <div className={footprint.body} data-map-open={showMap || undefined}>
           <div className={footprint.mapPanel} data-open={showMap || undefined}>
             <div className={footprint.mapEntry}>
               <span className={footprint.mapIcon}><MapPinned size={19} aria-hidden="true" /></span>
@@ -149,6 +184,9 @@ export function BannerOverview() {
               </select>
               </label>
             </header>
+            <label className={footprint.search}>Search banners
+              <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setExpanded(false); }} />
+            </label>
             <fieldset className={footprint.filters}><legend className="sr-only">Banner condition</legend>
               {conditionOptions.map(([value, label]) => <button key={value} type="button" aria-pressed={value === filter} onClick={() => selectCondition(value)}>{label}</button>)}
             </fieldset>

@@ -36,3 +36,24 @@
 @container banner-footprint (width >= 22rem) { .mapEntry { grid-template-columns:auto minmax(0,1fr) auto; } .mapEntry button { grid-column:auto; } }
 @container banner-footprint (width >= 41rem) { .figures { grid-template-columns:repeat(4,minmax(0,1fr)); } .body { grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr); } .mapEntry { grid-template-columns:auto minmax(0,1fr) auto; } }
 @media (prefers-reduced-motion:reduce) { .filters button { transition:none; } }
+
+/* Atlas is a quiet rendering of the existing street tiles, not invented geography. */
+.body[data-map-open=true] { grid-template-columns:minmax(0,1fr); }
+.mapShell { display:grid; gap:.5rem; min-inline-size:0; border:1px solid var(--border); border-radius:.7rem; padding:.35rem; background:var(--card); }
+.mapFrame { min-block-size:clamp(17rem,39vw,27rem); border-radius:.48rem; background:#d7e6ed; }
+.mapFrame[data-appearance=atlas] .mapCanvas :global(.leaflet-tile-pane) { filter:saturate(.55) contrast(.93) hue-rotate(9deg); }
+.mapCount { display:inline-flex; align-items:center; gap:.32rem; position:absolute; z-index:1; inset:.6rem auto auto .6rem; padding:.42rem .55rem; border:1px solid var(--border); border-radius:.45rem; background:var(--card); color:var(--foreground); font-size:.76rem; font-weight:700; }
+.mapFrame .mapCanvas { z-index:auto; }
+.mapFrame .mapCount { z-index:450; }
+.mapFrame .mapError { z-index:501; max-inline-size:calc(100% - 6rem); top:3.35rem; margin:0; }
+.mapError button { display:block; min-block-size:44px; text-decoration:underline; font-weight:660; }
+.mapDetails { display:grid; min-inline-size:0; gap:.45rem; padding:.25rem; }
+.legend { display:flex; gap:.28rem .65rem; flex-wrap:wrap; color:var(--muted-foreground); font-size:.71rem; }
+.legend span { display:inline-flex; align-items:center; gap:.3rem; }
+.legend i { inline-size:.5rem; block-size:.5rem; border-radius:50%; }
+.selection { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.3rem .75rem; padding:.4rem .55rem; border-radius:.4rem; background:var(--muted); overflow-wrap:anywhere; }
+.selection strong { font-size:.83rem; }
+.selection p { margin:0; font-size:.72rem; color:var(--muted-foreground); }
+.mapEmpty { padding:.9rem; background:var(--muted); border-radius:.5rem; font-size:.84rem; }
+.search { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .55rem; color:var(--muted-foreground); font-size:.76rem; }
+.search input { flex:1 1 8rem; min-inline-size:0; max-inline-size:100%; min-block-size:44px; padding:.3rem .45rem; border:1px solid var(--border); border-radius:.38rem; background:var(--card); color:var(--foreground); }
