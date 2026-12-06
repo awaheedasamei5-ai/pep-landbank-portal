@@ -33,7 +33,7 @@ const GENERATIONS: TableSpec = { table: 'contract_generations', fields: 'generat
 const CONVERSATIONS: TableSpec = { table: 'lead_conversations', fields: 'created_at,channel,body,next_action,next_action_date', detail: 'Shared conversations' };
 const ACTIVITIES: TableSpec = { table: 'activity_log', fields: 'created_at,action,method,outcome,follow', detail: 'Contact activities' };
 const VISITS: TableSpec = { table: 'site_visits', fields: 'visit_date,visit_time,site,plot,status,attended,deleted_at', detail: 'Site visits' };
-const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number', detail: 'Payment ledger' };
+const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number,reference_number,receipt_proof_path,proof_review_status', detail: 'Payment ledger' };
 
 const CURRENT_TERMS = ['plot_type', 'no_plots', 'unit_price', 'discount', 'net_total', 'grand_total', 'payment_plan', 'deposit_target'];
 
@@ -221,9 +221,12 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     payments: () => [
       { title: 'Payment ledger and existing receipt references',
         detail: [fields([['Recorded lead total', money(lead.grand_total)], ['Recorded paid amount', money(lead.amt_paid)]]),
-          'Shown entries are limited to your access. Pending or rejected payments are not approved receipts. Receipt PDFs, links and proof attachments are not included.'].join('\n') },
+          'Shown entries are limited to your access. Pending or rejected payments are not approved receipts. Download the original client proof and issued company receipt from this client’s Payments page; private files are not embedded in this summary.'].join('\n') },
       ...(payments.length ? ascending(payments, 'payment_date').map((row) => ({ title: `${money(row.amount) ?? 'Amount not recorded'} | ${value(row.status) ?? 'Status not recorded'}`,
         detail: fields([['Payment date', date(row.payment_date)], ['Method', row.payment_method],
+          ['Transaction reference', row.reference_number],
+          ['Client proof', row.receipt_proof_path ? 'Attached in private client record' : 'Not attached (legacy or pending)'],
+          ['Evidence review', row.proof_review_status],
           ...(row.status === 'approved' ? [['Existing receipt number', row.receipt_number]] as Array<[string, unknown]> : [])]) })) : [noRows('payments')]),
     ],
   };
@@ -253,3 +256,4 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     },
   };
 }
+

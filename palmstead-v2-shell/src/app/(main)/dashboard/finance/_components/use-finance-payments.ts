@@ -28,6 +28,13 @@ export const PAYMENT_METHODS = [
   "Other",
 ] as const;
 
+export class PaymentProofAttachmentError extends Error {
+  constructor(public paymentId: string, cause: unknown) {
+    super(`Payment ${paymentId} was saved as pending, but its proof was not attached. Open that entry in the ledger to retry. ${cause instanceof Error ? cause.message : ""}`);
+    this.name = "PaymentProofAttachmentError";
+  }
+}
+
 export interface LeadOption {
   id: string;
   name: string;
@@ -52,6 +59,8 @@ export interface Payment {
   voidReason: string | null;
   receiptNumber: string | null;
   receiptProofPath: string | null;
+  proofReviewStatus: "unreviewed" | "matched" | "rejected";
+  proofReviewNote: string | null;
   referenceNumber: string | null;
   note: string | null;
   correctionReason: string | null;
@@ -77,6 +86,8 @@ type RawPayment = {
   void_reason: string | null;
   receipt_number: string | null;
   receipt_proof_path: string | null;
+  proof_review_status: Payment["proofReviewStatus"];
+  proof_review_note: string | null;
   reference_number: string | null;
   note: string | null;
   correction_reason: string | null;
@@ -111,6 +122,8 @@ function mapPayment(row: RawPayment): Payment {
     voidReason: row.void_reason,
     receiptNumber: row.receipt_number,
     receiptProofPath: row.receipt_proof_path,
+    proofReviewStatus: row.proof_review_status,
+    proofReviewNote: row.proof_review_note,
     referenceNumber: row.reference_number,
     note: row.note,
     correctionReason: row.correction_reason,
@@ -145,7 +158,7 @@ export function usePayments() {
       const { data, error } = await sb
         .from("payments")
         .select(
-          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,proof_review_status,proof_review_note,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
         )
         .order("created_at", { ascending: false })
         .limit(300);
@@ -171,7 +184,7 @@ export function usePendingApprovalQueue(agentKey: string | null, canManage: bool
       let request = sb
         .from("payments")
         .select(
-          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,proof_review_status,proof_review_note,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
           { count: "exact" },
         )
         .eq("status", "pending")
@@ -244,7 +257,7 @@ export function useLeadSearch(search: string, enabled = true) {
   });
 }
 
-export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
+export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
@@ -254,97 +267,113 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
       paymentDate: string;
       note: string;
       referenceNumber: string;
+      proofFile: File;
     }) => {
       const sb = requireSupabase();
-      const { data: inserted, error } = await sb
-        .from("payments")
-        .insert({
-          lead_id: input.lead.id,
-          agent_key: input.lead.agentKey,
-          client_name: input.lead.name,
-          amount: input.amount,
-          payment_method: input.paymentMethod || null,
-          note: input.note || null,
-          reference_number: input.referenceNumber || null,
-          status: "pending",
-          payment_date: input.paymentDate,
-        })
-        .select("id")
-        .single();
+      const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
+        p_lead_id: input.lead.id, p_amount: input.amount,
+        p_payment_date: input.paymentDate, p_method: input.paymentMethod,
+        p_reference: input.referenceNumber || null, p_note: input.note || null,
+      });
       if (error) throw error;
-
-      // Management-logged payments still land through the real
-      // approve_payment RPC (not a direct amt_paid write) so there is
-      // exactly one code path that ever updates a lead's balance -- matching
-      // V1's rule that a Management-held login's own payment entries land
-      // approved immediately, everyone else's land pending for review.
-      let approved = false;
-      let paidAfterApproval: number | null = null;
-      let balanceAfterApproval: number | null = null;
-      let contractTotalAtApproval: number | null = null;
-      let approvalSnapshotIsLegacy = false;
-      if (callerRole === "manager") {
-        const { data: approval, error: approveError } = await sb.rpc("approve_payment", { p_payment_id: inserted.id });
-        if (approveError) throw approveError;
-        approved = true;
-        const snapshot = approval as { new_amt_paid?: number; new_balance?: number; contract_total?: number } | null;
-        paidAfterApproval = snapshot?.new_amt_paid == null ? null : Number(snapshot.new_amt_paid);
-        balanceAfterApproval = snapshot?.new_balance == null ? null : Number(snapshot.new_balance);
-        contractTotalAtApproval = snapshot?.contract_total == null ? null : Number(snapshot.contract_total);
-        const { data: storedSnapshot } = await sb
-          .from("payments")
-          .select("paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy")
-          .eq("id", inserted.id)
-          .maybeSingle();
-        if (storedSnapshot) {
-          const row = storedSnapshot as {
-            paid_after_approval: number | null;
-            balance_after_approval: number | null;
-            contract_total_at_approval: number | null;
-            approval_snapshot_is_legacy: boolean;
-          };
-          paidAfterApproval = row.paid_after_approval == null ? paidAfterApproval : Number(row.paid_after_approval);
-          balanceAfterApproval =
-            row.balance_after_approval == null ? balanceAfterApproval : Number(row.balance_after_approval);
-          contractTotalAtApproval =
-            row.contract_total_at_approval == null ? contractTotalAtApproval : Number(row.contract_total_at_approval);
-          approvalSnapshotIsLegacy = row.approval_snapshot_is_legacy;
-        }
+      const paymentId = inserted as string;
+      try {
+        await attachClientPaymentProof(paymentId, input.proofFile);
+      } catch (uploadError) {
+        throw new PaymentProofAttachmentError(paymentId, uploadError);
       }
       const payment: Payment = {
-        id: inserted.id as string,
+        id: paymentId,
         leadId: input.lead.id,
         leadName: input.lead.name,
         agentKey: input.lead.agentKey,
         clientName: input.lead.name,
         amount: input.amount,
         paymentMethod: input.paymentMethod || null,
-        status: approved ? "approved" : "pending",
+        status: "pending",
         loggedBy: (await sb.auth.getUser()).data.user?.id ?? null,
         voidReason: null,
         receiptNumber: null,
         receiptProofPath: null,
+        proofReviewStatus: "unreviewed",
+        proofReviewNote: null,
         referenceNumber: input.referenceNumber || null,
         note: input.note || null,
         correctionReason: null,
         decidedByName: null,
         decidedAt: null,
-        paidAfterApproval,
-        balanceAfterApproval,
-        contractTotalAtApproval,
-        approvalSnapshotIsLegacy,
+        paidAfterApproval: null,
+        balanceAfterApproval: null,
+        contractTotalAtApproval: null,
+        approvalSnapshotIsLegacy: false,
         paymentDate: input.paymentDate,
         createdAt: new Date().toISOString(),
       };
       return payment;
     },
-    onSuccess: () => {
+    onSettled: () => {
       void Promise.all([
         qc.invalidateQueries({ queryKey: ["finance-payments"] }),
         qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
       ]);
     },
   });
+}
+
+export async function attachClientPaymentProof(paymentId: string, file: File): Promise<void> {
+  if (!["image/jpeg", "image/png", "application/pdf"].includes(file.type) ||
+    file.size === 0 || file.size > 5 * 1024 * 1024) {
+    throw new Error("Choose a PDF, JPEG or PNG payment proof up to 5 MB.");
+  }
+  const sb = requireSupabase();
+  const { data: key, error: keyError } = await sb.rpc("my_key");
+  if (keyError || typeof key !== "string" || !key) throw new Error("Staff identity could not be verified.");
+  const extension = file.type === "application/pdf" ? "pdf" : file.type === "image/png" ? "png" : "jpg";
+  const path = `${key}/${paymentId}/${crypto.randomUUID()}.${extension}`;
+  const { error: uploadError } = await sb.storage.from("payment-proofs").upload(path, file, {
+    upsert: false, contentType: file.type,
+  });
+  if (uploadError) throw uploadError;
+  const { error: attachError } = await sb.rpc("finance_attach_client_payment_proof", {
+    p_payment_id: paymentId, p_object_path: path,
+  });
+  if (attachError) throw attachError;
+}
+
+export function useAttachClientPaymentProof() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ paymentId, file }: { paymentId: string; file: File }) =>
+      attachClientPaymentProof(paymentId, file),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+  });
+}
+
+export function useReviewClientPaymentProof() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ paymentId, matched, note }: { paymentId: string; matched: boolean; note: string }) => {
+      const { error } = await requireSupabase().rpc("finance_review_client_payment_proof", {
+        p_payment_id: paymentId, p_match: matched, p_note: note,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+  });
+}
+
+export async function downloadClientPaymentProof(path: string): Promise<void> {
+  const reviewTab = window.open("about:blank", "_blank");
+  if (!reviewTab) throw new Error("Allow this site to open the original proof.");
+  try {
+    reviewTab.opener = null;
+    const { data, error } = await requireSupabase().storage.from("payment-proofs").createSignedUrl(path, 120);
+    if (error || !data?.signedUrl) throw error ?? new Error("Payment proof is unavailable.");
+    reviewTab.location.href = data.signedUrl;
+  } catch (error) {
+    reviewTab.close();
+    throw error;
+  }
 }
 
 function invalidateClientPaymentEffects(qc: ReturnType<typeof useQueryClient>) {
@@ -467,5 +496,6 @@ export function useResubmitPayment() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-payments"] }),
   });
 }
+
 
 

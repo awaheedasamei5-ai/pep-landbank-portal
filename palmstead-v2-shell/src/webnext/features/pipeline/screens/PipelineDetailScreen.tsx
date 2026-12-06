@@ -7,7 +7,8 @@ import { useBanners } from '../../banners/hooks/useBanners';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { ghs, today } from '../../../shared/lib/format';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
-import { useCanLogPayments, useCreatePayment } from '../../payments/hooks/useLogPayment';
+import { useCanLogPayments } from '../../payments/hooks/useLogPayment';
+import { requireSupabase } from '@/lib/supabase.client';
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
 import { usePlots, useUpdatePlot } from '../../plots/hooks/usePlots';
 import { useAllocationRequests, useCreateAllocationRequest } from '../../allocations/hooks/useAllocationRequests';
@@ -325,20 +326,10 @@ export function ClientSection({
 // rendering this from the same spot it always has. Icons swapped from
 // emoji to lucide-react as part of this move.
 export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments: Payment[] }) {
-  const profile = useSessionStore((s) => s.profile);
   const canLog = useCanLogPayments();
-  const createPayment = useCreatePayment();
   const downloadReceipt = useDownloadReceipt();
   const issueLink = useIssueReceiptLink();
-  const [amount, setAmount] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const balance = Math.max(lead.grandTotal - lead.amtPaid, 0);
-  const quickAmounts = [
-    { label: '25%', value: Math.round(balance * 0.25) },
-    { label: '50%', value: Math.round(balance * 0.5) },
-    { label: 'Full balance', value: balance },
-  ].filter((q) => q.value > 0);
 
   async function shareReceipt(payment: Payment) {
     const link = await issueLink.mutateAsync({ payment, lead });
@@ -347,38 +338,12 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
     setTimeout(() => setCopiedId((cur) => (cur === payment.id ? null : cur)), 2500);
   }
 
-  async function submitPayment(e: React.FormEvent) {
-    e.preventDefault();
-    const n = Number(amount);
-    if (!n || n <= 0) return;
-    await createPayment.mutateAsync({ input: { leadId: lead.id, amount: n }, leadName: lead.name, leadAgentKey: lead.agent });
-    setAmount('');
-  }
-
   return (
     <>
       {canLog && (
         <div className={styles.section}>
-          <h2 className={styles.sectionTitle}>Log a payment</h2>
-          <form onSubmit={submitPayment}>
-            {quickAmounts.length > 0 && (
-              <div className={styles.quickRow}>
-                {quickAmounts.map((q) => (
-                  <button type="button" key={q.label} className={styles.quickChip} onClick={() => setAmount(String(q.value))}>
-                    {q.label} <span className={styles.quickChipAmt}>{ghs(q.value)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className={styles.field}>
-              <label className={styles.label}>Amount (GHS)</label>
-              <input className={styles.input} type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
-            </div>
-            <button type="submit" className={styles.btn} disabled={createPayment.isPending || !amount}>
-              {createPayment.isPending ? 'Saving…' : 'Save payment'}
-            </button>
-            {profile?.role !== 'manager' && <p className={styles.hint}>This will be sent to Management for approval before it reflects on the balance.</p>}
-          </form>
+          <p className={styles.hint}>Record the payment date, amount and client's original bank or mobile-money proof in Accounting. Management verifies it before issuing the company receipt.</p>
+          <a className={styles.btn} href="/dashboard/finance?tab=payments&action=log-payment">Open payment entry</a>
         </div>
       )}
 
@@ -399,6 +364,21 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
                   {isApproved && (
                     <button type="button" className={styles.receiptBtn} onClick={() => downloadReceipt.mutate({ payment: p, lead })} disabled={downloadReceipt.isPending} title="Download receipt">
                       <Download className="size-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {!!p.receiptProofPath && (
+                    <button type="button" className={styles.receiptBtn}
+                      onClick={async () => {
+                        const proofTab = window.open('about:blank', '_blank');
+                        if (!proofTab) return;
+                        proofTab.opener = null;
+                        const { data, error } = await requireSupabase().storage
+                          .from('payment-proofs').createSignedUrl(p.receiptProofPath!, 120);
+                        if (error || !data?.signedUrl) { proofTab.close(); return; }
+                        proofTab.location.href = data.signedUrl;
+                      }}
+                      title="Open the client's original bank or mobile-money proof">
+                      Client proof
                     </button>
                   )}
                   {isApproved && (
@@ -1503,4 +1483,5 @@ export function DangerZoneSection({ lead, onDeleted }: { lead: Lead; onDeleted: 
     </div>
   );
 }
+
 

@@ -26,16 +26,22 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { requireSupabase } from "@/lib/supabase.client";
 
 import { uniquePendingApprovalRows } from "./pending-approval-pagination";
+import { checkReceiptText, type ReceiptCheck } from "./receipt-check";
+import { readReceiptText } from "./receipt-reader";
 import { ReceiptModal } from "./receipt-modal";
 import {
+  downloadClientPaymentProof,
   type LeadOption,
+  PaymentProofAttachmentError,
   PAYMENT_METHODS,
   type Payment,
   useEditClientPayment,
   useVoidClientPayment,
   useApprovePayment,
+  useAttachClientPaymentProof,
   useDeclinePayment,
   useFlagPaymentCorrection,
   useHasPaymentsManage,
@@ -44,6 +50,7 @@ import {
   usePayments,
   usePendingApprovalQueue,
   useResubmitPayment,
+  useReviewClientPaymentProof,
 } from "./use-finance-payments";
 
 const STATUS_VARIANT: Record<Payment["status"], "outline" | "default" | "destructive" | "secondary"> = {
@@ -149,11 +156,9 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
 function LogPaymentDialog({
   canManage,
   callerRole,
-  onApproved,
 }: {
   canManage: boolean;
   callerRole: "agent" | "manager" | undefined;
-  onApproved: (payment: Payment) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -164,6 +169,11 @@ function LogPaymentDialog({
   const [method, setMethod] = useState<string>("Cash");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofText, setProofText] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState("");
+  const [recordedId, setRecordedId] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   const restoreSearchFocus = useRef(false);
@@ -173,6 +183,9 @@ function LogPaymentDialog({
     canManage && open && !selectedLead,
   );
   const logPayment = useLogPayment(callerRole);
+  const proofCheck = useMemo(() => proofText === null ? null : checkReceiptText(proofText, {
+    amount: Number(amount), merchant: selectedLead?.name ?? "", reference,
+  }), [proofText, amount, selectedLead?.name, reference]);
 
   useEffect(() => {
     if (!open) return;
@@ -200,23 +213,44 @@ function LogPaymentDialog({
     setMethod("Cash");
     setReference("");
     setNote("");
+    setProofFile(null);
+    setProofText(null);
+    setError("");
+    setRecordedId(null);
+  }
+
+  async function selectProof(file: File | null) {
+    setProofFile(file);
+    setProofText(null);
+    setError("");
+    if (!file) return;
+    setScanning(true);
+    try {
+      const text = await readReceiptText(file);
+      setProofText(text);
+    } catch (scanError) {
+      setError(`Proof could not be read automatically. Management must inspect the original: ${scanError instanceof Error ? scanError.message : "Unknown error"}`);
+    } finally {
+      setScanning(false);
+    }
   }
 
   async function submit() {
-    if (!selectedLead) return;
+    if (!selectedLead || !proofFile || scanning) return;
     const parsed = Number(amount);
     if (!parsed || parsed <= 0 || !paymentDate || paymentDate > new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })) return;
-    const result = await logPayment.mutateAsync({
-      lead: selectedLead,
-      amount: parsed,
-      paymentDate,
-      paymentMethod: method,
-      note,
-      referenceNumber: reference,
-    });
-    reset();
-    setOpen(false);
-    if (result.status === "approved") onApproved(result);
+    setError("");
+    try {
+      await logPayment.mutateAsync({
+        lead: selectedLead, amount: parsed, paymentDate, paymentMethod: method,
+        note, referenceNumber: reference, proofFile,
+      });
+      reset();
+      setOpen(false);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save the payment.");
+      if (saveError instanceof PaymentProofAttachmentError) setRecordedId(saveError.paymentId);
+    }
   }
 
   if (!canManage) return null;
@@ -235,7 +269,7 @@ function LogPaymentDialog({
           Log payment
         </Button>
       </DialogTrigger>
-      <DialogContent ref={setDialogContainer} className="sm:max-w-md">
+      <DialogContent ref={setDialogContainer} className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Log a payment</DialogTitle>
         </DialogHeader>
@@ -382,16 +416,27 @@ function LogPaymentDialog({
             <Textarea id="payment-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
           </div>
 
-          {callerRole !== "manager" && (
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <AlertTriangle className="size-3.5" />
-              This payment will land as pending until Management approves it.
-            </p>
-          )}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="payment-client-proof">Client's bank or mobile-money receipt</Label>
+            <Input id="payment-client-proof" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+              onChange={(event) => void selectProof(event.target.files?.[0] ?? null)} required />
+            <p className="text-xs text-muted-foreground">PDF, JPEG or PNG, up to 5 MB. The original stays with this client payment.</p>
+          </div>
+          {scanning && <p role="status" className="text-sm">Reading the client's proof…</p>}
+          {proofCheck && <div className="rounded-md border p-3 text-xs">
+            <p className="font-medium">Automatic comparison — check the original and bank statement</p>
+            <p>Amount: {proofCheck.amount.replace("_", " ")} · Client name: {proofCheck.merchant.replace("_", " ")} · Reference: {reference ? proofCheck.reference.replace("_", " ") : "not entered"}</p>
+            <p className="text-muted-foreground">A receipt image does not confirm that funds have settled. Management must review before approval.</p>
+          </div>}
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <AlertTriangle className="size-3.5" />All entries stay pending until Management verifies the client proof and payment.
+          </p>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {recordedId && <p className="text-xs">Pending payment ID: {recordedId}. Close this window and attach proof from the ledger.</p>}
         </div>
         <DialogFooter>
           <SubmitButton onClick={submit} loading={logPayment.isPending}
-            disabled={!selectedLead || !amount || !paymentDate}>
+            disabled={!selectedLead || !amount || !paymentDate || !proofFile || scanning || !!recordedId}>
             Log payment
           </SubmitButton>
         </DialogFooter>
@@ -560,6 +605,113 @@ function isReviewEligible(review: ReviewContext, current: Payment | undefined, c
   return current.status === "pending" && review.role === "manager";
 }
 
+function PaymentProofDialog({ payment, onClose, manager }: {
+  payment: Payment; onClose: () => void; manager: boolean;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [note, setNote] = useState("");
+  const [scan, setScan] = useState<ReceiptCheck | null>(null);
+  const [busyScan, setBusyScan] = useState(false);
+  const [error, setError] = useState("");
+  const [openedOriginal, setOpenedOriginal] = useState(false);
+  const [bankConfirmed, setBankConfirmed] = useState(false);
+  const attach = useAttachClientPaymentProof();
+  const review = useReviewClientPaymentProof();
+  async function readOriginal() {
+    if (!payment.receiptProofPath) return;
+    setBusyScan(true); setError("");
+    try {
+      const { data, error: downloadError } = await requireSupabase().storage
+        .from("payment-proofs").download(payment.receiptProofPath);
+      if (downloadError || !data) throw downloadError ?? new Error("Original proof unavailable.");
+      const text = await readReceiptText(data);
+      setScan(checkReceiptText(text, {
+        amount: payment.amount, merchant: payment.leadName,
+        reference: payment.referenceNumber ?? "",
+      }));
+    } catch (scanError) {
+      setError(scanError instanceof Error ? scanError.message : "The original proof could not be read.");
+    } finally { setBusyScan(false); }
+  }
+  async function submitProof() {
+    if (!file) return;
+    setError("");
+    try { await attach.mutateAsync({ paymentId: payment.id, file }); onClose(); }
+    catch (uploadError) { setError(uploadError instanceof Error ? uploadError.message : "Proof upload failed."); }
+  }
+  async function decide(matched: boolean) {
+    setError("");
+    try {
+      await review.mutateAsync({ paymentId: payment.id, matched, note });
+      onClose();
+    } catch (reviewError) {
+      setError(reviewError instanceof Error ? reviewError.message : "Review could not be saved.");
+    }
+  }
+  return <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+      <DialogHeader>
+        <DialogTitle>Client payment evidence</DialogTitle>
+        <DialogDescription>{payment.leadName} · {money(payment.amount)} · paid {payment.paymentDate}</DialogDescription>
+      </DialogHeader>
+      <div className="space-y-3 text-sm">
+        <p>Reference: {payment.referenceNumber || "Not entered"} · Logged for {payment.agentKey}</p>
+        <p>Review: {payment.proofReviewStatus.replace("_", " ")}</p>
+        {payment.proofReviewNote && <p className="rounded-md bg-muted p-3">Last review: {payment.proofReviewNote}</p>}
+        {payment.receiptProofPath ? <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={async () => {
+            try {
+              await downloadClientPaymentProof(payment.receiptProofPath!);
+              setOpenedOriginal(true);
+            } catch (openError) {
+              setError(openError instanceof Error ? openError.message : "Could not open the original proof.");
+            }
+          }}>
+            Open original proof
+          </Button>
+          <Button size="sm" variant="outline" disabled={busyScan} onClick={() => void readOriginal()}>
+            {busyScan ? "Reading…" : "Compare proof"}
+          </Button>
+        </div> : <p role="alert">No client proof is attached. This payment cannot be approved.</p>}
+        {scan && <div className="rounded-md border p-3">
+          <p className="font-medium">Automatic comparison</p>
+          <p>Amount: {scan.amount.replace("_", " ")} · Client name: {scan.merchant.replace("_", " ")} · Reference: {payment.referenceNumber ? scan.reference.replace("_", " ") : "not entered"}</p>
+          <p className="text-muted-foreground">Compare the original with the client and independently confirm settlement with the bank or mobile-money account.</p>
+        </div>}
+        {payment.status === "pending" && <div className="space-y-2">
+          <Label htmlFor="payment-replacement-proof">{payment.receiptProofPath ? "Attach a corrected proof" : "Attach client proof"}</Label>
+          <Input id="payment-replacement-proof" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          <Button size="sm" variant="outline" disabled={!file || attach.isPending} onClick={() => void submitProof()}>
+            {attach.isPending ? "Attaching…" : "Attach proof"}
+          </Button>
+        </div>}
+        {manager && payment.status === "pending" && !!payment.receiptProofPath && <div className="space-y-2">
+          <p role="status" className="text-sm">{openedOriginal
+            ? "Original proof opened for inspection."
+            : "Open the original proof before recording a decision."}</p>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={bankConfirmed}
+              onChange={(event) => setBankConfirmed(event.target.checked)} className="mt-1" />
+            I independently confirmed the payment, amount and payer against our bank or mobile-money account.
+          </label>
+          <Label htmlFor="payment-proof-review-note">How was the payment verified?</Label>
+          <Textarea id="payment-proof-review-note" value={note} onChange={(event) => setNote(event.target.value)}
+            placeholder="Record the bank or mobile-money confirmation, payer and amount checked." rows={3} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={note.trim().length < 12 || !openedOriginal || !bankConfirmed || review.isPending}
+              onClick={() => void decide(true)}>Confirm matched</Button>
+            <Button size="sm" variant="outline" disabled={note.trim().length < 12 || !openedOriginal || review.isPending}
+              onClick={() => void decide(false)}>Mark mismatch</Button>
+          </div>
+        </div>}
+        {error && <p role="alert" className="text-destructive">{error}</p>}
+      </div>
+      <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
+
 export function PaymentsPanel() {
   const profile = useAuthStore((s) => s.profile);
   const permission = useHasPaymentsManage();
@@ -571,6 +723,7 @@ export function PaymentsPanel() {
   const approve = useApprovePayment();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [correction, setCorrection] = useState<{ payment: Payment; mode: "edit" | "void" } | null>(null);
+  const [evidencePayment, setEvidencePayment] = useState<Payment | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [queueRestarting, setQueueRestarting] = useState(false);
   const queueHeading = useRef<HTMLDivElement>(null);
@@ -613,9 +766,10 @@ export function PaymentsPanel() {
 
   const visible = useMemo(() => {
     if (!payments) return [];
-    if (canManage) return payments;
-    return payments.filter((p) => p.agentKey === profile?.key);
-  }, [payments, canManage, profile?.key]);
+    // The database scopes each row to the lead's current owner or a
+    // company-wide finance permission. The captured agent key is history.
+    return payments;
+  }, [payments]);
 
   const pendingQueue = useMemo(() => queue.data?.pages.flatMap((page) => page.rows) ?? [], [queue.data]);
   const queueFailed = queue.isError || !uniquePendingApprovalRows(pendingQueue);
@@ -723,10 +877,7 @@ export function PaymentsPanel() {
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
         </div>
-        <LogPaymentDialog canManage={!!canManage} callerRole={profile?.role} onApproved={(payment) => {
-          receiptTrigger.current = null;
-          setReceiptPayment(payment);
-        }} />
+        <LogPaymentDialog canManage={!!canManage} callerRole={profile?.role} />
       </div>
 
       {showRecords && manager && (
@@ -773,9 +924,11 @@ export function PaymentsPanel() {
                   <div className="text-muted-foreground text-xs">
                     {money(p.amount)} · {p.paymentMethod ?? "—"} · paid {p.paymentDate} · logged for {p.agentKey}
                   </div>
+                  <div className="text-xs">{p.receiptProofPath ? `Proof: ${p.proofReviewStatus.replace("_", " ")}` : "Proof missing — approval blocked"}</div>
                   <div id={`pending-id-${p.id}`} className="break-all text-muted-foreground text-xs">Payment ID: {p.id}{!p.createdAt && " · Entry time not recorded"}</div>
                 </div>
                 <div className="flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setEvidencePayment(p)}>Inspect proof</Button>
                   <Button
                     size="sm"
                     onClick={async (event) => {
@@ -785,7 +938,7 @@ export function PaymentsPanel() {
                       receiptTrigger.current = trigger;
                       setReceiptPayment({ ...p, status: "approved", ...snapshot });
                     }}
-                    disabled={approve.isPending || !canActOnQueue}
+                    disabled={approve.isPending || !canActOnQueue || p.proofReviewStatus !== "matched"}
                   >
                     {approve.isPending ? <Loader2 className="animate-spin" /> : <Check data-icon="inline-start" />}
                     Approve
@@ -907,6 +1060,10 @@ export function PaymentsPanel() {
                           Edit
                         </Button>
                       )}
+                      {p.receiptProofPath && <Button size="sm" variant="ghost"
+                        onClick={() => void downloadClientPaymentProof(p.receiptProofPath!)}>Client proof</Button>}
+                      {p.status === "pending" && !p.receiptProofPath && canManage && <Button size="sm" variant="outline"
+                        onClick={() => setEvidencePayment(p)}>Attach proof</Button>}
                       {manager && p.status !== "voided" && (
                         <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "void" })}>
                           Void
@@ -959,8 +1116,11 @@ export function PaymentsPanel() {
       />
       {correction && <PaymentCorrectionDialog key={`${correction.mode}:${correction.payment.id}`}
         payment={correction.payment} mode={correction.mode} onClose={() => setCorrection(null)} />}
+      {evidencePayment && <PaymentProofDialog key={evidencePayment.id}
+        payment={evidencePayment} manager={!!manager} onClose={() => setEvidencePayment(null)} />}
     </div>
   );
 }
+
 
 
