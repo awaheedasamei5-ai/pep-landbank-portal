@@ -94,7 +94,8 @@ const fakeTime = '2026-12-06T10:20:00Z';
    await link.click({timeout:25000});
    await expect(page.getByRole('heading',{name:lead.name,exact:true})).toBeVisible({timeout:25000});
    assert.match(page.url(),new RegExp(lead.id+'/?$'));
-   await expect(page.getByText(new RegExp(lead.contact+' ·'))).toBeVisible();
+   const identity = page.locator('header').filter({has:page.getByRole('heading',{name:lead.name,exact:true})});
+   await expect(identity.getByText(lead.contact,{exact:true})).toBeVisible();
    await page.getByRole('tab',{name:'Conversations'}).click();
    const panel=page.getByRole('region',{name:'Client conversations'});
    if(readFailure){
@@ -129,9 +130,7 @@ const fakeTime = '2026-12-06T10:20:00Z';
     assert.equal(stored.size,1);
    }
    assert.ok(selectors.length>=1 && selectors.every(row=>row.linked?.includes(lead.id)&&leads.filter(value=>value.id!==lead.id).every(value=>!row.linked?.includes(value.id))));
-   const inAppBack = page.getByRole('button',{name:/^Close$|^Back to (?:Master Pipeline|My Pipeline|Company Leads)$/i}).filter({visible:true}).first();
-   if (await inAppBack.isVisible()) await inAppBack.click();
-   else await page.goBack({waitUntil:'domcontentloaded'});
+   await page.getByRole('button',{name:'Back to leads',exact:true}).click();
    await expect(page).toHaveURL(register);
    console.log('PASS',actor.name,pool,'exact client, conversation load/save, and register return');
    await context.close();
