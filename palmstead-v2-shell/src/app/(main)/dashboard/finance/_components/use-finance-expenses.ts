@@ -134,7 +134,12 @@ export function useLogExpense(loggedBy: string | undefined, loggedByName: string
       });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-expenses"] }),
+    onSuccess: () => {
+      // The report lists pending items too. Refresh its existing authorized
+      // date ranges in the background without blocking the entry workflow.
+      void qc.invalidateQueries({ queryKey: ["report-expenses"] });
+      return qc.invalidateQueries({ queryKey: ["finance-expenses"] });
+    },
   });
 }
 
@@ -155,6 +160,10 @@ export function useDecideExpense() {
         .eq("id", input.expenseId);
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["finance-expenses"] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["report-expenses"] });
+      void qc.invalidateQueries({ queryKey: ["finance-overview"] });
+      return qc.invalidateQueries({ queryKey: ["finance-expenses"] });
+    },
   });
 }
