@@ -1,8 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { monthKey, shiftMonth, today } from "@/lib/palmstead/format";
+import { completeHomeRows, homeAccraMonth, homeCollectionTrend, homeCollectionsPeriod } from "./home-reporting-period";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
@@ -77,10 +78,8 @@ export function useOverviewLeads() {
     queryKey: ["homeOverview", staffKey, isManager, "leads"],
     enabled: Boolean(staffKey),
     queryFn: async () => {
-      const query = requireSupabase().from("leads").select("agent_key,grand_total,amt_paid,stage").is("deleted_at", null);
-      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
-      if (error) throw error;
-      return collectLeads((data ?? []) as LeadRow[]);
+      const query = requireSupabase().from("leads").select("agent_key,grand_total,amt_paid,stage", { count: "exact" }).is("deleted_at", null);
+      return collectLeads(completeHomeRows<LeadRow>(await (isManager ? query : query.eq("agent_key", staffKey!))));
     },
   });
 }
@@ -119,32 +118,42 @@ export function useOverviewComplaints() {
     queryKey: ["homeOverview", staffKey, isManager, "complaints"],
     enabled: Boolean(staffKey),
     queryFn: async () => {
-      const query = requireSupabase().from("complaints").select("status");
-      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
-      if (error) throw error;
-      return (data ?? []).filter((row) => row.status !== "Resolved").length;
+      const query = requireSupabase().from("complaints").select("status", { count: "exact" });
+      return completeHomeRows<{ status: string }>(await (isManager ? query : query.eq("agent_key", staffKey!)))
+        .filter((row) => row.status !== "Resolved").length;
     },
   });
 }
 
 export function useOverviewCollections() {
   const { staffKey, isManager } = useOverviewScope();
-  return useQuery({
-    queryKey: ["homeOverview", staffKey, isManager, "collections"],
+  const [period, setPeriod] = useState(homeAccraMonth);
+
+  useEffect(() => {
+    const sync = () => setPeriod(homeAccraMonth());
+    sync();
+    const tick = window.setInterval(sync, 30_000);
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
+
+  const query = useQuery({
+    queryKey: ["homeOverview", staffKey, isManager, "collections", period],
     enabled: Boolean(staffKey),
-    queryFn: async () => {
-      const months = Array.from({ length: 6 }, (_, i) => shiftMonth(today().slice(0, 7), i - 5));
-      const query = requireSupabase().from("payments").select("amount,payment_date").eq("status", "approved").gte("payment_date", `${months[0]}-01`);
-      const { data, error } = await (isManager ? query : query.eq("agent_key", staffKey!));
-      if (error) throw error;
-      const sums = new Map(months.map((month) => [month, 0]));
-      for (const row of data ?? []) {
-        const month = monthKey(row.payment_date);
-        if (sums.has(month)) sums.set(month, (sums.get(month) ?? 0) + Number(row.amount ?? 0));
-      }
-      return months.map((month) => sums.get(month) ?? 0);
+    queryFn: async ({ signal }) => {
+      const { from, through } = homeCollectionsPeriod(period);
+      const read = requireSupabase().from("payments").select("amount,payment_date", { count: "exact" })
+        .eq("status", "approved").gte("payment_date", from).lte("payment_date", through);
+      const result = await (isManager ? read : read.eq("agent_key", staffKey!)).abortSignal(signal);
+      return homeCollectionTrend(period, completeHomeRows<{ amount: number; payment_date: string }>(result));
     },
   });
+  return { ...query, period };
 }
 
 /** Analytics still needs the full overview; Home's widgets subscribe independently. */
@@ -171,7 +180,7 @@ export function useManagerOverview() {
           ...pipeline.data,
           byAgent: pipeline.byAgent,
           openComplaints: complaints.data,
-          collectedTrend: collections.data,
+          collectedTrend: collections.data.map((point) => point.collected),
           siteVisitsCount: visits.data,
         }
       : undefined;
