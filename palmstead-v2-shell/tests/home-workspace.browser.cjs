@@ -14,12 +14,15 @@ const modules={
   "react-dom":read("react-dom","cjs/react-dom.production.js"),
   "react-dom/client":read("react-dom","cjs/react-dom-client.production.js"),
   scheduler:read("scheduler","cjs/scheduler.production.js"),
-  "lucide-react":"module.exports={ChartNoAxesCombined:()=>null,LayoutDashboard:()=>null};",
+  "lucide-react":"module.exports={Bell:()=>null,CalendarDays:()=>null,ChartNoAxesCombined:()=>null,LayoutDashboard:()=>null,UserPlus:()=>null};",
   "next/link":`const React=require("react"); module.exports={__esModule:true, default:({onNavigate,prefetch,...props})=>React.createElement("a",{...props,onClick:e=>{
     if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return; onNavigate?.({preventDefault:()=>e.preventDefault()});
   }})};`,
   "next/navigation":`const React=require("react"); const sub=cb=>{window.addEventListener("popstate",cb);window.addEventListener("test-history",cb);return()=>{window.removeEventListener("popstate",cb);window.removeEventListener("test-history",cb);};};
      exports.useSearchParams=()=>new URLSearchParams(React.useSyncExternalStore(sub,()=>location.search));`,
+  "@/app/(main)/dashboard/_components/portal-route-link":'const R=require("react"); module.exports={__esModule:true,default:props=>R.createElement("a",props)};',
+  "@/lib/permissions/use-navigation-access":'exports.useNavigationAccess=()=>({data:{"operations.todos.view":true,"announcements.view":false}});',
+  "@/stores/auth/auth-store":'exports.useAuthStore=select=>select({profile:{name:"Fictional User",key:"fixture",role:window.fixtureManager?"manager":"agent",active:true}});',
   "./home-workspace.module.css":`module.exports={__esModule:true,default:${JSON.stringify(Object.fromEntries([...css.matchAll(/\.([a-zA-Z]\w*)/g)].map(([,key])=>[key,key])))}};`,
   app:ts.transpileModule(app,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText,
 };
@@ -29,17 +32,23 @@ const runtime=`const mods=${JSON.stringify(modules)}, memo={};function req(name)
     overview:el("h1",null,"Operations Tracker fixture"),
     sales:el("h1",null,"Company sales fixture")
   }));`;
-(async()=>{ for(const [width,scale] of [[320,2],[390,1],[1440,1]]) {
+(async()=>{ for(const [width,scale,manager] of [[320,2,false],[390,1,true],[1440,1,true]]) {
   const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage","--no-zygote","--single-process"]});
   try{
     const page=await browser.newPage({viewport:{width,height:930},reducedMotion:"reduce",serviceWorkers:"block"});
     await page.route("**/*",route=>route.request().url().startsWith("http://home.example.invalid/") ? route.fulfill({
       contentType:"text/html",
-      body:`<style>:root{font-size:${16*scale}px;--border:#ddd;--foreground:#111;--muted-foreground:#555;--ring:green;--primary:green;--muted:#eee}*{box-sizing:border-box}body{margin:0;padding:10px;font-family:system-ui}${css}</style><div id="root"></div><script>${runtime.replace(/<\/script/gi,"<\\/script")}</script>`
+      body:`<style>:root{font-size:${16*scale}px;--border:#ddd;--foreground:#111;--muted-foreground:#555;--ring:green;--primary:green;--muted:#eee}*{box-sizing:border-box}body{margin:0;padding:10px;font-family:system-ui}${css}</style><div id="root"></div><script>window.fixtureManager=${manager};${runtime.replace(/<\/script/gi,"<\\/script")}</script>`
     }) : route.abort());
     await page.goto("http://home.example.invalid/dashboard/default");
     const nav=page.getByRole("navigation",{name:"Home views"});
     const sales=nav.getByRole("link",{name:"Sales"});
+    await expect(page.getByRole("heading",{name:"Home",exact:true})).toBeVisible();
+    await expect(page.getByRole("link",{name:"Open schedule",exact:true})).toHaveAttribute("href","/dashboard/operations?view=schedule");
+    await expect(page.getByRole("link",{name:"Invite Team",exact:true})).toHaveCount(manager?1:0);
+    await expect(page.getByRole("link",{name:"Company announcements",exact:true})).toHaveCount(manager?1:0);
+    if(manager)await expect(page.getByRole("link",{name:"Invite Team",exact:true})).toHaveAttribute("href","/dashboard/settings/team#invite-staff");
+
     await expect(page.getByRole("heading",{name:"Operations Tracker fixture"})).toBeVisible();
     await sales.focus();
     await page.keyboard.press("Enter");
