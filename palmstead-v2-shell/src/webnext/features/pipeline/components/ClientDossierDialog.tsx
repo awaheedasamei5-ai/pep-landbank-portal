@@ -12,6 +12,10 @@ import { downloadBlob } from '../../../shared/lib/download';
 import { DossierArchiveError } from '../lib/clientDossierArchive';
 import { DOSSIER_SECTIONS, DossierReadError, prepareClientDossier, type DossierSectionId } from '../lib/clientDossier';
 
+const DOCUMENT_PACKET: DossierSectionId[] = ['identity', 'quotations', 'contracts', 'plots', 'payments'];
+const SECTION_ORDER: DossierSectionId[] = [...DOCUMENT_PACKET, 'kyc', 'conversations', 'schedule'];
+const orderedSections = SECTION_ORDER.map((id) => DOSSIER_SECTIONS.find((section) => section.id === id)!);
+
 export function ClientDossierDialog({ leadId }: { leadId: string }) {
   const profile = useSessionStore((state) => state.profile);
   if (!profile?.active) return null;
@@ -21,7 +25,7 @@ export function ClientDossierDialog({ leadId }: { leadId: string }) {
 function ClientDossierPanel({ leadId }: { leadId: string }) {
   const request = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<DossierSectionId[]>(['identity']);
+  const [selected, setSelected] = useState<DossierSectionId[]>(DOCUMENT_PACKET);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -31,7 +35,7 @@ function ClientDossierPanel({ leadId }: { leadId: string }) {
     request.current?.abort();
     request.current = null;
     setOpen(next);
-    setSelected(['identity']);
+    setSelected(DOCUMENT_PACKET);
     setBusy(false);
     setError('');
   }
@@ -79,12 +83,20 @@ function ClientDossierPanel({ leadId }: { leadId: string }) {
         <DialogHeader>
           <DialogTitle>Export this Pipeline record</DialogTitle>
           <DialogDescription>
-            Choose what to include in one confidential PDF for this exact client. Access is checked again before download.
+            The document packet starts with the client profile, then quotations, contracts, allocations, and payments. It includes only files your account can access.
           </DialogDescription>
         </DialogHeader>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={busy}
+            aria-pressed={selected.length === DOCUMENT_PACKET.length && DOCUMENT_PACKET.every((id) => selected.includes(id))}
+            onClick={() => { setError(''); setSelected(DOCUMENT_PACKET); }}>Document packet</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy}
+            aria-pressed={selected.length === 1 && selected[0] === 'identity'}
+            onClick={() => { setError(''); setSelected(['identity']); }}>Profile only</Button>
+        </div>
         <fieldset disabled={busy} className="space-y-1">
           <legend className="sr-only">PDF sections</legend>
-          {DOSSIER_SECTIONS.map(({ id, label, help }) => (
+          {orderedSections.map(({ id, label, help }) => (
             <label key={id} className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-2 hover:bg-muted/70">
               <input
                 type="checkbox"
@@ -105,7 +117,7 @@ function ClientDossierPanel({ leadId }: { leadId: string }) {
             </label>
           ))}
         </fieldset>
-        <p className="text-muted-foreground text-xs">Saved PDFs appear as reading copies after the summary and as unchanged file attachments when available. Original files may contain sensitive information. Personal notes and separate identity-document photos are excluded.</p>
+        <p className="text-muted-foreground text-xs">Saved originals appear in their matching section. Missing or unavailable files are marked, not recreated. Originals may contain sensitive information; KYC is optional.</p>
         {error && <p role="alert" className="font-medium text-destructive text-sm">{error}</p>}
         {busy && <p role="status" className="sr-only">Preparing the selected sections</p>}
         <DialogFooter>

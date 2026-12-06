@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium, expect } = require('@playwright/test');
-const { PDFDocument, StandardFonts } = require('pdf-lib');
+const { jsPDF } = require('jspdf');
 
 const origin = process.env.PALMSTEAD_PIPELINE_ORIGIN || 'http://127.0.0.1:21720';
 const api = process.env.PALMSTEAD_PIPELINE_API || 'http://127.0.0.1:21721';
@@ -19,7 +19,7 @@ const staff = { id: id(1), agent_key: 'fixture-archive-staff', name: 'Staff Fict
 const manager = { id: id(2), agent_key: 'fixture-archive-manager', name: 'Manager Fictional', role: 'manager', email: 'm@example.test', active: true };
 const target = {
   id: id(100), agent_key: staff.agent_key, name: 'Fictional Dossier Lead', contact: '0200000000', client_no: 'DEMO-001',
-  date_added: '2026-11-01', grand_total: 55000, amt_paid: 2000, address: 'Fictional Location',
+  date_added: '2026-11-01', plot_type: 'Half Plot', no_plots: 1.5, grand_total: 55000, amt_paid: 2000, address: 'Fictional Location',
   kyc: { nationality: 'Ghanaian', occupation: 'Modelmaker', idNumber: 'FIXTURE-GOV-ID-12345678' },
 };
 const sameName = { ...target, id: id(101), agent_key: 'fixture-other', contact: '0000000001' };
@@ -27,13 +27,19 @@ const company = { ...target, id: id(102), agent_key: 'company', name: 'Fictional
 const payment = { id: id(501), lead_id: target.id, payment_date: '2026-11-05', amount: 1000, status: 'approved', receipt_number: 'RCT-000001' };
 const second = { ...payment, id: id(502), payment_date: '2026-11-06', receipt_number: 'RCT-000002' };
 const noArchive = { ...payment, id: id(503), payment_date: '2026-11-07', receipt_number: 'RCT-000003' };
+const proofUpload = 'fixture-archive-staff/upload-record.pdf';
 const pending = { ...payment, id: id(504), payment_date: '2026-11-08', status: 'pending', receipt_number: 'RCT-000004' };
+const lastPaid = { ...payment, id: id(500), payment_date: '2026-11-21', amount: 1750, receipt_number: 'RCT-000005' };
+const allocation = { id: id(364), lead_id: target.id, status: 'Allocated', plot_number: 'TEST-102', created_at: '2026-11-02',
+  resolved_at: '2026-11-03', allocated_by: 'Fictional Approver', auth_doc_uploaded_by: staff.agent_key,
+  auth_doc_uploaded_at: '2026-11-03T08:00:00Z', auth_doc_photo_path: `${staff.agent_key}/${id(364)}.png` };
 const contractPath = `${target.id}/standard-${id(201)}.pdf`;
 const companyContractPath = `${company.id}/standard-${id(202)}.pdf`;
 const voidedPath = `${target.id}/standard-${id(203)}.pdf`;
 const quotePath = `${target.id}/Quotation_Dossier_Fixture_2026-11-10.pdf-1794339600000.pdf`;
 const receiptPath = `${payment.id}/receipt-${payment.receipt_number}.pdf`;
 const revisedReceiptPath = `${payment.id}/receipt-1794339600001.pdf`;
+const lastReceiptPath = `${lastPaid.id}/receipt-${lastPaid.receipt_number}.pdf`;
 const unavailableReceiptPath = `${second.id}/receipt-${second.receipt_number}.pdf`;
 const saved = (parent, index, pathname, date = '2026-11-10T08:00:00Z') =>
   ({ id: id(index), lead_id: parent.id, pdf_storage_path: pathname, generated_at: date, generated_by_name: 'Fictional issuer', voided_at: null });
@@ -51,19 +57,43 @@ const rows = {
     { id: id(311), lead_id: target.id, storage_path: quotePath, created_at: '2026-11-10T08:00:00Z', token: 'NEVER_EXPORT_TOKEN' },
     { id: id(312), lead_id: null, storage_path: 'walk-in/not-linked.pdf', created_at: '2026-11-09T08:00:00Z' },
   ],
-  payments: [payment, second, noArchive, pending],
+  plots: [{ id: id(361), lead_id: target.id, plot_number: 'TEST-102', plot_type: 'Half Plot', site: 'Fictional Enclave', status: 'Allocated' }],
+  allocation_requests: [allocation, { ...allocation, id: id(365), plot_number: 'UNVERIFIED-5',
+    auth_doc_photo_path: `${staff.agent_key}/${id(365)}.png` }],
+  payments: [lastPaid, { ...payment, receipt_proof_path: proofUpload }, second, noArchive, pending],
   receipt_share_links: [
     linked(payment.id, 321, receiptPath), linked(payment.id, 322, revisedReceiptPath),
-    linked(second.id, 323, unavailableReceiptPath), linked(pending.id, 324, `${pending.id}/receipt-${pending.receipt_number}.pdf`),
+    linked(lastPaid.id, 320, lastReceiptPath), linked(second.id, 323, unavailableReceiptPath), linked(pending.id, 324, `${pending.id}/receipt-${pending.receipt_number}.pdf`),
   ],
   lead_conversations: [{ id: id(401), lead_id: target.id, channel: 'In person', body: 'Fictional conversation for exact client only.', created_at: '2026-11-12T09:00:00Z' }],
 };
 
 async function makePdf(texts) {
-  const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  for (const label of texts) doc.addPage().drawText(label, { x: 40, y: 500, size: 20, font });
-  return Buffer.from(await doc.save());
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  const font = fs.readFileSync(path.join(__dirname, '../public/fonts/DejaVuSans-Dossier.ttf')).toString('base64');
+  doc.addFileToVFS('SyntheticSans.ttf', font);
+  doc.addFont('SyntheticSans.ttf', 'SyntheticSans', 'normal');
+  doc.setFont('SyntheticSans', 'normal');
+  const text = (content, x, y, size, color) => doc.setFontSize(size).setTextColor(color).text(content, x, y);
+  const teal = '#145457', ink = '#232E3A';
+  for (const [index, label] of texts.entries()) {
+    if (index) doc.addPage();
+    const title = label.includes('QUOTATION') ? 'Quotation' : label.includes('CONTRACT') ? 'Contract of sale' : label.includes('RECEIPT') ? 'Payment receipt' : 'Saved authorization sheet';
+    doc.setFillColor(teal).rect(0, 0, 210, 31, 'F');
+    text('FICTIONAL ENCLAVE  /  SYNTHETIC QA FIXTURE', 14, 13, 8, '#FFFFFF');
+    text(title, 14, 25, 22, '#FFFFFF');
+    text(label, 14, 45, 11, ink);
+    doc.setFillColor('#EEF6F6').rect(14, 56, 182, 39, 'F');
+    for (const [i, field] of ['Client record: Fictional Dossier Lead (DEMO-001)', 'Site: Fictional Enclave', 'Plot requirement: 3 half plots'].entries()) {
+      text(field, 19, 66 + i * 10, 11, ink);
+    }
+    doc.setDrawColor(teal).setLineWidth(0.4).line(14, 112, 196, 112);
+    text('Saved source content - demonstration only', 14, 122, 13, teal);
+    text('Fictional source pages illustrate the archived document position.', 14, 133, 10, ink);
+    text('No real person, transaction, authorization, or signature is represented.', 14, 142, 10, ink);
+    text('SYNTHETIC  /  NOT VALID FOR ISSUE', 14, 280, 8, teal);
+  }
+  return Buffer.from(doc.output('arraybuffer'));
 }
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -76,16 +106,20 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
     [`quotation-pdfs/${quotePath}`]: ['FICTIONAL QUOTATION ORIGINAL'],
     [`payment-receipts/${receiptPath}`]: ['FICTIONAL APPROVED RECEIPT ORIGINAL'],
     [`payment-receipts/${revisedReceiptPath}`]: ['FICTIONAL RECEIPT SAVED SECOND VERSION'],
+    [`payment-receipts/${lastReceiptPath}`]: ['FICTIONAL LATEST PAYMENT RECEIPT'],
   }));
   const bytes = new Map(await Promise.all([...assets].map(async ([key, labels]) => [key, await makePdf(labels)])));
+  const scanKey = `allocation-auth-docs/${allocation.auth_doc_photo_path}`;
+  const scanPdf = await makePdf(['FICTIONAL SAVED AUTHORIZATION SCAN', 'SAMPLE ONLY']);
+  bytes.set(scanKey, execFileSync('pdftoppm', ['-singlefile', '-png', '-r', '85', '-'], { input: scanPdf }));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-dossier-fixture-'));
   const browser = await chromium.launch({
     executablePath: process.env.PALMSTEAD_PIPELINE_CHROMIUM || undefined,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
   });
   const states = [
-    { role: 'manager', who: manager, lead: target, expected: [contractPath, quotePath, receiptPath, revisedReceiptPath] },
-    { role: 'staff', who: staff, lead: target, expected: [contractPath] },
+    { role: 'manager', who: manager, lead: target, expected: [contractPath, quotePath, allocation.auth_doc_photo_path, receiptPath, revisedReceiptPath, lastReceiptPath] },
+    { role: 'staff', who: staff, lead: target, expected: [contractPath, allocation.auth_doc_photo_path] },
     { role: 'identity', who: staff, lead: target, expected: [] },
     { role: 'company', who: manager, lead: company, expected: [companyContractPath] },
     { role: 'stale', who: manager, lead: target, expected: [] },
@@ -139,7 +173,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
               size: original.length, etag: hash(original), last_modified: '2026-11-10T08:00:00Z' });
           }
           downloads.push(key);
-          return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/pdf' }, body: original });
+          return route.fulfill({ status: 200, headers: { ...cors, 'content-type': key.endsWith('.png') ? 'image/png' : 'application/pdf' }, body: original });
         }
         const selected = (url.searchParams.get('select') ?? '').split(',');
         if (table === 'profiles' && url.searchParams.has('id')) return visible([who]);
@@ -162,7 +196,12 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
       if (role === 'identity') await exportTrigger.press('Enter');
       else await exportTrigger.click();
       const dialog = page.getByRole('dialog', { name: 'Export this Pipeline record' });
-      const selection = role === 'identity' ? [] : ['KYC details (sensitive)', 'Quotations', 'Contracts of sale', 'Conversations and service dates', 'Payments and receipts'];
+      const selection = role === 'identity' ? [] : ['KYC details (sensitive)', 'Quotations', 'Contracts of sale', 'Plots and allocations', 'Conversations and service dates', 'Payments and receipts'];
+      if (role === 'identity') {
+        for (const box of await dialog.getByRole('checkbox').all()) {
+          if ((await box.getAttribute('aria-labelledby')) !== 'client-pdf-label-identity') await box.uncheck();
+        }
+      }
       for (const label of selection) {
         await dialog.getByRole('checkbox', { name: label, exact: true }).check();
       }
@@ -179,6 +218,8 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         await download.saveAs(filename);
         const visibleText = execFileSync('pdftotext', ['-layout', filename, '-'], { encoding: 'utf8' });
         assert.match(visibleText, /Client dossier/);
+        assert.doesNotMatch(visibleText, /current saved commercial terms|saved document appendix/i);
+        assert.match(visibleText, /3 half plots/i);
         if (role === 'identity') {
           assert.doesNotMatch(visibleText, /Government ID numbers are masked|5678|KYC details|Saved document appendix/i);
           assert.equal(infoRequests.size, 0);
@@ -195,6 +236,19 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         if (role === 'manager') {
           assert.match(visibleText, /No exact receipt archive found for this payment/);
           assert.match(visibleText, /Access unavailable/);
+          assert.match(visibleText, /separate payment proof unavailable/i);
+          const pages = visibleText.split('');
+          function containing(text) { const found = pages.findIndex(page => page.includes(text)); assert.ok(found >= 0, text); return found; }
+          const ordered = [
+            'Fictional Dossier Lead', 'FICTIONAL QUOTATION ORIGINAL', 'FICTIONAL CONTRACT ORIGINAL PAGE 1',
+            'FICTIONAL CONTRACT ORIGINAL PAGE 2', 'Verified register extract', 'Saved authorization scan',
+            'FICTIONAL APPROVED RECEIPT ORIGINAL', 'FICTIONAL RECEIPT SAVED SECOND VERSION', 'FICTIONAL LATEST PAYMENT RECEIPT',
+            'Fictional conversation for exact client only.',
+          ].map(containing);
+          assert.ok(ordered.every((page,i) => !i || page > ordered[i-1]), `inline source order: ${ordered}`);
+          assert.match(pages[ordered[4]], /Approved plot\s+TEST-102/);
+          assert.match(pages[ordered[6]], /Receipt RCT-000001/);
+          assert.match(pages[ordered[8]], /Receipt RCT-000005/);
         }
         if (role === 'company') assert.match(visibleText, /No exact quotation archive found/);
         const out = path.join(tmp, role);
@@ -204,11 +258,13 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         const expectedKeys = [...bytes.keys()].filter(key => scenario.expected.some(part => key.endsWith(part)));
         assert.deepEqual(originals, expectedKeys.map(key => hash(bytes.get(key))).sort());
         assert.deepEqual(downloads.sort(), [...expectedKeys].sort(), 'exact authorized archive objects only');
-        for (const key of expectedKeys) for (const label of assets.get(key)) assert.ok(visibleText.includes(label), label);
+        for (const key of expectedKeys) for (const label of assets.get(key) ?? []) assert.ok(visibleText.includes(label), label);
         assert.ok(reads.filter(r => ['quotation_share_links', 'receipt_share_links'].includes(r.table))
           .every(r => !r.selected.includes('token') && !r.selected.includes('*')));
         if (role === 'staff') assert.ok(!reads.some(r => ['quotation_share_links', 'receipt_share_links'].includes(r.table)));
         assert.ok(!reads.some(r => r.payment === 'eq.' + pending.id));
+        assert.ok(!downloads.some(key => key.includes('payment-proofs') || key.includes(id(365))), 'no payment-proof bypass or unverified plot scan');
+        assert.doesNotMatch(visibleText, /upload-record\.pdf/);
         if (process.env.PALMSTEAD_DOSSIER_OUTPUT) {
           const label = `Palmstead-Fictional-Client-Dossier-${role}.pdf`;
           fs.copyFileSync(filename, path.join(process.env.PALMSTEAD_DOSSIER_OUTPUT, label));

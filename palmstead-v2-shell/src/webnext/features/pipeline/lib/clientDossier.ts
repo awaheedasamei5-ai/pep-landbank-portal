@@ -13,7 +13,16 @@ export const DOSSIER_SECTIONS = [
 ] as const;
 
 export type DossierSectionId = (typeof DOSSIER_SECTIONS)[number]['id'];
-export type DossierBlock = { title: string; detail?: string };
+export type DossierField = { label: string; value: string };
+export type DossierBlock = {
+  title: string;
+  detail?: string;
+  fields?: DossierField[];
+  /** Names refer only to files verified in this dossier, never guessed paths. */
+  documents?: string[];
+  notices?: string[];
+  sheet?: 'request' | 'plot';
+};
 export type DossierSection = { id: DossierSectionId; blocks: DossierBlock[] };
 export type ClientDossier = { leadId: string; clientName?: string; generatedAt: Date; sections: DossierSection[]; originals: DossierOriginal[] };
 type DataRow = Record<string, unknown>;
@@ -29,16 +38,14 @@ const PAGE_SIZE = 200;
 const MAX_TEXT = 400_000;
 
 const PLOTS: TableSpec = { table: 'plots', fields: 'site,plot_number,plot_type,status', detail: 'Plot records' };
-const ALLOCATIONS: TableSpec = { table: 'allocation_requests', fields: 'status,plot_number,created_at,resolved_at', detail: 'Allocation records' };
+const ALLOCATIONS: TableSpec = { table: 'allocation_requests', fields: 'status,plot_number,created_at,resolved_at,allocated_by,auth_doc_photo_path,auth_doc_uploaded_by,auth_doc_uploaded_at', detail: 'Allocation records' };
 const CONTRACTS: TableSpec = { table: 'contracts', fields: 'created_at,created_by_name,voided_at', detail: 'Contract issue records' };
 const GENERATIONS: TableSpec = { table: 'contract_generations', fields: 'generated_at,generated_by_name,template_version_id,version_number_snapshot,voided_at,pdf_storage_path', detail: 'Contract generation records' };
 const QUOTATIONS: TableSpec = { table: 'quotation_share_links', fields: 'created_at,storage_path', detail: 'Archived quotation records' };
 const CONVERSATIONS: TableSpec = { table: 'lead_conversations', fields: 'created_at,channel,body,next_action,next_action_date', detail: 'Shared conversations' };
 const ACTIVITIES: TableSpec = { table: 'activity_log', fields: 'created_at,action,method,outcome,follow,call_started_at,call_ended_at', detail: 'Contact activities' };
 const VISITS: TableSpec = { table: 'site_visits', fields: 'visit_date,visit_time,site,plot,status,attended,deleted_at', detail: 'Site visits' };
-const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number', detail: 'Payment ledger' };
-
-const CURRENT_TERMS = ['plot_type', 'no_plots', 'unit_price', 'discount', 'net_total', 'grand_total', 'payment_plan', 'deposit_target'];
+const PAYMENTS: TableSpec = { table: 'payments', fields: 'payment_date,amount,status,payment_method,receipt_number,receipt_proof_path', detail: 'Payment ledger' };
 
 function unavailable(detail: string): DossierReadError {
   return new DossierReadError(`${detail} could not be read completely. No PDF was saved. Try again or choose fewer sections.`);
@@ -154,10 +161,11 @@ function approvedReceipt(row: DataRow) {
   return row.status === 'approved' && value(row.receipt_number) !== undefined;
 }
 
-function archiveInventory(result: ArchiveResult): string {
+function archived(result?: ArchiveResult): Pick<DossierBlock, 'documents' | 'notices'> {
+  if (!result) return {};
   return result.kind === 'included'
-    ? `Original included as ${result.file.filename}; page copy follows the summary.`
-    : `Access unavailable. ${result.explanation}`;
+    ? { documents: [result.file.filename] }
+    : { notices: [`Access unavailable. ${result.explanation}`] };
 }
 
 function value(raw: unknown): string | undefined {
@@ -185,6 +193,25 @@ function date(raw: unknown): string | undefined {
   return `${new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Accra', dateStyle: 'medium', timeStyle: 'short' }).format(time)} GMT`;
 }
 
+function fieldValues(entries: Array<[string, unknown]>, includeMissing = false): DossierField[] {
+  return entries.flatMap(([label, raw]) => {
+    const text = value(raw);
+    return text === undefined && !includeMissing ? [] : [{ label, value: text ?? 'Not recorded' }];
+  });
+}
+
+/** The register stores full-plot equivalents, not a count of half-plot units.
+ * Missing/conflicting data stays unknown rather than silently assuming one plot. */
+function plotQuantity(lead: DataRow) {
+  const type = value(lead.plot_type);
+  const recorded = amount(lead.no_plots);
+  if (!type || recorded === undefined || recorded <= 0) return undefined;
+  if (type !== 'Full Plot' && type !== 'Half Plot') return undefined;
+  const count = recorded / (type === 'Half Plot' ? 0.5 : 1);
+  if (!Number.isSafeInteger(count)) return undefined;
+  return `${count} ${type.toLowerCase()}${count === 1 ? '' : 's'}`;
+}
+
 function fields(entries: Array<[string, unknown]>): string {
   return entries.map(([label, raw]) => `${label}: ${value(raw) ?? 'Not recorded'}`).join('\n');
 }
@@ -192,6 +219,20 @@ function fields(entries: Array<[string, unknown]>): string {
 const noRows = (what: string): DossierBlock => ({ title: `No ${what} visible for this account and client record` });
 const ascending = (rows: DataRow[], key: string) => [...rows].sort((a, b) =>
   String(a[key] ?? '').localeCompare(String(b[key] ?? '')) || String(a.id).localeCompare(String(b.id)));
+
+/** Confirmation writes comma-separated plot references and exact lead ownership.
+ * Never present offered/suggested plots or an ambiguous match as approved. */
+function confirmedPlots(row: DataRow, linkedPlots: DataRow[]): DataRow[] {
+  const references = value(row.plot_number)?.split(',').map((ref) => ref.trim().toLowerCase()).filter(Boolean) ?? [];
+  if (row.status !== 'Allocated' || !references.length || new Set(references).size !== references.length) return [];
+  const confirmed: DataRow[] = [];
+  for (const reference of references) {
+    const matches = linkedPlots.filter((plot) => value(plot.plot_number)?.toLowerCase() === reference);
+    if (matches.length !== 1 || matches[0].status !== 'Allocated') return [];
+    confirmed.push(matches[0]);
+  }
+  return confirmed;
+}
 
 function visitStatus(row: DataRow): unknown {
   if (row.deleted_at) return 'Canceled';
@@ -216,10 +257,9 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   const staff = await activeStaffId(db, signal);
   const columns = new Set(['id', 'agent_key']);
   const addColumns = (fields: string[]) => { for (const field of fields) columns.add(field); };
-  if (sections.has('identity')) addColumns(['name', 'contact', 'address', 'client_no', 'date_added']);
+  if (sections.has('identity')) addColumns(['name', 'contact', 'address', 'client_no', 'date_added', 'plot_type', 'no_plots']);
   if (sections.has('kyc')) addColumns(['kyc']);
   if (sections.has('plots')) addColumns(['plot_type', 'no_plots']);
-  if (sections.has('quotations')) addColumns(CURRENT_TERMS);
   if (sections.has('payments')) addColumns(['grand_total', 'amt_paid']);
   if (sections.has('schedule')) addColumns(['next_action', 'next_action_date']);
   const projection = [...columns].join(',');
@@ -264,6 +304,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   const generationIndexes = new Map<string, number>();
   const quoteIndexes = new Map<string, number>();
   const receiptIndexes = new Map<string, number>();
+  const allocationIndexes = new Map<string, number>();
   for (const generation of ascending(generations, 'generated_at')) {
     if (generation.voided_at || generation.pdf_storage_path == null) continue;
     generationIndexes.set(String(generation.id), candidates.length);
@@ -275,6 +316,12 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     candidates.push({ kind: 'quotation', parentId: leadId, path: quotation.storage_path,
       identifier: String(quotation.id), recordedAt: date(quotation.created_at) });
   }
+  for (const request of ascending(allocations, 'created_at')) {
+    if (!confirmedPlots(request, plots).length || !value(request.auth_doc_photo_path)) continue;
+    allocationIndexes.set(String(request.id), candidates.length);
+    candidates.push({ kind: 'allocationProof', parentId: String(request.id), path: request.auth_doc_photo_path,
+      archiveOwnerKey: request.auth_doc_uploaded_by, identifier: String(request.id), recordedAt: date(request.auth_doc_uploaded_at) });
+  }
   for (const payment of numberedPayments) {
     for (const receipt of ascending(receiptLinks.get(String(payment.id)) ?? [], 'created_at')) {
       if (receiptIndexes.has(String(receipt.id))) throw new DossierReadError('An archived receipt has conflicting records. No PDF was saved.');
@@ -284,50 +331,65 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     }
   }
   const archive = await readDossierArchives(db, candidates, signal);
-  const status = (indexes: Map<string, number>, id: unknown) => {
+  const at = (indexes: Map<string, number>, id: unknown) => {
     const index = indexes.get(String(id));
-    return index === undefined ? undefined : archiveInventory(archive.results[index]);
+    return index === undefined ? undefined : archive.results[index];
   };
   const build: Record<DossierSectionId, () => DossierBlock[]> = {
-    identity: () => [{ title: 'Recorded client information', detail: fields([['Name', lead.name], ['Contact', lead.contact], ['Address', lead.address],
-      ['Client number', lead.client_no], ['Added', date(lead.date_added)]]) }],
+    identity: () => [{ title: 'Client profile', fields: [
+      ...fieldValues([['Telephone', lead.contact], ['Plots requested', plotQuantity(lead)]], true),
+      ...fieldValues([['Client number', lead.client_no], ['Address', lead.address], ['Client since', date(lead.date_added)],
+        ...(!plotQuantity(lead) ? [['Recorded plot type', lead.plot_type], ['Recorded full-plot equivalents', lead.no_plots]] as Array<[string, unknown]> : [])]),
+    ] }],
     kyc: () => {
       const kyc = recordedKyc(lead.kyc);
-      return [{ title: 'Recorded due-diligence details', detail: [
-        'Sensitive internal information. Government ID numbers are masked; identity-document images are excluded.',
-        fields([...KYC_FIELDS.map(([label, key]): [string, unknown] => [label, kyc[key]]), ['ID number', safeKycId(kyc.idNumber)]]),
-      ].join('\n') }];
+      return [{ title: 'Recorded due-diligence details',
+        detail: 'Government ID numbers are masked; identity-document images are excluded.',
+        fields: fieldValues([...KYC_FIELDS.map(([label, key]): [string, unknown] => [label, kyc[key]]), ['ID number', safeKycId(kyc.idNumber)]]) }];
     },
-    plots: () => [
-      { title: 'Recorded plot requirements', detail: fields([['Type', lead.plot_type], ['Full-plot equivalents', lead.no_plots]]) },
-      ...(plots.length ? plots.map((row) => ({ title: `Linked plot | ${value(row.plot_number) ?? 'Number not recorded'}`,
-        detail: fields([['Site', row.site], ['Type', row.plot_type], ['Status', row.status]]) })) : [noRows('linked plots')]),
-      ...(allocations.length ? ascending(allocations, 'created_at').map((row) => ({ title: `Allocation request | ${value(row.status) ?? 'Status not recorded'}`,
-        detail: fields([['Plot numbers', row.plot_number], ['Requested', date(row.created_at)], ['Resolved', date(row.resolved_at)]]) })) : [noRows('allocation requests')]),
-    ],
-    quotations: () => [{ title: 'Current saved commercial terms', detail: [
-      fields([['Plan', lead.payment_plan], ['Full-plot equivalents', lead.no_plots], ['Recorded unit price', money(lead.unit_price)],
-        ['Discount', money(lead.discount)], ['Net total', money(lead.net_total)], ['Grand total', money(lead.grand_total)], ['Deposit target', money(lead.deposit_target)]]),
-      'These values are not a historical quotation or a new price offer.',
-    ].join('\n') },
-    ...(staff.role !== 'manager' ? [{ title: 'Access unavailable', detail: 'Only Management can retrieve archived quotation PDFs in this export.' }]
+    plots: () => {
+      const covered = new Set<string>();
+      const requests = ascending(allocations, 'created_at').map((row): DossierBlock => {
+        const confirmed = confirmedPlots(row, plots);
+        confirmed.forEach((plot) => covered.add(String(plot.id)));
+        const descriptor = (plot: DataRow) => [value(plot.plot_type), value(plot.site)].filter(Boolean).join(' / ');
+        return {
+          title: 'Allocation request', sheet: 'request',
+          fields: [
+            ...fieldValues([['Recorded status', row.status], [confirmed.length ? 'Approved plot' : 'Recorded plot reference', row.plot_number],
+              ['Requested', date(row.created_at)], ['Resolved', date(row.resolved_at)], ['Allocated by', row.allocated_by]], true),
+            ...fieldValues(confirmed.map((plot) => [`Plot ${value(plot.plot_number)} - details`, descriptor(plot)])),
+          ],
+          ...archived(at(allocationIndexes, row.id)),
+          ...(!allocationIndexes.has(String(row.id)) && row.status === 'Allocated' ? {
+            notices: [confirmed.length ? 'No exact authorization scan is linked.' : 'Current approved plot could not be corroborated against the linked register.'],
+          } : {}),
+        };
+      });
+      const otherPlots = ascending(plots, 'plot_number').filter((plot) => !covered.has(String(plot.id)));
+      return [
+        ...(requests.length ? requests : [noRows('allocation requests')]),
+        ...otherPlots.map((row): DossierBlock => ({
+          title: 'Linked plot register entry', sheet: 'plot',
+          fields: fieldValues([['Plot number', row.plot_number], ['Site', row.site], ['Type', row.plot_type], ['Register status', row.status]], true),
+        })),
+        ...(!plots.length ? [noRows('linked plots')] : []),
+      ];
+    },
+    quotations: () => staff.role !== 'manager'
+      ? [{ title: 'Access unavailable', detail: 'Only Management can retrieve archived quotation PDFs in this export.' }]
       : archivedQuotes.length ? ascending(archivedQuotes, 'created_at').map((row) => ({
-        title: `Quotation archive | ${date(row.created_at) ?? 'Date not recorded'}`,
-        detail: status(quoteIndexes, row.id),
-      })) : [{ title: 'No exact quotation archive found', detail: 'Only saved PDF files linked to this exact record can be included. A downloaded or walk-in quotation is not matched by name.' }]),
-    ],
-    contracts: () => [
-      { title: 'Issue history and saved PDFs', detail: 'Issue and generation records may refer to the same document. Saved files do not establish whether an agreement was signed. Voided files are excluded.' },
-      ...(contracts.length ? ascending(contracts, 'created_at').map((row) => ({ title: row.voided_at ? 'Contract issue record | Voided' : 'Contract issue record',
-        detail: fields([['Recorded', date(row.created_at)], ['Recorded by', row.created_by_name],
-          ...(row.voided_at ? [['Voided', date(row.voided_at)]] as Array<[string, unknown]> : [])]) })) : [noRows('issue records')]),
-      ...(generations.length ? ascending(generations, 'generated_at').map((row) => ({ title: row.voided_at ? 'Generation record | Voided' : 'Generation record',
-        detail: [
-          fields([['Generated', date(row.generated_at)], ['Generated by', row.generated_by_name], ['Template version', row.version_number_snapshot],
-            ...(row.voided_at ? [['Voided', date(row.voided_at)]] as Array<[string, unknown]> : [])]),
-          row.voided_at ? 'Not included: voided generation.' : status(generationIndexes, row.id) ?? 'No PDF archive is linked to this generation.',
-        ].join('\n') })) : [noRows('generation records')]),
-    ],
+        title: 'Quotation original', ...archived(at(quoteIndexes, row.id)),
+      })) : [{ title: 'No exact quotation archive found', detail: 'No original quotation is linked to this client record.' }],
+    contracts: () => {
+      const visible = ascending(generations, 'generated_at').filter((row) => !row.voided_at);
+      return visible.length ? visible.map((row) => {
+        const result = at(generationIndexes, row.id);
+        return result ? { title: 'Contract original', ...archived(result) }
+          : { title: 'Contract original unavailable', detail: 'No saved original is linked to this generation.' };
+      }) : [{ title: 'No contract original available',
+        detail: contracts.some((row) => !row.voided_at) ? 'An issue record exists, but no saved original is linked.' : undefined }];
+    },
     conversations: () => [
       { title: 'Shared conversation history', detail: 'Dates are recording times; they do not independently verify that a call connected. Personal notes and earlier unstructured lead notes are excluded.' },
       ...(conversations.length ? ascending(conversations, 'created_at').map((row) => ({ title: `${value(row.channel) ?? 'Conversation'} | recorded ${date(row.created_at) ?? 'date not recorded'}`,
@@ -345,22 +407,24 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
       ...(visits.length ? visitBlocks(visits) : [noRows('site visits')]),
       { title: 'Payment forecasts not included', detail: 'Refer to the signed agreement for payment terms.' },
     ],
-    payments: () => [
-      { title: 'Payment ledger and existing receipt references',
-        detail: [fields([['Recorded lead total', money(lead.grand_total)], ['Recorded paid amount', money(lead.amt_paid)]]),
-          'Shown entries are limited to your access. Only approved payments with a recorded receipt number can have a receipt attached. A saved PDF does not prove delivery.'].join('\n') },
-      ...(payments.length ? ascending(payments, 'payment_date').map((row) => {
-        const links = ascending(receiptLinks.get(String(row.id)) ?? [], 'created_at');
-        return { title: `${money(row.amount) ?? 'Amount not recorded'} | ${value(row.status) ?? 'Status not recorded'}`,
-          detail: [
-            fields([['Payment date', date(row.payment_date)], ['Method', row.payment_method],
-              ...(row.status === 'approved' ? [['Existing receipt number', row.receipt_number]] as Array<[string, unknown]> : [])]),
-            ...(approvedReceipt(row) ? staff.role !== 'manager' ? ['Access unavailable: only Management can retrieve archived receipt PDFs.']
-              : links.length ? links.map((link) => `Saved ${date(link.created_at) ?? 'at an unknown date'} | ${status(receiptIndexes, link.id)}`)
-                : ['No exact receipt archive found for this payment. The receipt number alone is not an original document.'] : []),
-          ].join('\n') };
-        }) : [noRows('payments')]),
-    ],
+    payments: () => payments.length ? ascending(payments, 'payment_date').map((row) => {
+      const links = ascending(receiptLinks.get(String(row.id)) ?? [], 'created_at');
+      const receipt = row.status === 'approved' ? value(row.receipt_number) : undefined;
+      const results = links.map((link) => archived(at(receiptIndexes, link.id)));
+      return {
+        title: receipt ? `Receipt ${receipt}` : 'Payment record',
+        fields: fieldValues([['Payment date', date(row.payment_date)], ['Amount', money(row.amount)],
+          ['Method', row.payment_method], ['Status', row.status]], true),
+        documents: results.flatMap((item) => item.documents ?? []),
+        notices: [
+          ...results.flatMap((item) => item.notices ?? []),
+          ...(value(row.receipt_proof_path) ? ['A separate payment-proof upload is recorded but unavailable in this export.'] : []),
+          ...(approvedReceipt(row) ? staff.role !== 'manager' ? ['Only Management can retrieve archived receipt PDFs.']
+            : !links.length ? ['No exact receipt archive found for this payment.'] : [] : ['No issued receipt is recorded for this payment.']),
+        ],
+      };
+    }) : [noRows('payments')],
+
   };
 
   const dossier: ClientDossier = {
@@ -370,7 +434,9 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     sections: DOSSIER_SECTIONS.filter(({ id }) => sections.has(id)).map(({ id }) => ({ id, blocks: build[id]() })),
     originals: archive.results.flatMap((item) => item.kind === 'included' ? [item.file] : []),
   };
-  if (dossier.sections.flatMap((section) => section.blocks).reduce((sum, block) => sum + block.title.length + (block.detail?.length ?? 0), 0) > MAX_TEXT) {
+  if (dossier.sections.flatMap((section) => section.blocks).reduce((sum, block) => sum + block.title.length + (block.detail?.length ?? 0)
+    + (block.fields ?? []).reduce((length, field) => length + field.label.length + field.value.length, 0)
+    + (block.notices ?? []).reduce((length, notice) => length + notice.length, 0), dossier.clientName?.length ?? 0) > MAX_TEXT) {
     throw new DossierReadError('The selected text is too large for one export. No partial PDF was saved. Choose fewer sections.');
   }
 
@@ -388,14 +454,17 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
       }
       const currentGenerations = sections.has('contracts') ? await readLinked(db, leadId, GENERATIONS, signal) : [];
       const currentQuotes = sections.has('quotations') && staff.role === 'manager' ? await readLinked(db, leadId, QUOTATIONS, signal) : [];
-      const currentPayments = sections.has('payments') && staff.role === 'manager' ? await readLinked(db, leadId, PAYMENTS, signal) : [];
+      const currentPayments = sections.has('payments') ? await readLinked(db, leadId, PAYMENTS, signal) : [];
+      const currentAllocations = sections.has('plots') ? await readLinked(db, leadId, ALLOCATIONS, signal) : [];
+      const currentPlots = sections.has('plots') ? await readLinked(db, leadId, PLOTS, signal) : [];
       const latestLinks = new Map<string, DataRow[]>();
       const same = (oldRows: DataRow[], newRows: DataRow[], keys: string[]) =>
         oldRows.length === newRows.length && oldRows.every((row, i) => keys.every((key) => row[key] === newRows[i][key]));
       if (!same(generations, currentGenerations, ['id', 'voided_at', 'pdf_storage_path', 'template_version_id', 'version_number_snapshot'])
         || !same(archivedQuotes, currentQuotes, ['id', 'created_at', 'storage_path'])
-        || (sections.has('payments') && staff.role === 'manager' &&
-          !same(payments, currentPayments, ['id', 'payment_date', 'amount', 'status', 'receipt_number']))) {
+        || !same(payments, currentPayments, ['id', 'payment_date', 'amount', 'status', 'payment_method', 'receipt_number', 'receipt_proof_path'])
+        || !same(allocations, currentAllocations, ['id', 'status', 'plot_number', 'created_at', 'resolved_at', 'allocated_by', 'auth_doc_photo_path', 'auth_doc_uploaded_by', 'auth_doc_uploaded_at'])
+        || !same(plots, currentPlots, ['id', 'site', 'plot_number', 'plot_type', 'status'])) {
         throw new DossierReadError('The document or payment records changed while preparing the PDF. Please try again.');
       }
       if (staff.role === 'manager') await fillReceipts(latestLinks, numberedPayments);

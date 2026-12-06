@@ -12,6 +12,9 @@ const b={id:id(2),agent_key:'fixture-b',name:'Staff B',role:'agent',email:'b@exa
 const m={id:id(3),agent_key:'fixture-m',name:'Manager M',role:'manager',email:'m@example.test',active:true};
 const actors=[a,b,m];
 const picked=process.env.PALMSTEAD_PIPELINE_ACTOR;
+const profileNavigation=process.env.PALMSTEAD_PIPELINE_NAV_PROFILE==='1';
+const expectOverlap=process.env.PALMSTEAD_PIPELINE_NAV_EXPECT_OVERLAP==='1';
+const sleep=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
 const rows=[
   {id:id(101),name:'Aster Development',agent_key:a.agent_key,grand_total:65000,amt_paid:25000},
   {id:id(102),name:'Aster Development',agent_key:b.agent_key,grand_total:42000,amt_paid:8000},
@@ -25,11 +28,12 @@ const rows=[
  const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_PIPELINE_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking']});
  try{
  for(const actor of picked?actors.filter(actor=>actor.agent_key===picked):[a,m,b]){
-  const context=await browser.newContext({viewport:actor===m?{width:1440,height:960}:{width:390,height:844},serviceWorkers:'block',reducedMotion:'reduce'});
+  const context=await browser.newContext({viewport:actor===m?{width:1440,height:960}:{width:390,height:844},serviceWorkers:'block',reducedMotion:profileNavigation?'no-preference':'reduce'});
   const exp=Math.floor(Date.now()/1000)+3600;
   const token=['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({exp,sub:actor.id,role:'authenticated'})).toString('base64url'),'local-only'].join('.');
   const session={access_token:token,refresh_token:'local-only',token_type:'bearer',expires_in:3600,expires_at:exp,user:{id:actor.id,email:actor.email,app_metadata:{},user_metadata:{},role:'authenticated',aud:'authenticated'}};
   const reads=[];
+  let timing=null;
   await context.addInitScript(({session,actor})=>{
    localStorage.setItem('sb-127-auth-token',JSON.stringify(session));
    localStorage.setItem('palmstead_v2_session',JSON.stringify({state:{profile:{key:actor.agent_key,name:actor.name,role:actor.role,active:true}},version:0}));
@@ -37,7 +41,13 @@ const rows=[
   await context.routeWebSocket(u=>u.hostname==='127.0.0.1'&&u.port===new URL(api).port,s=>s.close());
   await context.route('**/*',async route=>{
    const req=route.request(), url=new URL(req.url());
-   if(url.origin===origin) return req.method()==='GET'||req.method()==='HEAD'?route.continue():route.abort();
+   if(url.origin===origin){
+    if(timing && url.pathname===timing.path && req.headers().rsc==='1'){
+     timing.route.push({started:Date.now()});
+     await sleep(280);
+    }
+    return req.method()==='GET'||req.method()==='HEAD'?route.continue():route.abort();
+   }
    if(url.origin!==api)return route.abort();
    const cors={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,PATCH,OPTIONS','access-control-expose-headers':'content-range'};
    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
@@ -54,7 +64,23 @@ const rows=[
     return send(part,200,{'content-range':(part.length?offset+'-'+(offset+part.length-1):'*')+'/'+total});
    };
    if(table==='profiles')return req.headers().accept?.includes('vnd.pgrst.object')?send(actor):visible(url.searchParams.has('id')?[actor]:actors);
-   if(table==='leads')return visible(rows.filter(r=>!r.deleted_at&&(!owner||owner==='eq.'+r.agent_key)&&(!exact||exact==='eq.'+r.id)));
+   if(table==='leads'){
+    if(timing?.shared && !exact && owner==='eq.company'){
+     timing.lead.push({started:Date.now(),owner});
+     await sleep(320);
+    }
+    if(timing?.leadId && exact==='eq.'+timing.leadId){
+     const event={started:Date.now(),owner};
+     timing.lead.push(event);
+     await sleep(320);
+     event.responded=Date.now();
+    }
+    return visible(rows.filter(r=>!r.deleted_at&&(!owner||owner==='eq.'+r.agent_key)&&(!exact||exact==='eq.'+r.id)));
+   }
+   if(table==='payments'&&timing&&leadId==='eq.'+timing.leadId){
+    timing.payments.push(Date.now());
+    await sleep(180);
+   }
    if(table==='payments')return visible(rows.filter((row)=>row.amt_paid && row.id && (!leadId || leadId.includes(row.id))).map((row,i)=>({
     id:id(200+i), lead_id:row.id, agent_key:row.agent_key, amount:row.amt_paid, payment_date:'2026-12-03', status:'approved', client_name:row.name,
    })));
@@ -94,6 +120,97 @@ const rows=[
   const search=page.getByRole('searchbox',{name:'Search leads by name or contact'});
   await search.fill(own.name);
   const recordLink=actor===m ? page.getByRole('row').filter({hasText:own.contact}).getByRole('button',{name:own.name,exact:true}) : page.getByRole('button',{name:own.name,exact:true});
+  if(profileNavigation){
+   async function measure(register, target, button, path, owner, detailPaymentsAllowed){
+    await expect(button).toBeVisible();
+    timing={path,leadId:target.id,route:[],lead:[],payments:[]};
+    await page.evaluate(({name})=>{
+     window.__clientNavigationMarks={};
+     document.addEventListener('click',()=>{
+      const marks=window.__clientNavigationMarks;
+      marks.click=Date.now();
+      const observer=new MutationObserver(()=>{
+       const headings=[...document.querySelectorAll('h1')];
+       const loading=headings.find(node=>node.textContent==='Opening client record');
+       if(loading && !marks.opening) marks.opening=Date.now();
+       const verified=headings.find(node=>node.textContent===name);
+       if(!verified)return;
+       marks.data=Date.now();
+       marks.animationCssMs=parseFloat(getComputedStyle(verified.closest('section')).animationDuration)*1000;
+       observer.disconnect();
+      });
+      observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+     },{once:true,capture:true});
+    },{name:target.name});
+    await button.click();
+    await expect(page).toHaveURL(origin+path);
+    const workspace=page.getByRole('region',{name:target.name,exact:true});
+    await expect(workspace.getByRole('heading',{name:target.name,exact:true})).toBeVisible();
+    await expect(workspace.locator('header').first().getByText(target.contact,{exact:true})).toBeVisible();
+    await expect.poll(()=>page.evaluate(()=>window.__clientNavigationMarks.data)).toBeTruthy();
+    // Count until the settled Overview, before selecting the Payments tab.
+    await page.waitForTimeout(80);
+    const beforePayments=timing.payments.length;
+    await workspace.getByRole('tab',{name:'Payments',exact:true}).click();
+    if(detailPaymentsAllowed) await expect.poll(()=>timing.payments.length).toBe(1);
+    else if(expectOverlap) await expect(workspace.getByRole('heading',{name:'Payment summary'})).toBeVisible();
+    const marks=await page.evaluate(()=>window.__clientNavigationMarks);
+    const offsets=(events)=>events.map(event=>event.started-marks.click);
+    const report={actor:actor.agent_key,workspace:register,routeStart:offsets(timing.route),drawerShell:marks.opening?marks.opening-marks.click:null,exactLeadStart:offsets(timing.lead),verifiedLead:marks.data-marks.click,animationCssMs:marks.animationCssMs,paymentsBeforeTab:beforePayments,paymentRequests:timing.payments.length};
+    assert.equal(timing.lead.length,1,JSON.stringify(report));
+    assert.equal(timing.lead[0].owner,owner);
+    assert.equal(timing.route.length,1,JSON.stringify(report));
+    if(expectOverlap){
+     assert.ok(timing.lead[0].started < timing.lead[0].responded,JSON.stringify(report));
+     assert.ok(timing.lead[0].started < timing.route[0].started + 280,JSON.stringify(report));
+     assert.equal(beforePayments,0,JSON.stringify(report));
+     assert.equal(timing.payments.length, detailPaymentsAllowed?1:0,JSON.stringify(report));
+    }
+    console.log('NAV_PROFILE '+JSON.stringify(report));
+    timing=null;
+    await workspace.getByRole('button',{name:'Back to leads'}).click();
+    await expect(page).toHaveURL(origin+'/dashboard/'+register);
+    await expect(button).toBeFocused();
+   }
+   await measure('pipeline',own,recordLink,'/dashboard/pipeline/'+own.id,actor===m?null:'eq.'+actor.agent_key,true);
+   if(actor!==b){
+    const company=rows[2];
+    // Separately time one real shell sidebar navigation. A verified
+    // client row is a different milestone from the committed register shell.
+    if(actor===m){
+     timing={path:'/dashboard/company-leads',shared:true,route:[],lead:[],payments:[]};
+     const sidebar=page.locator('a[href="/dashboard/company-leads"]').filter({visible:true}).first();
+     await expect(sidebar).toBeVisible();
+     await page.evaluate((name)=>{
+      document.addEventListener('click',()=>{
+       const marks={click:Date.now()};
+       window.__sharedNavigationMarks=marks;
+       const observer=new MutationObserver(()=>{
+        const heading=[...document.querySelectorAll('h1,h2')].find(node=>node.textContent?.trim().toLowerCase()==='company leads');
+        if(heading && !marks.shell) marks.shell=Date.now();
+        const row=[...document.querySelectorAll('button[data-client-entry]')].find(node=>node.textContent?.trim()===name && node.getClientRects().length);
+        if(!row)return;
+        marks.data=Date.now();
+        observer.disconnect();
+       });
+       observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+      },{once:true,capture:true});
+     },company.name);
+     await sidebar.click();
+     await expect(page).toHaveURL(origin+'/dashboard/company-leads');
+     await expect.poll(()=>page.evaluate(()=>window.__sharedNavigationMarks?.data)).toBeTruthy();
+     const marks=await page.evaluate(()=>window.__sharedNavigationMarks);
+     console.log('NAV_SHARED_PROFILE '+JSON.stringify({
+      actor:actor.agent_key,routeStart:timing.route.map(event=>event.started-marks.click),shell:marks.shell?marks.shell-marks.click:null,
+      listReadStart:timing.lead.map(event=>event.started-marks.click),verifiedRow:marks.data-marks.click,
+     }));
+     timing=null;
+    } else await page.goto(origin+'/dashboard/company-leads',{timeout:70000,waitUntil:'domcontentloaded'});
+    await measure('company-leads',company,page.getByRole('button',{name:company.name,exact:true}),'/dashboard/company-leads/'+company.id,'eq.company',actor===m);
+   }
+   await context.close();
+   continue;
+  }
   await recordLink.click({timeout:20000});
   await expect(page).toHaveURL(origin+'/dashboard/pipeline/'+own.id);
   const record=page.getByRole('region',{name:own.name,exact:true});
