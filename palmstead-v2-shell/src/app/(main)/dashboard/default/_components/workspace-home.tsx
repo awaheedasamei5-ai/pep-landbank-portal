@@ -66,7 +66,7 @@ export function WorkspaceHome() {
         </div>
         <div className={`flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6 ${desktop.greeting}`}>
           <div>
-            <h1 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h1>
+            <h2 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h2>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
               {profile?.role === "manager" ? "Review the team and open the work that needs attention." : "Your next tasks, client visits and company updates are here."}
             </p>
@@ -204,5 +204,3 @@ export function CompanyUpdates() {
     </CardContent>
   </Card>;
 }
-
-
