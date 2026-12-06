@@ -128,6 +128,7 @@ try {
       ('${leads.archived}','Archived','alpha',4,now());
   `);
   await db.exec(await readFile(new URL('../docs/prototypes/private-pipeline-quotation-archive.sql', import.meta.url), 'utf8'));
+  await run('insert into app_quotation_private.pilot_access values ($1,$2),($3,$2),($3,$4)', [people.manager, leads.own, people.manager2, leads.company]);
   for (const actor of [people.staff, people.inactive, people.unlinked, null, people.staff2]) {
     await as(actor, actor ? 'authenticated' : 'anon');
     await assert.rejects(() => reserve(expectedArgs(draft(31, one, { actor_id: actor }))), { code: '42501' });

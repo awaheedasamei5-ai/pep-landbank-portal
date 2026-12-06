@@ -127,6 +127,15 @@ export async function savePreparedQuotationOriginal(db: SupabaseClient, draft: Q
 }
 
 /** Exact, role-scoped metadata only, suitable for a dossier manifest. */
+export async function canUsePrivateQuotationPilot(db: SupabaseClient, leadId: string, signal: AbortSignal) {
+  assertExactLeadId(leadId);
+  signal.throwIfAborted();
+  const { data, error } = await db.rpc('can_use_pipeline_quotation_pilot', { p_lead_id: leadId }).abortSignal(signal);
+  signal.throwIfAborted();
+  if (error || typeof data !== 'boolean') throw new Error('Could not verify quotation pilot access.');
+  return data;
+}
+
 export async function listArchivedLeadQuotations(db: SupabaseClient, leadId: string, signal: AbortSignal) {
   assertExactLeadId(leadId);
   signal.throwIfAborted();

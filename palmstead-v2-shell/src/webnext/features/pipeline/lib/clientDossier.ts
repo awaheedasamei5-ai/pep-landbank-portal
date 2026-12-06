@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readDossierArchives, type ArchiveCandidate, type ArchiveResult, type DossierOriginal } from './clientDossierArchive';
-import { privateQuotationArchiveEnabled, listArchivedLeadQuotations, readArchivedLeadQuotation } from '../../quotation/lib/privateQuotationArchive';
+import { privateQuotationArchiveEnabled, canUsePrivateQuotationPilot, listArchivedLeadQuotations, readArchivedLeadQuotation } from '../../quotation/lib/privateQuotationArchive';
 
 export const DOSSIER_SECTIONS = [
   { id: 'identity', label: 'Identity and address', help: 'Client name, contact and recorded address' },
@@ -268,7 +268,11 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   requireLeadScope(lead, staff);
 
   const mayReadQuotations = sections.has('quotations') && staff.role === 'manager';
-  const usePrivateQuotations = mayReadQuotations && privateQuotationArchiveEnabled;
+  const usePrivateQuotations = mayReadQuotations && privateQuotationArchiveEnabled
+    && await canUsePrivateQuotationPilot(db, leadId, signal).catch(() => {
+      signal.throwIfAborted();
+      throw new DossierReadError('Quotation access could not be verified. No PDF was saved. Retry or deselect Quotations.');
+    });
   const readPrivateQuoteInventory = () => listArchivedLeadQuotations(db, leadId, signal).catch(() => {
     signal.throwIfAborted();
     throw new DossierReadError('The quotation archive could not be verified. No PDF was saved. Retry or deselect Quotations.');

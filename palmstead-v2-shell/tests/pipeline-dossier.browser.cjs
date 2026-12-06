@@ -166,6 +166,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         if (table === 'has_permission') return json(who.role === 'manager');
         if (privateMode && table === 'ai-insights') return json({ message: 'Unrelated shell provider disabled in fixture' }, 503);
         if (table === 'profiles' && req.method() === 'PATCH' && Object.keys(req.postDataJSON() ?? {}).join() === 'last_seen_at') return route.fulfill({ status: 204, headers: cors });
+        if (privateMode && table === 'can_use_pipeline_quotation_pilot') {
+          return json(role === 'manager');
+        }
         if (privateMode && table === 'private-quotation-original' && req.postDataJSON()?.operation === 'save') {
           assert.equal(who.role, 'manager');
           assert.equal(req.method(), 'POST');
@@ -234,10 +237,10 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
       page.on('download', () => { attemptedDownload = true; });
       await page.goto(`${origin}/dashboard/${role === 'company' ? 'company-leads' : 'pipeline'}/${lead.id}`, { timeout: 90000 });
       await expect(page.getByRole('heading', { name: lead.name, exact: true })).toBeVisible({ timeout: 25000 });
-      if (privateMode && ['manager', 'staff'].includes(role)) {
+      if (privateMode && ['manager', 'staff', 'company'].includes(role)) {
         await page.getByRole('tab', { name: 'Documents' }).click();
         const save = page.getByRole('button', { name: 'Save original quotation', exact: true });
-        if (role === 'staff') {
+        if (role !== 'manager') {
           await expect(save).toHaveCount(0);
           assert.deepEqual(saveCalls, []);
         } else {
@@ -345,7 +348,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         }
       }
       if (privateMode) {
-        assert.ok(!reads.some(r => r.table === 'quotation_share_links'), 'flag-on never falls through to legacy quotation storage');
+        if (role === 'manager') assert.ok(!reads.some(r => r.table === 'quotation_share_links'), 'pilot original is not replaced by legacy storage');
         assert.deepEqual(extraWrites, [], 'new preview/save/dossier never writes to Vault, SMS, or any other service');
         if (role === 'manager') assert.deepEqual(privateReads, [
           'list_pipeline_quotation_versions', 'private-quotation-original', 'list_pipeline_quotation_versions',

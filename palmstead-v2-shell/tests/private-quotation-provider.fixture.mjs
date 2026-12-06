@@ -36,13 +36,14 @@ async function createActor(role) {
 try {
  assert.equal(sql("select to_regclass('public.profiles') is null and to_regclass('public.leads') is null;"),'t','Refusing a non-fresh database.');
  const manager=await createActor('manager'), staff=await createActor('staff');
+ const outside=await createActor('second-manager');
  const lead=crypto.randomUUID(), otherLead=crypto.randomUUID(), request=crypto.randomUUID();
  sql(`
  create table public.profiles(id uuid primary key, agent_key text, role text, active boolean);
  create table public.leads(id uuid primary key, agent_key text, version integer, deleted_at timestamptz);
- insert into public.profiles values (:'manager','fixture-manager','manager',true),(:'staff','fixture-owner','agent',true);
+ insert into public.profiles values (:'manager','fixture-manager','manager',true),(:'staff','fixture-owner','agent',true),(:'outside','fixture-second-manager','manager',true);
  insert into public.leads values (:'lead','fixture-owner',7,null),(:'other','fixture-other',4,null);
- `,['-v','manager='+manager.id,'-v','staff='+staff.id,'-v','lead='+lead,'-v','other='+otherLead]);
+ `,['-v','manager='+manager.id,'-v','staff='+staff.id,'-v','outside='+outside.id,'-v','lead='+lead,'-v','other='+otherLead]);
  sql(readFileSync(new URL('../docs/prototypes/private-pipeline-quotation-archive.sql',import.meta.url),'utf8'));
  // Include a permissive policy like ones that can coexist on a shared project.
  // The archive's restrictive policy must still hold.
@@ -64,6 +65,15 @@ try {
  const deniedSave=await call(staff,{...payload,actor_id:staff.id});
  assert.equal(deniedSave.status,403);
  assert.equal(sql('select count(*) from app_quotation_private.versions;'),'0');
+ assert.equal((await call(manager,payload)).status,403,'Empty pilot scope must keep saves off.');
+ sql("insert into app_quotation_private.pilot_access values (:'manager',:'lead');",['-v','manager='+manager.id,'-v','lead='+lead]);
+ const canUse = (actor,id=lead)=>fetch(url+'/rest/v1/rpc/can_use_pipeline_quotation_pilot',{
+   method:'POST',headers:headers(anon,actor.token),body:JSON.stringify({p_lead_id:id})
+ }).then(async res=>{assert.equal(res.ok,true);return res.json();});
+ assert.equal(await canUse(manager),true);
+ assert.equal(await canUse(manager,otherLead),false);
+ assert.equal(await canUse(outside),false);
+ assert.equal(await canUse(staff),false);
  const saved=await call(manager,payload);
  assert.equal(saved.status,200,'Provider did not confirm the fictional Manager archive save.');
  const [version]=await saved.json();
@@ -76,6 +86,9 @@ try {
  assert.equal(sql("select count(*) from storage.objects where bucket_id='pipeline-quotation-originals';"),'1');
  const read={operation:'read',lead_id:lead,archive_id:version.archive_id};
  assert.equal((await call(staff,read)).status,403);
+ assert.equal((await call(outside,read)).status,403,'A manager not on the pilot cannot read.');
+ assert.equal((await call(outside,{...payload,actor_id:outside.id})).status,403,'A manager not on the pilot cannot save.');
+ assert.equal((await call(manager,{...payload,lead_id:otherLead})).status,403,'An unapproved client cannot be used in the pilot.');
  assert.equal((await call(manager,{...read,lead_id:otherLead})).status,403);
  for(const role of [manager,staff,{token:anon}]){
    const direct=await fetch(url+'/storage/v1/object/pipeline-quotation-originals/'+lead+'/'+version.archive_id+'.pdf',{headers:headers(anon,role.token)});
@@ -97,6 +110,11 @@ try {
  assert.equal((await call(manager,read)).status,403,'An existing login cannot outlast revoked Management access.');
  assert.equal((await list(manager)).ok,false);
  sql("update public.profiles set active=true where id=:'manager';",['-v','manager='+manager.id]);
+ sql("delete from app_quotation_private.pilot_access where manager_id=:'manager' and lead_id=:'lead';",['-v','manager='+manager.id,'-v','lead='+lead]);
+ assert.equal((await call(manager,read)).status,403,'Removing the pilot pair disables access immediately.');
+ assert.equal((await call(manager,payload)).status,403);
+ assert.equal(await canUse(manager),false);
+ sql("insert into app_quotation_private.pilot_access values (:'manager',:'lead');",['-v','manager='+manager.id,'-v','lead='+lead]);
  sql("update public.leads set deleted_at=now() where id=:'lead';",['-v','lead='+lead]);
  assert.equal((await call(manager,read)).status,403);
  assert.equal(sql("select count(*) from storage.objects where bucket_id='pipeline-quotation-originals';"),'1');

@@ -26,3 +26,7 @@ Before rollout: confirm whole-org headroom, concurrent request limits and projec
 ## Verification in isolation
 
 `tests/private-quotation-provider.fixture.mjs` runs against a fresh loopback Supabase stack only. It exercises real password Auth, PostgREST, PostgreSQL, and filesystem-backed Storage, with the checked-in Edge handler loaded through a Node `Deno.serve` shim. It checks exact bytes, idempotency, Management and Staff, role revocation within the same session, archive retention, and denied direct downloads and signed links even with a permissive Storage read policy. It does not establish managed-project gateway, credentials, runtime, or retention parity. A separate hosted test remains a release gate.
+
+## Restricted first live trial
+
+The server denies all saves and reads when the pilot allowlist is empty even if the UI flag is on. Only a nominated active Management account and an explicitly designated test client are eligible together. Removing the pair immediately disables subsequent use without removing the PDF. Other records still use the existing dossier path and cannot see the new Save action. No production accounts, test leads, notifications, or bucket are created by this draft. Before enabling, create the dedicated private bucket with the Storage API, verify capacity and recovery, and test with signed-in Management and Staff through Palmstead. Do not rewrite or delete real client records to run the trial.

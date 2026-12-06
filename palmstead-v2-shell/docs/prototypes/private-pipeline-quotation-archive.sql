@@ -3,6 +3,16 @@ begin;
 create schema app_quotation_private;
 revoke all on schema app_quotation_private from public, anon, authenticated, service_role;
 
+-- The first live test must be isolated to explicit Management/client pairs.
+-- No rows means off, even if the browser flag has been enabled.
+create table app_quotation_private.pilot_access (
+  manager_id uuid not null,
+  lead_id uuid not null,
+  primary key (manager_id, lead_id)
+);
+alter table app_quotation_private.pilot_access enable row level security;
+revoke all on app_quotation_private.pilot_access from public, anon, authenticated, service_role;
+
 -- PostgreSQL holds only lineage, not PDF bytes. No TTL cleanup yet: retain
 -- pending lineage on purpose rather than allowing an orphan to be reused.
 create table app_quotation_private.versions (
@@ -26,13 +36,15 @@ create table app_quotation_private.versions (
 alter table app_quotation_private.versions enable row level security;
 revoke all on app_quotation_private.versions from public, anon, authenticated, service_role;
 
-create function app_quotation_private.is_manager(actor uuid)
+create function app_quotation_private.is_pilot_manager(actor uuid, target_lead uuid)
 returns boolean language sql stable security definer set search_path = pg_catalog, pg_temp
 as $$
   select exists (select 1 from public.profiles p where p.id = actor and p.active is true and p.role = 'manager'
-    and nullif(btrim(p.agent_key), '') is not null and p.agent_key <> 'company')
+    and nullif(btrim(p.agent_key), '') is not null and p.agent_key <> 'company'
+    and exists (select 1 from app_quotation_private.pilot_access access
+      where access.manager_id = p.id and access.lead_id = target_lead))
 $$;
-revoke all on function app_quotation_private.is_manager(uuid) from public, anon, authenticated, service_role;
+revoke all on function app_quotation_private.is_pilot_manager(uuid, uuid) from public, anon, authenticated, service_role;
 
 create function public.reserve_pipeline_quotation_original(
   p_lead_id uuid, p_expected_actor_id uuid, p_expected_owner text,
@@ -49,6 +61,9 @@ begin
   perform 1 from public.profiles p where p.id = actor and p.active is true and p.role = 'manager'
     and nullif(btrim(p.agent_key), '') is not null and p.agent_key <> 'company'
   for share;
+  if not found then raise exception 'Quotation archive access is not available' using errcode = '42501'; end if;
+  perform 1 from app_quotation_private.pilot_access a
+    where a.manager_id = actor and a.lead_id = p_lead_id for share;
   if not found then raise exception 'Quotation archive access is not available' using errcode = '42501'; end if;
   select l.agent_key, l.version into current_owner, current_version
   from public.leads l where l.id = p_lead_id and l.deleted_at is null and nullif(btrim(l.agent_key), '') is not null
@@ -110,6 +125,9 @@ begin
     and nullif(btrim(p.agent_key), '') is not null and p.agent_key <> 'company'
   for share;
   if not found then raise exception 'Quotation archive access changed' using errcode = '42501'; end if;
+  perform 1 from app_quotation_private.pilot_access a
+    where a.manager_id = p_actor_id and a.lead_id = p_lead_id for share;
+  if not found then raise exception 'Quotation archive access changed' using errcode = '42501'; end if;
   select l.agent_key, l.version into current_owner, current_version from public.leads l
     where l.id = p_lead_id and l.deleted_at is null and nullif(btrim(l.agent_key), '') is not null
     for update;
@@ -138,6 +156,16 @@ begin
 end;
 $$;
 
+create function public.can_use_pipeline_quotation_pilot(p_lead_id uuid)
+returns boolean language sql stable security definer set search_path = pg_catalog, pg_temp
+as $$
+  select app_quotation_private.is_pilot_manager(auth.uid(), p_lead_id)
+     and exists (select 1 from public.leads l where l.id = p_lead_id
+       and l.deleted_at is null and nullif(btrim(l.agent_key), '') is not null)
+$$;
+revoke all on function public.can_use_pipeline_quotation_pilot(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.can_use_pipeline_quotation_pilot(uuid) to authenticated;
+
 create function public.list_pipeline_quotation_versions(p_lead_id uuid)
 returns table (
   archive_id uuid, lead_id uuid, version_no integer, archived_at timestamptz,
@@ -146,7 +174,7 @@ returns table (
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp
 as $$
 begin
-  if not app_quotation_private.is_manager(auth.uid()) or not exists (
+  if not app_quotation_private.is_pilot_manager(auth.uid(), p_lead_id) or not exists (
     select 1 from public.leads l where l.id = p_lead_id and l.deleted_at is null and nullif(btrim(l.agent_key), '') is not null
   ) then raise exception 'Quotation archive access is not available' using errcode = '42501'; end if;
   return query select v.id, v.lead_id, v.version_no, v.archived_at, v.source_lead_version, v.content_sha256, v.byte_length
@@ -165,7 +193,7 @@ returns table (
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp
 as $$
 begin
-  if not app_quotation_private.is_manager(p_actor_id) then
+  if not app_quotation_private.is_pilot_manager(p_actor_id, p_lead_id) then
     raise exception 'Quotation archive access is not available' using errcode = '42501';
   end if;
   return query select v.id, v.lead_id, v.version_no, v.archived_at, v.source_lead_version, v.content_sha256, v.byte_length, o.id

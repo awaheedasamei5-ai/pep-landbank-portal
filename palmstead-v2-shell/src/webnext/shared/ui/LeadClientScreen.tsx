@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { requireSupabase } from "@/lib/supabase.client";
 import { useNavigate, useParams } from "react-router";
 import { ArrowLeft, Banknote, ClipboardList, FileText, LayoutDashboard, MapPin, MessagesSquare, Phone } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -13,7 +15,7 @@ import { useCanManageCompanyLeads } from "../../features/company-leads/hooks/use
 import { usePayments } from "../../features/pipeline/hooks/usePayments";
 import { ClientDossierDialog } from "../../features/pipeline/components/ClientDossierDialog";
 import { useSessionStore } from "../../auth/useSessionStore";
-import { privateQuotationArchiveEnabled } from "../../features/quotation/lib/privateQuotationArchive";
+import { privateQuotationArchiveEnabled, canUsePrivateQuotationPilot } from "../../features/quotation/lib/privateQuotationArchive";
 import { SaveLeadQuotationOriginal } from "../../features/quotation/screens/SaveLeadQuotationOriginal";
 import { StageBadge } from "../../features/pipeline/components/StageBadge";
 import { LeadConversationTimeline } from "../../features/pipeline/components/LeadConversationTimeline";
@@ -88,6 +90,13 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
   const [selection, setSelection] = useState<{ leadId: string | undefined; section: Section }>({ leadId: id, section: "overview" });
   if (selection.leadId !== id) setSelection({ leadId: id, section: "overview" });
   const selectedSection = selection.leadId === id ? selection.section : "overview";
+  const { data: quotationPilotAllowed } = useQuery({
+    queryKey: ["quotation-pilot", quotationArchiver, verifiedLead?.id],
+    enabled: Boolean(quotationArchiver && verifiedLead?.id && selectedSection === "contract"),
+    queryFn: ({ signal }) => canUsePrivateQuotationPilot(requireSupabase(), verifiedLead!.id, signal),
+    retry: false,
+    gcTime: 0,
+  });
   const sharedReadOnly = verifiedLead?.agent === "company" && !canManageCompanyLeads;
   // Overview and Conversations need only the record snapshot/history. An
   // individual ledger is fetched when a section actually consumes it.
@@ -236,7 +245,7 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
             <>
               <ContractStatusSection lead={verifiedLead} />
               <DocumentationSection lead={verifiedLead} />
-              {quotationArchiver && config && <SaveLeadQuotationOriginal
+              {quotationArchiver && quotationPilotAllowed && config && <SaveLeadQuotationOriginal
                 key={JSON.stringify([quotationArchiver, verifiedLead.id, verifiedLead.agent, verifiedLead.version])}
                 lead={verifiedLead}
                 config={config}
