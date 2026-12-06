@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
+import { invalidateLeadRegisters } from '../../pipeline/lib/invalidateLeadRegisters';
 
 // Real leads_upd_company RLS (confirmed live): manager or
 // elias/emmanuel/elizabeth, same roster as canViewClientDatabase() in
@@ -50,14 +51,14 @@ export function useAssignCompanyLead() {
 
 // Hands a Company Lead to a staff member for follow-up without the real
 // ownership transfer useAssignCompanyLead does -- agent_key stays
-// 'company' (see assignHandler's own comment in data/source.ts), so only
-// this screen's own query needs invalidating, not leads/leadsAll too.
+// 'company' (see assignHandler's own comment in data/source.ts). The
+// Master register still shows this shared row and its handler/source.
 export function useAssignCompanyLeadHandler() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, agentKey }: { id: string; agentKey: string | null }) => getDataSource(demoMode).leads.assignHandler(id, agentKey),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['companyLeads'] }),
+    onSuccess: () => { void invalidateLeadRegisters(queryClient); },
   });
 }
 
@@ -66,6 +67,6 @@ export function useSetLeadSource() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, source }: { id: string; source: string }) => getDataSource(demoMode).leads.setSource(id, source),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['companyLeads'] }),
+    onSuccess: () => { void invalidateLeadRegisters(queryClient); },
   });
 }

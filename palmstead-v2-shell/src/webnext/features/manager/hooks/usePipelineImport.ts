@@ -5,6 +5,7 @@ import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from './useConfigSettings';
 import { friendlyError, friendlyErrorObj } from '../../../shared/lib/friendlyError';
+import { invalidateLeadRegisters } from '../../pipeline/lib/invalidateLeadRegisters';
 import type { Config, Lead } from '../../../types/domain';
 import type { ImportPlanItem, ParsedImportRow, ScanBuckets } from '../lib/pipelineImportLogic';
 
@@ -227,8 +228,8 @@ export function useCommitPipelineImport(scope?: ImportScope) {
         details: { fieldChanges, needsReview: needsReviewDetails, invalid: invalidDetails, conflicts: conflictDetails, archived: archivedLeads, errors },
       });
 
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['reportsLeads'] });
+      void invalidateLeadRegisters(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['reportsLeads'] });
 
       return { added, updated, unchanged, needsReview, invalid, duplicateIds, archived, errors };
     },
