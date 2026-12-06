@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { NewPaymentEntry, PaymentMethod } from '../../../types/domain';
+import { invalidatePaymentEvidence, invalidatePaymentLinkedPipeline } from '../lib/invalidatePaymentViews';
 
 // Real RLS (payments_ins, confirmed live): only manager or the 'elias'
 // key may log a payment at all. Screens use this to gate visibility, not
@@ -32,17 +33,20 @@ export function useNeedsCorrectionPayments() {
 
 function useInvalidatePaymentEffects() {
   const queryClient = useQueryClient();
-  return () => {
-    queryClient.invalidateQueries({ queryKey: ['leadsAll'] });
-    queryClient.invalidateQueries({ queryKey: ['leads'] });
-    queryClient.invalidateQueries({ queryKey: ['lead'] });
-    queryClient.invalidateQueries({ queryKey: ['payments'] });
+  return (posted = false) => {
+    if (posted) {
+      void invalidatePaymentLinkedPipeline(queryClient);
+      void invalidatePaymentEvidence(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['finance-payments'] });
+    } else {
+      for (const prefix of ['leadsAll', 'leads', 'lead', 'payments', 'pipelineSummary', 'managerOverview']) {
+        void queryClient.invalidateQueries({ queryKey: [prefix] });
+      }
+    }
     queryClient.invalidateQueries({ queryKey: ['paymentsPending'] });
     queryClient.invalidateQueries({ queryKey: ['paymentsNeedsCorrection'] });
     queryClient.invalidateQueries({ queryKey: ['activityForLead'] });
     queryClient.invalidateQueries({ queryKey: ['auditForLead'] });
-    queryClient.invalidateQueries({ queryKey: ['pipelineSummary'] });
-    queryClient.invalidateQueries({ queryKey: ['managerOverview'] });
     queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
   };
 }
@@ -75,7 +79,7 @@ export function useCreatePayment() {
       const payment = await getDataSource(demoMode).payments.create(input, leadName, leadAgentKey, status);
       return payment;
     },
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(profile?.role === 'manager'),
   });
 }
 
@@ -106,7 +110,7 @@ export function useApprovePayment() {
       }
       return result;
     },
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(true),
   });
 }
 
@@ -117,7 +121,7 @@ export function useDeclinePayment() {
 
   return useMutation({
     mutationFn: ({ paymentId, reason }: { paymentId: string; reason?: string }) => getDataSource(demoMode).payments.decline(paymentId, profile?.key ?? '', profile?.name ?? '', reason),
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(),
   });
 }
 
@@ -129,7 +133,7 @@ export function useFlagPaymentNeedsCorrection() {
 
   return useMutation({
     mutationFn: ({ paymentId, reason }: { paymentId: string; reason: string }) => getDataSource(demoMode).payments.flagNeedsCorrection(paymentId, reason),
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(),
   });
 }
 
@@ -142,7 +146,7 @@ export function useResubmitPayment() {
   return useMutation({
     mutationFn: ({ paymentId, input }: { paymentId: string; input: { amount: number; paymentMethod?: PaymentMethod | null; note?: string | null; receiptProofPath?: string | null } }) =>
       getDataSource(demoMode).payments.resubmit(paymentId, input),
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(),
   });
 }
 
@@ -157,6 +161,6 @@ export function useUploadPaymentProof() {
 
   return useMutation({
     mutationFn: ({ paymentId, file }: { paymentId: string; file: File }) => getDataSource(demoMode).payments.uploadProof(paymentId, profile?.key ?? '', file),
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(),
   });
 }
