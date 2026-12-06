@@ -37,7 +37,23 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
 
   const x0 = 12;
   const tableW = COL_W.reduce((a, b) => a + b, 0);
-  const tableTop = y;
+  let tableTop = y;
+  const actualApproved = form.status === 'Finalized' && !!form.actualSubmittedAt;
+  const bottom = 279;
+  const bookingHeading = () => svaGridRow(doc, x0, y, COL_W, VISIT_COLS.map((c) => ({ text: c.label, bold: true })));
+  const costHeading = () => svaGridRow(doc, x0, y, COL_W, [{ text: '' }, { text: 'ESTIMATED COST', bold: true }, { text: '', span: 3 }, { text: 'ACTUAL EXPENSES', bold: true }, { text: '', span: 2 }]);
+  function closeTable() {
+    doc.setDrawColor(...SITE_INK);
+    doc.setLineWidth(0.7);
+    doc.rect(x0, tableTop, tableW, y - tableTop);
+  }
+  function continueTable(heading: () => number) {
+    closeTable();
+    doc.addPage();
+    y = sitePdfHeader(doc, 'SITE VISIT AUTHORIZATION · CONTINUED', logoDataUri) + 6;
+    tableTop = y;
+    y += heading();
+  }
 
   y += svaGridRow(doc, x0, y, COL_W, [{ text: 'AUTHORIZATION FORM-TSOPOLI SITE VISIT', span: 8, bold: true, align: 'center', size: 10.5 }], 8.5);
   y += svaGridRow(doc, x0, y, COL_W, [{ text: 'Site manager in charge' }, { text: form.siteManagerName || '', span: 7 }]);
@@ -46,20 +62,11 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
     { text: fmtLongDate(form.visitDate) || weekRangeLabel(form.weekStart).replace(/–/g, '-'), span: 3 },
     { text: '' },
     { text: 'Approved by:' },
-    { text: form.status === 'Finalized' ? form.approvedByName || '' : '', span: 2 },
+    { text: actualApproved ? form.approvedByName || '' : '', span: 2 },
   ]);
-  y += svaGridRow(
-    doc,
-    x0,
-    y,
-    COL_W,
-    VISIT_COLS.map((c) => ({ text: c.label, bold: true }))
-  );
+  y += bookingHeading();
   visits.forEach((v) => {
-    if (y > 272) {
-      doc.addPage();
-      y = 16;
-    }
+    if (y + 6.2 > bottom) continueTable(bookingHeading);
     y += svaGridRow(
       doc,
       x0,
@@ -70,10 +77,7 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
   });
   const blankRows = Math.max(3, 8 - visits.length);
   for (let i = 0; i < blankRows; i++) {
-    if (y > 272) {
-      doc.addPage();
-      y = 16;
-    }
+    if (y + 6.2 > bottom) continueTable(bookingHeading);
     y += svaGridRow(
       doc,
       x0,
@@ -83,22 +87,16 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
     );
   }
 
-  if (y > 250) {
-    doc.addPage();
-    y = 16;
-  }
-  y += svaGridRow(doc, x0, y, COL_W, [{ text: '' }, { text: 'ESTIMATED COST', bold: true }, { text: '', span: 3 }, { text: 'ACTUAL EXPENSES', bold: true }, { text: '', span: 2 }]);
+  // Keep the five costs, headings and total together on the same page.
+  if (y + 6.2 * (COST_ROWS.length + 2) > bottom) continueTable(costHeading);
+  else y += costHeading();
   COST_ROWS.forEach((r) => {
-    if (y > 272) {
-      doc.addPage();
-      y = 16;
-    }
     y += svaGridRow(doc, x0, y, COL_W, [
       { text: r.estLabel },
       { text: svaMoney(Number(form[r.estKey] ?? 0)), align: 'right' },
       { text: '', span: 3 },
       { text: r.actLabel },
-      { text: form.status === 'Finalized' || Number(form[r.actKey] ?? 0) ? svaMoney(Number(form[r.actKey] ?? 0)) : '', align: 'right' },
+      { text: form.actualSubmittedAt || Number(form[r.actKey] ?? 0) ? svaMoney(Number(form[r.actKey] ?? 0)) : '', align: 'right' },
       { text: '' },
     ]);
   });
@@ -107,19 +105,23 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
     { text: svaMoney(costTotal(form, 'Est')), bold: true, align: 'right' },
     { text: '', span: 3 },
     { text: 'TOTAL COST GHS', bold: true },
-    { text: form.status === 'Finalized' || costTotal(form, 'Act') ? svaMoney(costTotal(form, 'Act')) : '', bold: true, align: 'right' },
+    { text: form.actualSubmittedAt || costTotal(form, 'Act') ? svaMoney(costTotal(form, 'Act')) : '', bold: true, align: 'right' },
     { text: '' },
   ]);
-  doc.setDrawColor(...SITE_INK);
-  doc.setLineWidth(0.7);
-  doc.rect(x0, tableTop, tableW, y - tableTop);
-  if (y > 250) { doc.addPage(); y = 16; }
+  closeTable();
+  // Preserve full room for the status lines, signatures and footer.
+  if (y > 226) {
+    doc.addPage();
+    y = sitePdfHeader(doc, 'SITE VISIT AUTHORIZATION · CONTINUED', logoDataUri) + 6;
+  }
   const estimateLine = form.estimateApprovedAt
     ? `Estimate approved: ${form.estimateApprovedByName || 'Management'} · ${form.estimateApprovedAt.slice(0, 10)}`
     : 'Estimate: draft / awaiting Management approval';
-  const actualLine = form.status === 'Finalized'
+  const actualLine = actualApproved
     ? `Actual approved: ${form.approvedByName || 'Management'} · ${(form.finalizedAt || '').slice(0, 10)}`
-    : form.actualSubmittedAt
+    : form.status === 'Finalized'
+      ? 'Actual: legacy finalized record / spending unconfirmed'
+      : form.actualSubmittedAt
       ? `Actual submitted: ${form.actualSubmittedByName || 'staff'} · ${form.actualSubmittedAt.slice(0, 10)}; awaiting approval`
       : 'Actual: not submitted / not approved';
   doc.setFont('helvetica', 'normal');
@@ -131,10 +133,6 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
   y += form.zeroCostReason && form.actualSubmittedAt ? 19 : 14;
 
   y += 14;
-  if (y > 264) {
-    doc.addPage();
-    y = 16;
-  }
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...SITE_INK);
@@ -143,10 +141,10 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
   if (preparerSignature) pdfStampSignature(doc, x0 + doc.getTextWidth('Signed: '), y, 30, 10, preparerSignature);
 
   const rx = x0 + tableW - 72;
-  doc.text(form.status === 'Finalized' && form.approvedByName ? `Approved by: ${form.approvedByName}` : 'Approved by: .....................................', rx, y);
-  doc.text(form.status === 'Finalized' && form.approvedSignature ? 'Signed:' : 'Signed: .....................................', rx, y + 9);
-  doc.text(form.status === 'Finalized' && form.finalizedAt ? `Date: ${fmtLongDate(form.finalizedAt.slice(0, 10))}` : 'Date: .....................................', rx, y + 18);
-  if (form.status === 'Finalized') {
+  doc.text(actualApproved && form.approvedByName ? `Approved by: ${form.approvedByName}` : 'Approved by: .....................................', rx, y);
+  doc.text(actualApproved && form.approvedSignature ? 'Signed:' : 'Signed: .....................................', rx, y + 9);
+  doc.text(actualApproved && form.finalizedAt ? `Date: ${fmtLongDate(form.finalizedAt.slice(0, 10))}` : 'Date: .....................................', rx, y + 18);
+  if (actualApproved) {
     if (form.approvedSignature) pdfStampSignature(doc, rx + doc.getTextWidth('Signed: '), y + 9, 30, 10, form.approvedSignature);
   }
 
@@ -154,7 +152,11 @@ export function buildSiteVisitAuthPdf(form: WeeklyVisitForm, visits: SiteVisit[]
   // should always have a time stamp of when it was generated and by
   // who" -- this is the 7th real PDF builder in the app, added after
   // that pass; kept consistent with all the others.
-  pdfGeneratedStamp(doc, generatedByName);
+  const pageCount = doc.getNumberOfPages();
+  for (let page = 1; page <= pageCount; page++) {
+    doc.setPage(page);
+    pdfGeneratedStamp(doc, generatedByName);
+  }
   return doc;
 }
 

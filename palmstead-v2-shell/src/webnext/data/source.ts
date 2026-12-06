@@ -1,5 +1,6 @@
 import { requireLeaveSelectionYear } from "../features/leave/lib/leaveDates";
 import { reconcileDayEntries } from "../features/sve-management/lib/reconcileDayEntries";
+import { joinSveFeedbackRecords, readAllSveRows, readSveConversionVisits } from "../features/sve-management/lib/sveVisitReadPlan";
 import type { LeaveReminderHealth } from "../features/leave/lib/leaveReminderTypes";
 import { agentPoints } from "../features/manager/lib/leaderboardLogic";
 import { computeGrandTotal, deriveStageFromPayment, STAGES } from "../features/pipeline/lib/pipelineLogic";
@@ -5300,23 +5301,12 @@ function createLiveDataSource(): DataSource {
     sve: {
       async listVisitsWithStatus() {
         const client = requireClient();
-        const [visitsRes, invitesRes, submissionsRes] = await Promise.all([
-          client.from("site_visits").select("*").order("visit_date", { ascending: false }),
-          client.from("site_visit_experience_invites").select("*"),
-          client.from("site_visit_experience_submissions").select("*"),
+        const [visits, invites, submissions] = await Promise.all([
+          readSveConversionVisits(client),
+          readAllSveRows((from, to) => client.from("site_visit_experience_invites").select("*").order("created_at", { ascending: false }).order("id").range(from, to)),
+          readAllSveRows((from, to) => client.from("site_visit_experience_submissions").select("*").order("id").range(from, to)),
         ]);
-        if (visitsRes.error) throw visitsRes.error;
-        if (invitesRes.error) throw invitesRes.error;
-        if (submissionsRes.error) throw submissionsRes.error;
-
-        const invites = (invitesRes.data ?? []).map(mapSveInviteRow);
-        const submissions = (submissionsRes.data ?? []).map(mapSveSubmissionRow);
-
-        return (visitsRes.data ?? []).map(mapSiteVisitRow).map((siteVisit) => {
-          const invite = invites.find((i) => i.siteVisitId === siteVisit.id) ?? null;
-          const submission = invite ? (submissions.find((s) => s.inviteId === invite.id) ?? null) : null;
-          return { siteVisit, invite, submission };
-        });
+        return joinSveFeedbackRecords(visits.map(mapSiteVisitRow), invites.map(mapSveInviteRow), submissions.map(mapSveSubmissionRow));
       },
       async createInvite(siteVisitId, clientName, clientContact, sentBy) {
         const { data, error } = await requireClient()

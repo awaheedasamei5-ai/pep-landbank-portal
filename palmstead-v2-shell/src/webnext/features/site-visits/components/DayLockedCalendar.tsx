@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import styles from './DayLockedCalendar.module.css';
 
 // User's explicit ask (2026-09-03): "the field for the expected date
@@ -37,14 +37,16 @@ export function DayLockedCalendar({ value, allowedDow, minIso, onChange }: { val
     setViewMonth(startOfMonth(new Date(`${value}T00:00:00`)));
   }
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popupId = useId();
 
   useEffect(() => {
     if (!open) return;
-    function onDocClick(e: MouseEvent) {
+    function onOutsidePress(e: PointerEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     }
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('pointerdown', onOutsidePress);
+    return () => document.removeEventListener('pointerdown', onOutsidePress);
   }, [open]);
 
   const min = new Date(`${minIso}T00:00:00`);
@@ -57,13 +59,18 @@ export function DayLockedCalendar({ value, allowedDow, minIso, onChange }: { val
   for (let day = 1; day <= daysInMonth; day++) cells.push(new Date(viewMonth.getFullYear(), viewMonth.getMonth(), day));
 
   return (
-    <div className={styles.wrap} ref={ref}>
-      <button type="button" className={styles.trigger} onClick={() => setOpen((o) => !o)}>
-        {value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Select a date'}
-        <span className={styles.caret}>▾</span>
+    <div className={styles.wrap} ref={ref} onKeyDown={(event) => {
+      if (!open || event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    }}>
+      <button ref={trigger} type="button" className={styles.trigger} aria-expanded={open} aria-controls={open ? popupId : undefined} onClick={() => setOpen((o) => !o)}>
+        <span className="sr-only">Exact date: </span>{value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Select a date'}
+        <span className={styles.caret} aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className={styles.pop}>
+        <div className={styles.pop} id={popupId} role="group" aria-label="Choose an available visit date">
           <div className={styles.head}>
             <button type="button" className={styles.nav} onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))} aria-label="Previous month">
               ‹
@@ -91,10 +98,13 @@ export function DayLockedCalendar({ value, allowedDow, minIso, onChange }: { val
                   key={iso}
                   type="button"
                   disabled={!enabled}
+                  aria-label={d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                  aria-pressed={selected}
                   className={`${styles.day} ${enabled ? styles.dayOn : styles.dayOff} ${selected ? styles.daySelected : ''}`}
                   onClick={() => {
                     onChange(iso);
                     setOpen(false);
+                    trigger.current?.focus();
                   }}
                 >
                   {d.getDate()}

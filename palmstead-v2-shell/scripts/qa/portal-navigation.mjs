@@ -38,6 +38,14 @@ check("credentials and recursive return keys stripped",()=>assert.equal(safePort
 check("Management-only reset rejected for Staff",()=>assert.equal(safePortalHref("/dashboard/operations/settings/data","agent"),null));
 check("Management Leave view rejected for Staff",()=>assert.equal(safePortalHref("/dashboard/leave/management/reports","agent"),null));
 check("Management Attendance rejected for Staff",()=>assert.equal(safePortalHref("/dashboard/attendance/management/records","agent"),null));
+check("Site Visit detail and reports remain same-app destinations for Staff",()=>{
+  assert.equal(portalParent("/dashboard/site-visits/experience/reports","agent"),"/dashboard/site-visits/experience");
+  assert.equal(safePortalHref("/dashboard/site-visits/duties/report?duty=qa-record","agent"),"/dashboard/site-visits/duties/report?duty=qa-record");
+});
+check("Management-only Site Visit cost review is excluded from Staff navigation",()=>{
+  assert.equal(safePortalHref("/dashboard/site-visit-authorization/review/qa-record","agent"),null);
+  assert.equal(portalParent("/dashboard/site-visit-authorization/review/qa-record",manager),"/dashboard/site-visit-authorization/review");
+});
 check("static settings parent is not a fake project",()=>assert.equal(portalParent("/dashboard/operations/settings/data",manager),"/dashboard/operations"));
 check("issue parent is the actual project",()=>assert.equal(portalParent(issue,manager),project));
 check("request edit returns to request detail",()=>assert.equal(portalParent(request+"/edit",manager),request));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CalendarDays, ClipboardList, Download, MessageSquareText } from 'lucide-react';
@@ -59,7 +59,7 @@ export function SiteVisitsScreen() {
   });
   const canCreateCompanyLead = demoMode || isManager || companyCreateAccess.data === true;
   const all = useAllSiteVisits();
-  const { data: visits, isLoading } = all;
+  const { data: visits } = all;
   const myVisitCosts = useQuery({
     queryKey: ['mySiteVisitCosts', profile?.key],
     enabled: !!profile?.key && !demoMode && !isManager,
@@ -74,9 +74,10 @@ export function SiteVisitsScreen() {
       }
     },
   });
-  const linkedLeadIds = useMemo(() => [...new Set((visits ?? []).map((visit) => visit.leadId).filter((id): id is string => !!id))].sort(), [visits]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const linkedLeadIds = useMemo(() => [...new Set((visits ?? []).filter(visit=>expanded.has(visit.id)).map((visit) => visit.leadId).filter((id): id is string => !!id))].sort(), [visits, expanded]);
   const leadOwners = useQuery({
-    queryKey: ['site-visit-lead-owners', profile?.key, linkedLeadIds],
+    queryKey: ['site-visit-lead-owners', profile?.key, profile?.role, linkedLeadIds],
     enabled: !!profile?.key && !demoMode && linkedLeadIds.length > 0,
     queryFn: async () => {
       const owners: Record<string, string> = {};
@@ -89,12 +90,17 @@ export function SiteVisitsScreen() {
     },
   });
   const { data: staff } = useStaffDirectory();
-  const downloadPdf = useDownloadSiteVisitFormPdf();
+  const downloadPdf = useDownloadSiteVisitFormPdf({verifyFresh:true});
   const cancelVisit = useCancelSiteVisit();
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [staffFilter, setStaffFilter] = useState('');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [outcomeFilter, setOutcomeFilter] = useState('all');
+  const showingCancelled = outcomeFilter === 'cancelled';
+  const cancelled = useAllSiteVisits({ cancelled:true, enabled:showingCancelled });
+  const register = showingCancelled ? cancelled : all;
+  const [registerWindow, setRegisterWindow] = useState({ key:'', limit:24 });
+  const [formDownload, setFormDownload] = useState<{visitId:string; status:'preparing'|'started'|'error'} | null>(null);
   const [linkFilter, setLinkFilter] = useState('all');
   const [siteFilter, setSiteFilter] = useState('');
   const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>('all');
@@ -113,6 +119,7 @@ export function SiteVisitsScreen() {
     const channel = db.channel(`site-visits-list-${profile.key}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'site_visits' }, () => {
         void queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
+        void queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'site_visit_cost_allocations' }, () => {
         void queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts', profile.key] });
@@ -129,16 +136,16 @@ export function SiteVisitsScreen() {
     });
   }
 
-  const byStaff = useMemo(() => (visits ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [visits, staffFilter]);
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const byStaff = useMemo(() => (register.data ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [register.data, staffFilter]);
+  const countable = useMemo(() => (visits ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [visits, staffFilter]);
+  const today = new Date().toISOString().slice(0,10);
   const queueCounts = {
-    upcoming: byStaff.filter((v) => !v.deletedAt && v.attended === null && v.visitDate >= today).length,
-    attendance: byStaff.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < today).length,
-    rescheduled: byStaff.filter((v) => !v.deletedAt && !!v.rescheduledAt).length,
+    upcoming: countable.filter((v) => !v.deletedAt && v.attended === null && v.visitDate >= today).length,
+    attendance: countable.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < today).length,
+    rescheduled: countable.filter((v) => !v.deletedAt && !!v.rescheduledAt).length,
   };
   const sites = [...new Set(byStaff.map((v) => v.site.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const q = query.trim().toLowerCase();
+  const q = deferredQuery.trim().toLowerCase();
   const searched = q ? byStaff.filter((v) => v.name.toLowerCase().includes(q) || v.contact.includes(q)) : byStaff;
   // Real user ask: "the tile list format of the data is not sustainable
   // in the long run... it should be in build in filters where only
@@ -161,14 +168,14 @@ export function SiteVisitsScreen() {
 
   const thisMonthKey = new Date().toISOString().slice(0, 7);
   const kpis = useMemo(() => {
-    const list = byStaff;
+    const list = countable;
     return {
       total: list.length,
       thisMonth: list.filter((v) => v.visitDate.slice(0, 7) === thisMonthKey).length,
       attended: list.filter((v) => !v.deletedAt && v.attended === true).length,
       unconfirmed: list.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < new Date().toISOString().slice(0, 10)).length,
     };
-  }, [byStaff, thisMonthKey]);
+  }, [countable, thisMonthKey]);
   const mySpend = useMemo(() => {
     const owned = (visits ?? []).filter((visit) => visit.agentKey === profile?.key && !visit.deletedAt && visit.attended === true);
     const byId = new Map(owned.map((visit) => [visit.id, visit]));
@@ -181,18 +188,19 @@ export function SiteVisitsScreen() {
     };
   }, [visits, profile?.key, myVisitCosts.data, thisMonthKey]);
 
+  const viewKey = JSON.stringify([staffFilter,q,outcomeFilter,linkFilter,siteFilter,queueFilter,period.range]);
+  const visibleLimit = registerWindow.key === viewKey ? registerWindow.limit : 24;
+  const costsReady = all.isSuccess && myVisitCosts.isSuccess;
   return (
     <div className={styles.wrap}>
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>Site visit records</h1>
           <p className={styles.sub}>
-            {filtered.length} company-wide
+            {register.isError ? 'Visit records unavailable' : register.isPending ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
           </p>
         </div>
-        <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/site-visits/new')}>
-          + Log visit
-        </button>
+        <SiteVisitRouteLink className={styles.addBtn} href="/dashboard/site-visits/new">+ Log visit</SiteVisitRouteLink>
       </div>
 
       <nav className={styles.quickActions} aria-label="Site visit analysis">
@@ -218,15 +226,15 @@ export function SiteVisitsScreen() {
       {!isManager && !demoMode && <section className={styles.mySpend} aria-label="My site visit spending">
         <div><p className={styles.mySpendEyebrow}>My client visits</p><h2>Company spending on my attended visits</h2><p>Approved actual costs are split across everyone who attended that day. Visits without an approved cost remain unknown.</p></div>
         <div className={styles.mySpendNumbers}>
-          <div><span>This month</span><strong>{myVisitCosts.isLoading ? 'Loading…' : `GHS ${mySpend.thisMonth.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
-          <div><span>All recorded dates</span><strong>{myVisitCosts.isLoading ? 'Loading…' : `GHS ${mySpend.total.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
-          <div><span>Costed visits</span><strong>{mySpend.costed} of {mySpend.attended}</strong></div>
+          <div><span>This month</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.thisMonth.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
+          <div><span>All recorded dates</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.total.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
+          <div><span>Costed visits</span><strong>{costsReady ? `${mySpend.costed} of ${mySpend.attended}` : '—'}</strong></div>
         </div>
-        {myVisitCosts.error && <p role="alert">Could not load approved visit costs. Please refresh or open Visit reports.</p>}
-        <button type="button" className={styles.mySpendLink} onClick={() => navigate('/dashboard/site-visits/reports')}>Explore my visit report <ArrowUpRight size={16} aria-hidden="true" /></button>
+        {myVisitCosts.error && <p role="alert">Could not load approved visit costs. <button type="button" className={styles.clearBtn} onClick={() => void myVisitCosts.refetch()}>Retry costs</button></p>}
+        <SiteVisitRouteLink className={styles.mySpendLink} href="/dashboard/site-visits/reports">Explore my visit report <ArrowUpRight size={16} aria-hidden="true" /></SiteVisitRouteLink>
       </section>}
 
-      {isManager && (
+      {isManager && all.isSuccess && (
         <>
           <div className={styles.kpiWrap}>
             <PipePillStrip>
@@ -243,14 +251,14 @@ export function SiteVisitsScreen() {
         <div className={styles.queueHeading}>Work queues <span>Across all dates</span></div>
         <div className={styles.queueGrid}>
           {([
-            ['all', 'All visits', byStaff.length],
+            ['all', 'All visits', countable.length],
             ['upcoming', 'Upcoming', queueCounts.upcoming],
             ['attendance', 'Confirm attendance', queueCounts.attendance],
             ['rescheduled', 'Rescheduled', queueCounts.rescheduled],
           ] as const).map(([key, label, count]) => (
             <button type="button" key={key} className={`${styles.queueButton} ${queueFilter === key ? styles.queueButtonActive : ''}`}
-              aria-pressed={queueFilter === key} onClick={() => setQueueFilter(key)}>
-              <span>{label}</span><strong>{count}</strong>
+              aria-pressed={queueFilter === key} onClick={() => { setQueueFilter(key); if (showingCancelled) setOutcomeFilter('all'); }}>
+              <span>{label}</span><strong>{all.isSuccess ? count : '—'}</strong>
             </button>
           ))}
         </div>
@@ -266,7 +274,7 @@ export function SiteVisitsScreen() {
           <option value="">All staff</option>
           {(staff ?? []).filter((s) => s.role === 'agent').map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
         </select>
-        <select className={styles.staffSelect} aria-label="Filter visit outcome" value={outcomeFilter} onChange={(e) => setOutcomeFilter(e.target.value)}>
+        <select className={styles.staffSelect} aria-label="Filter visit outcome" value={outcomeFilter} onChange={(e) => {setOutcomeFilter(e.target.value); if (e.target.value === 'cancelled') setQueueFilter('all');}}>
           <option value="all">All outcomes</option><option value="attended">Attended</option><option value="no-show">Did not attend</option><option value="unconfirmed">Unconfirmed</option><option value="cancelled">Cancelled</option>
         </select>
         <select className={styles.staffSelect} aria-label="Filter lead link" value={linkFilter} onChange={(e) => setLinkFilter(e.target.value)}>
@@ -279,11 +287,12 @@ export function SiteVisitsScreen() {
         </div>
       </details>
 
-      {queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
-        <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>}
+      {register.isSuccess && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
+        <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>)}
 
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {filtered.map((v) => {
+      {register.isPending && <p role="status" className={styles.emptyMsg}>Loading visit records…</p>}
+      {register.isError && <div role="alert" className={styles.emptyMsg}>Could not verify the visit register. <button type="button" className={styles.clearBtn} onClick={() => void register.refetch()}>Retry</button></div>}
+      {register.isSuccess && filtered.slice(0, visibleLimit).map((v) => {
         const isOpen = expanded.has(v.id);
         const visibleLeadOwner = v.leadId ? leadOwners.data?.[v.leadId] : undefined;
         const leadRoute = v.leadId && (demoMode || visibleLeadOwner === profile?.key || visibleLeadOwner === 'company' || isManager)
@@ -312,22 +321,28 @@ export function SiteVisitsScreen() {
             </button>
             {isOpen && (
               <div className={styles.detail} id={detailId}>
-                <button type="button" className={styles.pdfRowBtn} onClick={() => navigate(`/dashboard/site-visits/${v.id}`)}>Open full visit record →</button>
-                <button type="button" className={styles.pdfRowBtn}
-                  onClick={() => navigate(`/dashboard/site-visit-authorization?date=${v.visitDate}`)}>
+                {v.deletedAt ? <p className={styles.detailValue}>This visit is cancelled and cannot be edited from the register.</p> : <>
+                <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visits/${encodeURIComponent(v.id)}`}>Open full visit record →</SiteVisitRouteLink>
+                <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visit-authorization?date=${encodeURIComponent(v.visitDate)}`}>
                   View in Authorization on {v.visitDate} →
-                </button>
+                </SiteVisitRouteLink>
                 <button
                   type="button"
                   className={styles.pdfRowBtn}
                   disabled={downloadPdf.isPending}
                   onClick={(e) => {
                     e.stopPropagation();
-                    downloadPdf.mutate(v);
+                    setFormDownload({visitId:v.id,status:'preparing'});
+                    downloadPdf.mutate(v, {
+                      onSuccess: () => setFormDownload({visitId:v.id,status:'started'}),
+                      onError: () => setFormDownload({visitId:v.id,status:'error'}),
+                    });
                   }}
                 >
-                  {downloadPdf.isPending ? 'Preparing PDF…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download request form (PDF)</span>)}
+                  {formDownload?.visitId===v.id && formDownload.status==='preparing' ? 'Preparing PDF…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download request form (PDF)</span>)}
                 </button>
+                {formDownload?.visitId === v.id && formDownload.status !== 'preparing' && <p role={formDownload.status==='error'?'alert':'status'} className={styles.detailValue}>{formDownload.status==='error'?'Could not generate the request PDF. Try again.':'PDF download started.'}</p>}
+                {cancelVisit.isError && deletingId === v.id && <p role="alert" className={styles.detailValue}>Could not cancel the visit. Its status hasn’t been confirmed. Refresh before trying again.</p>}
                 {leadRoute ? (
                   <button
                     type="button"
@@ -368,7 +383,7 @@ export function SiteVisitsScreen() {
                     <div className={styles.deleteConfirm} onClick={(e) => e.stopPropagation()}>
                       <input
                         className={styles.search}
-                        placeholder="Why is this being deleted?"
+                        placeholder="Why is this visit being cancelled?"
                         value={deleteReason}
                         onChange={(e) => setDeleteReason(e.target.value)}
                       />
@@ -381,10 +396,10 @@ export function SiteVisitsScreen() {
                             cancelVisit.mutateAsync({ id: v.id, reason: deleteReason.trim() }).then(() => {
                               setDeletingId(null);
                               setDeleteReason('');
-                            })
+                            }).catch(() => { void all.refetch(); })
                           }
                         >
-                          {cancelVisit.isPending ? 'Deleting…' : 'Confirm delete'}
+                          {cancelVisit.isPending ? 'Cancelling…' : 'Confirm cancellation'}
                         </button>
                         <button
                           type="button"
@@ -407,17 +422,20 @@ export function SiteVisitsScreen() {
                         setDeletingId(v.id);
                       }}
                     >
-                      Delete this visit
+                      Cancel this visit
                     </button>
                   ))}
+                </>}
               </div>
             )}
           </div>
         );
       })}
-      {!isLoading && filtered.length === 0 && (
+      {register.isSuccess && filtered.length > visibleLimit && <button type="button" className={styles.clearBtn}
+        onClick={() => setRegisterWindow({key:viewKey,limit:visibleLimit+24})}>Show more visits ({Math.min(visibleLimit,filtered.length)} of {filtered.length})</button>}
+      {register.isSuccess && filtered.length === 0 && (
         <p className={styles.emptyMsg}>
-          {byStaff.length === 0 ? 'No site visits logged yet.' : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
+          {byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
         </p>
       )}
     </div>

@@ -4,7 +4,7 @@
    Visit Authorization's own .wrap, just on a narrower single-column
    form instead of a full-width dashboard. */
 .wrap { padding: 20px 16px 90px; max-width: 480px; margin: 0 auto; }
-.backLink { display: inline-block; font-size: 12.5px; color: var(--c-muted); margin-bottom: 10px; text-decoration: none; background: none; border: none; padding: 0; cursor: pointer; font-family: inherit; }
+.backLink { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: 12.5px; color: var(--c-muted); margin-bottom: 10px; text-decoration: none; background: none; border: none; padding: 0; cursor: pointer; font-family: inherit; }
 .title { font-size: 22px; margin: 0 0 4px; }
 .sub { color: var(--c-muted); margin: 0 0 20px; font-size: 13.5px; }
 
@@ -36,7 +36,10 @@
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (width < 480px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
 .err { color: var(--c-danger); font-size: 11.5px; margin-top: 4px; }
-.actions { display: flex; gap: 10px; margin-top: 18px; }
+.actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; margin-top: 18px; }
+.fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.cancel, .save { display: inline-flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+.cancel { color: var(--c-text); }
 
 .cancel {
   flex: 1;
@@ -122,6 +125,25 @@
   font-size: 24px;
   display: flex;
   align-items: center;
+  justify-content: center;
+}
+.confirmCheck svg path, .confirmCheck svg polyline {
+  stroke-dasharray: 24;
+  animation: visit-check-draw 240ms cubic-bezier(.2, .7, .3, 1) both;
+}
+@keyframes visit-check-draw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .confirmCheck svg path, .confirmCheck svg polyline { animation: none; stroke-dasharray: none; }
+}
+.confirmCard .actions {
+  position: static;
+  border: 0;
+  padding: 0;
+  margin-top: 18px;
+  background: transparent;
   justify-content: center;
 }
 .confirmNote { color: var(--c-muted); font-size: 12.5px; margin: 12px 0 0; }

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
-import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Link2, PartyPopper } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Link2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getSiteVisitInvite, submitSiteVisitExperience } from '../../../data/sveClient';
+import type { SiteVisitInvite, SveSubmitResult } from '../../../types/domain';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { NpsScale } from './NpsScale';
 import { StarRating } from './StarRating';
@@ -33,10 +34,19 @@ type Screen = 'loading' | 'not_found' | 'already_submitted' | 'form' | 'review' 
 // closed to anon entirely).
 export function SveFeedbackScreen() {
   const { token } = useParams<{ token: string }>();
+  // Next may keep this client component mounted between two invitation
+  // links. Never carry a different visitor's draft or receipt state along.
+  return <SveFeedbackForm key={token} token={token} />;
+}
+
+function SveFeedbackForm({ token }: { token?: string }) {
   const {
     data: invite,
     isLoading,
     isError,
+    isFetching,
+    fetchStatus,
+    refetch,
   } = useQuery({
     queryKey: ['sveInvite', token],
     queryFn: () => getSiteVisitInvite(token as string),
@@ -44,7 +54,9 @@ export function SveFeedbackScreen() {
     retry: false,
   });
   const queryClient = useQueryClient();
-  const [submitResult, setSubmitResult] = useState<'ok' | null>(null);
+  const [submitResult, setSubmitResult] = useState<SveSubmitResult | null>(null);
+  const submittingRef = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -86,21 +98,25 @@ export function SveFeedbackScreen() {
     setVisitDate(invite.visitDate ?? '');
   }
 
-  const screen: Screen = !token
-    ? 'not_found'
-    : submitResult === 'ok'
-      ? 'thanks'
-      : isLoading
-        ? 'loading'
-        : isError
-          ? 'unavailable'
-          : !invite
-            ? 'not_found'
-            : invite.alreadySubmitted
-              ? 'already_submitted'
-              : reviewing
-                ? 'review'
-                : 'form';
+  let screen: Screen = 'form';
+  if (!token || submitResult === 'not_found') screen = 'not_found';
+  else if (submitResult === 'ok') screen = 'thanks';
+  else if (submitResult === 'already_submitted') screen = 'already_submitted';
+  else if (isLoading) screen = 'loading';
+  else if (isError || fetchStatus === 'paused') screen = 'unavailable';
+  else if (!invite) screen = 'not_found';
+  else if (invite.alreadySubmitted) screen = 'already_submitted';
+  else if (reviewing) screen = 'review';
+
+  // Focus the new view after review/edit or a server-confirmed result.
+  // No smooth scrolling or other delay is needed before the client can act.
+  const nextFocus = useRef(false);
+  useEffect(() => {
+    if (nextFocus.current) {
+      nextFocus.current = false;
+      heading.current?.focus();
+    }
+  }, [screen]);
 
   // Real required set, matching the real Jotform's own red asterisks
   // exactly (2026-09-12 screenshots): name, phone, visit date, journey
@@ -128,12 +144,12 @@ export function SveFeedbackScreen() {
       return;
     }
     setValidationErr(null);
+    nextFocus.current = true;
     setReviewing(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleSubmit() {
-    if (!token) return;
+    if (!token || submitResult || submittingRef.current || screen !== 'review') return;
     const missing = firstMissingField();
     if (missing) {
       setReviewing(false);
@@ -142,6 +158,7 @@ export function SveFeedbackScreen() {
     }
     setValidationErr(null);
     setSubmitError(null);
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const result = await submitSiteVisitExperience(token, {
@@ -161,17 +178,19 @@ export function SveFeedbackScreen() {
         purchaseIntent: purchaseIntent || undefined,
         additionalComments: additionalComments || undefined,
       });
-      if (result === 'ok') {
-        setSubmitResult('ok');
-      } else {
-        // 'already_submitted' or 'not_found' -- refetch so the derived
-        // screen state picks up the invite's real current state instead
-        // of tracking a parallel copy of it locally.
-        await queryClient.invalidateQueries({ queryKey: ['sveInvite', token] });
+      if (result !== 'ok' && result !== 'already_submitted' && result !== 'not_found') {
+        throw new Error('We could not confirm your submission. Please try again.');
       }
+      // The server already returned an authoritative outcome. Never offer
+      // to submit this link again if a second lookup would fail or run late.
+      nextFocus.current = true;
+      setSubmitResult(result);
+      queryClient.setQueryData<SiteVisitInvite | null>(['sveInvite', token], (current) =>
+        result === 'not_found' || !current ? null : { ...current, alreadySubmitted: true });
     } catch (e) {
       setSubmitError(friendlyError(e, 'Something went wrong -- please try again.'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -188,7 +207,7 @@ export function SveFeedbackScreen() {
             separate colored hero band. */}
         {/* eslint-disable-next-line @next/next/no-img-element -- a small fixed-size mark on a static public page, not worth next/image's config */}
         <img src="/trulander-logo.png" alt="Trulander JSF Ltd" className={styles.logo} />
-        <div className={styles.heroTitle}>Trulander JSF Ltd — Site Visit Experience Review</div>
+        <h1 ref={heading} tabIndex={-1} className={styles.heroTitle}>Trulander JSF Ltd — {screen === 'review' ? 'Review your answers' : 'Site Visit Experience Review'}</h1>
         <p className={styles.intro}>Please take a moment to share your feedback so we can improve future site visits.</p>
         {screen === 'loading' && (
           <div className={styles.centerState}>
@@ -208,12 +227,15 @@ export function SveFeedbackScreen() {
           <div className={`${styles.card} ${styles.centerState}`}>
             <div className={styles.centerIcon}><AlertTriangle className="size-7" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>This form isn't available right now</div>
-            <p className={styles.centerSub}>Please try again in a little while.</p>
+            <p className={styles.centerSub} role="alert">We couldn't load the form. Please try loading the form again.</p>
+            <button type="button" className={styles.editAnswersBtn} onClick={() => void refetch()} disabled={isFetching}>
+              {isFetching ? 'Retrying…' : 'Retry'}
+            </button>
           </div>
         )}
 
         {screen === 'already_submitted' && (
-          <div className={`${styles.card} ${styles.centerState}`}>
+          <div className={`${styles.card} ${styles.centerState}`} role="status">
             <div className={styles.centerIcon}><CheckCircle2 className="size-7" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>You've already shared your feedback</div>
             <p className={styles.centerSub}>Thank you{invite?.clientName ? `, ${invite.clientName}` : ''} -- we've got it on file already.</p>
@@ -221,8 +243,8 @@ export function SveFeedbackScreen() {
         )}
 
         {screen === 'thanks' && (
-          <div className={`${styles.card} ${styles.centerState}`}>
-            <div className={styles.centerIcon}><PartyPopper className="size-7" aria-hidden="true" /></div>
+          <div className={`${styles.card} ${styles.centerState}`} role="status">
+            <div className={`${styles.centerIcon} ${styles.confirmedIcon}`}><CheckCircle2 className="size-7" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>Thank you{fullName ? `, ${fullName}` : ''}!</div>
             <p className={styles.centerSub}>Your feedback has been received. We really appreciate you taking the time.</p>
           </div>
@@ -243,29 +265,29 @@ export function SveFeedbackScreen() {
             <div className={styles.card}>
               <div className={styles.sectionTitle}>Your details</div>
               <div className={styles.field}>
-                <label className={styles.label}>Full Name *</label>
-                <input className={styles.input} value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Ama Owusu" />
+                <label htmlFor="sve-fullName" className={styles.label}>Full Name *</label>
+                <input id="sve-fullName" aria-required="true" className={styles.input} autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Ama Owusu" />
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>Phone Number *</label>
-                <input className={styles.input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(000) 000-0000" />
+                <label htmlFor="sve-phone" className={styles.label}>Phone Number *</label>
+                <input id="sve-phone" aria-required="true" className={styles.input} type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(000) 000-0000" />
               </div>
               <div className={styles.field}>
                 <label className={styles.label}>Which site did you visit?</label>
                 <div className={styles.pillGroup}>
                   {SITE_OPTIONS.map((opt) => (
-                    <button key={opt} type="button" className={`${styles.pillOption} ${siteVisited === opt ? styles.pillOptionActive : ''}`} onClick={() => setSiteVisited(opt)}>
+                    <button key={opt} type="button" className={`${styles.pillOption} ${siteVisited === opt ? styles.pillOptionActive : ''}`} aria-pressed={siteVisited === opt} onClick={() => setSiteVisited(opt)}>
                       {opt}
                     </button>
                   ))}
                 </div>
                 {siteVisited === 'Other' && (
-                  <input className={styles.input} style={{ marginTop: 8 }} value={siteVisitedOther} onChange={(e) => setSiteVisitedOther(e.target.value)} placeholder="Which site?" />
+                  <input aria-label="Which site?" className={styles.input} style={{ marginTop: 8 }} value={siteVisitedOther} onChange={(e) => setSiteVisitedOther(e.target.value)} placeholder="Which site?" />
                 )}
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>Date of visit *</label>
-                <input className={styles.input} type="date" value={visitDate} onChange={(e) => setVisitDate(e.target.value)} />
+                <label htmlFor="sve-visitDate" className={styles.label}>Date of visit *</label>
+                <input id="sve-visitDate" aria-required="true" className={styles.input} type="date" value={visitDate} onChange={(e) => setVisitDate(e.target.value)} />
               </div>
             </div>
 
@@ -275,23 +297,23 @@ export function SveFeedbackScreen() {
                 <label className={styles.label}>How was your journey to the site? *</label>
                 <div className={styles.pillGroup}>
                   {JOURNEY_OPTIONS.map((opt) => (
-                    <button key={opt} type="button" className={`${styles.pillOption} ${journeyRating === opt ? styles.pillOptionActive : ''}`} onClick={() => setJourneyRating(opt)}>
+                    <button key={opt} type="button" className={`${styles.pillOption} ${journeyRating === opt ? styles.pillOptionActive : ''}`} aria-pressed={journeyRating === opt} onClick={() => setJourneyRating(opt)}>
                       {opt}
                     </button>
                   ))}
                 </div>
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>What was the name of the site manager or agent who attended you?</label>
-                <input className={styles.input} value={siteManagerName} onChange={(e) => setSiteManagerName(e.target.value)} placeholder="Agent or site manager's name" />
+                <label htmlFor="sve-siteManagerName" className={styles.label}>What was the name of the site manager or agent who attended you?</label>
+                <input id="sve-siteManagerName" className={styles.input} value={siteManagerName} onChange={(e) => setSiteManagerName(e.target.value)} placeholder="Agent or site manager's name" />
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>How would you rate your relationship/interaction with our site manager/agent? *</label>
-                <StarRating value={relationshipRating} onChange={setRelationshipRating} />
+                <div className={styles.label} id="sve-relationship">How would you rate your relationship/interaction with our site manager/agent? *</div>
+                <StarRating labelledBy="sve-relationship" value={relationshipRating} onChange={setRelationshipRating} />
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>What did you like or dislike about how our site manager or agent handled your visit?</label>
-                <textarea className={styles.textarea} value={handlingFeedback} onChange={(e) => setHandlingFeedback(e.target.value)} />
+                <label htmlFor="sve-handlingFeedback" className={styles.label}>What did you like or dislike about how our site manager or agent handled your visit?</label>
+                <textarea id="sve-handlingFeedback" className={styles.textarea} value={handlingFeedback} onChange={(e) => setHandlingFeedback(e.target.value)} />
               </div>
             </div>
 
@@ -305,6 +327,7 @@ export function SveFeedbackScreen() {
                       key={opt}
                       type="button"
                       className={`${styles.pillOption} ${siteDescriptionRating === opt ? styles.pillOptionActive : ''}`}
+                      aria-pressed={siteDescriptionRating === opt}
                       onClick={() => setSiteDescriptionRating(opt)}
                     >
                       {opt}
@@ -314,8 +337,8 @@ export function SveFeedbackScreen() {
               </div>
               {siteDescriptionRating === 'Below expectations' && (
                 <div className={styles.field}>
-                  <label className={styles.label}>If our site was below expectation kindly let us know why?</label>
-                  <textarea className={styles.textarea} value={belowExpectationReason} onChange={(e) => setBelowExpectationReason(e.target.value)} />
+                  <label htmlFor="sve-belowExpectationReason" className={styles.label}>If our site was below expectation kindly let us know why?</label>
+                  <textarea id="sve-belowExpectationReason" className={styles.textarea} value={belowExpectationReason} onChange={(e) => setBelowExpectationReason(e.target.value)} />
                 </div>
               )}
             </div>
@@ -323,8 +346,8 @@ export function SveFeedbackScreen() {
             <div className={styles.card}>
               <div className={styles.sectionTitle}>Overall</div>
               <div className={styles.field}>
-                <label className={styles.label}>Overall, how would you rate your site visit experience? *</label>
-                <StarRating value={overallRating} onChange={setOverallRating} />
+                <div className={styles.label} id="sve-overall">Overall, how would you rate your site visit experience? *</div>
+                <StarRating labelledBy="sve-overall" value={overallRating} onChange={setOverallRating} />
               </div>
               <div className={styles.field}>
                 <label className={styles.label}>How likely are you to recommend Trulander JSF Ltd to a friend or family member? *</label>
@@ -335,26 +358,26 @@ export function SveFeedbackScreen() {
                 </div>
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>What could we improve to better serve you and future clients? *</label>
-                <textarea className={styles.textarea} value={improvementSuggestions} onChange={(e) => setImprovementSuggestions(e.target.value)} />
+                <label htmlFor="sve-improvementSuggestions" className={styles.label}>What could we improve to better serve you and future clients? *</label>
+                <textarea id="sve-improvementSuggestions" aria-required="true" className={styles.textarea} value={improvementSuggestions} onChange={(e) => setImprovementSuggestions(e.target.value)} />
               </div>
               <div className={styles.field}>
                 <label className={styles.label}>Are you interested in proceeding with a purchase after this visit? *</label>
                 <div className={styles.pillGroup}>
                   {PURCHASE_INTENT_OPTIONS.map((opt) => (
-                    <button key={opt} type="button" className={`${styles.pillOption} ${purchaseIntent === opt ? styles.pillOptionActive : ''}`} onClick={() => setPurchaseIntent(opt)}>
+                    <button key={opt} type="button" className={`${styles.pillOption} ${purchaseIntent === opt ? styles.pillOptionActive : ''}`} aria-pressed={purchaseIntent === opt} onClick={() => setPurchaseIntent(opt)}>
                       {opt}
                     </button>
                   ))}
                 </div>
               </div>
               <div className={styles.field}>
-                <label className={styles.label}>Any additional comments or suggestions?</label>
-                <textarea className={styles.textarea} value={additionalComments} onChange={(e) => setAdditionalComments(e.target.value)} />
+                <label htmlFor="sve-additionalComments" className={styles.label}>Any additional comments or suggestions?</label>
+                <textarea id="sve-additionalComments" className={styles.textarea} value={additionalComments} onChange={(e) => setAdditionalComments(e.target.value)} />
               </div>
             </div>
 
-            {validationErr && <div className={styles.submitErr}>{validationErr}</div>}
+            {validationErr && <div className={styles.submitErr} role="alert">{validationErr}</div>}
             <button type="button" className={styles.submitBtn} onClick={goToReview}>
               Review my answers <ArrowRight className="inline size-4" aria-hidden="true" />
             </button>
@@ -380,7 +403,7 @@ export function SveFeedbackScreen() {
             additionalComments={additionalComments}
             submitting={submitting}
             submitError={submitError}
-            onEdit={() => setReviewing(false)}
+            onEdit={() => { nextFocus.current = true; setReviewing(false); }}
             onConfirm={handleSubmit}
           />
         )}
@@ -471,7 +494,7 @@ function ReviewScreen({
       <button type="button" className={styles.editAnswersBtn} onClick={onEdit} disabled={submitting}>
         <ArrowLeft className="inline size-4" aria-hidden="true" /> Edit my answers
       </button>
-      {submitError && <div className={styles.submitErr}>{submitError}</div>}
+      {submitError && <div className={styles.submitErr} role="alert">{submitError}</div>}
     </>
   );
 }

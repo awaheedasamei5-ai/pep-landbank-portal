@@ -4,7 +4,6 @@ import { jsPDF } from 'jspdf';
 import { sitePdfCheckRow, sitePdfFields, sitePdfHeader, sitePdfLabeledPair, sitePdfSectionBar, SITE_MUTED, SITE_NAVY } from './sitePdfPrimitives';
 import { sanitizePdfText } from '../../../shared/lib/pdfText';
 import { pdfGeneratedStamp } from '../../../shared/lib/pdfReport';
-import { dayTimeLabel } from '../../site-visit-auth/lib/siteVisitAuthLogic';
 import type { SiteVisit } from '../../../types/domain';
 
 // Exact port of index.html's buildSiteVisitFormPDF() (index.html:16029-
@@ -15,14 +14,11 @@ import type { SiteVisit } from '../../../types/domain';
 // number/color/section below is copied from the real function, not
 // approximated -- see sitePdfPrimitives.ts's own comment.
 const PLOT_PRESETS = ['0.5 Plot (70x50)', '1 Plot (70x100)', '2 Plots (70x100)', '3 Plots (70x100)'];
-// Master Spec 9.1's real 7-day schedule (this app's own fix, shipped
-// earlier) -- shown here instead of v1's stale 4-day list
-// (Tue/Wed/Fri/Sun) since that's what rec.visitTime can actually be now.
-// Derived from dayTimeLabel (siteVisitAuthLogic.ts) rather than a second
-// hardcoded list -- the real bug this fixed was exactly two lists silently
-// drifting out of sync (AddSiteVisitScreen wrote a bare time, this list
-// expected a combined "Day Time" string), so there is now only one.
-const DAY_OPTIONS = [1, 2, 3, 4, 5, 6, 0].map(dayTimeLabel);
+const requestDateLabel = new Intl.DateTimeFormat('en-GH', { weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Africa/Accra' });
+function visitDateText(value: string) {
+  const d=new Date(`${value}T12:00:00Z`);
+  return Number.isFinite(d.getTime())?requestDateLabel.format(d):null;
+}
 
 export function buildSiteVisitFormPdf(rec: SiteVisit, logoDataUri: string | null, generatedByName?: string | null): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
@@ -32,7 +28,7 @@ export function buildSiteVisitFormPdf(rec: SiteVisit, logoDataUri: string | null
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(...SITE_NAVY);
-  doc.text('TSOPOLI SITE VISIT REQUEST FORM', 12, y);
+  doc.text('SITE VISIT REQUEST DETAILS', 12, y);
   y += 8;
 
   y = sitePdfSectionBar(doc, y, pageW, '1.0  CLIENT PERSONAL INFORMATION');
@@ -72,9 +68,13 @@ export function buildSiteVisitFormPdf(rec: SiteVisit, logoDataUri: string | null
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(...SITE_MUTED);
-  doc.text('3.3 SITE VISIT DAY', 12, y);
+  doc.text('3.3 RECORDED VISIT SCHEDULE', 12, y);
   y += 4.5;
-  y = sitePdfCheckRow(doc, y, pageW, DAY_OPTIONS, rec.visitTime) + 5;
+  h1 = sitePdfLabeledPair(doc, 12, y, 88, 'Visit date', visitDateText(rec.visitDate));
+  h2 = sitePdfLabeledPair(doc, 108, y, 88, 'Visit time (Ghana)', rec.visitTime);
+  y += Math.max(h1,h2) * 5 + 7;
+  h1 = sitePdfLabeledPair(doc, 12, y, 184, 'Visit site', rec.site);
+  y += h1 * 5 + 7;
 
   h1 = sitePdfLabeledPair(doc, 12, y, 88, 'Number of client accompaniment', rec.people);
   h2 = sitePdfLabeledPair(doc, 108, y, 88, 'Site visit requested by', rec.agentName);

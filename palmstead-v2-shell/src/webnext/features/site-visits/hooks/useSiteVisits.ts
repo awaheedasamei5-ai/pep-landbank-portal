@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
+import { readVisitRegister } from '../lib/readVisitRegister';
 import { mapSiteVisitRow } from '../../../data/mappers';
+import { isMatchingSavedVisit } from '../lib/bookingOutcome';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { fmtLongDate } from '../../site-visit-auth/lib/siteVisitAuthLogic';
@@ -39,9 +41,29 @@ export function useSiteVisits({ enabled = true }: { enabled?: boolean } = {}) {
 // to Management or site_visits.view_all, same fact useWeekSiteVisits relies
 // on) -- SiteVisitsScreen uses this instead of useSiteVisits() when a
 // manager picks "All staff" or a specific staff member.
-export function useAllSiteVisits() {
+export function useAllSiteVisits({ cancelled = false, enabled = true } = {}) {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['siteVisitsAll'], queryFn: () => getDataSource(demoMode).siteVisits.listAll() });
+  const profile = useSessionStore((s) => s.profile);
+  return useQuery({
+    queryKey: ['siteVisitsAll', 'register', profile?.key, profile?.role, demoMode, cancelled],
+    enabled: !!profile?.key && enabled,
+    retry: false,
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      if (demoMode) return (await getDataSource(true).siteVisits.listAll()).filter(visit => Boolean(visit.deletedAt) === cancelled);
+      const db = getSupabaseClient();
+      if (!db) throw new Error('The Site Visit register is not connected.');
+      const rows = await readVisitRegister<Record<string, unknown>>((start, end) => {
+        const query = db.from('site_visits').select(
+          'id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,lead_id,attended,deleted_at,rescheduled_at',
+          { count:'exact' },
+        );
+        const visible = cancelled ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null);
+        return visible.order('visit_date', { ascending:false }).order('id').range(start,end).abortSignal(signal);
+      }, row => typeof row.id === 'string' ? row.id : '');
+      return rows.map(mapSiteVisitRow);
+    },
+  });
 }
 
 // Master Spec 9.3: "Prevent duplicate booking for the same client/date
@@ -51,7 +73,7 @@ export function useAllSiteVisits() {
 // same staff member re-submitting for a client they already booked, and
 // avoiding a broader cross-agent query means no new permission surface.
 // Returns the clashing visit, or null.
-export function findDuplicateVisit(existing: { name: string; contact: string; visitDate: string; deletedAt: string | null }[], name: string, contact: string, visitDate: string) {
+export function findDuplicateVisit<T extends { name: string; contact: string; visitDate: string; deletedAt: string | null }>(existing: T[], name: string, contact: string, visitDate: string) {
   const n = name.trim().toLowerCase();
   const c = contact.replace(/[^0-9]/g, '').slice(-9);
   return existing.find((v) => !v.deletedAt && v.visitDate === visitDate && v.contact.replace(/[^0-9]/g, '').slice(-9) === c && v.name.trim().toLowerCase() === n) ?? null;
@@ -107,6 +129,9 @@ export function useCreateSiteVisit() {
       } else {
         rec = await ds.siteVisits.create(agentKey, agentName, input);
       }
+      if (!isMatchingSavedVisit(rec, input, agentKey, Boolean(input.newLead))) {
+        throw new Error('The response did not include the saved site visit.');
+      }
       if (input.contact) {
         const whenPart = `${fmtLongDate(rec.visitDate)}${rec.visitTime ? ' (' + rec.visitTime + ')' : ''}`;
         const pickupPart = rec.pickup ? ` We'll pick you up at ${rec.pickup}.` : '';
@@ -119,23 +144,31 @@ export function useCreateSiteVisit() {
           )
           .catch(() => {});
       }
-      const managers = await ds.staff.list().catch(() => []);
-      const toManagers = managers.filter((m) => m.role === 'manager' && m.key !== agentKey);
-      if (toManagers.length > 0) {
-        const body = `${agentName} logged a site visit for ${rec.name} on ${rec.visitDate}${rec.visitTime ? ' (' + rec.visitTime + ')' : ''}.`;
-        ds.notifications.notify(agentKey, agentName, toManagers.map((m) => m.key), body, 'site_visit_logged', 'site_visit', rec.id).catch(() => {});
-        const phones = new Set(toManagers.map((m) => m.phone).filter((p): p is string => !!p));
-        if (config?.companyPhone) phones.add(config.companyPhone);
-        for (const phone of phones) ds.sms.send(phone, body, 'site_visit_logged', agentKey).catch(() => {});
-      } else if (config?.companyPhone) {
-        const body = `${agentName} logged a site visit for ${rec.name} on ${rec.visitDate}${rec.visitTime ? ' (' + rec.visitTime + ')' : ''}.`;
-        ds.sms.send(config.companyPhone, body, 'site_visit_logged', agentKey).catch(() => {});
-      }
+      // A delayed address-book lookup is not a delayed booking. The write
+      // has returned its saved row; preserve the existing best-effort notices
+      // without holding the visit confirmation open for a notification read.
+      void (async () => {
+        const managers = await ds.staff.list().catch(() => []);
+        const toManagers = managers.filter((m) => m.role === 'manager' && m.key !== agentKey);
+        if (toManagers.length > 0) {
+          const body = `${agentName} logged a site visit for ${rec.name} on ${rec.visitDate}${rec.visitTime ? ' (' + rec.visitTime + ')' : ''}.`;
+          ds.notifications.notify(agentKey, agentName, toManagers.map((m) => m.key), body, 'site_visit_logged', 'site_visit', rec.id).catch(() => {});
+          const phones = new Set(toManagers.map((m) => m.phone).filter((p): p is string => !!p));
+          if (config?.companyPhone) phones.add(config.companyPhone);
+          for (const phone of phones) ds.sms.send(phone, body, 'site_visit_logged', agentKey).catch(() => {});
+        } else if (config?.companyPhone) {
+          const body = `${agentName} logged a site visit for ${rec.name} on ${rec.visitDate}${rec.visitTime ? ' (' + rec.visitTime + ')' : ''}.`;
+          ds.sms.send(config.companyPhone, body, 'site_visit_logged', agentKey).catch(() => {});
+        }
+      })().catch(() => {});
       return rec;
     },
+    retry: false,
     onSuccess: (rec, input) => {
       queryClient.invalidateQueries({ queryKey: ['siteVisits', agentKey] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
+      queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
       queryClient.invalidateQueries({ queryKey: ['leads'] });
       queryClient.invalidateQueries({ queryKey: ['leadsAll'] });
       queryClient.invalidateQueries({ queryKey: ['companyLeads'] });
@@ -183,6 +216,8 @@ export function useCancelSiteVisit() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
       queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
     },
@@ -207,14 +242,15 @@ export function useRescheduleSiteVisit() {
     mutationFn: async ({ id, newDate, newTime }: { id: string; newDate: string; newTime: string | null }) => {
       const ds = getDataSource(demoMode);
       const updated = await ds.siteVisits.reschedule(id, newDate, newTime, profile?.key ?? '', profile?.name ?? '');
-      const clientSmsSent = updated.contact
-        ? await ds.sms.send(
-            updated.contact,
-            `Hi ${updated.name}, your Royal Palm Enclave site visit has been moved to ${fmtLongDate(updated.visitDate)}${updated.visitTime ? ' at ' + updated.visitTime : ''}. Please contact us if this date does not work for you. - PEP Landbank`,
-            'site_visit_rescheduled_client',
-            profile?.key ?? null,
-          ).catch(() => false)
-        : false;
+      const clientSmsRequested = Boolean(updated.contact);
+      if (updated.contact) {
+        void ds.sms.send(
+          updated.contact,
+          `Hi ${updated.name}, your Royal Palm Enclave site visit has been moved to ${fmtLongDate(updated.visitDate)}${updated.visitTime ? ' at ' + updated.visitTime : ''}. Please contact us if this date does not work for you. - PEP Landbank`,
+          'site_visit_rescheduled_client',
+          profile?.key ?? null,
+        ).catch(() => false);
+      }
       if (updated.agentKey && updated.agentKey !== profile?.key) {
         const body = `${profile?.name || 'A manager'} rescheduled the site visit for ${updated.name} to ${fmtLongDate(updated.visitDate)}${updated.visitTime ? ' (' + updated.visitTime + ')' : ''}.`;
         ds.notifications.notify(profile?.key ?? '', profile?.name ?? '', [updated.agentKey], body, 'site_visit_rescheduled', 'site_visit', updated.id).catch(() => {});
@@ -226,10 +262,12 @@ export function useRescheduleSiteVisit() {
           })
           .catch(() => {});
       }
-      return { ...updated, clientSmsSent };
+      return { ...updated, clientSmsRequested };
     },
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
+      queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
       queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
       if (updated.leadId) queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead', updated.leadId] });

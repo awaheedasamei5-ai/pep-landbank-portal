@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from 'react';
-import { Calendar, Download, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowLeft, Calendar, CircleCheck, Download, X } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
-import { accompaniedText, allowedDayIsos, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
+import { accompaniedText, allowedDayIsos, authorizationCalendarDate, authorizationStageLabel, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, shiftAuthorizationDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
 import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useStartWeeklyVisitForm, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
 import { useCancelSiteVisit, useRescheduleSiteVisit } from '../../site-visits/hooks/useSiteVisits';
 import { useDownloadSiteVisitAuthPdf } from '../hooks/useSiteVisitAuthPdf';
@@ -21,36 +22,43 @@ const costGhs = (amount: number) => `GHS ${new Intl.NumberFormat('en-GH', { mini
 // UI (Site Visit Authorization's Logistics half; the other half, Site
 // Visit Experience, already shipped as SveManagementScreen). One form
 // per (week, day), created on demand, matching v1's own
-// apiLoadOrCreateWeeklyVisitForm exactly. Same one real adaptation as
-// Banner Tracking's own port: web-next's "← Back" button (to its own
-// /app/office hub, which doesn't exist here) is dropped -- this is now
-// a direct top-level sidebar link like every other app in this shell.
+// apiLoadOrCreateWeeklyVisitForm exactly. Keep the return link within the
+// current Site Visits workspace rather than the retired V1 Office hub.
 export function SiteVisitAuthScreen() {
   const canView = useCanViewSiteVisitAuth();
   const profile = useSessionStore((s) => s.profile);
-  const [weekStart, setWeekStart] = useState(currentWeekStartIso());
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const params = useSearchParams();
+  const requested = authorizationCalendarDate(params.get('date'));
+  const initialView = params.get('section') === 'costs' ? 'costs' : 'bookings';
+  const routeKey = `${requested?.day ?? ''}:${initialView}`;
+  const [selection, setSelection] = useState<{ routeKey: string; weekStart: string; day: string | null } | null>(null);
+  const current = selection?.routeKey === routeKey ? selection : null;
+  const weekStart = current?.weekStart ?? requested?.weekStart ?? currentWeekStartIso();
+  const selectedDay = current ? current.day : requested?.day;
   function jumpToDate(value: string) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value + 'T00:00:00Z'))) return;
-    const date = new Date(value + 'T00:00:00Z');
-    if (date.toISOString().slice(0, 10) !== value) return;
-    date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
-    setWeekStart(date.toISOString().slice(0, 10));
-    setSelectedDay(value);
+    const date = authorizationCalendarDate(value);
+    if (date) setSelection({ routeKey, ...date });
   }
-  useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get('date');
-    if (requested) jumpToDate(requested);
-  }, []);
 
   const days = allowedDayIsos(weekStart);
-  const { data: weekVisits, isLoading: visitsLoading, error: visitsError } = useWeekSiteVisits(weekStart);
-  const activeDay = selectedDay && days.includes(selectedDay) ? selectedDay : days.find((d) => (weekVisits ?? []).some((v) => v.visitDate === d)) ?? days[0] ?? weekStart;
+  const { data: weekVisits, isLoading: visitsLoading, isFetching: visitsFetching, error: visitsError, refetch: retryVisits } = useWeekSiteVisits(weekStart);
+  const datesWithVisits = new Map<string, SiteVisit[]>();
+  for (const visit of weekVisits ?? []) {
+    const day = datesWithVisits.get(visit.visitDate);
+    if (day) day.push(visit);
+    else datesWithVisits.set(visit.visitDate, [visit]);
+  }
+  const activeDay = selectedDay && days.includes(selectedDay) ? selectedDay : days.find((day) => datesWithVisits.has(day)) ?? days[0] ?? weekStart;
 
-  const { data: form, isLoading: formLoading, error: formError } = useWeeklyVisitForm(weekStart, activeDay);
+  const { data: form, isLoading: formLoading, isFetching: formFetching, error: formError, refetch: retryForm } =
+    useWeeklyVisitForm(weekStart, activeDay, !!selectedDay || !!weekVisits);
   const startForm = useStartWeeklyVisitForm();
-  const [startError, setStartError] = useState<string | null>(null);
-  const visits = (weekVisits ?? []).filter((v) => v.visitDate === activeDay);
+  const [startError, setStartError] = useState<{ date: string; text: string } | null>(null);
+  const [visitNotice, setVisitNotice] = useState<{ date: string; text: string } | null>(null);
+  const visits = datesWithVisits.get(activeDay) ?? [];
+  const authoritative = !visitsLoading && !formLoading && !visitsError && !formError && !!weekVisits;
+  const actionable = authoritative && !visitsFetching && !formFetching;
+  const showVisitNotice = (text: string) => setVisitNotice({ date: activeDay, text });
 
   if (!canView) {
     return (
@@ -62,14 +70,12 @@ export function SiteVisitAuthScreen() {
   }
 
   function shiftWeek(deltaDays: number) {
-    const d = new Date(`${weekStart}T00:00:00`);
-    d.setDate(d.getDate() + deltaDays);
-    setWeekStart(d.toISOString().slice(0, 10));
-    setSelectedDay(null);
+    setSelection({ routeKey, weekStart: shiftAuthorizationDate(weekStart, deltaDays), day: null });
   }
 
   return (
     <div className={styles.wrap}>
+      <Link href="/dashboard/site-visits" className={styles.returnLink}><ArrowLeft size={16} aria-hidden="true" /> Back to Site Visits</Link>
       <h1 className={styles.title}>Site Visit Authorization</h1>
       <p className={styles.sub}>Pick a day, estimate and reconcile that day&apos;s site-visit costs, then get Management&apos;s approval.</p>
       {profile?.role === 'manager' && <Link className={styles.reviewLink} href="/dashboard/site-visit-authorization/review">Open Management cost review →</Link>}
@@ -88,17 +94,18 @@ export function SiteVisitAuthScreen() {
               ›
             </button>
           </div>
-          {form && <span className={`${styles.statusTag} ${form.status === 'Finalized' ? styles.statusOk : styles.statusWarn}`}>
-            {form.status === 'Finalized' ? 'Actual approved' : form.actualSubmittedAt ? 'Actual awaiting approval' : form.estimateApprovedAt ? 'Estimate approved' : 'Estimate draft'}
+          {authoritative && form && <span className={`${styles.statusTag} ${form.status === 'Finalized' && form.actualSubmittedAt ? styles.statusOk : styles.statusWarn}`}>
+            {authorizationStageLabel(form)}
           </span>}
         </div>
         <div className={styles.dayRow}>
           {days.map((iso) => {
-            const count = (weekVisits ?? []).filter((v) => v.visitDate === iso).length;
-            const label = new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short' });
-            const dayNum = new Date(`${iso}T00:00:00`).getDate();
+            const count = !visitsError ? datesWithVisits.get(iso)?.length ?? 0 : 0;
+            const day = new Date(`${iso}T00:00:00Z`);
+            const label = day.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
+            const dayNum = day.getUTCDate();
             return (
-              <button key={iso} type="button" className={`${styles.dayChip} ${iso === activeDay ? styles.dayChipOn : ''}`} onClick={() => setSelectedDay(iso)}>
+              <button key={iso} type="button" className={`${styles.dayChip} ${iso === activeDay ? styles.dayChipOn : ''}`} aria-pressed={iso === activeDay} onClick={() => jumpToDate(iso)}>
                 {label} {dayNum}
                 {count ? ` · ${count}` : ''}
               </button>
@@ -112,29 +119,40 @@ export function SiteVisitAuthScreen() {
         </label>
       </div>
 
-      {(formLoading || visitsLoading) && <p className={styles.emptyMsg}>Loading…</p>}
-      {visitsError && <p role="alert" className={styles.errorMsg}>Could not load this week&apos;s visits: {friendlyError(visitsError, 'Try again')}</p>}
-      {formError && <p role="alert" className={styles.errorMsg}>Could not load this day&apos;s authorization: {friendlyError(formError, 'Try again')}</p>}
-      {!formLoading && !visitsLoading && !formError && !visitsError && !form && <section className={styles.weekCard} aria-label="Authorization not started">
+      {(formLoading || visitsLoading) && <p role="status" className={styles.emptyMsg}>Loading authorization…</p>}
+      {visitsError && <p role="alert" className={styles.errorMsg}>Could not verify this week&apos;s visits. <button type="button" onClick={() => void retryVisits()}>Try again</button></p>}
+      {formError && <p role="alert" className={styles.errorMsg}>Could not verify this day&apos;s authorization. <button type="button" onClick={() => void retryForm()}>Try again</button></p>}
+      {visitNotice?.date === activeDay && <ActionSuccess>{visitNotice.text}</ActionSuccess>}
+      {authoritative && !form && <section className={styles.weekCard} aria-label="Authorization not started">
         <div className={styles.sectitle}>No cost authorization started for {fmtLongDate(activeDay)}</div>
         <p className={styles.sectionIntro}>{visits.length === 0
           ? 'No visits are booked for this day. Choose a booked day to prepare an estimate.'
           : `${visits.length} visit${visits.length === 1 ? ' is' : 's are'} booked. Start one shared authorization form for the day before entering an estimate.`}</p>
-        {visits.length > 0 && <button type="button" className={styles.finalizeBtn} disabled={startForm.isPending}
-          onClick={() => { setStartError(null); void startForm.mutateAsync({ weekStart, visitDate: activeDay }).catch((cause) => setStartError(friendlyError(cause, 'Could not start cost authorization'))); }}>
+        {visits.length > 0 && <button type="button" className={styles.finalizeBtn} disabled={startForm.isPending || !actionable}
+          onClick={() => { setStartError(null); void startForm.mutateAsync({ weekStart, visitDate: activeDay }).catch((cause) => setStartError({ date: activeDay, text: friendlyError(cause, 'Could not start cost authorization') })); }}>
           {startForm.isPending ? 'Starting…' : 'Start cost authorization'}
         </button>}
-        {startError && <p role="alert" className={styles.errorMsg}>{startError}</p>}
+        {startError?.date === activeDay && <p role="alert" className={styles.errorMsg}>{startError.text}</p>}
         {visits.length > 0 && <div className={styles.visitList}>{visits.map((visit) =>
-          <VisitCard key={visit.id} visit={visit} canCancel />
+          <VisitCard key={visit.id} visit={visit} canCancel onConfirmed={showVisitNotice} />
         )}</div>}
       </section>}
-      {form && <FormBody key={`${activeDay}:${form.id}`} form={form} visits={visits} activeDay={activeDay} isManager={profile?.role === 'manager'} />}
+      {form && <div hidden={!authoritative}>
+        <FormBody key={`${profile?.key}:${profile?.role}:${routeKey}:${activeDay}:${form.id}`} form={form} visits={visits} activeDay={activeDay}
+          initialView={initialView} ready={actionable} isManager={profile?.role === 'manager'} onVisitAction={showVisitNotice} />
+      </div>}
     </div>
   );
 }
 
-function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitForm; visits: SiteVisit[]; activeDay: string; isManager: boolean }) {
+function ActionSuccess({ children }: { children: string }) {
+  return <p role="status" className={styles.success}><CircleCheck size={18} aria-hidden="true" />{children}</p>;
+}
+
+function FormBody({ form, visits, activeDay, isManager, ready, initialView, onVisitAction }: {
+  form: WeeklyVisitForm; visits: SiteVisit[]; activeDay: string; isManager: boolean; ready: boolean;
+  initialView: 'bookings' | 'costs'; onVisitAction: (text: string) => void;
+}) {
   const saveCosts = useSaveWeeklyVisitCosts();
   const approveEstimate = useApproveWeeklyVisitEstimate();
   const submitActual = useSubmitWeeklyVisitActual();
@@ -143,33 +161,65 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
   const costsEditable = form.status !== 'Finalized';
   const estimateEditable = costsEditable && !form.estimateApprovedAt;
   const actualEditable = costsEditable && !form.actualSubmittedAt;
-  const [view, setView] = useState<'bookings' | 'costs'>('bookings');
-  const [costStage, setCostStage] = useState<'estimated' | 'actual'>('estimated');
+  const [view, setView] = useState<'bookings' | 'costs'>(initialView);
+  const [costStage, setCostStage] = useState<'estimated' | 'actual'>(form.estimateApprovedAt ? 'actual' : 'estimated');
 
-  const [siteManagerName, setSiteManagerName] = useState(form.siteManagerName ?? '');
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(COST_ROWS.flatMap((r) => [[r.estKey, String(form[r.estKey] ?? 0)], [r.actKey, String(form[r.actKey] ?? 0)]])));
+  const [managerDraft, setManagerDraft] = useState<string | null>(null);
+  const [valueDraft, setValueDraft] = useState<Record<string, string>>({});
+  const [draftVersion, setDraftVersion] = useState<{ updatedAt: string | null } | null>(null);
   const [confirmingFinalize, setConfirmingFinalize] = useState(false);
-  const [zeroCostReason, setZeroCostReason] = useState(form.zeroCostReason ?? '');
+  const [zeroCostDraft, setZeroCostReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
+  const [success, setSuccess] = useState<string | null>(null);
+  const actionLock = useRef(false);
+  const siteManagerName = managerDraft ?? form.siteManagerName ?? '';
+  const zeroCostReason = zeroCostDraft ?? form.zeroCostReason ?? '';
+  const costKeys = (stage: 'estimated' | 'actual') => COST_ROWS.map((row) => stage === 'estimated' ? row.estKey : row.actKey);
+  const costs = [...costKeys('estimated'), ...costKeys('actual')];
+  const values = Object.fromEntries(costs.map((key) => [key, valueDraft[key] ?? String(form[key] ?? 0)]));
   const draftForm: WeeklyVisitForm = { ...form, ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Number(v) || 0])) };
   const totalEst = costTotal(draftForm, 'Est');
   const totalAct = costTotal(draftForm, 'Act');
-  const hasUnsavedChanges = siteManagerName.trim() !== (form.siteManagerName ?? '') || COST_ROWS.some((row) =>
-    Number(values[row.estKey]) !== form[row.estKey] || Number(values[row.actKey]) !== form[row.actKey]);
+  const busy = saveCosts.isPending || approveEstimate.isPending || submitActual.isPending || finalize.isPending || downloadPdf.isPending;
+  const unsavedEstimate = estimateEditable && (siteManagerName.trim() !== (form.siteManagerName ?? '') ||
+    costKeys('estimated').some((key) => Number(values[key]) !== form[key]));
+  const unsavedActual = actualEditable && costKeys('actual').some((key) => Number(values[key]) !== form[key]);
+  const hasUnsavedChanges = costStage === 'estimated' ? unsavedEstimate : unsavedActual;
+  const draftConflict = !!draftVersion && draftVersion.updatedAt !== form.updatedAt && (unsavedEstimate || unsavedActual);
+  const invalidAmount = (costStage === 'estimated' ? estimateEditable : actualEditable) && costKeys(costStage).some((key) => values[key] !== '' && !/^\d+(?:\.\d{1,2})?$/.test(values[key]));
 
-  async function save(stage: 'estimated' | 'actual') {
+  function editValue(key: string, value: string) {
+    setSuccess(null);
+    setDraftVersion((version) => (unsavedEstimate || unsavedActual) && version ? version : { updatedAt: form.updatedAt });
+    setValueDraft((draft) => ({ ...draft, [key]: value }));
+  }
+
+  async function confirmedAction(action: () => Promise<unknown>, message: string, fallback: string) {
+    if (!ready || actionLock.current) return;
+    actionLock.current = true;
     setError(null);
-    const patch: Record<string, number | string | null> = stage === 'estimated' ? { siteManagerName: siteManagerName.trim() || null } : {};
-    COST_ROWS.forEach((r) => {
-      const key = stage === 'estimated' ? r.estKey : r.actKey;
-      patch[key] = Number(values[key]) || 0;
-    });
+    setSuccess(null);
     try {
-      await saveCosts.mutateAsync({ id: form.id, patch, expectedUpdatedAt: form.updatedAt });
-    } catch (e) {
-      setError(friendlyError(e, 'Failed to save'));
+      await action();
+      setSuccess(message);
+    } catch (cause) {
+      setError(friendlyError(cause, fallback));
+    } finally {
+      actionLock.current = false;
     }
+  }
+
+  function save(stage: 'estimated' | 'actual') {
+    if (draftConflict || invalidAmount) return;
+    const patch: Record<string, number | string | null> = stage === 'estimated' ? { siteManagerName: siteManagerName.trim() || null } : {};
+    const keys = costKeys(stage);
+    for (const key of keys) patch[key] = Number(values[key]) || 0;
+    void confirmedAction(async () => {
+      const saved = await saveCosts.mutateAsync({ id: form.id, patch, expectedUpdatedAt: draftVersion ? draftVersion.updatedAt : form.updatedAt });
+      if (stage === 'estimated') setManagerDraft(null);
+      setValueDraft((draft) => Object.fromEntries(Object.entries(draft).filter(([key]) => !keys.some((savedKey) => key === savedKey))));
+      setDraftVersion({ updatedAt: saved.updatedAt });
+    }, stage === 'estimated' ? 'Estimate saved.' : 'Actual expenses saved.', 'Failed to save costs');
   }
 
   return (
@@ -180,9 +230,14 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
           {fmtLongDate(activeDay)} · {visits.length} visit{visits.length === 1 ? '' : 's'}
         </span>
       </div>
-      <button type="button" className={styles.pdfDownloadBtn} disabled={downloadPdf.isPending} onClick={() => downloadPdf.mutate({ form, visits })}>
+      <button type="button" className={styles.pdfDownloadBtn} disabled={!ready || busy || unsavedEstimate || unsavedActual}
+        onClick={() => void confirmedAction(() => downloadPdf.mutateAsync({ form, visits }), 'PDF prepared. Check your downloads.', 'Could not prepare the authorization PDF')}>
         {downloadPdf.isPending ? 'Preparing PDF…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download authorization form (PDF)</span>)}
       </button>
+
+      {(unsavedEstimate || unsavedActual) && <p className={styles.fieldHint}>Save cost edits before downloading the PDF.</p>}
+      {error && <p role="alert" className={styles.errorMsg}>{error}</p>}
+      {success && <ActionSuccess>{success}</ActionSuccess>}
 
       <nav className={styles.layerNav} aria-label="Authorization sections">
         <button type="button" aria-pressed={view === 'bookings'} className={`${styles.layerTab} ${view === 'bookings' ? styles.layerTabActive : ''}`} onClick={() => setView('bookings')}>Bookings <span>{visits.length}</span></button>
@@ -196,7 +251,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
       <div className={styles.visitList}>
         {visits.length === 0 && <p className={styles.emptyMsg}>No site visits logged for this day yet.</p>}
         {visits.map((v) => (
-          <VisitCard key={v.id} visit={v} canCancel={costsEditable} />
+          <VisitCard key={v.id} visit={v} canCancel={costsEditable} onConfirmed={onVisitAction} />
         ))}
       </div>
       </section>}
@@ -210,7 +265,7 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
       </nav>
       <div className={styles.costCard}>
         <label className={styles.label} htmlFor="site-manager-name">Site manager in charge</label>
-        <input id="site-manager-name" className={styles.input} placeholder="e.g. Abdul Waheed" value={siteManagerName} onChange={(e) => setSiteManagerName(e.target.value)} disabled={!estimateEditable} />
+        <input id="site-manager-name" className={styles.input} placeholder="e.g. Abdul Waheed" value={siteManagerName} onChange={(e) => { setManagerDraft(e.target.value); setSuccess(null); setDraftVersion((v) => (unsavedEstimate || unsavedActual) && v ? v : { updatedAt: form.updatedAt }); }} disabled={costStage !== 'estimated' || !estimateEditable || busy || !ready} />
         {costStage === 'estimated' && <>
         <div className={styles.costColTitle}>Estimated Cost</div>
         {COST_ROWS.map((r) => (
@@ -223,8 +278,8 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
               min="0"
               step="0.01"
               value={values[r.estKey]}
-              disabled={!estimateEditable}
-              onChange={(e) => setValues((v) => ({ ...v, [r.estKey]: e.target.value }))}
+              disabled={!estimateEditable || busy || !ready}
+              onChange={(e) => editValue(r.estKey, e.target.value)}
             />
           </div>
         ))}
@@ -248,8 +303,8 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
               min="0"
               step="0.01"
               value={values[r.actKey]}
-              disabled={!actualEditable}
-              onChange={(e) => setValues((v) => ({ ...v, [r.actKey]: e.target.value }))}
+              disabled={!actualEditable || busy || !ready}
+              onChange={(e) => editValue(r.actKey, e.target.value)}
             />
           </div>
         ))}
@@ -259,8 +314,8 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
         </div>
         {totalAct === 0 && !form.actualSubmittedAt && <label className={styles.label} htmlFor="zero-cost-reason">
           If no money was spent, explain why before submitting actuals
-          <input id="zero-cost-reason" className={styles.input} value={zeroCostReason} disabled={!actualEditable}
-            onChange={(event) => setZeroCostReason(event.target.value)} />
+          <input id="zero-cost-reason" className={styles.input} value={zeroCostReason} disabled={!actualEditable || busy || !ready}
+            onChange={(event) => { setZeroCostReason(event.target.value); setSuccess(null); }} />
         </label>}
         </>}
       </div>
@@ -268,10 +323,10 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
       <div className={styles.approvedCard}>
         <strong>Estimate</strong> · {form.estimateApprovedAt ? `Approved by ${form.estimateApprovedByName ?? 'Management'} on ${form.estimateApprovedAt.slice(0, 16).replace('T', ' ')}` : 'Awaiting Management approval'}
         <br />
-        <strong>Actual</strong> · {form.status === 'Finalized' ? `Approved by ${form.approvedByName ?? 'Management'}` : form.actualSubmittedAt ? `Submitted by ${form.actualSubmittedByName ?? 'staff'}; awaiting Management approval` : 'Not submitted'}
+        <strong>Actual</strong> · {form.status === 'Finalized' ? (form.actualSubmittedAt ? `Approved by ${form.approvedByName ?? 'Management'}` : 'Legacy actual unconfirmed') : form.actualSubmittedAt ? `Submitted by ${form.actualSubmittedByName ?? 'staff'}; awaiting Management approval` : 'Not submitted'}
       </div>
 
-      {form.status === 'Finalized' && (
+      {form.status === 'Finalized' && form.actualSubmittedAt && (
         <div className={styles.approvedCard}>
           <div className={styles.sectitle} style={{ margin: 0 }}>
             Approved
@@ -287,29 +342,30 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
         </div>
       )}
 
-      {error && <p className={styles.errorMsg}>{error}</p>}
+      {invalidAmount && <p role="alert" className={styles.errorMsg}>Enter non-negative Ghana cedi amounts with no more than two decimal places.</p>}
+      {draftConflict && <p role="alert" className={styles.errorMsg}>Another session changed this form. Review the saved version before re-entering any edits. <button type="button" onClick={() => { setValueDraft({}); setManagerDraft(null); setDraftVersion(null); }}>Discard unsaved cost edits</button></p>}
 
       <div className={styles.actionsCol}>
         {(costStage === 'estimated' ? estimateEditable : actualEditable) && (
-          <button type="button" className={styles.saveBtn} disabled={saveCosts.isPending} onClick={() => save(costStage)}>
+          <button type="button" className={styles.saveBtn} disabled={!ready || busy || draftConflict || invalidAmount || !hasUnsavedChanges} onClick={() => save(costStage)}>
             {saveCosts.isPending ? 'Saving…' : `Save ${costStage === 'estimated' ? 'estimate' : 'actual expenses'}`}
           </button>
         )}
-        {costStage === 'estimated' && !form.estimateApprovedAt && isManager && (
-          <button type="button" className={styles.finalizeBtn} disabled={hasUnsavedChanges || approveEstimate.isPending || visits.length === 0}
-            onClick={() => { setError(null); void approveEstimate.mutateAsync(form.id).catch((cause) => setError(friendlyError(cause, 'Could not approve estimate'))); }}>
+        {costStage === 'estimated' && estimateEditable && isManager && (
+          <button type="button" className={styles.finalizeBtn} disabled={!ready || hasUnsavedChanges || busy || visits.length === 0}
+            onClick={() => void confirmedAction(() => approveEstimate.mutateAsync(form.id), 'Estimate approved.', 'Could not approve estimate')}>
             {approveEstimate.isPending ? 'Approving estimate…' : 'Approve estimate'}
           </button>
         )}
-        {costStage === 'actual' && form.estimateApprovedAt && !form.actualSubmittedAt && (
+        {costStage === 'actual' && actualEditable && form.estimateApprovedAt && (
           <button type="button" className={styles.finalizeBtn}
-            disabled={hasUnsavedChanges || submitActual.isPending || (totalAct === 0 && zeroCostReason.trim().length < 10)}
-            onClick={() => { setError(null); void submitActual.mutateAsync({ id: form.id, zeroCostReason: totalAct === 0 ? zeroCostReason.trim() : null }).catch((cause) => setError(friendlyError(cause, 'Could not submit actual costs'))); }}>
+            disabled={!ready || hasUnsavedChanges || busy || (totalAct === 0 && zeroCostReason.trim().length < 10)}
+            onClick={() => void confirmedAction(() => submitActual.mutateAsync({ id: form.id, zeroCostReason: totalAct === 0 ? zeroCostReason.trim() : null }), 'Actual costs submitted for Management review.', 'Could not submit actual costs')}>
             {submitActual.isPending ? 'Submitting…' : 'Submit actuals for Management review'}
           </button>
         )}
         {costStage === 'actual' && form.actualSubmittedAt && form.status === 'Open' && isManager && !confirmingFinalize && (
-          <button type="button" className={styles.finalizeBtn} onClick={() => setConfirmingFinalize(true)}>Approve actual costs</button>
+          <button type="button" className={styles.finalizeBtn} disabled={!ready || busy} onClick={() => setConfirmingFinalize(true)}>Approve actual costs</button>
         )}
         {hasUnsavedChanges && <p className={styles.fieldHint}>Save changes before moving to the next approval step.</p>}
         {confirmingFinalize && (
@@ -323,13 +379,11 @@ function FormBody({ form, visits, activeDay, isManager }: { form: WeeklyVisitFor
                 type="button"
                 className={styles.finalizeBtn}
                 style={{ flex: 1 }}
-                disabled={finalize.isPending}
-                onClick={() => {
-                  setError(null);
-                  void finalize.mutateAsync(form.id)
-                    .then(() => setConfirmingFinalize(false))
-                    .catch((cause) => setError(friendlyError(cause, 'Could not approve this day')));
-                }}
+                disabled={!ready || busy}
+                onClick={() => void confirmedAction(async () => {
+                  await finalize.mutateAsync(form.id);
+                  setConfirmingFinalize(false);
+                }, 'Actual costs approved and the form is locked.', 'Could not approve this day')}
               >
                 {finalize.isPending ? 'Approving…' : 'Yes, finalize'}
               </button>
@@ -355,7 +409,7 @@ type VisitCardMode = 'none' | 'menu' | 'cancel' | 'reschedule';
 // "Reschedule" (pick a new date, the visit moves there and is tagged
 // Rescheduled). Both close over the same visit; reschedule additionally
 // surfaces the previous date so a reviewer can see what changed.
-function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean }) {
+function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCancel: boolean; onConfirmed: (text: string) => void }) {
   const profile = useSessionStore((s) => s.profile);
   const cancelVisit = useCancelSiteVisit();
   const rescheduleVisit = useRescheduleSiteVisit();
@@ -364,7 +418,6 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
   const [newDate, setNewDate] = useState(visit.visitDate);
   const [newTime, setNewTime] = useState(visit.visitTime ?? '');
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const canManageVisit = canCancel && (profile?.role === 'manager' || profile?.key === visit.agentKey);
   const accompanied = accompaniedText(visit.people, visit.accompanied);
 
@@ -384,6 +437,8 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
     }
     try {
       await cancelVisit.mutateAsync({ id: visit.id, reason: reason.trim() });
+      reset();
+      onConfirmed('Visit cancelled. The original booking remains in the audit history.');
     } catch (e) {
       setError(friendlyError(e, 'Failed to cancel this visit'));
     }
@@ -398,9 +453,9 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
     try {
       const result = await rescheduleVisit.mutateAsync({ id: visit.id, newDate, newTime: newTime.trim() || null });
       reset();
-      setNotice(result.clientSmsSent
-        ? 'Visit moved. The client reschedule SMS was accepted by the provider.'
-        : 'Visit moved. The client SMS was not accepted; contact the client directly.');
+      onConfirmed(result.clientSmsRequested
+        ? 'Visit moved. Client SMS requested; delivery is not confirmed.'
+        : 'Visit moved. No client SMS was requested; contact the client directly.');
     } catch (e) {
       setError(friendlyError(e, 'Failed to reschedule this visit'));
     }
@@ -429,11 +484,10 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
       </details>
       {error && mode === 'none' && <p role="alert" className={styles.errorMsg}>{error}</p>}
       {!visit.deletedAt && (
-        <a className={styles.fieldHint} href={`/dashboard/site-visits/experience?tab=feedback&date=${visit.visitDate}&visit=${visit.id}`}>
+        <Link className={styles.fieldHint} href={`/dashboard/site-visits/experience?tab=feedback&date=${encodeURIComponent(visit.visitDate)}&visit=${encodeURIComponent(visit.id)}`}>
           Open Experience for attendance and feedback →
-        </a>
+        </Link>
       )}
-      {notice && <p role="status" className={styles.fieldHint}>{notice}</p>}
       {visit.status === 'Rescheduled' && visit.previousVisitDate && (
         <span className={styles.rescheduleTag}>Rescheduled from {visit.previousVisitDate}</span>
       )}
@@ -458,7 +512,7 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
         <div className={styles.cancelBox}>
           <label className={styles.fieldHint}>Reason for cancelling (required)</label>
           <input className={styles.input} placeholder="e.g. Client no longer coming" value={reason} onChange={(e) => setReason(e.target.value)} />
-          {error && <p className={styles.errorMsg}>{error}</p>}
+          {error && <p role="alert" className={styles.errorMsg}>{error}</p>}
           <div className={styles.confirmRow}>
             <button type="button" className={styles.cancelBtn} onClick={reset}>
               Back
@@ -478,7 +532,7 @@ function VisitCard({ visit, canCancel }: { visit: SiteVisit; canCancel: boolean 
             New time (optional)
           </label>
           <input className={styles.input} type="time" value={newTime} onChange={(e) => setNewTime(e.target.value)} />
-          {error && <p className={styles.errorMsg}>{error}</p>}
+          {error && <p role="alert" className={styles.errorMsg}>{error}</p>}
           <div className={styles.confirmRow}>
             <button type="button" className={styles.cancelBtn} onClick={reset}>
               Back

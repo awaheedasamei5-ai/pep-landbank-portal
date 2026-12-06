@@ -15,9 +15,9 @@ import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
 import { inPeriodRange, type PeriodRange } from '../../../shared/lib/periodFilter';
 import { conversionReadState } from '../lib/conversionReadState';
-import { readSveConversionVisits, sveConversionVisitsKey } from '../lib/sveVisitReadPlan';
+import { readSveConversionVisits, sveConversionVisitsKey, sveFeedbackVisitsKey } from '../lib/sveVisitReadPlan';
 import { visitCostStatus, type ApprovedDayCost, type VisitCostStatus } from '../lib/visitCostStatus';
-import { buildSveDayReportPdf, buildSveSubmissionPdf, sveDayReportFilename, sveSubmissionFilename, type SveReportAttendance, type SveReportCostAllocation } from '../lib/sveReportPdf';
+import type { SveReportAttendance, SveReportCostAllocation } from '../lib/sveReportPdf';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
@@ -109,7 +109,13 @@ async function sveFeedbackThankYouTemplate(): Promise<string | null> {
 
 export function useSveVisits({ enabled = true }: { enabled?: boolean } = {}) {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['sveVisits'], enabled, queryFn: () => getDataSource(demoMode).sve.listVisitsWithStatus() });
+  const profile = useSessionStore((s) => s.profile);
+  return useQuery({
+    queryKey: sveFeedbackVisitsKey(profile?.key, profile?.role, demoMode),
+    enabled: enabled && !!profile?.key,
+    queryFn: () => getDataSource(demoMode).sve.listVisitsWithStatus(),
+    retry: false,
+  });
 }
 
 function useSveConversionVisits() {
@@ -367,6 +373,7 @@ export function useSendSveDayReport() {
       const [attendance, submissions, allocations] = await Promise.all([loadReportAttendance(report, demoMode), loadReportSubmissions(report, demoMode), loadReportCostAllocations(report, demoMode)]);
       const publishBlocker = svePublishReadiness(report, attendance);
       if (publishBlocker) throw new Error(publishBlocker);
+      const { buildSveDayReportPdf, sveDayReportFilename } = await import('../lib/sveReportPdf');
       const doc = buildSveDayReportPdf(report, logo, profile?.name, attendance, submissions, allocations);
       const blob = doc.output('blob');
       const token = await ds.sve.issueDayReportLink(report.id, blob, profile?.key ?? '', profile?.name ?? '');
@@ -407,6 +414,7 @@ export function useDownloadSveDayReportPdf() {
     mutationFn: async (report: SveDayReport) => {
       // List rows omit the joined authorization form and archive path.
       const saved = await getDataSource(demoMode).sve.getOrCreateDayReport(report.visitDate);
+      const { buildSveDayReportPdf, sveDayReportFilename } = await import('../lib/sveReportPdf');
       const filename = sveDayReportFilename(saved.visitDate);
       if (saved.status === 'sent' && !demoMode) {
         if (!saved.reportPdfPath) throw new Error('The published report has no archived PDF. Ask Management to review its record.');
@@ -448,6 +456,7 @@ export function useDownloadSveSubmissionPdf() {
       } catch {
         // Missing/blocked logo shouldn't stop the PDF from generating.
       }
+      const { buildSveSubmissionPdf, sveSubmissionFilename } = await import('../lib/sveReportPdf');
       const doc = buildSveSubmissionPdf(siteVisit, submission, logo, profile?.name);
       const filename = sveSubmissionFilename(siteVisit.name || submission.fullName, siteVisit.visitDate);
       doc.save(filename);

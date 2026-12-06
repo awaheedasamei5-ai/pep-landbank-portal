@@ -8,7 +8,6 @@ import { SiteVisitRouteLink } from '@/webnext/features/site-visits/components/Si
 import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import type { PeriodRange } from '../../../shared/lib/periodFilter';
-import { buildSvePerformancePdf } from '../lib/svePerformancePdf';
 import { visitCostStatusLabel } from '../lib/visitCostStatus';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import {
@@ -100,8 +99,9 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
   // actually allows.
   const hasAccess = !!profile;
   const reportAccess = useQuery({
-    queryKey: ['sve-report-access', profile?.key],
+    queryKey: ['sve-report-access', profile?.key, profile?.role],
     enabled: !!profile && !demoMode,
+    retry: false,
     queryFn: async () => {
       const client = getSupabaseClient();
       if (!client) throw new Error('Report access is unavailable.');
@@ -113,15 +113,22 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
       return { view: viewResult.data === true, manage: manageResult.data === true };
     },
   });
-  const canViewReports = demoMode || reportAccess.data?.view === true;
+  const reportAccessUnavailable = reportAccess.isError || reportAccess.fetchStatus === 'paused';
+  const canViewReports = demoMode || (!reportAccessUnavailable && reportAccess.data?.view === true);
   const canManageReports = demoMode || (canViewReports && reportAccess.data?.manage === true);
   useSveRealtime();
-  const { data: visits, isLoading } = useSveVisits({ enabled: needsSveFeedbackRecords(view, hasAccess, canViewReports) });
+  const feedbackRead = useSveVisits({ enabled: needsSveFeedbackRecords(view, hasAccess, canViewReports) });
+  // A failed refresh is not an empty list, and should not leave actions on an
+  // unverified snapshot available after a lost connection or expired session.
+  const { isLoading } = feedbackRead;
+  const visitsUnavailable = feedbackRead.isError || feedbackRead.fetchStatus === 'paused';
+  const visits = visitsUnavailable ? undefined : feedbackRead.data;
   const sendInvite = useSendSveInvite();
   const setAttendance = useSetSiteVisitAttendance();
   const downloadSubmission = useDownloadSveSubmissionPdf();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [manualCopyId, setManualCopyId] = useState<string | null>(null);
   const tab = view;
   const [selectedReportDate, setSelectedReportDate] = useState<string | null>(null);
   const [smsFailedId, setSmsFailedId] = useState<string | null>(null);
@@ -129,7 +136,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
   const [markingVisitId, setMarkingVisitId] = useState<string | null>(null);
   const [outcomeNotice, setOutcomeNotice] = useState<{ id: string; message: string; warning: boolean } | null>(null);
   const feedbackPeriod = usePeriodFilter();
-  const filteredVisits = (visits ?? []).filter((v) => inPeriodRange(v.siteVisit.visitDate, feedbackPeriod.range));
+  const filteredVisits = useMemo(() => (visits ?? []).filter((v) => inPeriodRange(v.siteVisit.visitDate, feedbackPeriod.range)), [visits, feedbackPeriod.range]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -249,11 +256,13 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
   async function copyLink(token: string, id: string) {
     try {
       await navigator.clipboard.writeText(inviteLink(token));
+      setManualCopyId(null);
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 2000);
     } catch {
-      // Clipboard permission denied/unavailable -- the link is still
-      // shown in the DOM, staff can select and copy it manually.
+      // Clipboard permission can be blocked on a managed device. The URL is
+      // otherwise not rendered, so keep a manual copy path for staff.
+      setManualCopyId(id);
     }
   }
 
@@ -271,8 +280,9 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
 
       {tab === 'feedback' && (
         <>
-          <PeriodFilterBar state={feedbackPeriod} resultCount={filteredVisits.length} totalCount={visits?.length} />
-          {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
+          <PeriodFilterBar state={feedbackPeriod} {...(visits ? { resultCount: filteredVisits.length, totalCount: visits.length } : {})} />
+          {isLoading && <p className={styles.emptyMsg} role="status">Loading client feedback…</p>}
+          {visitsUnavailable && <FeedbackReadRetry retry={() => void feedbackRead.refetch()} busy={feedbackRead.isFetching} />}
           {filteredVisits.map(({ siteVisit, invite, submission }) => {
             const isOpen = expanded === siteVisit.id;
             const eligibility = sveInviteEligibility(siteVisit);
@@ -320,8 +330,14 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
                   <SiteVisitRouteLink prefetch={false} className={styles.copyBtn} href={`/dashboard/site-visits/${siteVisit.id}`}>Open visit record</SiteVisitRouteLink>
                   {invite && !submission && <button type="button" className={styles.copyBtn} onClick={() => copyLink(invite.token, siteVisit.id)}>{copiedId === siteVisit.id ? 'Copied!' : 'Copy feedback link'}</button>}
                   {invite && !submission && eligibility.allowed && <button type="button" className={styles.copyBtn} disabled={sendInvite.isPending} onClick={() => sendInviteFor(siteVisit.id)}>{sendInvite.isPending ? 'Sending…' : 'Resend feedback SMS'}</button>}
-                  {submission && <button type="button" className={styles.copyBtn} onClick={() => setExpanded(isOpen ? null : siteVisit.id)}>{isOpen ? 'Hide feedback' : 'View client feedback'}</button>}
+                  {submission && <button type="button" className={styles.copyBtn} onClick={() => { downloadSubmission.reset(); setExpanded(isOpen ? null : siteVisit.id); }} aria-expanded={isOpen}>{isOpen ? 'Hide feedback' : 'View client feedback'}</button>}
                 </div>
+                {manualCopyId === siteVisit.id && invite && !submission && (
+                  <label className={styles.manualCopy}>
+                    Copy this feedback link manually
+                    <input value={inviteLink(invite.token)} readOnly onFocus={(event) => event.currentTarget.select()} />
+                  </label>
+                )}
                 {outcomeNotice?.id === siteVisit.id && <div className={outcomeNotice.warning ? styles.smsWarning : styles.reportSentNote} role="status">{outcomeNotice.message}</div>}
                 {inviteError?.id === siteVisit.id && <div className={styles.inviteError} role="alert">{inviteError.message}</div>}
                 {smsFailedId === siteVisit.id && (
@@ -397,6 +413,8 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
                         )}
                       </button>
                     </div>
+                    {downloadSubmission.variables?.siteVisit.id === siteVisit.id && downloadSubmission.isError &&
+                      <p className={styles.reportError} role="alert">Could not prepare the feedback PDF. Try downloading again.</p>}
                     <p className={styles.reportHint}>Build this client into a full day report from the &quot;Day reports&quot; tab above.</p>
                   </div>
                 )}
@@ -410,14 +428,24 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
         </>
       )}
 
-      {tab === 'reports' && (reportAccess.isPending && !demoMode
-        ? <p className={styles.emptyMsg}>Checking report access…</p>
-        : reportAccess.isError && !demoMode
-          ? <p className={styles.reportError}>Report access could not be checked. Reload this page.</p>
+      {tab === 'reports' && (reportAccessUnavailable && !demoMode
+        ? <FeedbackReadRetry message="Report access could not be checked." retry={() => void reportAccess.refetch()} busy={reportAccess.isFetching} />
+        : reportAccess.isPending && !demoMode
+          ? <p className={styles.emptyMsg} role="status">Checking report access…</p>
           : canViewReports
-            ? <DayReportsTab visits={visits ?? []} visitsLoading={isLoading} selectedDate={selectedReportDate} onSelectDate={selectReportDate} canManage={canManageReports} />
+            ? visitsUnavailable
+              ? <FeedbackReadRetry retry={() => void feedbackRead.refetch()} busy={feedbackRead.isFetching} />
+              : <DayReportsTab visits={visits ?? []} visitsLoading={isLoading} selectedDate={selectedReportDate} onSelectDate={selectReportDate} canManage={canManageReports} />
             : <p className={styles.emptyMsg}>Day reports are restricted for this account. Ask Management for access if you need them.</p>)}
       {tab === 'conversion' && <ConversionTab />}
+    </div>
+  );
+}
+function FeedbackReadRetry({ retry, busy, message = 'Site visits and feedback could not be loaded.' }: { retry: () => void; busy: boolean; message?: string }) {
+  return (
+    <div className={styles.reportError}>
+      <p role="alert">{message}</p>
+      <button type="button" className={styles.copyBtn} onClick={retry} disabled={busy}>{busy ? 'Retrying…' : 'Retry'}</button>
     </div>
   );
 }
@@ -465,7 +493,7 @@ function ConversionTab() {
   async function downloadPerformance() {
     setPdfBusy(true); setPdfError('');
     try {
-      const logo = await loadImageAsDataUri('/logo.png').catch(() => null);
+      const [{ buildSvePerformancePdf }, logo] = await Promise.all([import('../lib/svePerformancePdf'), loadImageAsDataUri('/logo.png').catch(() => null)]);
       const doc = buildSvePerformancePdf(visible, period.label, comparisonRange ? priorVisible : null, logo, profile?.name,
         comparisonRange ? `${comparisonRange.from} to ${comparisonRange.to}` : undefined);
       doc.save(`Site-visit-performance-${period.range?.from ?? 'all'}-${period.range?.to ?? 'time'}.pdf`);

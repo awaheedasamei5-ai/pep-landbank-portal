@@ -1,6 +1,6 @@
 "use client";
 
-import { isoDateOnly, isoPlusDays } from '../../../shared/lib/format';
+import { isoDateOnly } from '../../../shared/lib/format';
 import type { WeeklyVisitForm } from '../../../types/domain';
 
 // Ported from index.html's Mon-Fri week helpers (index.html:2896-2917) --
@@ -16,7 +16,28 @@ export function mondayOfDate(date: Date): Date {
 }
 
 export function currentWeekStartIso(): string {
-  return isoDateOnly(mondayOfDate(new Date()));
+  return authorizationCalendarDate(new Date().toISOString().slice(0, 10))!.weekStart;
+}
+
+// Authorization dates and weeks follow the Ghana calendar (UTC), not
+// the viewer's device zone. Keep routing and week arithmetic on date-only values.
+export function shiftAuthorizationDate(iso: string, days: number): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function authorizationCalendarDate(value: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const day = new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== value) return null;
+  return { day: value, weekStart: shiftAuthorizationDate(value, -(day.getUTCDay() + 6) % 7) };
+}
+
+export function authorizationStageLabel(form: WeeklyVisitForm): string {
+  if (form.status === 'Finalized') return form.actualSubmittedAt ? 'Actual approved' : 'Legacy actual unconfirmed';
+  if (form.actualSubmittedAt) return 'Actual awaiting approval';
+  return form.estimateApprovedAt ? 'Estimate approved' : 'Estimate draft';
 }
 
 // Fixed 2026-09-03 alongside ALLOWED_DAYS above: this used to be
@@ -29,18 +50,17 @@ export function currentWeekStartIso(): string {
 // days' worth of visits instead of one -- extended to the full week
 // (weekStart+6, Sunday) rather than left to get worse.
 export function weekEndIso(weekStartIso: string): string {
-  return isoPlusDays(weekStartIso, 6);
+  return shiftAuthorizationDate(weekStartIso, 6);
 }
 
 export function weekRangeLabel(weekStartIso: string): string {
-  const s = new Date(`${weekStartIso}T00:00:00`);
-  const e = new Date(s);
+  const s = new Date(`${weekStartIso}T00:00:00Z`);
+  const e = new Date(`${weekEndIso(weekStartIso)}T00:00:00Z`);
   // Fixed 2026-09-03 alongside ALLOWED_DAYS/weekEndIso above -- used to
   // stop at Friday (+4); now the full Monday-Sunday week the schedule
   // actually covers.
-  e.setDate(e.getDate() + 6);
-  const fmt = (d: Date) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-  return `${fmt(s)} – ${fmt(e)}, ${e.getFullYear()}`;
+  const fmt = (d: Date) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+  return `${fmt(s)} – ${fmt(e)}, ${e.getUTCFullYear()}`;
 }
 
 // Fixed 2026-09-03 (master spec's "Site-visit day logic is outdated" --
@@ -58,8 +78,8 @@ const ALLOWED_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
 export function allowedDayIsos(weekStartIso: string): string[] {
   const out: string[] = [];
-  for (let i = 0; i < 7; i++) out.push(isoPlusDays(weekStartIso, i));
-  return out.filter((iso) => ALLOWED_DAYS.includes(new Date(`${iso}T00:00:00`).getDay()));
+  for (let i = 0; i < 7; i++) out.push(shiftAuthorizationDate(weekStartIso, i));
+  return out.filter((iso) => ALLOWED_DAYS.includes(new Date(`${iso}T00:00:00Z`).getUTCDay()));
 }
 
 // Master Spec 9.1's actual weekly schedule, now enforced (not just
@@ -98,7 +118,7 @@ export function upcomingDatesForDay(dayOfWeek: number, count = 6): string[] {
 
 export function fmtLongDate(iso: string): string {
   if (!iso) return '';
-  return new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
 export interface CostRow {

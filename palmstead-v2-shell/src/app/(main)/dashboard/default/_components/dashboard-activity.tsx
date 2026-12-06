@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SiteVisitRouteLink } from "@/webnext/features/site-visits/components/SiteVisitRouteLink";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, CalendarCheck2, ListTodo } from "lucide-react";
 
@@ -59,7 +60,7 @@ export function DashboardActivity() {
             {unconfirmed > 0 && <span className="bg-muted-foreground/40" style={{ width: `${(unconfirmed / totalPast) * 100}%` }} />}
           </div><p className="mt-2 text-xs text-muted-foreground">Past scheduled visits · attendance is counted only when recorded</p></div>
         </>}
-        <Link href="/dashboard/site-visits/reports" className="inline-flex w-fit items-center gap-1 text-sm font-medium text-primary hover:underline">Explore site visit report <ArrowUpRight className="size-4" aria-hidden="true" /></Link>
+        <SiteVisitRouteLink href="/dashboard/site-visits/reports" className="inline-flex w-fit items-center gap-1 text-sm font-medium text-primary hover:underline">Explore site visit report <ArrowUpRight className="size-4" aria-hidden="true" /></SiteVisitRouteLink>
       </CardContent>
     </Card>
     {canViewSchedule && <Card className="h-full min-w-0">
