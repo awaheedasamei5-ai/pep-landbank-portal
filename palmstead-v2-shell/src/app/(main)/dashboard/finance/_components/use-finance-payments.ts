@@ -245,6 +245,16 @@ export function useLeadSearch(search: string, enabled = true) {
   });
 }
 
+export class PaymentApprovalUnconfirmed extends Error {
+  readonly paymentId: string;
+
+  constructor(paymentId: string) {
+    super("The payment entry was saved, but approval could not be confirmed.");
+    this.name = "PaymentApprovalUnconfirmed";
+    this.paymentId = paymentId;
+  }
+}
+
 export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
   const qc = useQueryClient();
   return useMutation({
@@ -285,8 +295,19 @@ export function useLogPayment(callerRole: "agent" | "manager" | undefined) {
       let contractTotalAtApproval: number | null = null;
       let approvalSnapshotIsLegacy = false;
       if (callerRole === "manager") {
-        const { data: approval, error: approveError } = await sb.rpc("approve_payment", { p_payment_id: inserted.id });
-        if (approveError) throw approveError;
+        let approval: unknown;
+        try {
+          const response = await sb.rpc("approve_payment", { p_payment_id: inserted.id });
+          if (response.error) throw response.error;
+          approval = response.data;
+        } catch {
+          // The insert has already succeeded. A timeout also cannot prove
+          // that approval failed. Re-read both pending and posted views
+          // rather than inviting a second insert or claiming a receipt.
+          void qc.invalidateQueries({ queryKey: ["finance-payments"] });
+          void invalidatePostedPaymentViews(qc);
+          throw new PaymentApprovalUnconfirmed(inserted.id);
+        }
         approved = true;
         const snapshot = approval as { new_amt_paid?: number; new_balance?: number; contract_total?: number } | null;
         paidAfterApproval = snapshot?.new_amt_paid == null ? null : Number(snapshot.new_amt_paid);
