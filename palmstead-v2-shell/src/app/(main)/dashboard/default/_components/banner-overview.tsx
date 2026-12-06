@@ -4,28 +4,28 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useRouter } from "next/navigation";
 import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
-import { ArrowUpRight, MapPinned } from "lucide-react";
+import { ArrowUpRight, Flag, ListFilter, MapPinned } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { useBanners } from "@/webnext/features/banners/hooks/useBanners";
+import footprint from "./home-banner-footprint.module.css";
+import { type FootprintRow, useHomeBannerFootprint } from "./use-home-banner-footprint";
 import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance } from "@/webnext/features/banners/lib/bannerLogic";
-import type { Banner } from "@/webnext/types/domain";
 
-type Filter = "all" | "attention" | "placed";
+type Filter = "all" | "attention" | "placed" | "scouted";
 
-function matchesFilter(banner: Banner, filter: Filter): boolean {
+function matchesFilter(banner: FootprintRow, filter: Filter): boolean {
   if (filter === "attention") return banner.status === "needs_maintenance" || banner.status === "being_replaced";
   if (filter === "placed") return banner.status === "placed";
+  if (filter === "scouted") return banner.status === "location_only";
   return true;
 }
 
-function MiniMap({ banners, filter }: { banners: Banner[]; filter: Filter }) {
+function MiniMap({ banners }: { banners: FootprintRow[] }) {
   const container = useRef<HTMLElement>(null);
   const map = useRef<LeafletMapInstance | null>(null);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const plotted = useMemo(() => banners.filter((banner) => matchesFilter(banner, filter) && validBannerCoordinates(banner.lat, banner.lng)), [banners, filter]);
+  const plotted = useMemo(() => banners.filter((banner) => validBannerCoordinates(banner.lat, banner.lng)), [banners]);
 
   useEffect(() => {
     let disposed = false;
@@ -37,16 +37,20 @@ function MiniMap({ banners, filter }: { banners: Banner[]; filter: Filter }) {
       // transition so its callback cannot run after React removes the map.
       const instance = leaflet.map(container.current, { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView([plotted[0].lat!, plotted[0].lng!], 11);
       map.current = instance;
-      leaflet.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      const tiles = leaflet.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         attribution: "© OpenStreetMap contributors",
         maxZoom: 19,
-      }).addTo(instance);
+      });
+      tiles.on("tileerror", () => {
+        if (!disposed) setError("Some map tiles did not load. You can still open any banner from the register.");
+      });
+      tiles.addTo(instance);
       for (const banner of plotted) {
         leaflet.circleMarker([banner.lat!, banner.lng!], {
           radius: banner.status === "needs_maintenance" || banner.status === "being_replaced" ? 8 : 6,
           color: "#fff",
           weight: 2,
-          fillColor: BANNER_STATUS[banner.status].color,
+          fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B",
           fillOpacity: 0.95,
         }).addTo(instance).on("click", () => {
           const href = `/dashboard/banners/${banner.id}`;
@@ -68,33 +72,109 @@ function MiniMap({ banners, filter }: { banners: Banner[]; filter: Filter }) {
   </div>;
 }
 
-export function BannerOverview() {
-  const banners = useBanners();
-  const [filter, setFilter] = useState<Filter>("all");
-  const all = banners.data ?? [];
-  const attention = all.filter((banner) => matchesFilter(banner, "attention")).length;
-  const withLocation = all.filter((banner) => validBannerCoordinates(banner.lat, banner.lng)).length;
+const conditionOptions = [
+  ["all", "All"], ["attention", "Needs attention"], ["placed", "In good condition"], ["scouted", "Scouted"],
+] as const;
 
-  return <Card className="h-full min-w-0">
-    <CardHeader>
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <div className="min-w-0"><CardTitle className="flex items-center gap-2"><MapPinned className="size-4 text-primary" aria-hidden="true" /> Banner footprint</CardTitle><CardDescription>Live locations and condition across the network</CardDescription></div>
-        <Button asChild size="sm" variant="ghost"><Link href="/dashboard/banners?tab=map" aria-label="Open the full banner map"><ArrowUpRight aria-hidden="true" /></Link></Button>
-      </div>
-    </CardHeader>
-    <CardContent className="grid gap-3">
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-lg bg-muted/50 p-2"><p className="text-lg font-semibold tabular-nums">{banners.isLoading ? "…" : all.length}</p><p className="text-xs text-muted-foreground">Tracked</p></div>
-        <div className="rounded-lg bg-muted/50 p-2"><p className="text-lg font-semibold tabular-nums">{banners.isLoading ? "…" : withLocation}</p><p className="text-xs text-muted-foreground">On map</p></div>
-        <div className="rounded-lg bg-muted/50 p-2"><p className="text-lg font-semibold tabular-nums">{banners.isLoading ? "…" : attention}</p><p className="text-xs text-muted-foreground">Attention</p></div>
-      </div>
-      <fieldset className="flex min-w-0 flex-wrap gap-1 border-0 p-0"><legend className="sr-only">Filter banner map</legend>
-        {([ ["all", "All"], ["attention", "Attention"], ["placed", "Placed"] ] as const).map(([value, label]) => <Button key={value} type="button" size="sm" variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</Button>)}
-      </fieldset>
-      {banners.isLoading && <div className="flex h-56 items-center justify-center rounded-lg bg-muted/30 text-sm text-muted-foreground sm:h-60">Loading map…</div>}
-      {banners.isError && <p role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm text-destructive">Banner locations could not load.</p>}
-      {banners.data && <MiniMap banners={all} filter={filter} />}
-    </CardContent>
-    <CardFooter className="mt-auto"><Link href="/dashboard/banners?tab=map" className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline">Plan a route or inspect a banner <ArrowUpRight className="size-4" aria-hidden="true" /></Link></CardFooter>
-  </Card>;
+export function BannerOverview() {
+  const banners = useHomeBannerFootprint();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [area, setArea] = useState("");
+  const [showMap, setShowMap] = useState(false);
+  const mapToggle = useRef<HTMLButtonElement>(null);
+  const needsMapFocus = useRef(false);
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("palmstead.home.banner-condition");
+      if (saved === "all" || saved === "attention" || saved === "placed" || saved === "scouted") setFilter(saved);
+    } catch { /* The register still works without storage. */ }
+  }, []);
+
+  useEffect(() => {
+    if (!showMap && needsMapFocus.current) {
+      needsMapFocus.current = false;
+      mapToggle.current?.focus();
+    }
+  }, [showMap]);
+
+  function selectCondition(next: Filter) {
+    setFilter(next);
+    try { sessionStorage.setItem("palmstead.home.banner-condition", next); }
+    catch { /* The register still works without storage. */ }
+  }
+
+  const unavailable = banners.isError || banners.isPaused;
+  const all = useMemo(() => unavailable ? [] : banners.data ?? [], [banners.data, unavailable]);
+  const hasVerifiedView = !unavailable && banners.data !== undefined;
+  const areas = useMemo(() => Array.from(new Set(all.map((b) => b.area?.trim()).filter((name): name is string => Boolean(name)))).sort(), [all]);
+  const shown = useMemo(() => all.filter((b) => matchesFilter(b, filter) && (!area || b.area?.trim() === area)), [all, area, filter]);
+  const withLocation = shown.filter((b) => validBannerCoordinates(b.lat, b.lng)).length;
+  const counts = [
+    { title: "Recorded areas", value: areas.length },
+    { title: "In good condition", value: all.filter((b) => matchesFilter(b, "placed")).length },
+    { title: "Needs attention", value: all.filter((b) => matchesFilter(b, "attention")).length },
+    { title: "Scouted", value: all.filter((b) => matchesFilter(b, "scouted")).length },
+  ];
+
+  return (
+    <section aria-labelledby="home-banner-title" className={footprint.section}>
+      <header className={footprint.header}>
+        <div>
+          <p className={footprint.eyebrow}><Flag size={14} aria-hidden="true" /> Field marketing</p>
+          <h2 id="home-banner-title">Banner Footprint</h2>
+          <p>Find recorded positions and see which banners need attention.</p>
+        </div>
+        <Link href="/dashboard/banners" className={footprint.action}>Open Banner Tracker <ArrowUpRight size={16} aria-hidden="true" /></Link>
+      </header>
+      <dl className={footprint.figures} aria-label="Banner coverage at a glance">
+        {counts.map(({ title, value }) => <div key={title}><dt>{title}</dt><dd>{banners.isLoading ? "…" : hasVerifiedView ? value : "—"}</dd></div>)}
+      </dl>
+      {unavailable && (
+        <div role="status" className={footprint.state}>
+          Could not load Banner Footprint. <Button type="button" variant="outline" size="sm" disabled={banners.isFetching || banners.isPaused} onClick={() => void banners.refetch()}>Retry</Button>
+        </div>
+      )}
+      {!unavailable && banners.data && (
+        <div className={footprint.body}>
+          <div className={footprint.mapPanel}>
+            <header><h3>Recorded positions</h3><p>{withLocation} of {shown.length} shown records have positions.</p></header>
+            {showMap ? <MiniMap key={filter + ":" + area} banners={shown} /> : (
+              <div className={footprint.mapEntry}>
+                <MapPinned size={24} aria-hidden="true" />
+                <p>Open the map to see verified pins for the records in this view.</p>
+                <Button ref={mapToggle} type="button" variant="outline" disabled={!withLocation} onClick={() => setShowMap(true)}>Show map</Button>
+              </div>
+            )}
+            {showMap && <Button type="button" size="sm" variant="ghost" onClick={() => { needsMapFocus.current = true; setShowMap(false); }}>Close map</Button>}
+          </div>
+          <div className={footprint.register}>
+            <header><h3>Banner register</h3><p>Check condition or open a banner’s record.</p></header>
+            <label className={footprint.area}><ListFilter size={15} aria-hidden="true" /> Area
+              <select value={area} onChange={(event) => setArea(event.target.value)}>
+                <option value="">All recorded areas</option>
+                {areas.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <fieldset className={footprint.filters}><legend className="sr-only">Banner condition</legend>
+              {conditionOptions.map(([value, label]) => <button key={value} type="button" aria-pressed={value === filter} onClick={() => selectCondition(value)}>{label}</button>)}
+            </fieldset>
+            {shown.length === 0 ? <p role="status" className={footprint.state}>No records match these filters.</p> : (
+              <ul className={footprint.list}>
+                {shown.slice(0, 6).map((b) => (
+                  <li key={b.id}>
+                    <Link href={`/dashboard/banners/${encodeURIComponent(b.id)}`}>
+                      <span><strong>{b.name}</strong><small>{b.area?.trim() || "Area not recorded"}{!validBannerCoordinates(b.lat, b.lng) ? " · No recorded position" : ""}</small></span>
+                      <span className={footprint.badge}>{BANNER_STATUS[b.status]?.label ?? "Condition not recorded"}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {shown.length > 6 && <Link href="/dashboard/banners?tab=list" className={footprint.action}>Open all records <ArrowUpRight size={15} aria-hidden="true" /></Link>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }

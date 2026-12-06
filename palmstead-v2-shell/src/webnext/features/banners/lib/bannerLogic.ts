@@ -148,7 +148,10 @@ export function reportPeriodRange(key: ReportPeriod, customFrom: string, customT
 // BannerMapPanel.tsx actually calls.
 export interface LeafletGlobal {
   map(el: HTMLElement, opts?: Record<string, unknown>): LeafletMapInstance;
-  tileLayer(url: string, opts: Record<string, unknown>): { addTo(map: LeafletMapInstance): void };
+  tileLayer(url: string, opts: Record<string, unknown>): {
+    on(event: "tileerror", callback: () => void): unknown;
+    addTo(map: LeafletMapInstance): void;
+  };
   circleMarker(latlng: [number, number], opts: Record<string, unknown>): LeafletMarker;
   polyline(points: [number, number][], opts: Record<string, unknown>): LeafletPolyline;
   latLngBounds(points: [number, number][]): unknown;

@@ -16,9 +16,9 @@ export default function Page() {
             <WorkspaceHome />
             <div className={styles.secondary}>
               <SubscriberOverview />
-              <BannerOverview />
+              <CompanyUpdates />
             </div>
-            <CompanyUpdates />
+            <BannerOverview />
           </div>
         }
         sales={<HomeSales />}
