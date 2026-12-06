@@ -8,11 +8,13 @@ import type { ReactNode } from "react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { useAccraHomeDay } from "./home-accra-day";
 import styles from "./home-workspace.module.css";
 
 const ghanaDate = new Intl.DateTimeFormat("en-GH", { timeZone: "Africa/Accra", weekday: "short", day: "numeric", month: "short" });
 
 function HomeMasthead() {
+  const day = useAccraHomeDay();
   const profile = useAuthStore((state) => state.profile);
   const isManager = profile?.role === "manager" && profile.active === true;
   const access = useNavigationAccess(profile?.key, isManager);
@@ -24,7 +26,7 @@ function HomeMasthead() {
       <div className={styles.mastheadTitle}>
         <p className={styles.sectionLabel}>Palmstead workspace</p>
         <h1>Home</h1>
-        <p className={styles.mastheadDate}>{ghanaDate.format(new Date())} · Ghana</p>
+        <p className={styles.mastheadDate}>{day && <time dateTime={day}>{ghanaDate.format(new Date(`${day}T12:00:00Z`))} · Ghana</time>}</p>
       </div>
       <div className={styles.utilities} aria-label="Home tools">
         {calendar && <Link href="/dashboard/operations?view=schedule" aria-label="Open schedule" className={styles.utilityLink}><CalendarDays size={17} aria-hidden="true" /></Link>}

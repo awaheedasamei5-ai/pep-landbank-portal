@@ -12,6 +12,7 @@ function markup(role,schedule,visits,sales){
    "next/image":{default:empty}, "@/app/(main)/dashboard/_components/portal-route-link":{default:p=>el("a",p)},
    "lucide-react":new Proxy({},{get:()=>empty}),"@tanstack/react-query":{useQuery:()=>visits},
    "@/components/ui/badge":{Badge:box},"@/components/ui/card":{Card:box,CardContent:box,CardHeader:box,CardTitle:box},
+   "./home-accra-day":{useAccraHomeDay:()=>"2099-06-15",lastHomeScheduleDay:()=>"2099-06-21"},
    "@/lib/palmstead/format":{today:()=>"2099-06-15",ghs:v=>`GHS ${v}`},
    "@/lib/permissions/use-navigation-access":{canOpenNavigationItem:()=>true,useNavigationAccess:()=>({data:{}})},
    "@/stores/auth/auth-store":{useAuthStore:fn=>fn({profile:{role,key:"fictional",name:"Sample Staff"}})},

@@ -24,6 +24,7 @@ const modules={
   "@/lib/permissions/use-navigation-access":'exports.useNavigationAccess=()=>({data:{"operations.todos.view":true,"announcements.view":false}});',
   "@/stores/auth/auth-store":'exports.useAuthStore=select=>select({profile:{name:"Fictional User",key:"fixture",role:window.fixtureManager?"manager":"agent",active:true}});',
   "./home-workspace.module.css":`module.exports={__esModule:true,default:${JSON.stringify(Object.fromEntries([...css.matchAll(/\.([a-zA-Z]\w*)/g)].map(([,key])=>[key,key])))}};`,
+  "./home-accra-day":ts.transpileModule(fs.readFileSync(path.join(dir,"home-accra-day.ts"),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,
   app:ts.transpileModule(app,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText,
 };
 const runtime=`const mods=${JSON.stringify(modules)}, memo={};function req(name){if(memo[name])return memo[name].exports;const m=memo[name]={exports:{}};new Function("module","exports","require","process",mods[name])(m,m.exports,req,{env:{NODE_ENV:"production"}});return m.exports;}
@@ -35,12 +36,19 @@ const runtime=`const mods=${JSON.stringify(modules)}, memo={};function req(name)
 (async()=>{ for(const [width,scale,manager] of [[320,2,false],[390,1,true],[1440,1,true]]) {
   const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage","--no-zygote","--single-process"]});
   try{
-    const page=await browser.newPage({viewport:{width,height:930},reducedMotion:"reduce",serviceWorkers:"block"});
+    const page=await browser.newPage({viewport:{width,height:930},reducedMotion:"reduce",serviceWorkers:"block",timezoneId:manager?"Africa/Accra":"America/New_York"});
+    await page.clock.install({time:new Date("2026-12-06T23:59:50Z")});
     await page.route("**/*",route=>route.request().url().startsWith("http://home.example.invalid/") ? route.fulfill({
       contentType:"text/html",
       body:`<style>:root{font-size:${16*scale}px;--border:#ddd;--foreground:#111;--muted-foreground:#555;--ring:green;--primary:green;--muted:#eee}*{box-sizing:border-box}body{margin:0;padding:10px;font-family:system-ui}${css}</style><div id="root"></div><script>window.fixtureManager=${manager};${runtime.replace(/<\/script/gi,"<\\/script")}</script>`
     }) : route.abort());
     await page.goto("http://home.example.invalid/dashboard/default");
+    await expect(page.locator("time")).toHaveAttribute("datetime","2026-12-06");
+    await page.clock.fastForward(15_000);
+    await expect(page.locator("time")).toHaveAttribute("datetime","2026-12-07");
+    await page.clock.setSystemTime(new Date("2026-12-08T08:00:00Z"));
+    await page.evaluate(()=>window.dispatchEvent(new Event("pageshow")));
+    await expect(page.locator("time")).toHaveAttribute("datetime","2026-12-08");
     const nav=page.getByRole("navigation",{name:"Home views"});
     const sales=nav.getByRole("link",{name:"Sales"});
     await expect(page.getByRole("heading",{name:"Home",exact:true})).toBeVisible();
