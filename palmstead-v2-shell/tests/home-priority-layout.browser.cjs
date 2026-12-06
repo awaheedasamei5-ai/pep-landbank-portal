@@ -13,7 +13,7 @@ function markup(role,schedule,visits,sales){
    "lucide-react":new Proxy({},{get:()=>empty}),"@tanstack/react-query":{useQuery:()=>visits},
    "@/components/ui/badge":{Badge:box},"@/components/ui/card":{Card:box,CardContent:box,CardHeader:box,CardTitle:box},
    "@/lib/palmstead/home-drilldown":require("../src/lib/palmstead/home-drilldown.ts"),
-   "@/lib/palmstead/format":{today:()=>"2099-06-15",ghs:v=>`GHS ${v}`},
+   "@/lib/palmstead/format":{today:()=>"2099-06-15",num:Number},
    "@/lib/permissions/use-navigation-access":{canOpenNavigationItem:()=>true,useNavigationAccess:()=>({data:{}})},
    "@/stores/auth/auth-store":{useAuthStore:fn=>fn({profile:{role,key:"fictional",name:"Sample Staff"}})},
    "../../announcements/_components/use-announcements":{useAnnouncements:()=>({data:[]})},
@@ -36,6 +36,7 @@ function markup(role,schedule,visits,sales){
    const code=ts.transpileModule(fs.readFileSync(path.join(home,file),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText;
    const m={exports:{}};new Function("module","exports","require",code)(m,m.exports,k=>mocks[k]??require(k));return m.exports;
  }
+ mocks["./home-currency"]=load("_components/home-currency.ts");
  mocks["./metric-cards"]=load("_components/metric-cards.tsx");
  mocks["./_components/workspace-home"]=load("_components/workspace-home.tsx");
  mocks["./_components/home-sales"]=load("_components/home-sales.tsx");

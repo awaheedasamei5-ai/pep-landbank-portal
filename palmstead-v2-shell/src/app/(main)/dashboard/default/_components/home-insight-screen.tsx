@@ -8,10 +8,11 @@ import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { complaintRecordHref } from "@/lib/palmstead/home-drilldown";
-import { ghs } from "@/lib/palmstead/format";
 import { completeHomeRows } from "@/lib/palmstead/home-reporting-period";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { homeCedi } from "./home-currency";
+import styles from "./home-workspace.module.css";
 
 type Metric = "leads" | "outstanding" | "fully-paid" | "complaints";
 type LeadRow = {
@@ -100,7 +101,7 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
       </nav>
       <Card>
         <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
-          <div><p className="text-sm text-muted-foreground">{metric === "outstanding" ? "Balance across listed clients" : "Matching records"}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{isLoading ? "…" : !data ? "Unavailable" : metric === "outstanding" ? ghs(outstanding) : rows.length}</p></div>
+          <div><p className="text-sm text-muted-foreground">{metric === "outstanding" ? "Balance across listed clients" : "Matching records"}</p><p className={`mt-1 text-3xl font-semibold tabular-nums ${styles.insightCurrency}`}>{isLoading ? "…" : !data ? "Unavailable" : metric === "outstanding" ? homeCedi(outstanding) : rows.length}</p></div>
           <div className="relative block w-full sm:max-w-xs"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label={`Search ${selected.title.toLowerCase()}`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records" className="pl-9" /></div>
         </CardContent>
       </Card>
@@ -119,7 +120,7 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
         )) : (rows as LeadRow[]).map((row) => (
           <Link key={row.id} href={row.agent_key === "company" ? `/dashboard/company-leads/${row.id}` : `/dashboard/pipeline/${row.id}`} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-primary sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0"><p className="truncate font-medium">{row.name}</p><p className="mt-1 text-sm text-muted-foreground">{row.agent_key === "company" ? "Company lead" : isManager ? row.agent_key : "My lead"} · {row.date_added || "No date"}</p></div>
-            <div className="flex items-center justify-between gap-4 sm:justify-end"><div className="text-sm tabular-nums"><p>{ghs(row.grand_total ?? 0)} total</p><p className="text-muted-foreground">{ghs(Math.max(Number(row.grand_total ?? 0) - Number(row.amt_paid ?? 0), 0))} due</p></div><ArrowUpRight className="size-4 shrink-0 text-muted-foreground" /></div>
+            <div className="flex items-center justify-between gap-4 sm:justify-end"><div className={`text-sm tabular-nums ${styles.insightCurrency}`}><p>{homeCedi(row.grand_total ?? 0)} total</p><p className="text-muted-foreground">{homeCedi(Math.max(Number(row.grand_total ?? 0) - Number(row.amt_paid ?? 0), 0))} due</p></div><ArrowUpRight className="size-4 shrink-0 text-muted-foreground" /></div>
           </Link>
         ))}
       </div>

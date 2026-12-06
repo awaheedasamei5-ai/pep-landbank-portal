@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { ghs } from "@/lib/palmstead/format";
 import { homeMonthLabel } from "@/lib/palmstead/home-reporting-period";
 import { useOverviewCollections } from "@/lib/palmstead/use-manager-overview";
 import styles from "./home-collections-chart.module.css";
+import { homeCedi } from "./home-currency";
 
 const axisMarks = new Intl.NumberFormat("en-GH", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -36,7 +36,7 @@ export function PerformanceOverview() {
       <header className={styles.heading}>
         <div>
           <h2 id="home-collections-title">Collected this month</h2>
-          <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : ghs(current.collected)}</p>
+          <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current.collected)}</p>
         </div>
         <p className={styles.period}>{homeMonthLabel(period)} · Ghana time</p>
       </header>
@@ -57,7 +57,7 @@ export function PerformanceOverview() {
               <div className={styles.columns} role="group" aria-label="Select a month to inspect approved collections">
                 {trend.map(({ month, collected }) => (
                   <button key={month} type="button" className={styles.column}
-                    aria-label={`${homeMonthLabel(month)}: ${ghs(collected)}`} aria-pressed={month === selectedPoint?.month}
+                    aria-label={`${homeMonthLabel(month)}: ${homeCedi(collected)}`} aria-pressed={month === selectedPoint?.month}
                     data-highlight={month === displayPoint?.month}
                     onClick={() => {setSelected(month);setPointed(null);}}
                     onPointerEnter={(event) => {if (event.pointerType === "mouse") setPointed(month);}}>
@@ -75,7 +75,7 @@ export function PerformanceOverview() {
           <div className={styles.trendHeading}>
             {displayPoint && displayPoint.month !== period && span > 0 && <p className={styles.readout}>
               <span>{homeMonthLabel(displayPoint.month)}</span>
-              <strong>{ghs(displayPoint.collected)}</strong>
+              <strong>{homeCedi(displayPoint.collected)}</strong>
             </p>}
           </div>
           <details className={styles.values}>
@@ -83,7 +83,7 @@ export function PerformanceOverview() {
             <dl>
               {trend.map(({ month, collected }) => <div key={month}>
                 <dt>{homeMonthLabel(month)}{month === period && <small>So far</small>}</dt>
-                <dd>{ghs(collected)}</dd>
+                <dd>{homeCedi(collected)}</dd>
               </div>)}
             </dl>
           </details>

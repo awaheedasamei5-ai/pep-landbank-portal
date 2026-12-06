@@ -6,6 +6,7 @@ const ts = require("typescript");
 const { chromium, expect } = require("@playwright/test");
 const dir = path.resolve(__dirname,"../src/app/(main)/dashboard/default/_components");
 const css = fs.readFileSync(path.join(dir,"home-collections-chart.module.css"),"utf8");
+const workspaceCss = fs.readFileSync(path.join(dir,"home-workspace.module.css"),"utf8");
 const read = (pkg,file) => fs.readFileSync(path.join(path.dirname(require.resolve(pkg+"/package.json")),file),"utf8");
 const transpile = (file) => ts.transpileModule(fs.readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText;
 const rows = ["07","08","09","10","11","12"].map((m,i)=>({month:"2026-"+m,collected:[90,100,-50,110,140,200][i]}));
@@ -19,6 +20,7 @@ const modules = {
   "@/lib/palmstead/home-reporting-period":transpile(path.resolve(dir,"../../../../../lib/palmstead/home-reporting-period.ts")),
   "@/lib/palmstead/use-manager-overview":`exports.useOverviewCollections=()=>({period:"2026-12",data:${JSON.stringify(rows)}});`,
   "./home-collections-chart.module.css":`module.exports={__esModule:true,default:${JSON.stringify(Object.fromEntries([...css.matchAll(/\.([a-zA-Z]\w*)/g)].map(([,k])=>[k,k])))}};`,
+  "./home-currency":transpile(path.join(dir,"home-currency.ts")),
   app:transpile(path.join(dir,"performance-overview.tsx")),
 };
 const runtime=`const m=${JSON.stringify(modules)}, cache={};function use(name){if(cache[name])return cache[name].exports;const result=cache[name]={exports:{}};new Function("module","exports","require","process",m[name])(result,result.exports,use,{env:{NODE_ENV:"production"}});return result.exports;}const React=use("react");use("react-dom/client").createRoot(document.querySelector("main")).render(React.createElement(use("app").PerformanceOverview));`;
@@ -27,7 +29,7 @@ const runtime=`const m=${JSON.stringify(modules)}, cache={};function use(name){i
     const b=await chromium.launch({executablePath:process.env.PALMSTEAD_CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage","--no-zygote","--single-process"]});
     try {
       const p=await b.newPage({viewport:{width:touch?390:1280,height:900},hasTouch:touch,reducedMotion:"reduce",offline:true});
-      await p.setContent(`<style>:root{--card:white;--border:#ddd;--foreground:#111;--muted-foreground:#444;--ring:#007;--destructive:#b22}body{padding:12px;margin:0;font-family:system-ui}h2,h3,p{margin:0}${css}</style><main></main><script>${runtime.replace(/<\/script/gi,"<\\/script")}</script>`);
+      await p.setContent(`<style>:root{--card:white;--border:#ddd;--foreground:#111;--muted-foreground:#444;--ring:#007;--destructive:#b22}body{padding:12px;margin:0;font-family:system-ui}h2,h3,p{margin:0}${workspaceCss}${css}</style><main></main><script>${runtime.replace(/<\/script/gi,"<\\/script")}</script>`);
       const get=(name)=>p.getByRole("button",{name:new RegExp(name+" 2026:")});
       await expect(get("December")).toHaveAttribute("aria-pressed","true");
       if(touch) await get("September").tap();

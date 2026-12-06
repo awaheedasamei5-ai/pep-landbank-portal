@@ -3,10 +3,10 @@
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
 import { homeMetricHref, type HomeMetric } from "@/lib/palmstead/home-drilldown";
-import { ghs } from "@/lib/palmstead/format";
 import { useOverviewComplaints, useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import styles from "./home-workspace.module.css";
+import { homeCedi } from "./home-currency";
 
 export function MetricCards() {
   const leads = useOverviewLeads();
@@ -23,7 +23,7 @@ export function MetricCards() {
     },
     {
       label: isManager ? "Outstanding balance" : "My outstanding balance",
-      value: data ? ghs(data.outstanding) : null,
+      value: data ? homeCedi(data.outstanding) : null,
       metric: "outstanding",
     },
     {

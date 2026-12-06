@@ -24,6 +24,8 @@ function load(file, mocks = {}) {
 }
 const months = load(path.join(root,"lib/palmstead/home-reporting-period.ts"));
 const format = load(path.join(root,"lib/palmstead/format.ts"));
+const currency = load(path.join(dir,"home-currency.ts"), { "@/lib/palmstead/format": format });
+assert.equal(currency.homeCedi(1234567.89), "GH₵ 1,234,568");
 const period = "2026-12";
 const point = (month, i) => ({ month, collected: [300, 0, -100, 900, 3500, 721.18][i] });
 const rows = months.homeCollectionsPeriod(period).months.map(point);
@@ -31,7 +33,7 @@ const rows = months.homeCollectionsPeriod(period).months.map(point);
 function pageMarkup(manager, query) {
   const chart = load(path.join(dir,"performance-overview.tsx"), {
     "@/lib/palmstead/home-reporting-period": months,
-    "@/lib/palmstead/format":format,
+    "./home-currency":currency,
     "@/lib/palmstead/use-manager-overview": { useOverviewCollections: () => ({ period, ...query }) },
     "./home-collections-chart.module.css": cssModule(chartCss),
   });
@@ -54,7 +56,16 @@ function pageMarkup(manager, query) {
       const render = (query) => page.setContent(`<style>:root{font-size:${scale*16}px;--card:white;--border:#ddd;--ring:#007d53;--muted-foreground:#505050;--primary:#146b50;--foreground:#111;--destructive:#b9262f}*{box-sizing:border-box}h1,h2,h3,p{margin:0}body{margin:0;padding:12px;font-family:system-ui}${workspaceCss}${chartCss}</style>${pageMarkup(manager,query)}`);
       await render({ data: rows });
       await expect(page.getByRole("heading", { name: manager ? "Company Sales Overview" : "My Sales Overview", exact: true })).toBeVisible();
-      await expect(page.getByText(format.ghs(721.18), { exact:true }).first()).toBeVisible();
+      await expect(page.getByText(currency.homeCedi(721.18), { exact:true }).first()).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const session = await page.context().newCDPSession(page);
+      await session.send("DOM.enable");
+      await session.send("CSS.enable");
+      const { root: { nodeId } } = await session.send("DOM.getDocument");
+      const amount = await session.send("DOM.querySelector", { nodeId, selector: ".amount" });
+      const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId: amount.nodeId });
+      assert.ok(fonts.some((font) => font.isCustomFont && font.glyphCount === 1), "the bundled font painted the cedi sign offline");
+      await session.detach();
       await expect(page.locator(".plot .axis")).toHaveAttribute("aria-hidden", "true");
       if (scale === 2) await expect(page.locator(".plot")).toBeHidden();
       else {
@@ -62,12 +73,12 @@ function pageMarkup(manager, query) {
         const bar = await page.locator('.bar[data-negative="true"]').boundingBox();
         const zero = await page.locator(".zero").first().boundingBox();
         assert.ok(Math.abs(bar.y - zero.y) < 2, "negative starts on the zero line");
-        await expect(page.getByRole("button",{name:`December 2026: ${format.ghs(721.18)}`})).toHaveAttribute("aria-pressed","true");
+        await expect(page.getByRole("button",{name:`December 2026: ${currency.homeCedi(721.18)}`})).toHaveAttribute("aria-pressed","true");
       }
       const details = page.locator("summary");
       await details.focus();
       await page.keyboard.press("Enter");
-      await expect(page.getByText(format.ghs(-100),{exact:true})).toBeVisible();
+      await expect(page.getByText(currency.homeCedi(-100),{exact:true})).toBeVisible();
       await expect(page.getByText("So far", {exact:true})).toBeVisible();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       await render({ data: rows.map((row) => ({...row,collected:0})) });
@@ -76,7 +87,7 @@ function pageMarkup(manager, query) {
       await expect(page.getByText("Unavailable",{exact:true})).toBeVisible();
       await expect(page.getByRole("button",{name:"Retry"})).toBeEnabled();
       await expect(page.locator(".plot")).toHaveCount(0);
-      await expect(page.getByText(format.ghs(721.18),{exact:true})).toHaveCount(0);
+      await expect(page.getByText(currency.homeCedi(721.18),{exact:true})).toHaveCount(0);
       await render({ data: rows, isPaused:true });
       await expect(page.getByRole("button",{name:"Retry"})).toBeDisabled();
       await page.close();

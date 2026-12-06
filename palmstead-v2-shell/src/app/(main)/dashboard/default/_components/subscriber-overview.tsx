@@ -3,10 +3,10 @@
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useState } from "react";
 import { pipelineGroupHref } from "@/lib/palmstead/home-drilldown";
-import { ghs } from "@/lib/palmstead/format";
 import { useOverviewPipeline } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import styles from "./home-workspace.module.css";
+import { homeCedi } from "./home-currency";
 
 const stageNames: Record<string,string> = { "1":"New", "2A":"Site visit", "2B":"Reserved", "3":"Documents", "4":"Closed", Lost:"Lost" };
 const colors = ["#2868e9", "#0d9488", "#7c52d7", "#d18424", "#5588c5", "#ba617d", "#0891b2", "#65a30d"];
@@ -31,7 +31,7 @@ export function SubscriberOverview() {
     return {
       ...item, color:colors[index % colors.length],
       label:mode !== "team" || item.key === "company" || duplicate ? item.name : first || "Unnamed",
-      value:mode === "team" ? ghs(item.amount) : `${item.amount} leads`,
+      value:mode === "team" ? homeCedi(item.amount) : `${item.amount} leads`,
     };
   });
   const plotted = segments.filter(({amount}) => amount > 0);
@@ -63,7 +63,7 @@ export function SubscriberOverview() {
         <div className={styles.pipelineBody}>
           <div className={styles.pipelineValue}>
             <span>{mode === "team" ? "Pipeline value" : "Total leads"}</span>
-            {data ? <Link href="/dashboard/pipeline" className={styles.pipelineValueLink} aria-label={mode === "team" ? "Open Master Pipeline" : "Open pipeline leads"}><strong>{mode === "team" ? ghs(data.pipelineValue) : data.totalLeads.toLocaleString("en-GH")}</strong></Link> : <strong>Unavailable</strong>}
+            {data ? <Link href="/dashboard/pipeline" className={styles.pipelineValueLink} aria-label={mode === "team" ? "Open Master Pipeline" : "Open pipeline leads"}><strong>{mode === "team" ? homeCedi(data.pipelineValue) : data.totalLeads.toLocaleString("en-GH")}</strong></Link> : <strong>Unavailable</strong>}
           </div>
           <div className={styles.pipelineBalance}>
             {total > 0 && (

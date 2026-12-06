@@ -1,3 +1,14 @@
+/* U+20B5 only. Subset of Inter; see inter-cedi-OFL.txt. */
+@font-face {
+  font-family: "Palmstead Cedi";
+  src: url("data:font/woff;base64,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") format("woff");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+20B5;
+}
+
+.insightCurrency { font-family: "Palmstead Cedi", Inter, Arial, sans-serif; }
 .workspace { display: grid; gap: .95rem; min-inline-size: 0; }
 .masthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.15rem; padding: .26rem 0 .8rem; border-block-end: 1px solid var(--border); min-inline-size: 0; }
 .mastheadTitle { min-inline-size: 0; }
@@ -62,7 +73,7 @@
 
 
 /* Plain title, then one numeric register. Keep labels aligned to their values. */
-.sales { font-family: Inter, Arial, sans-serif; gap:1.2rem; }
+.sales { font-family: "Palmstead Cedi", Inter, Arial, sans-serif; gap:1.2rem; }
 .salesHeader { padding:.35rem 0 0; }
 .salesHeader h2 { font-family:inherit; font-size:clamp(1.42rem,3.1vw,2rem); font-weight:650; letter-spacing:-.036em; line-height:1.08; margin:0; }
 .metrics { min-inline-size:0; container-type:inline-size; }
@@ -94,7 +105,7 @@
 }
 @media (prefers-reduced-motion:reduce) { .metricCard { transition:none; } }
 
-.pipelinePanel { display:grid; gap:.67rem; min-inline-size:0; container-type:inline-size; padding:clamp(.75rem,2vw,1.1rem); background:var(--card); border:1px solid var(--border); border-radius:.85rem; font-family:Inter,Arial,sans-serif; }
+.pipelinePanel { display:grid; gap:.67rem; min-inline-size:0; container-type:inline-size; padding:clamp(.75rem,2vw,1.1rem); background:var(--card); border:1px solid var(--border); border-radius:.85rem; font-family:"Palmstead Cedi",Inter,Arial,sans-serif; }
 .pipelineHead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.25rem .65rem; }
 .pipelineHead h2 { font-size:1.02rem; line-height:1.25; font-weight:700; letter-spacing:-.018em; margin:0; }
 .pipelineHead fieldset { display:flex; flex-wrap:wrap; gap:.12rem; padding:0; border:0; margin:0; min-inline-size:0; }
