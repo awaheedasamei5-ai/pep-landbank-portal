@@ -70,9 +70,9 @@ test('failed decision never invalidates any financial report',async t=>{
   assert.deepEqual(e.called,[]);
   assert.equal(e.qc.getQueryData(e.key.report)[0].status,'pending');
 });
-test('a new pending entry refreshes the list and reports but not posted cash overview',async t=>{
+test('a new pending entry refreshes the list, reports and Overview pending count',async t=>{
   const e=setup(t);
   await useLogExpense('fixture-staff','Fiction only').mutate({category:'Fixture',amount:1,paymentMethod:'cash',expenseDate:'2026-12-06',description:'',receiptName:null,receiptData:null});
-  assert.deepEqual(e.called.sort(),['list','report']);
+  assert.deepEqual(e.called.sort(),['list','overview','report']);
 });
 test.after(()=>hook.deregister());

@@ -33,7 +33,7 @@ const resolution = registerHooks({
     }
   },
 });
-const { useApprovePayment } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
+const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useLogPayment } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
 const keys = {
@@ -50,7 +50,7 @@ const keys = {
   inactive: ['salesReportData', 'mine', 'another-fixture', 'agent'],
 };
 
-function environment(t, { fail = false, role = 'manager' } = {}) {
+function environment(t, { fail = false, role = 'manager', unpostedRpc } = {}) {
   const cache = new QueryClient({ defaultOptions: { queries: { staleTime: 60000, retry: false } } });
   const cancel = [], cleanups = [], subscriptions = [], needed = [], mutations = [];
   let afterPaid = 0, subscribed, onReportDone;
@@ -77,6 +77,13 @@ function environment(t, { fail = false, role = 'manager' } = {}) {
     channel: () => channel,
     removeChannel: (value) => assert.equal(value, channel),
     rpc: async (name, body) => {
+      if (unpostedRpc) {
+        assert.equal(name, unpostedRpc);
+        assert.equal(body.p_payment_id, 'fictional-payment');
+        mutations.push(name);
+        if (fail) return { error: new Error('not posted in fixture') };
+        return { error: null };
+      }
       assert.equal(name, 'approve_payment');
       assert.deepEqual(body, { p_payment_id: 'fictional-payment' });
       mutations.push(name);
@@ -156,3 +163,36 @@ test('reconnect catches a missed event; existing staff subscription scope is unc
 });
 
 test.after(() => resolution.deregister());
+
+for (const [rpc, make, input] of [
+  ['decline_payment', useDeclinePayment, {reason: 'Fixture'}],
+  ['flag_payment_needs_correction', useFlagPaymentCorrection, {reason: 'Fixture'}],
+  ['resubmit_payment', useResubmitPayment, {amount: 100, paymentMethod: 'cash', note: 'Fixture'}],
+]) test(rpc + ' refreshes Finance status without touching Sales or Pipeline', async t => {
+  const env = environment(t, {unpostedRpc: rpc});
+  await make().mutate({...input,paymentId:'fictional-payment'});
+  assert.deepEqual(env.needed.sort(), ['finance','financeReport','queue']);
+});
+test('a failed payment status change never clears or refreshes Finance views', async t => {
+  const env = environment(t, {unpostedRpc:'decline_payment',fail:true});
+  await assert.rejects(useDeclinePayment().mutate({paymentId:'fictional-payment',reason:'Fixture'}),/not posted in fixture/);
+  assert.deepEqual(env.needed,[]);
+});
+
+test('a new staff payment refreshes the unposted report and count without touching Sales or Pipeline', async t => {
+  const env = environment(t, {role:'agent'});
+  const sb = globalThis[namespace].client;
+  sb.auth = {getUser: async () => ({data:{user:{id:'fixture-account'}}})};
+  sb.from = table => {
+    assert.equal(table,'payments');
+    return {
+      insert(row) {assert.equal(row.status,'pending'); assert.equal(row.agent_key,'fixture-agent'); return this;},
+      select(column) {assert.equal(column,'id'); return this;},
+      async single() {return {data:{id:'fictional-payment'},error:null};}
+    };
+  };
+  const saved = await useLogPayment('agent').mutate({lead:{id:'fixture-lead',name:'Fixture',agentKey:'fixture-agent'},amount:100,
+    paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:''});
+  assert.equal(saved.status,'pending');
+  assert.deepEqual(env.needed.sort(),['finance','financeReport','queue']);
+});
