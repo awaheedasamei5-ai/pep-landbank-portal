@@ -1,9 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export type ArchiveKind = 'contract' | 'quotation' | 'receipt';
-type Bucket = 'contract-pdfs' | 'quotation-pdfs' | 'payment-receipts';
-export type DossierOriginal = { kind: ArchiveKind; filename: string; bytes: Uint8Array; identifier: string; recordedAt?: string };
-export type ArchiveCandidate = { kind: ArchiveKind; parentId: string; path: unknown; identifier: string; recordedAt?: string; templateVersionId?: unknown; receiptNumber?: string };
+export type ArchiveKind = 'contract' | 'quotation' | 'receipt' | 'allocationProof';
+export type DossierOriginalMedia = 'application/pdf' | 'image/jpeg' | 'image/png';
+type Bucket = 'contract-pdfs' | 'quotation-pdfs' | 'payment-receipts' | 'allocation-auth-docs';
+export type DossierOriginal = { kind: ArchiveKind; filename: string; bytes: Uint8Array; mediaType: DossierOriginalMedia; identifier: string; recordedAt?: string };
+export type ArchiveCandidate = { kind: ArchiveKind; parentId: string; path: unknown; identifier: string; recordedAt?: string; templateVersionId?: unknown; receiptNumber?: string; archiveOwnerKey?: unknown };
 export type ArchiveResult =
   | { kind: 'included'; file: DossierOriginal }
   | { kind: 'unavailable'; explanation: string };
@@ -15,18 +16,26 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const uuid = new RegExp(`^${UUID}$`, 'i');
 const standardContract = new RegExp(`^standard-${UUID}\\.pdf$`, 'i');
 const archiveBucket: Record<ArchiveKind, Bucket> = {
-  contract: 'contract-pdfs', quotation: 'quotation-pdfs', receipt: 'payment-receipts',
+  contract: 'contract-pdfs', quotation: 'quotation-pdfs', receipt: 'payment-receipts', allocationProof: 'allocation-auth-docs',
 };
 
 export const ARCHIVE_LABEL: Record<ArchiveKind, string> = {
-  contract: 'Contract of sale', quotation: 'Quotation', receipt: 'Payment receipt',
+  contract: 'Contract of sale', quotation: 'Quotation', receipt: 'Payment receipt', allocationProof: 'Allocation authorization photo',
 };
 
 /** Only the exact registered parent folder and a known issuer filename can be requested. */
 export function exactArchiveObject(candidate: ArchiveCandidate): { bucket: Bucket; path: string } | null {
   if (!uuid.test(candidate.parentId) || typeof candidate.path !== 'string') return null;
   const [parent, filename, ...extra] = candidate.path.split('/');
-  if (parent !== candidate.parentId || !filename || extra.length || filename.length > 200) return null;
+  if (!filename || extra.length || filename.length > 200) return null;
+  if (candidate.kind === 'allocationProof') {
+    const owner = candidate.archiveOwnerKey;
+    if (typeof owner !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(owner) || parent !== owner
+        || !filename.startsWith(candidate.parentId + '.')
+        || !/^(jpg|jpeg|png)$/i.test(filename.slice(candidate.parentId.length + 1))) return null;
+    return { bucket: archiveBucket[candidate.kind], path: candidate.path };
+  }
+  if (parent !== candidate.parentId) return null;
   let valid = false;
   switch (candidate.kind) {
     case 'contract': {
@@ -51,11 +60,48 @@ export function exactArchiveObject(candidate: ArchiveCandidate): { bucket: Bucke
   return valid ? { bucket: archiveBucket[candidate.kind], path: candidate.path } : null;
 }
 
+const safeRasterSize = (width: number, height: number) =>
+  width > 0 && height > 0 && width <= 9000 && height <= 9000 && width * height <= 30_000_000;
+
+function jpegDimensions(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  let i = 2;
+  while (i + 3 < bytes.length && bytes[i] === 0xff) {
+    while (i < bytes.length && bytes[i] === 0xff) i++;
+    const marker = bytes[i++];
+    if (marker === 0xd9 || marker === 0xda || i + 1 >= bytes.length) break;
+    const length = (bytes[i] << 8) | bytes[i + 1];
+    if (length < 2 || i + length > bytes.length) break;
+    if ([0xc0, 0xc1, 0xc2, 0xc3].includes(marker) && length >= 8) {
+      const height = (bytes[i + 3] << 8) | bytes[i + 4];
+      const width = (bytes[i + 5] << 8) | bytes[i + 6];
+      return safeRasterSize(width, height);
+    }
+    i += length;
+  }
+  return false;
+}
+
+export function dossierMediaType(candidate: ArchiveCandidate, bytes: Uint8Array): DossierOriginalMedia | null {
+  if (candidate.kind !== 'allocationProof') {
+    return new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-' ? 'application/pdf' : null;
+  }
+  const name = String(candidate.path);
+  if (/\.png$/i.test(name)) {
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+    if (bytes.length < 33 || !signature.every((value, i) => bytes[i] === value)) return null;
+    const png = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return safeRasterSize(png.getUint32(16), png.getUint32(20)) ? 'image/png' : null;
+  }
+  return /\.jpe?g$/i.test(name) && jpegDimensions(bytes) ? 'image/jpeg' : null;
+}
+
 function unavailable(explanation: string): ArchiveResult { return { kind: 'unavailable', explanation }; }
 
 function isDenied(error: unknown) {
   if (typeof error !== 'object' || error === null) return false;
   return ('status' in error && [401, 403, 404].includes(Number(error.status))) ||
+    ('statusCode' in error && [401, 403, 404].includes(Number(error.statusCode))) ||
     ('code' in error && ['AccessDenied', 'NoSuchKey', 'ObjectNotFound'].includes(String(error.code)));
 }
 
@@ -150,14 +196,18 @@ export async function readDossierArchives(
     const bytes = new Uint8Array(bytesRead);
     let cursor = 0;
     for (const chunk of chunks) { bytes.set(chunk, cursor); cursor += chunk.byteLength; }
-    if (!bytesRead || new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') {
-      results.push(unavailable('The saved file is not a readable PDF.'));
+    const mediaType = dossierMediaType(candidate, bytes);
+    if (!mediaType) {
+      results.push(unavailable(candidate.kind === 'allocationProof'
+        ? 'The saved authorization photo is not a supported readable JPEG or PNG.'
+        : 'The saved file is not a readable PDF.'));
       continue;
     }
     totalBytes += bytesRead;
     included.push({ ...object, version });
-    const filename = `${ARCHIVE_LABEL[candidate.kind].replaceAll(' ', '-')}-${String(i + 1).padStart(3, '0')}.pdf`;
-    results.push({ kind: 'included', file: { kind: candidate.kind, filename, bytes, identifier: candidate.identifier, recordedAt: candidate.recordedAt } });
+    const extension = mediaType === 'image/png' ? 'png' : mediaType === 'image/jpeg' ? 'jpg' : 'pdf';
+    const filename = `${ARCHIVE_LABEL[candidate.kind].replaceAll(' ', '-')}-${String(i + 1).padStart(3, '0')}.${extension}`;
+    results.push({ kind: 'included', file: { kind: candidate.kind, filename, bytes, mediaType, identifier: candidate.identifier, recordedAt: candidate.recordedAt } });
   }
   return {
     results,

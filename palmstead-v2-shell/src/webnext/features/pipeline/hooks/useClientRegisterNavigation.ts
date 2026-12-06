@@ -2,11 +2,13 @@
 
 import { useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
+import { useBeginClientOpen } from './useLead';
 
 /** Return keyboard and screen-reader focus to the exact entry, even when
  *  a register has two clients with the same name. Filters stay mounted. */
-export function useClientRegisterNavigation(basePath: string, detailOpen: boolean) {
+export function useClientRegisterNavigation(basePath: '/dashboard/pipeline' | '/dashboard/company-leads', detailOpen: boolean) {
   const navigate = useNavigate();
+  const beginRead = useBeginClientOpen(basePath === '/dashboard/company-leads' ? 'company' : 'pipeline');
   const previousDetail = useRef(detailOpen);
   const source = useRef<HTMLButtonElement | null>(null);
 
@@ -36,6 +38,7 @@ export function useClientRegisterNavigation(basePath: string, detailOpen: boolea
 
   return (id: string, button: HTMLButtonElement) => {
     source.current = button;
+    beginRead(id);
     navigate(`${basePath}/${id}`);
   };
 }

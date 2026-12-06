@@ -68,3 +68,51 @@ test('missing visibility differs from missing linkage; no query on duplicate or 
   await assert.rejects(() => readDossierArchives(client, [receipt, receipt], signal()), DossierArchiveError);
   assert.equal(requests.length, 1);
 });
+
+test('saved allocation image requires exact request and recorded uploader, preserves bytes and verifies revision', async () => {
+  const parentId = id(72);
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
+  const candidate = { kind: 'allocationProof', parentId, path: `fixture-manager/${parentId}.png`, archiveOwnerKey: 'fixture-manager', identifier: parentId };
+  assert.deepEqual(exactArchiveObject(candidate), { bucket: 'allocation-auth-docs', path: candidate.path });
+  assert.equal(exactArchiveObject({ ...candidate, parentId: id(73) }), null);
+  assert.equal(exactArchiveObject({ ...candidate, archiveOwnerKey: 'fixture-other' }), null);
+  assert.equal(exactArchiveObject({ ...candidate, path: `fixture-manager/${parentId}.heic` }), null);
+  let current = 'v1';
+  let response = png;
+  const client = { storage: { from: bucket => {
+    assert.equal(bucket, 'allocation-auth-docs');
+    return {
+      info: async path => {
+        assert.equal(path, candidate.path);
+        return { data: { version: current, size: response.length }, error: null };
+      },
+      download: () => ({ asStream: async () => ({ data: new Blob([response]).stream(), error: null }) }),
+    };
+  } } };
+  const archive = await readDossierArchives(client, [candidate], signal());
+  assert.equal(archive.results[0].file.mediaType, 'image/png');
+  assert.match(archive.results[0].file.filename, /\.png$/);
+  assert.deepEqual(archive.results[0].file.bytes, png);
+  await archive.verify();
+  current = 'v2';
+  await assert.rejects(archive.verify, /file or its access changed/);
+  response = png.slice();
+  new DataView(response.buffer).setUint32(16, 50000);
+  const unsafe = await readDossierArchives(client, [candidate], signal());
+  assert.equal(unsafe.results[0].kind, 'unavailable');
+  response = bytes;
+  const wrongType = await readDossierArchives(client, [candidate], signal());
+  assert.equal(wrongType.results[0].kind, 'unavailable');
+});
+
+test('an explicitly inaccessible archived object is distinguished from a transport failure', async () => {
+  let error = { status: 400, statusCode: '404' };
+  const client = { storage: { from: () => ({
+    info: async () => ({ data: null, error }),
+    download: () => { throw Error('should not download'); },
+  }) } };
+  const unavailable = await readDossierArchives(client, [contract], signal());
+  assert.match(unavailable.results[0].explanation, /could not be opened/);
+  error = { status: 503, statusCode: '503' };
+  await assert.rejects(readDossierArchives(client, [contract], signal()), DossierArchiveError);
+});

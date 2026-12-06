@@ -5,19 +5,48 @@ import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, LeadUpdate } from '../../../types/domain';
 
-import { readWorkspaceLead, type LeadWorkspace } from '../lib/pipelineWorkspace';
+import { createPipelineLeadIntent } from '../lib/pipelineLeadIntent';
+import { readWorkspaceLead, type LeadWorkspace, type PipelineViewer } from '../lib/pipelineWorkspace';
+
+const exactLeadIntent = createPipelineLeadIntent<Lead | null>();
+
+function leadKey(profile: PipelineViewer | null, workspace: LeadWorkspace, id: string, demoMode: boolean) {
+  return ['lead', profile?.key, profile?.role, workspace, id, demoMode] as const;
+}
+
+function readExactLead(profile: PipelineViewer, workspace: LeadWorkspace, id: string, demoMode: boolean) {
+  return readWorkspaceLead((leadId, owner) => getDataSource(demoMode).leads.getVisible(leadId, owner), id, workspace, profile);
+}
+
+/** Overlap the exact authorized record read with the route fetch after a user click only. */
+export function useBeginClientOpen(workspace: 'pipeline' | 'company') {
+  const qc = useQueryClient();
+  const profile = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
+  return (id: string) => {
+    if (!profile?.key || profile.active === false || !id) return;
+    const key = leadKey(profile, workspace, id, demoMode);
+    if (qc.isFetching({ queryKey: key, exact: true })) return;
+    exactLeadIntent.begin(qc, profile, JSON.stringify(key), () => readExactLead(profile, workspace, id, demoMode));
+  };
+}
 
 // Scope the actual query as well as the UI. A staff profile with rights in
 // Company Leads (or an operational app) must never widen My Pipeline.
 export function useLead(id: string, workspace: LeadWorkspace = 'authorized-record') {
+  const qc = useQueryClient();
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
+  const key = leadKey(profile, workspace, id, demoMode);
   return useQuery({
-    queryKey: ['lead', profile?.key, profile?.role, workspace, id, demoMode],
+    queryKey: key,
     enabled: !!profile?.key && !!id,
     refetchOnMount: 'always',
     retry: false,
-    queryFn: () => readWorkspaceLead((leadId, owner) => getDataSource(demoMode).leads.getVisible(leadId, owner), id, workspace, profile!),
+    // Still a new read for this opening; never show a previously cached
+    // register/detail row in place of the exact server-verified record.
+    queryFn: () => (profile?.active !== false && profile ? exactLeadIntent.take(qc, profile, JSON.stringify(key)) : undefined)
+      ?? readExactLead(profile!, workspace, id, demoMode),
   });
 }
 

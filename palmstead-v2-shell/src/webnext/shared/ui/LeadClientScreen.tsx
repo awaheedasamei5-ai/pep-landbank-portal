@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import { ArrowLeft, Banknote, ClipboardList, FileText, LayoutDashboard, MapPin, MessagesSquare, Phone } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -41,6 +41,8 @@ function initialsOf(name: string): string {
   return name.trim().split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0]).join("").toLocaleUpperCase() || "?";
 }
 
+type Section = "overview" | "conversations" | "payments" | "visits" | "contract" | "activity";
+
 const sections = [
   { id: "overview", label: "Overview", Icon: LayoutDashboard },
   { id: "conversations", label: "Conversations", Icon: MessagesSquare },
@@ -76,10 +78,19 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
   const navigate = useNavigate();
   const { data: lead, isPending, isFetchedAfterMount, isFetching, isError, refetch } = useLead(id ?? "", workspace);
   const verifiedLead = isFetchedAfterMount && !isError && lead?.id === id ? lead : null;
-  const { data: payments } = usePayments(verifiedLead?.id ?? "");
   const { data: config } = useConfig();
   const canManageCompanyLeads = useCanManageCompanyLeads();
   const role = useSessionStore((state) => state.profile?.role);
+  const [selection, setSelection] = useState<{ leadId: string | undefined; section: Section }>({ leadId: id, section: "overview" });
+  if (selection.leadId !== id) setSelection({ leadId: id, section: "overview" });
+  const selectedSection = selection.leadId === id ? selection.section : "overview";
+  const sharedReadOnly = verifiedLead?.agent === "company" && !canManageCompanyLeads;
+  // Overview and Conversations need only the record snapshot/history. An
+  // individual ledger is fetched when a section actually consumes it.
+  const needsPayments = !sharedReadOnly && (
+    selectedSection === "payments" || selectedSection === "visits" || (selectedSection === "activity" && role === "manager")
+  );
+  const ledger = usePayments(needsPayments ? verifiedLead?.id ?? "" : "");
 
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -119,11 +130,13 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
     );
   }
 
-  const leadPayments = (payments ?? []).filter((p) => p.leadId === verifiedLead.id).sort((a, b) => b.date.localeCompare(a.date));
+  const leadPayments = (ledger.data ?? []).filter((p) => p.leadId === verifiedLead.id).sort((a, b) => b.date.localeCompare(a.date));
   const balance = Math.max(verifiedLead.grandTotal - verifiedLead.amtPaid, 0);
   const coverage = collectionCoverage(verifiedLead.amtPaid, verifiedLead.grandTotal);
   const quantity = qtyOfType(verifiedLead.plotType, verifiedLead.noPlots);
-  const sharedReadOnly = verifiedLead.agent === "company" && !canManageCompanyLeads;
+  const ledgerStatus = ledger.isError ? (
+    <div role="alert"><p>Could not load payments.</p><button type="button" className={styles.back} onClick={() => { void ledger.refetch(); }}>Retry payments</button></div>
+  ) : <p role="status">Loading payments…</p>;
 
   return (
     <WorkspaceFrame titleId={titleId} onBack={goBack} panelRef={panel}>
@@ -160,7 +173,10 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
         </dl>
       </section>
 
-      <Tabs key={verifiedLead.id} defaultValue="overview" activationMode="manual" className={styles.tabs}>
+      <Tabs key={verifiedLead.id} value={selectedSection} onValueChange={(section) => {
+          const value = sections.find((item) => item.id === section)?.id;
+          if (value) setSelection({ leadId: verifiedLead.id, section: value });
+        }} activationMode="manual" className={styles.tabs}>
         <TabsList aria-label="Client record sections" className={styles.tabsList}>
           {sections.map(({ id: section, label, Icon }) => (
             <TabsTrigger key={section} value={section} className={styles.tab}><Icon aria-hidden="true" />{label}</TabsTrigger>
@@ -193,14 +209,20 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
         </TabsContent>
 
         <TabsContent value="payments" className={styles.tabPanel}>
-          {!sharedReadOnly && config && <DepositScheduleSection lead={verifiedLead} config={config} payments={leadPayments} />}
-          {!sharedReadOnly && <PaymentHistorySection lead={verifiedLead} payments={leadPayments} />}
+          {!sharedReadOnly && (ledger.isSuccess ? (
+            <>
+              {config && <DepositScheduleSection lead={verifiedLead} config={config} payments={leadPayments} />}
+              <PaymentHistorySection lead={verifiedLead} payments={leadPayments} />
+            </>
+          ) : ledgerStatus)}
           {sharedReadOnly && <div className={pipelineStyles.section}><h2 className={pipelineStyles.sectionTitle}>Payment summary</h2><div className={pipelineStyles.readRow}><span className={pipelineStyles.readLabel}>Collected</span><span>GHS {formatPipelineAmount(verifiedLead.amtPaid)}</span></div><div className={pipelineStyles.readRow}><span className={pipelineStyles.readLabel}>Balance remaining</span><span>GHS {formatPipelineAmount(balance)}</span></div></div>}
         </TabsContent>
 
         <TabsContent value="visits" className={styles.tabPanel}>
           <SiteVisitsSection lead={verifiedLead} />
-          {!sharedReadOnly && config && <AllocationEligibilitySection lead={verifiedLead} config={config} payments={leadPayments} />}
+          {!sharedReadOnly && config && (ledger.isSuccess
+            ? <AllocationEligibilitySection lead={verifiedLead} config={config} payments={leadPayments} />
+            : ledgerStatus)}
         </TabsContent>
 
         <TabsContent value="contract" className={styles.tabPanel}>
@@ -220,7 +242,9 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
           {!sharedReadOnly && <ComplaintsSection lead={verifiedLead} />}
           {!sharedReadOnly && <EnquiriesSection lead={verifiedLead} />}
           {!sharedReadOnly && <NotesSection lead={verifiedLead} />}
-          <AuditTrailSection leadId={verifiedLead.id} paymentIds={leadPayments.map((p) => p.id)} />
+          {role === "manager" && (ledger.isSuccess
+            ? <AuditTrailSection leadId={verifiedLead.id} paymentIds={leadPayments.map((p) => p.id)} />
+            : ledgerStatus)}
         </TabsContent>
       </Tabs>
     </WorkspaceFrame>
