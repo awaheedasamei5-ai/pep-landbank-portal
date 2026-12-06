@@ -67,6 +67,11 @@ function markup(role,schedule,visits,sales){
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
    await render(task,visits,true);
    await expect(page.getByRole("heading",{name:role==="manager"?"Company Sales Overview":"My Sales Overview",exact:true})).toHaveCount(1);
+   const saleHeader=page.locator(".salesHeader");
+   assert.equal(await saleHeader.evaluate(el=>getComputedStyle(el).backgroundImage),"none");
+   assert.equal(await saleHeader.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+   assert.equal(await saleHeader.locator(".metricCard").count(),0);
+   assert.equal(await saleHeader.evaluate(el=>el.nextElementSibling?.classList.contains("metrics")),true);
    const refs=await page.locator(".metricCard").evaluateAll(els=>els.map(a=>new URL(a.href,"http://fixture.invalid").searchParams.get("metric")));
    assert.deepEqual(refs,["leads","fully-paid","outstanding","complaints"]);
    await expect(page.getByText("Unavailable",{exact:true})).toBeVisible();
