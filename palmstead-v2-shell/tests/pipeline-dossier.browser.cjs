@@ -16,9 +16,10 @@ assert.equal(new URL(api).hostname, '127.0.0.1');
 assert.notEqual(origin, api);
 const id = n => 'cd102010-1234-4abc-8010-' + String(n).padStart(12, '0');
 const staff = { id: id(1), agent_key: 'fixture-archive-staff', name: 'Staff Fictional', role: 'agent', email: 'a@example.test', active: true };
+const privateMode = process.env.PALMSTEAD_PRIVATE_QUOTATION_BROWSER === 'true';
 const manager = { id: id(2), agent_key: 'fixture-archive-manager', name: 'Manager Fictional', role: 'manager', email: 'm@example.test', active: true };
 const target = {
-  id: id(100), agent_key: staff.agent_key, name: 'Fictional Dossier Lead', contact: '0200000000', client_no: 'DEMO-001',
+  id: id(100), version: 7, agent_key: staff.agent_key, name: 'Fictional Dossier Lead', contact: '0200000000', client_no: 'DEMO-001',
   date_added: '2026-11-01', plot_type: 'Half Plot', no_plots: 1.5, grand_total: 55000, amt_paid: 2000, address: 'Fictional Location',
   kyc: { nationality: 'Ghanaian', occupation: 'Modelmaker', idNumber: 'FIXTURE-GOV-ID-12345678' },
 };
@@ -46,6 +47,7 @@ const saved = (parent, index, pathname, date = '2026-11-10T08:00:00Z') =>
 const linked = (paymentId, index, pathname) => ({ payment_id: paymentId, id: id(index), storage_path: pathname, created_at: '2026-11-10T08:00:00Z' });
 const rows = {
   leads: [target, sameName, company],
+  app_config: [{ id: 1 }],
   contract_generations: [
     saved(target, 301, contractPath),
     saved(company, 302, companyContractPath),
@@ -118,7 +120,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
   });
   const states = [
-    { role: 'manager', who: manager, lead: target, expected: [contractPath, quotePath, allocation.auth_doc_photo_path, receiptPath, revisedReceiptPath, lastReceiptPath] },
+    { role: 'manager', who: manager, lead: target, expected: [contractPath, ...(!privateMode ? [quotePath] : []), allocation.auth_doc_photo_path, receiptPath, revisedReceiptPath, lastReceiptPath] },
     { role: 'staff', who: staff, lead: target, expected: [contractPath, allocation.auth_doc_photo_path] },
     { role: 'identity', who: staff, lead: target, expected: [] },
     { role: 'company', who: manager, lead: company, expected: [companyContractPath] },
@@ -141,6 +143,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
       }, { session, who });
       await context.routeWebSocket(u => u.hostname === '127.0.0.1' && u.port === new URL(api).port, ws => ws.close());
       const reads = [];
+      const saveCalls = [], extraWrites = [];
+      const privateVersions = [];
+      const privateReads = [];
       const downloads = [];
       const infoRequests = new Map();
       await context.route('**/*', async route => {
@@ -159,8 +164,48 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         if (url.pathname === '/auth/v1/user') return json(session.user);
         const table = url.pathname.split('/').at(-1);
         if (table === 'has_permission') return json(who.role === 'manager');
+        if (privateMode && table === 'ai-insights') return json({ message: 'Unrelated shell provider disabled in fixture' }, 503);
         if (table === 'profiles' && req.method() === 'PATCH' && Object.keys(req.postDataJSON() ?? {}).join() === 'last_seen_at') return route.fulfill({ status: 204, headers: cors });
-        if (req.method() !== 'GET') return json({ message: 'Fixture disallows mutations' }, 405);
+        if (privateMode && table === 'can_use_pipeline_quotation_pilot') {
+          return json(role === 'manager');
+        }
+        if (privateMode && table === 'private-quotation-original' && req.postDataJSON()?.operation === 'save') {
+          assert.equal(who.role, 'manager');
+          assert.equal(req.method(), 'POST');
+          const draft = req.postDataJSON();
+          assert.equal(draft.lead_id, lead.id);
+          assert.equal(draft.actor_id, who.id);
+          assert.equal(draft.expected_owner, lead.agent_key);
+          assert.equal(draft.source_lead_version, lead.version);
+          const bytes = Buffer.from(draft.pdf_base64, 'base64');
+          assert.equal(hash(bytes), draft.sha256);
+          saveCalls.push(draft);
+          const result = {
+            archive_id: id(705), lead_id: lead.id, version_no: 1, archived_at: '2026-11-10T09:00:00Z',
+            source_lead_version: lead.version, byte_length: bytes.length, content_sha256: hash(bytes),
+          };
+          if (saveCalls.length === 1) {
+            privateVersions.push({ result, bytes });
+            return json({ code: 'TRANSIENT', message: 'Readback timeout after committed write' }, 503);
+          }
+          assert.deepEqual(draft, saveCalls[0], 'retry gets same bytes and request ID');
+          return json([result]);
+        }
+        if (privateMode && (table === 'list_pipeline_quotation_versions' ||
+            table === 'private-quotation-original' && req.postDataJSON()?.operation === 'read')) {
+          assert.equal(who.role, 'manager');
+          const body = req.postDataJSON();
+          assert.equal(body.p_lead_id ?? body.lead_id, lead.id);
+          privateReads.push(table);
+          if (table.startsWith('list_')) return json(privateVersions.map(v => v.result));
+          const file = privateVersions.find(v => v.result.archive_id === body.archive_id);
+          assert.ok(file, 'no archive ID guessed');
+          return json([{ ...file.result, pdf_base64: file.bytes.toString('base64') }]);
+        }
+        if (req.method() !== 'GET') {
+          extraWrites.push(table);
+          return json({ message: 'Fixture disallows mutations' }, 405);
+        }
         const objectMatch = url.pathname.match(/^\/storage\/v1\/object\/(info\/)?(.+)$/);
         if (objectMatch) {
           const key = decodeURIComponent(objectMatch[2]);
@@ -192,6 +237,38 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
       page.on('download', () => { attemptedDownload = true; });
       await page.goto(`${origin}/dashboard/${role === 'company' ? 'company-leads' : 'pipeline'}/${lead.id}`, { timeout: 90000 });
       await expect(page.getByRole('heading', { name: lead.name, exact: true })).toBeVisible({ timeout: 25000 });
+      if (privateMode && ['manager', 'staff', 'company'].includes(role)) {
+        await page.getByRole('tab', { name: 'Documents' }).click();
+        const save = page.getByRole('button', { name: 'Save original quotation', exact: true });
+        if (role !== 'manager') {
+          await expect(save).toHaveCount(0);
+          assert.deepEqual(saveCalls, []);
+        } else {
+          await save.click();
+          const quoting = page.getByRole('dialog', { name: 'Save original quotation' });
+          assert.deepEqual(saveCalls, [], 'merely opening the dialog never saves');
+          await quoting.getByRole('button', { name: 'Prepare preview' }).click();
+          await expect(quoting.getByRole('img', { name: /Quotation preview page 1 of/ })).toBeVisible({ timeout: 20000 });
+          assert.equal(attemptedDownload, false, 'preview does not send a browser download');
+          assert.deepEqual(saveCalls, [], 'preview never saves');
+          const previewUrl = await quoting.getByRole('link', { name: 'Open the same preview in a new tab' }).getAttribute('href');
+          assert.match(previewUrl, /^blob:/);
+          const encoded = await page.evaluate(async url => {
+            const array = new Uint8Array(await (await fetch(url)).arrayBuffer());
+            return Array.from(array);
+          }, previewUrl);
+          await quoting.getByRole('button', { name: 'Save this exact PDF' }).click();
+          await expect(quoting.getByRole('alert')).toContainText('Retry the same draft');
+          assert.equal(saveCalls.length, 1);
+          assert.ok(Buffer.from(saveCalls[0].pdf_base64, 'base64').equals(Buffer.from(encoded)));
+          await quoting.getByRole('button', { name: 'Retry saving this original' }).click();
+          await expect(quoting.getByRole('status')).toContainText('Original saved privately as version 1');
+          assert.equal(saveCalls.length, 2);
+          assert.equal(privateVersions.length, 1, 'same draft after uncertain confirmation is only one version');
+          console.log('Fictional quotation archive fixture PDF bytes:', privateVersions[0].bytes.length);
+          await quoting.getByRole('button', { name: 'Close', exact: true }).last().click();
+        }
+      }
       const exportTrigger = page.getByRole('button', { name: 'Export client PDF' });
       if (role === 'identity') await exportTrigger.press('Enter');
       else await exportTrigger.click();
@@ -238,9 +315,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
           assert.match(visibleText, /Access unavailable/);
           assert.match(visibleText, /separate payment proof unavailable/i);
           const pages = visibleText.split('');
-          function containing(text) { const found = pages.findIndex(page => page.includes(text)); assert.ok(found >= 0, text); return found; }
+          function containing(text) { const found = pages.findIndex(page => text === 'PRIVATE_QUOTATION' ? page.includes('02 QUOTATION') : page.includes(text)); assert.ok(found >= 0, text); return found; }
           const ordered = [
-            'Fictional Dossier Lead', 'FICTIONAL QUOTATION ORIGINAL', 'FICTIONAL CONTRACT ORIGINAL PAGE 1',
+            'Fictional Dossier Lead', privateMode ? 'PRIVATE_QUOTATION' : 'FICTIONAL QUOTATION ORIGINAL', 'FICTIONAL CONTRACT ORIGINAL PAGE 1',
             'FICTIONAL CONTRACT ORIGINAL PAGE 2', 'Verified register extract', 'Saved authorization scan',
             'FICTIONAL APPROVED RECEIPT ORIGINAL', 'FICTIONAL RECEIPT SAVED SECOND VERSION', 'FICTIONAL LATEST PAYMENT RECEIPT',
             'Fictional conversation for exact client only.',
@@ -256,7 +333,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
         if (role !== 'identity') execFileSync('pdfdetach', ['-saveall', '-o', out, filename]);
         const originals = fs.readdirSync(out).map(name => hash(fs.readFileSync(path.join(out, name)))).sort();
         const expectedKeys = [...bytes.keys()].filter(key => scenario.expected.some(part => key.endsWith(part)));
-        assert.deepEqual(originals, expectedKeys.map(key => hash(bytes.get(key))).sort());
+        assert.deepEqual(originals, [...expectedKeys.map(key => hash(bytes.get(key))), ...privateVersions.map(v => v.result.content_sha256)].sort());
         assert.deepEqual(downloads.sort(), [...expectedKeys].sort(), 'exact authorized archive objects only');
         for (const key of expectedKeys) for (const label of assets.get(key) ?? []) assert.ok(visibleText.includes(label), label);
         assert.ok(reads.filter(r => ['quotation_share_links', 'receipt_share_links'].includes(r.table))
@@ -269,6 +346,14 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
           const label = `Palmstead-Fictional-Client-Dossier-${role}.pdf`;
           fs.copyFileSync(filename, path.join(process.env.PALMSTEAD_DOSSIER_OUTPUT, label));
         }
+      }
+      if (privateMode) {
+        if (role === 'manager') assert.ok(!reads.some(r => r.table === 'quotation_share_links'), 'pilot original is not replaced by legacy storage');
+        assert.deepEqual(extraWrites, [], 'new preview/save/dossier never writes to Vault, SMS, or any other service');
+        if (role === 'manager') assert.deepEqual(privateReads, [
+          'list_pipeline_quotation_versions', 'private-quotation-original', 'list_pipeline_quotation_versions',
+        ]);
+        if (role === 'staff') assert.deepEqual(privateReads, []);
       }
       console.log('PASS PDF', role, 'exact scope, protected archives and download verification');
       await context.close();
