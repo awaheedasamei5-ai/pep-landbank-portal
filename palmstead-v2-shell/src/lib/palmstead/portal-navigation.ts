@@ -58,7 +58,15 @@ export const portalRoutePatterns = [
   "/dashboard/referrals",
   "/dashboard/referrals/new",
   "/dashboard/site-visit-authorization",
+  "/dashboard/site-visit-authorization/review",
+  "/dashboard/site-visit-authorization/review/[formId]",
   "/dashboard/site-visits",
+  "/dashboard/site-visits/[id]",
+  "/dashboard/site-visits/duties",
+  "/dashboard/site-visits/duties/report",
+  "/dashboard/site-visits/experience/performance",
+  "/dashboard/site-visits/experience/reports",
+  "/dashboard/site-visits/reports",
   "/dashboard/site-visits/experience",
   "/dashboard/site-visits/new",
   "/dashboard/staff-hub",
@@ -161,6 +169,7 @@ export function portalRoleAllows(pathname: string, role?: PortalRole) {
     "/dashboard/leave/management",
     "/dashboard/attendance/management",
     "/dashboard/operations/settings/data",
+    "/dashboard/site-visit-authorization/review",
   ];
   const management = restricted.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   return !management || role === "manager";

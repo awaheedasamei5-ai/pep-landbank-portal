@@ -17,8 +17,21 @@ export async function resolveSveReportLink(token: string): Promise<SveReportLink
   const client = getSupabaseClient();
   if (!client) return { url: null, notFound: false };
   const { data, error } = await client.functions.invoke('get-sve-report', { body: { token } });
-  if (error) throw new Error(await friendlyFunctionsInvokeError(error, 'This report link could not be opened right now. Please try again shortly.'));
+  if (error) {
+    const response = (error as {context?:Response}).context;
+    if (response?.status === 404) {
+      const body = await response.clone().json().catch(() => null);
+      if (body?.error === 'not_found') return { url:null, notFound:true };
+    }
+    throw new Error(await friendlyFunctionsInvokeError(error, 'This report link could not be opened right now. Please try again shortly.'));
+  }
   if (data?.error === 'not_found') return { url: null, notFound: true };
   if (data?.error) throw new Error(data.error);
-  return { url: data?.url ?? null, notFound: false };
+  try {
+    const url = new URL(data?.url);
+    if (url.protocol !== 'https:' || url.username || url.password) return {url:null,notFound:false};
+    return {url:url.href,notFound:false};
+  } catch {
+    return {url:null,notFound:false};
+  }
 }

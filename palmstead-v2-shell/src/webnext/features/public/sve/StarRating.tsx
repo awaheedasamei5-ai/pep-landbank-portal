@@ -3,9 +3,9 @@
 import { Star } from 'lucide-react';
 import styles from './SveFeedbackScreen.module.css';
 
-export function StarRating({ value, onChange, max = 5 }: { value: number; onChange: (n: number) => void; max?: number }) {
+export function StarRating({ value, onChange, labelledBy, max = 5 }: { value: number; onChange: (n: number) => void; labelledBy: string; max?: number }) {
   return (
-    <div className={styles.stars} role="radiogroup">
+    <div className={styles.stars} role="radiogroup" aria-labelledby={labelledBy}>
       {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
         <button
           key={n}

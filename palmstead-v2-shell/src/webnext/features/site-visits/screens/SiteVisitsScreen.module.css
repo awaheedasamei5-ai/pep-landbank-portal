@@ -226,3 +226,9 @@
   .detailRow { flex-wrap: wrap; }
   .detailLabel { min-width: 0; flex-basis: 100%; }
 }
+
+.addBtn, .mySpendLink, .pdfRowBtn { min-height:44px; align-content:center; text-decoration:none; }
+.wrap :is(a,button,input,select,summary):focus-visible { outline:2px solid var(--c-accent); outline-offset:3px; }
+@media(prefers-reduced-motion:reduce) {
+  .wrap :is(a,button,.chevron,.card) { animation:none; transition:none; }
+}

@@ -310,3 +310,41 @@
   background: var(--c-warn-bg);
   color: var(--c-warn);
 }
+
+.success {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+  color: var(--foreground);
+}
+
+.success svg {
+  flex: none;
+  color: #16845a;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .success svg { animation: authorization-check-in 160ms ease-out both; }
+}
+
+@keyframes authorization-check-in {
+  from { transform: scale(0.8); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.returnLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+  margin-block-end: 0.25rem;
+  color: var(--foreground);
+  font-size: 0.875rem;
+}
+
+@media (pointer: coarse) {
+  .navBtn, .visitCancelIcon { width: 2.75rem; height: 2.75rem; }
+  .dayChip, .layerTab { min-height: 2.75rem; }
+  .weekTop { flex-wrap: wrap; }
+}

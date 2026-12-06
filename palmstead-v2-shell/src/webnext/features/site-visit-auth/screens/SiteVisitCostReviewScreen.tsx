@@ -5,7 +5,8 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight, CircleAlert, ClipboardCheck } from 'lucide-react';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
+import { authorizationViewerScope, readAuthorizationForms, readAuthorizationVisits } from '../lib/siteVisitAuthReadPlan';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { costTotal, fmtLongDate, weekEndIso } from '../lib/siteVisitAuthLogic';
 import styles from './SiteVisitCostReviewScreen.module.css';
@@ -38,7 +39,11 @@ function buildRows(forms: WeeklyVisitForm[], visits: SiteVisit[], today: string)
   const isDated = (date: string | null | undefined): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date);
   const active = visits.filter((visit) => !visit.deletedAt && isDated(visit.visitDate));
   const byDate = new Map<string, SiteVisit[]>();
-  for (const visit of active) byDate.set(visit.visitDate, [...(byDate.get(visit.visitDate) ?? []), visit]);
+  for (const visit of active) {
+    const booked = byDate.get(visit.visitDate);
+    if (booked) booked.push(visit);
+    else byDate.set(visit.visitDate, [visit]);
+  }
   const datedForms = forms.filter((form) => isDated(form.visitDate));
   const formByDate = new Map(datedForms.map((form) => [form.visitDate, form]));
   const undatedForms: UndatedForm[] = forms.filter((form) => !isDated(form.visitDate)).map((form) => {
@@ -62,12 +67,14 @@ export function SiteVisitCostReviewScreen() {
   const profile = useSessionStore((state) => state.profile);
   const demoMode = useSessionStore((state) => state.demoMode);
   const [filter, setFilter] = useState<'action' | 'all' | 'exceptions'>('action');
+  const [page, setPage] = useState(0);
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['siteVisitCostReview', demoMode],
+    queryKey: ['siteVisitCostReview', ...authorizationViewerScope(profile, demoMode)],
     enabled: profile?.role === 'manager',
     queryFn: async () => {
-      const source = getDataSource(demoMode);
-      const [forms, visits] = await Promise.all([source.weeklyVisitForms.listAll(), source.siteVisits.listAll()]);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Sign in again to review visit costs.');
+      const [forms, visits] = await Promise.all([readAuthorizationForms(client), readAuthorizationVisits(client)]);
       return { forms, visits };
     },
   });
@@ -76,6 +83,12 @@ export function SiteVisitCostReviewScreen() {
   const legacyFinalizedCount = undatedForms.filter(({ form }) => form.status === 'Finalized' && !form.actualSubmittedAt).length;
   const needsAction = rows.filter((row) => row.kind === 'missing' || row.kind === 'estimateDraft' || row.kind === 'estimate' || row.kind === 'actual' || row.kind === 'approval' || row.kind === 'legacy' || row.kind === 'orphan');
   const visible = filter === 'all' ? rows : filter === 'exceptions' ? rows.filter((row) => row.kind === 'legacy' || row.kind === 'orphan') : needsAction;
+
+  const pageSize = 50;
+  const lastPage = Math.max(0, Math.ceil(visible.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const start = currentPage * pageSize;
+  const pageRows = visible.slice(start, start + pageSize);
 
   return <main className={styles.wrap}>
     <Link href="/dashboard/site-visit-authorization" className={styles.back}><ArrowLeft size={16} /> Authorization calendar</Link>
@@ -86,7 +99,7 @@ export function SiteVisitCostReviewScreen() {
     {profile?.role !== 'manager' ? <section className={styles.notice}>This review queue is available to Management. Staff can prepare costs in the authorization calendar.</section> : <>
       {isLoading && <p role="status">Loading visit costs…</p>}
       {error && <section role="alert" className={styles.notice}>Could not load the review queue. <button type="button" onClick={() => void refetch()}>Try again</button></section>}
-      {data && <>
+      {data && !error && <>
         <div className={styles.metrics}>
           <div><strong>{needsAction.length}</strong><span>Dated records needing action</span></div>
           <div><strong>{rows.filter((row) => row.kind === 'approval').length}</strong><span>Actuals awaiting approval</span></div>
@@ -95,7 +108,7 @@ export function SiteVisitCostReviewScreen() {
         {legacyFinalizedCount > 0 && <div className={styles.warning}><CircleAlert size={18} /><span>{legacyFinalizedCount} older finalized form{legacyFinalizedCount === 1 ? '' : 's'} have no visit date or submitted actual spending. Their weekly estimates cannot be assigned to a day or client without evidence, and are not treated as approved actual costs.</span></div>}
         <div className={styles.filters} aria-label="Review filters">
           {([['action', 'Needs action'], ['all', 'All relevant dates'], ['exceptions', 'Exceptions']] as const).map(([value, label]) =>
-            <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
+            <button type="button" key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(0); }}>{label}</button>)}
         </div>
         <div className={styles.list}>
           {undatedForms.length > 0 && <section className={styles.undated} aria-label="Undated weekly forms">
@@ -104,7 +117,7 @@ export function SiteVisitCostReviewScreen() {
               <div className={styles.undatedHead}><strong>Week of {form.weekStart}</strong><span className={styles.status}>{form.status === 'Finalized' ? 'Legacy finalized · actual unconfirmed' : 'Open weekly record · no day assigned'}</span></div>
               <span>Weekly estimate GHS {amount(form, 'estimate').toLocaleString('en-GH')} · Actual {form.actualSubmittedAt ? 'submitted' : 'not submitted'} · Reference {form.id.slice(0, 8)}</span>
               <div className={styles.bookedDays}>{bookingDays.length > 0 ? bookingDays.map((day) =>
-                <Link key={day.date} href={`/dashboard/site-visit-authorization?date=${day.date}`}>
+                <Link key={day.date} href={`/dashboard/site-visit-authorization?date=${day.date}&section=costs`}>
                   {fmtLongDate(day.date)} · {day.count} booking{day.count === 1 ? '' : 's'} · {day.hasDatedForm ? 'dated form exists' : 'dated form not started'} <ArrowUpRight size={13} aria-hidden="true" />
                 </Link>) : <span>No active bookings in this week.</span>}</div>
               <Link href={`/dashboard/site-visit-authorization/review/${form.id}`} className={styles.evidenceLink}>
@@ -112,13 +125,18 @@ export function SiteVisitCostReviewScreen() {
               </Link>
             </div>)}
           </section>}
-          {visible.map((row) => <Link key={row.date} className={styles.row} href={`/dashboard/site-visit-authorization?date=${row.date}`}>
+          {pageRows.map((row) => <Link key={row.date} className={styles.row} href={`/dashboard/site-visit-authorization?date=${row.date}&section=costs`}>
             <div className={styles.rowMain}><strong>{fmtLongDate(row.date)}</strong><span>{row.visits.length} active booking{row.visits.length === 1 ? '' : 's'} · {row.form?.siteManagerName || 'Site manager not recorded'}</span></div>
             <div className={styles.money}><span>Estimate GHS {amount(row.form, 'estimate').toLocaleString('en-GH')}</span><span>Actual {row.kind === 'complete' || row.kind === 'approval' ? `GHS ${amount(row.form, 'actual').toLocaleString('en-GH')}` : 'not approved'}</span></div>
             <span className={`${styles.status} ${row.kind === 'legacy' || row.kind === 'orphan' ? styles.legacy : ''}`}>{labels[row.kind]}</span><ArrowUpRight size={17} aria-hidden="true" />
           </Link>)}
           {visible.length === 0 && undatedForms.length === 0 && <p className={styles.empty}>No dates match this filter.</p>}
         </div>
+        {lastPage > 0 && <nav className={styles.pageControls} aria-label="Cost review pages">
+          <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 0}>Previous</button>
+          <span aria-live="polite">{start + 1}–{start + pageRows.length} of {visible.length} dates</span>
+          <button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === lastPage}>Next</button>
+        </nav>}
         {emptyHistoricalCount > 0 && <p className={styles.footnote}>{emptyHistoricalCount} empty historical forms without active bookings are excluded from this working list. No records were deleted.</p>}
       </>}
     </>}

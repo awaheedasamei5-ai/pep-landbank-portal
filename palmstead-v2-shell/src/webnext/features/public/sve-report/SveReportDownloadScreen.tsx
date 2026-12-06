@@ -14,14 +14,17 @@ import styles from './SveReportDownloadScreen.module.css';
 // load rather than caching one long-term.
 export function SveReportDownloadScreen() {
   const { token } = useParams<{ token: string }>();
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['sveReportLink', token],
     queryFn: () => resolveSveReportLink(token as string),
     enabled: !!token,
     retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: 'always',
+    refetchInterval: (query) => query.state.data?.url ? 4 * 60_000 : false,
   });
 
-  const state = !token ? 'not_found' : isLoading ? 'loading' : isError ? 'unavailable' : data?.notFound ? 'not_found' : data?.url ? 'ready' : 'unavailable';
+  const state = !token ? 'not_found' : (isLoading || (isFetching && !data)) ? 'loading' : isError ? 'unavailable' : data?.notFound ? 'not_found' : data?.url ? 'ready' : 'unavailable';
 
   return (
     <div className={styles.page}>
@@ -32,7 +35,7 @@ export function SveReportDownloadScreen() {
       <div className={styles.body}>
         {state === 'loading' && (
           <div className={`${styles.card} ${styles.centerState}`}>
-            <p className={styles.centerSub}>Preparing the report…</p>
+            <p role="status" className={styles.centerSub}>Preparing the report…</p>
           </div>
         )}
 
@@ -48,7 +51,8 @@ export function SveReportDownloadScreen() {
           <div className={`${styles.card} ${styles.centerState}`}>
             <div className={styles.centerIcon}><AlertTriangle className="mx-auto size-8" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>This report isn&apos;t available right now</div>
-            <p className={styles.centerSub}>Please try again in a little while, or ask the staff member to send the link again.</p>
+            <p role="alert" className={styles.centerSub}>Could not open the report. Try again, or ask the staff member for a fresh link.</p>
+            <button type="button" className={styles.downloadBtn} onClick={() => void refetch()} disabled={isFetching}>{isFetching?'Retrying…':'Retry'}</button>
           </div>
         )}
 
@@ -57,7 +61,7 @@ export function SveReportDownloadScreen() {
             <div className={styles.centerIcon}><ClipboardList className="mx-auto size-8" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>The report is ready</div>
             <p className={styles.centerSub}>Tap below to view or download the PDF.</p>
-            <a className={styles.downloadBtn} href={data.url} target="_blank" rel="noreferrer">
+            <a className={styles.downloadBtn} href={data.url} target="_blank" rel="noopener noreferrer">
               View report
             </a>
           </div>

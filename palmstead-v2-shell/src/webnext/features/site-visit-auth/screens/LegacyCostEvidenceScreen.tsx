@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getSupabaseClient } from '../../../data/client';
-import { getDataSource } from '../../../data/source';
+import { authorizationViewerScope, readAuthorizationFormById, readAuthorizationForms, readAuthorizationVisits, readCompleteAuthorizationRows } from '../lib/siteVisitAuthReadPlan';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { costTotal, fmtLongDate, weekEndIso } from '../lib/siteVisitAuthLogic';
 import styles from './LegacyCostEvidenceScreen.module.css';
@@ -36,21 +36,20 @@ function db() {
 }
 
 async function load(formId: string) {
-  const source = getDataSource(false);
-  const [forms, visits, saved] = await Promise.all([
-    source.weeklyVisitForms.listAll(),
-    source.siteVisits.listAll(),
-    db().from('site_visit_legacy_cost_evidence').select('*').eq('legacy_form_id', formId)
-      .order('created_at', { ascending: false }),
-  ]);
-  if (saved.error) throw saved.error;
-  const form = forms.find((item) => item.id === formId) ?? null;
+  const client = db();
+  const form = await readAuthorizationFormById(client, formId);
   if (!form || form.visitDate) throw new Error('This is not an undated legacy weekly form.');
   const weekEnd = weekEndIso(form.weekStart);
-  const bookingDays = [...new Set(visits.filter((visit) => !visit.deletedAt && visit.visitDate >= form.weekStart &&
-    visit.visitDate <= weekEnd).map((visit) => visit.visitDate))].sort();
+  const [visits, forms, evidence] = await Promise.all([
+    readAuthorizationVisits(client, { start: form.weekStart, end: weekEnd }),
+    readAuthorizationForms(client, form.weekStart),
+    readCompleteAuthorizationRows<Evidence>((from, to) =>
+      client.from('site_visit_legacy_cost_evidence').select('*', { count: 'exact' }).eq('legacy_form_id', formId)
+        .order('created_at', { ascending: false }).order('id').range(from, to)),
+  ]);
+  const bookingDays = [...new Set(visits.map((visit) => visit.visitDate))].sort();
   const datedForms = forms.filter((item) => item.visitDate && bookingDays.includes(item.visitDate));
-  return { form, visits, bookingDays, datedForms, evidence: (saved.data ?? []) as Evidence[] };
+  return { form, visits, bookingDays, datedForms, evidence };
 }
 
 function bookingCount(visits: SiteVisit[], date: string) {
@@ -68,9 +67,11 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
   const [proof, setProof] = useState<File | null>(null);
   const [proofInputKey, setProofInputKey] = useState(0);
   const [correctsId, setCorrectsId] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const queryKey = ['legacy-cost-evidence', formId, ...authorizationViewerScope(profile, demoMode)] as const;
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['legacy-cost-evidence', formId],
+    queryKey,
     queryFn: () => load(formId),
     enabled: profile?.role === 'manager' && !demoMode,
   });
@@ -81,7 +82,8 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!data || !proof) throw new Error('Choose a PDF or image proof.');
+      if (!data || error || demoMode || profile?.role !== 'manager') throw new Error('Verify the weekly record before saving evidence.');
+      if (!proof) throw new Error('Choose a PDF or image proof.');
       if (!extensions[proof.type] || proof.size > 5 * 1024 * 1024 || proof.size === 0) {
         throw new Error('Choose a PDF, JPEG or PNG file no larger than 5 MB.');
       }
@@ -121,19 +123,24 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
     onSuccess: async () => {
       setReference(''); setNote(''); setVisitDate(''); setAmount(''); setProof(null); setCorrectsId('');
       setProofInputKey((value) => value + 1);
-      setMessage('Evidence saved. The amount is still unverified and is excluded from approved cost reports.');
-      await queryClient.invalidateQueries({ queryKey: ['legacy-cost-evidence', formId] });
+      setMessage({ text: 'Evidence saved. The amount is still unverified and is excluded from approved cost reports.' });
+      await queryClient.invalidateQueries({ queryKey });
     },
-    onError: (reason) => setMessage(reason instanceof Error ? reason.message : 'Evidence could not be saved.'),
+    onError: (reason) => setMessage({ text: reason instanceof Error ? reason.message : 'Evidence could not be saved.', error: true }),
   });
 
   const openProof = async (item: Evidence) => {
+    if (opening || error) return;
+    setOpening(item.id);
+    setMessage(null);
     try {
       const result = await db().storage.from('site-visit-cost-evidence').createSignedUrl(item.proof_path, 60);
       if (result.error || !result.data?.signedUrl) throw result.error ?? new Error('File unavailable.');
       window.location.assign(result.data.signedUrl);
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : 'The proof could not be opened.');
+      setMessage({ text: reason instanceof Error ? reason.message : 'The proof could not be opened.', error: true });
+    } finally {
+      setOpening(null);
     }
   };
 
@@ -148,7 +155,7 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
       demoMode ? <p className={styles.notice}>Switch to live data to review historical evidence.</p> : <>
         {isLoading && <p role="status">Loading the weekly record…</p>}
         {error && <p role="alert" className={styles.notice}>Could not load the record. <button type="button" onClick={() => void refetch()}>Try again</button></p>}
-        {data && <>
+        {data && <div hidden={!!error}>
           <section className={styles.summary}>
             <div><span>Week of</span><strong>{fmtLongDate(data.form.weekStart)}</strong></div>
             <div><span>Legacy status</span><strong>{data.form.status}</strong></div>
@@ -171,7 +178,7 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
                 <p>{approved.length ? `${approved.length} approved dated actual(s) · GHS ${approved.reduce((sum, item) => sum + costTotal(item, 'Act'), 0).toLocaleString('en-GH')}` : dayForms.length ? 'Dated form exists; actual still unapproved' : 'No dated authorization yet; actual unknown'}</p>
                 {duplicateRisk && <p className={styles.caution}>Possible duplicate: a dated actual is already approved. Match source references before posting another cost.</p>}
                 {proposals.length > 1 && <p className={styles.caution}>Several proposed amounts: check whether the documents describe the same expense.</p>}
-                <Link href={`/dashboard/site-visit-authorization?date=${date}`}>Review dated authorization</Link>
+                <Link href={`/dashboard/site-visit-authorization?date=${date}&section=costs`}>Review dated authorization</Link>
               </article>;
             })}</div> : <p>No active bookings were found for this week.</p>}
           </section>
@@ -179,7 +186,7 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
             <section className={styles.panel}>
               <h2>Add source evidence</h2>
               <p>Use a receipt, bank proof or approved expense document. If it covers several days, add one dated proposal per day and explain the split.</p>
-              <form onSubmit={(event) => { event.preventDefault(); setMessage(''); save.mutate(); }}>
+              <form onSubmit={(event) => { event.preventDefault(); if (!save.isPending && !error) { setMessage(null); save.mutate(); } }}>
                 <label>Document reference<input value={reference} onChange={(event) => setReference(event.target.value)} maxLength={120} required placeholder="Receipt or payment reference" /></label>
                 <label>Booked date supported<select value={visitDate} onChange={(event) => setVisitDate(event.target.value)}>
                   <option value="">Week-wide or not yet known</option>
@@ -194,7 +201,7 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
                 <label>Proof file (PDF, JPEG or PNG; 5 MB max)<input key={proofInputKey} type="file" accept="application/pdf,image/jpeg,image/png" required onChange={(event) => setProof(event.target.files?.[0] ?? null)} /></label>
                 <button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving evidence…' : 'Save evidence'}</button>
               </form>
-              {message && <p role="status" className={styles.message}>{message}</p>}
+              {message && <p role={message.error ? 'alert' : 'status'} className={styles.message}>{message.text}</p>}
             </section>
             <section className={styles.panel}>
               <h2>Evidence timeline</h2>
@@ -204,11 +211,11 @@ export function LegacyCostEvidenceScreen({ formId }: { formId: string }) {
                   <p>{item.visit_date ? fmtLongDate(item.visit_date) : 'Week-wide date unresolved'} · {item.proposed_amount === null ? 'Amount unresolved' : `Proposed GHS ${Number(item.proposed_amount).toLocaleString('en-GH')}`}</p>
                   {item.note && <p>{item.note}</p>}
                   {item.supersedes_id && <small>Correction of {item.supersedes_id.slice(0, 8)}</small>}
-                  <button type="button" onClick={() => void openProof(item)}><FileText size={15} /> Open proof</button>
+                  <button type="button" disabled={!!opening} onClick={() => void openProof(item)}><FileText size={15} aria-hidden="true" /> {opening === item.id ? 'Opening proof…' : 'Open proof'}</button>
                 </article>)}</div>}
             </section>
           </div>
-        </>}
+        </div>}
       </>}
   </main>;
 }

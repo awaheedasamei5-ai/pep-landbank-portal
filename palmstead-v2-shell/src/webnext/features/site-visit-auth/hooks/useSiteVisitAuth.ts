@@ -2,91 +2,91 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { weekEndIso } from '../lib/siteVisitAuthLogic';
-import type { WeeklyVisitFormCostPatch } from '../../../types/domain';
+import { authorizationViewerScope, readAuthorizationVisits } from '../lib/siteVisitAuthReadPlan';
+import type { WeeklyVisitForm, WeeklyVisitFormCostPatch } from '../../../types/domain';
 
-// Real user ask (2026-09-11): "give all staff ... full access to the
-// site visit authorization app." Was manager + elias/emmanuel/elizabeth
-// only (a leftover pilot scope) -- opened to any signed-in staff member,
-// matching the matching real wvf_staff_sel/upd RLS opened the same way.
-// Finalize & approve stays a separate, genuine manager-only business
-// action (gated directly in SiteVisitAuthScreen's own isManager check),
-// not an access-tier restriction.
+// The calendar is open to signed-in staff. Approval/finance review retain
+// their own Management-only UI and the database's existing authorization.
 export function useCanViewSiteVisitAuth(): boolean {
+  return !!useSessionStore((s) => s.profile);
+}
+
+function useAuthorizationScope() {
   const profile = useSessionStore((s) => s.profile);
-  return !!profile;
+  const demoMode = useSessionStore((s) => s.demoMode);
+  return authorizationViewerScope(profile, demoMode);
 }
 
-export function useWeeklyVisitForm(weekStart: string, visitDate: string) {
-  const demoMode = useSessionStore((s) => s.demoMode);
+type ViewerScope = ReturnType<typeof authorizationViewerScope>;
+
+function formKey(weekStart: string, visitDate: string, scope: ViewerScope) {
+  return ['weeklyVisitForm', weekStart, visitDate, ...scope] as const;
+}
+
+export function useWeeklyVisitForm(weekStart: string, visitDate: string, dayKnown: boolean) {
+  const scope = useAuthorizationScope();
   return useQuery({
-    queryKey: ['weeklyVisitForm', weekStart, visitDate],
-    queryFn: () => getDataSource(demoMode).weeklyVisitForms.get(weekStart, visitDate),
+    queryKey: formKey(weekStart, visitDate, scope),
+    enabled: !!scope[0] && dayKnown,
+    queryFn: () => getDataSource(scope[2]).weeklyVisitForms.get(weekStart, visitDate),
   });
 }
 
-export function useStartWeeklyVisitForm() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ weekStart, visitDate }: { weekStart: string; visitDate: string }) =>
-      getDataSource(demoMode).weeklyVisitForms.getOrCreate(weekStart, visitDate),
-    onSuccess: (form) => qc.setQueryData(['weeklyVisitForm', form.weekStart, form.visitDate], form),
-  });
-}
-
-// Real site visits for the full week (Monday through Sunday). Fixed
-// 2026-09-03: used to stop at Friday (matching legacy's own
-// apiLoadSiteVisitsForWeek), a real pre-existing bug that hid Sunday's
-// visits even under the old Tue/Wed/Fri/Sun schedule -- see weekEndIso's
-// own comment. Filtered client-side from the same unfiltered listAll()
-// Company Leads/Reports already rely on, real site_visits_sel RLS already
-// scopes this correctly per viewer.
+// Ask the database for the chosen Monday–Sunday week, rather than downloading
+// years of visit details and silently losing older weeks at the API row cap.
 export function useWeekSiteVisits(weekStart: string) {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const weekEnd = weekEndIso(weekStart);
+  const scope = useAuthorizationScope();
   return useQuery({
-    queryKey: ['weekSiteVisits', weekStart],
-    queryFn: async () => {
-      const all = await getDataSource(demoMode).siteVisits.listAll();
-      return all.filter((v) => v.visitDate >= weekStart && v.visitDate <= weekEnd);
+    queryKey: ['weekSiteVisits', weekStart, ...scope],
+    enabled: !!scope[0],
+    staleTime: 30_000,
+    queryFn: () => {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Sign in again to load site visits.');
+      return readAuthorizationVisits(client, { start: weekStart, end: weekEndIso(weekStart) });
     },
   });
 }
 
-export function useSaveWeeklyVisitCosts() {
-  const demoMode = useSessionStore((s) => s.demoMode);
+function useWeeklyAuthorizationMutation<T>(
+  run: (forms: ReturnType<typeof getDataSource>['weeklyVisitForms'], args: T) => Promise<WeeklyVisitForm>,
+) {
+  const scope = useAuthorizationScope();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch, expectedUpdatedAt }: { id: string; patch: WeeklyVisitFormCostPatch; expectedUpdatedAt: string | null }) => getDataSource(demoMode).weeklyVisitForms.saveCosts(id, patch, expectedUpdatedAt),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
+    mutationFn: (args: T) => run(getDataSource(scope[2]).weeklyVisitForms, args),
+    onSuccess: async (form) => {
+      const queryKey = formKey(form.weekStart, form.visitDate, scope);
+      await qc.cancelQueries({ queryKey, exact: true });
+      qc.setQueryData(queryKey, form);
+      void qc.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
+      void qc.invalidateQueries({ queryKey: ['legacy-cost-evidence'] });
+    },
   });
+}
+
+export function useStartWeeklyVisitForm() {
+  return useWeeklyAuthorizationMutation((forms, { weekStart, visitDate }: { weekStart: string; visitDate: string }) =>
+    forms.getOrCreate(weekStart, visitDate));
+}
+
+export function useSaveWeeklyVisitCosts() {
+  return useWeeklyAuthorizationMutation((forms, { id, patch, expectedUpdatedAt }: { id: string; patch: WeeklyVisitFormCostPatch; expectedUpdatedAt: string | null }) =>
+    forms.saveCosts(id, patch, expectedUpdatedAt));
 }
 
 export function useApproveWeeklyVisitEstimate() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => getDataSource(demoMode).weeklyVisitForms.approveEstimate(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
-  });
+  return useWeeklyAuthorizationMutation((forms, id: string) => forms.approveEstimate(id));
 }
 
 export function useSubmitWeeklyVisitActual() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, zeroCostReason }: { id: string; zeroCostReason: string | null }) => getDataSource(demoMode).weeklyVisitForms.submitActual(id, zeroCostReason),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
-  });
+  return useWeeklyAuthorizationMutation((forms, { id, zeroCostReason }: { id: string; zeroCostReason: string | null }) =>
+    forms.submitActual(id, zeroCostReason));
 }
 
 export function useFinalizeWeeklyVisitForm() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => getDataSource(demoMode).weeklyVisitForms.finalize(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['weeklyVisitForm'] }),
-  });
+  return useWeeklyAuthorizationMutation((forms, id: string) => forms.finalize(id));
 }
