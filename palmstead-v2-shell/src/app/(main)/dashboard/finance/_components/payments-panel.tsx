@@ -45,6 +45,8 @@ import {
   useDeclinePayment,
   useFlagPaymentCorrection,
   useHasPaymentsManage,
+  useHasPaymentsLog,
+  useCurrentPaymentUserId,
   useLeadSearch,
   useLogPayment,
   usePayments,
@@ -715,6 +717,8 @@ function PaymentProofDialog({ payment, onClose, manager }: {
 export function PaymentsPanel() {
   const profile = useAuthStore((s) => s.profile);
   const permission = useHasPaymentsManage();
+  const logPermission = useHasPaymentsLog();
+  const currentUser = useCurrentPaymentUserId();
   const { data: canManage, isLoading: loadingPermission } = permission;
   const ledger = usePayments();
   const manager = profile?.active && profile.role === "manager";
@@ -877,7 +881,7 @@ export function PaymentsPanel() {
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
         </div>
-        <LogPaymentDialog canManage={!!canManage} callerRole={profile?.role} />
+        <LogPaymentDialog canManage={logPermission.data === true || !!canManage} callerRole={profile?.role} />
       </div>
 
       {showRecords && manager && (
@@ -1055,14 +1059,14 @@ export function PaymentsPanel() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex flex-wrap justify-end gap-1">
-                      {canManage && ["pending", "needs_correction"].includes(p.status) && (
+                      {(canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && ["pending", "needs_correction"].includes(p.status) && (
                         <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "edit" })}>
                           Edit
                         </Button>
                       )}
                       {p.receiptProofPath && <Button size="sm" variant="ghost"
                         onClick={() => void downloadClientPaymentProof(p.receiptProofPath!)}>Client proof</Button>}
-                      {p.status === "pending" && !p.receiptProofPath && canManage && <Button size="sm" variant="outline"
+                      {p.status === "pending" && !p.receiptProofPath && (canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && <Button size="sm" variant="outline"
                         onClick={() => setEvidencePayment(p)}>Attach proof</Button>}
                       {manager && p.status !== "voided" && (
                         <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "void" })}>
