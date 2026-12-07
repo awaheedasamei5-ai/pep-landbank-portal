@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "react-router";
-import { pipelineDrilldownSearch } from "@/lib/palmstead/home-drilldown";
+import { pipelineRegisterSearch } from "@/lib/palmstead/home-drilldown";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { LeadClientScreen } from "../../../shared/ui/LeadClientScreen";
 
@@ -15,6 +15,6 @@ export function PipelineClientScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === "manager";
   const [search] = useSearchParams();
-  const backHref = `/dashboard/pipeline${pipelineDrilldownSearch(search, isMaster)}`;
+  const backHref = `/dashboard/pipeline${pipelineRegisterSearch(search, isMaster)}`;
   return <LeadClientScreen workspace="pipeline" backHref={backHref} eyebrow={isMaster ? "Master Pipeline Lead" : "Pipeline Lead"} />;
 }

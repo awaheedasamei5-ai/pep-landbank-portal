@@ -1,16 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { matchesPipelineBalance, pipelineBalanceFilter, pipelineDrilldownSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
+import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { OrbynDealsBoard } from '../components/OrbynDealsBoard';
 import { PipelineOverview } from '../components/PipelineOverview';
 import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
-import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
+import { PipelineEngagement, type EvidenceStatus } from '../components/PipelineEngagement';
 import { usePipelineRegister, useScopedActivity, useScopedPayments, useScopedVisits } from '../../../shared/hooks/useScopedActivity';
-import { EngagementUnavailable } from '../../../shared/ui/EngagementUnavailable';
 import { useAssignLead, useUpdateLead, useDeleteLead, useDeleteFullPipeline } from '../hooks/useLead';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -96,11 +95,13 @@ export function PipelineListScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
   const basePath = '/dashboard/pipeline';
-  const dashboardView = searchParams.get('view') === 'dashboard';
+  const view = searchParams.get('view');
+  const hasDrilldown = Boolean(pipelineStageFilter(searchParams.get('stage'))
+    || pipelineBalanceFilter(searchParams.get('balance')) || (isMaster && searchParams.get('agent')));
+  const dashboardView = location.pathname === basePath && (view === 'dashboard' || (view !== 'register' && !hasDrilldown));
   function showPipelineView(view: 'dashboard' | 'register') {
     const next = new URLSearchParams(searchParams);
-    if (view === 'dashboard') next.set('view', 'dashboard');
-    else next.delete('view');
+    next.set('view', view);
     setSearchParams(next);
   }
   // Real fix, caught live: the detail route is now nested under this
@@ -114,7 +115,7 @@ export function PipelineListScreen() {
   // aren't lost) and fully visible again once desktop's own CSS takes
   // over.
   const hasDetailOpen = new RegExp(`^${basePath}/[^/]+$`).test(location.pathname);
-  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen, pipelineDrilldownSearch(searchParams, isMaster));
+  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen, pipelineRegisterSearch(searchParams, isMaster));
   const workspace = isMaster ? 'master' : 'staff';
   const register = usePipelineRegister(workspace);
   const { data: leads, isLoading } = register;
@@ -153,12 +154,14 @@ export function PipelineListScreen() {
     setBalanceFilter('');
     const next = new URLSearchParams(searchParams);
     next.delete('balance');
+    next.set('view', 'register');
     lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: '' };
     setSearchParams(next);
   }
   function changeStaffScope(key: string) {
     if (!isMaster || hasDetailOpen) return;
     const next = new URLSearchParams(searchParams);
+    next.set('view', dashboardView ? 'dashboard' : 'register');
     if (key) next.set('agent', key);
     else next.delete('agent');
     // A deliberate scope change should not discard the current search or filters.
@@ -184,8 +187,15 @@ export function PipelineListScreen() {
   const visitsQuery = useScopedVisits(engagementLeads, workspace);
   const paymentsQuery = useScopedPayments(engagementLeads, workspace);
   const siteVisits = visitsQuery.data;
-  const pipelineEngagementLoading = !leads || scopedActivity.isPending || visitsQuery.isPending || paymentsQuery.isPending;
-  const pipelineEngagementError = register.isError || scopedActivity.isError || visitsQuery.isError || paymentsQuery.isError;
+  function status(query: {isError:boolean;isPaused:boolean;isPending:boolean}): EvidenceStatus {
+    return query.isError || query.isPaused ? 'unavailable' : query.isPending ? 'loading' : 'ready';
+  }
+  const engagementStates = {
+    register: status(register),
+    calls: status(scopedActivity),
+    visits: status(visitsQuery),
+    cash: !paymentsQuery.isPending && !paymentsQuery.cashVerified ? 'unavailable' as const : status(paymentsQuery),
+  };
   function retryPipelineEngagement() {
     void register.refetch();
     if (!leads) return;
@@ -197,20 +207,20 @@ export function PipelineListScreen() {
 
   const q = query.trim().toLowerCase();
   const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
-  const filtered = filterLeads(searched, filters).filter((lead) => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
+  const filtered = dashboardView ? [] : filterLeads(searched, filters).filter((lead) => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
 
   const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => k !== 'overdueOnly' && v !== '').length;
 
-  const registerFiltered = Boolean(q || activeFilterCount || staffFilter || balanceFilter);
-  const shownCount = filtered.length;
+  const registerFiltered = !dashboardView && Boolean(q || activeFilterCount || staffFilter || balanceFilter);
+  const shownCount = dashboardView ? all.length : filtered.length;
   const shownPaidCount = registerFiltered
     ? filtered.filter((lead) => matchesPipelineBalance('fully-paid', lead.grandTotal, lead.amtPaid)).length
     : kpis.fullyPaid;
   const registerSubtitle = isLoading ? 'Loading leads…'
     : register.isError || !leads ? 'Lead count unavailable'
-    : `${shownCount} ${registerFiltered ? 'matching ' : ''}lead${shownCount === 1 ? '' : 's'}${isMaster && !registerFiltered ? ' company-wide' : ''} · ${shownPaidCount} paid in full`;
+    : `${shownCount} ${registerFiltered ? 'matching ' : ''}lead${shownCount === 1 ? '' : 's'}${isMaster && !registerFiltered && !staffFilter ? ' company-wide' : ''} · ${shownPaidCount} paid in full`;
 
   function toggleSelect(id: string) {
     setSelected((prev) => {
@@ -384,20 +394,11 @@ export function PipelineListScreen() {
       </label>}
       </div>
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null} loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
-
-      {pipelineEngagementError ? (
-        <EngagementUnavailable register={register.isError} onRetry={retryPipelineEngagement} />
-      ) : (<EngagementDashboardPanel
-        leads={all}
-        activity={scopedActivity.data}
-        visits={siteVisits ?? []}
-        payments={paymentsQuery.data ?? []}
-        cashVerified={paymentsQuery.cashVerified}
-        isLoading={pipelineEngagementLoading}
-        heading={isMaster ? `Engagement dashboard · ${staffScopeLabel}` : 'Engagement dashboard'}
-      />)}
-
+      <PipelineEngagement leadRows={all} activity={scopedActivity.data} visits={siteVisits ?? []}
+        payments={paymentsQuery.data ?? []} states={engagementStates}
+        scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement}/>
+      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null}
+        loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
       </section> : <section aria-label="Client register">
       {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>

@@ -46,3 +46,10 @@ export function matchesPipelineBalance(filter: BalanceFilter, total: number, pai
 export function complaintRecordHref(id: string): string {
   return `/dashboard/complaints?${new URLSearchParams({complaint:id})}`;
 }
+
+/** Keep the client register selected when a Pipeline detail closes. */
+export function pipelineRegisterSearch(search: Pick<URLSearchParams, "get">, isManager: boolean): string {
+  const next = new URLSearchParams(pipelineDrilldownSearch(search, isManager));
+  next.set("view", "register");
+  return `?${next}`;
+}
