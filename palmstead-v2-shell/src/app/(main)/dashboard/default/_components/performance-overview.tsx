@@ -87,7 +87,10 @@ export function PerformanceOverview() {
                 ))}
               </div>
             </div>
-          ) : <p className={styles.status}>Approved collections totalled zero in this period.</p>}
+          ) : <div className={reference.emptyChart} aria-label="No approved collections in the selected period">
+            <div className={reference.emptyChartPlot}><span>{homeCedi(0)}</span></div>
+            <div className={reference.emptyChartTicks} aria-hidden="true"><span>{bucketLabel(from,true)}</span>{to!==from&&<span>{bucketLabel(to,true)}</span>}</div>
+          </div>}
           <div className={styles.trendHeading}>
             {displayPoint && displayPoint.key !== trend.at(-1)?.key && span > 0 && <p className={styles.readout}>
               <span>{bucketLabel(displayPoint.key)}</span>

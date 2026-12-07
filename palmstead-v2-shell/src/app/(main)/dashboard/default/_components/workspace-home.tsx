@@ -47,7 +47,7 @@ export function WorkspaceHome() {
       <span className={reference.serviceIcon}><Icon size={18} aria-hidden="true"/></span>
       <div className={reference.compactServiceBody}>
         <p className={reference.serviceMeasure}><strong data-ready={value!==null||undefined}>{value===null?"—":value}</strong>
-          <span id={`home-service-${id}`}>{title}</span></p>
+          <span id={`home-service-${id}`} className="sr-only">{title}</span><span>{id==="tasks"?(value===1?"task":"tasks"):(value===1?"site visit":"site visits")}</span></p>
         {error?<p role="status" className={reference.serviceFoot}>Couldn’t load the count</p>:
           <Link href={href} className={reference.serviceFoot}>
             <span className={reference.serviceAccent}>{action.split(" ")[0]}</span> {action.split(" ").slice(1).join(" ")} <ArrowUpRight size={13} aria-hidden="true"/>

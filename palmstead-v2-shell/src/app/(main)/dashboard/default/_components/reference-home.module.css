@@ -203,3 +203,15 @@ a.serviceFoot:hover { text-decoration:underline; }
 .cleanPlot { --plot-height:clamp(8rem,15vw,12.6rem); }
 .cleanTrack { background:none; }
 .dotGrid { border-block-start-style:dotted; }
+
+.singleHome .pipeline { align-content:start; gap:.42rem; }
+.singleHome .breakdown :is(summary,a) { min-block-size:1.83rem; }
+.singleHome .breakdown li { list-style:none; border-color:transparent; }
+.singleHome .breakdown li a[data-highlight="true"] { text-decoration:none; }
+.singleHome .compactPipelineBody { align-items:center; }
+.emptyChart { display:grid; gap:.35rem; }
+.emptyChartPlot { display:flex; align-items:end; min-block-size:clamp(7rem,14vw,11.85rem); border-bottom:1px solid var(--border); background:repeating-linear-gradient(to bottom,transparent 0 calc(25% - 1px),var(--border) calc(25% - 1px) 25%); }
+.emptyChartPlot span,.emptyChartTicks { color:var(--ref-muted); font-size:.69rem; }
+.emptyChartPlot span { background:var(--ref-surface); padding-inline-end:.3rem; }
+.emptyChartTicks { display:flex; justify-content:space-between; }
+@media(pointer:coarse) { .singleHome .breakdown :is(summary,a) { min-block-size:2.75rem; } }
