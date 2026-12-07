@@ -23,3 +23,9 @@
 .search:focus-visible { outline:2px solid var(--chart-1); outline-offset:2px; }
 .home :global([data-slot=card]) { min-inline-size:0; }
 @media(max-width:35rem) { .toolbar { margin-block-end:1rem; } .search { width:min(14rem,65%); } }
+
+.delta { display:inline-flex; gap:.3rem; align-items:center; padding:.2rem .48rem; border-radius:999px; background:var(--muted); color:var(--foreground); font-size:.72rem; font-weight:550; }
+.delta[data-trend="up"] { color:#087747; background:#d9f5e8; }
+.delta[data-trend="down"] { color:#a5123a; background:#fce7ee; }
+:global(.dark) .delta[data-trend="up"] { color:#73e1b6; background:#12352a; }
+:global(.dark) .delta[data-trend="down"] { color:#ff9eb5; background:#411d2a; }

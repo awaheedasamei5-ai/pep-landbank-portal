@@ -2,7 +2,7 @@
 
 // Layout and components adapted from OrbynAdmin Overview, MIT (see LICENSE).
 // Working Palmstead roles, read-only hooks and drill-downs remain authoritative.
-import { Search } from "lucide-react";
+import { Search, TrendingUp, TrendingDown } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { ThemeSwitcher } from "@/app/(main)/dashboard/_components/header/theme-switcher";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -13,6 +13,8 @@ import { homeMetricHref, pipelineGroupHref } from "@/lib/palmstead/home-drilldow
 import { homeCedi } from "../home-currency";
 import { ReferencePeriodPicker } from "../reference-period-picker";
 import { useReferenceCollections } from "../use-reference-collections";
+import { describeHomeCollectionChange } from "../reference-period";
+import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
 import { PageHeader } from "./page-header";
 import { StatCard, type HomeStat } from "./stat-card";
@@ -21,6 +23,7 @@ import { TrafficDonutChart } from "./traffic-donut-chart";
 import styles from "./orbyn.module.css";
 
 const number = new Intl.NumberFormat("en-GH");
+const percentFormat = new Intl.NumberFormat("en-GH",{style:"percent",maximumFractionDigits:1,signDisplay:"exceptZero"});
 const shortNumber = new Intl.NumberFormat("en-GH",{notation:"compact",maximumFractionDigits:1});
 const dayFormat = new Intl.DateTimeFormat("en-GH",{month:"short",day:"numeric",timeZone:"Africa/Accra"});
 const monthFormat = new Intl.DateTimeFormat("en-GH",{month:"short",timeZone:"Africa/Accra"});
@@ -58,8 +61,11 @@ function RevenuePanel() {
   const q=useReferenceCollections();
   const available=q.isSuccess&&!q.isPaused?q.data:undefined;
   const prior=q.comparison.isSuccess&&!q.comparison.isPaused?q.comparison.data:undefined;
-  // Only overlay like-for-like bucket counts from complete, verified periods.
-  const showPrior=!!available&&!!prior&&!!q.comparePeriod&&available.trend.length===prior.trend.length && Number(date(q.to))-Number(date(q.from))===Number(date(q.comparePeriod.to))-Number(date(q.comparePeriod.from));
+  const change=available&&prior?describeHomeCollectionChange(available.total,prior.total):null;
+  const showPrior=!!available&&!!prior&&!!q.comparePeriod&&canOverlayCollections(q,q.comparePeriod,available.trend,prior.trend);
+  const changeLabel=change?.direction==="unchanged"?"No change":!change?null:change.percent==null
+    ? `${homeCedi(Math.abs(change.amount))} ${change.direction==="up"?"higher":"lower"}`
+    : percentFormat.format(change.percent/100);
   const points=(available?.trend??[]).map((point,i)=>({period:label(point.key),revenue:point.amount,prior:showPrior?prior?.trend[i]?.amount:undefined}));
   return <Card className="min-w-0 lg:col-span-2">
     <CardHeader>
@@ -67,9 +73,17 @@ function RevenuePanel() {
       <CardDescription>Approved payments · {rangeFormat.formatRange(date(q.from),date(q.to))}</CardDescription>
     </CardHeader>
     <CardContent>
-      {available?<><p className="pb-2 text-xl font-semibold tabular-nums">{homeCedi(available.total)}</p>
+      {available?<><div className="flex flex-wrap items-center gap-2 pb-2">
+        <p className="text-xl font-semibold tabular-nums">{homeCedi(available.total)}</p>
+        {change&&changeLabel&&<span className={styles.delta} data-trend={change.direction}>
+          {change.direction==="up"?<TrendingUp size={14} aria-hidden="true"/>:
+            change.direction==="down"?<TrendingDown size={14} aria-hidden="true"/>:null}
+          {changeLabel}
+        </span>}
+      </div>
         <RevenueAreaChart points={points} showPrior={showPrior} />
-        {showPrior&&q.comparePeriod&&<p className="pt-2 text-xs text-muted-foreground">Green line: {rangeFormat.formatRange(date(q.comparePeriod.from),date(q.comparePeriod.to))}</p>}
+        {q.comparePeriod&&(change?<p className="pt-2 text-xs text-muted-foreground">{showPrior?"Previous period (green):":"Compared with:"} {rangeFormat.formatRange(date(q.comparePeriod.from),date(q.comparePeriod.to))}</p>
+          :q.comparison.isError||q.comparison.isPaused?<p className="pt-2 text-xs text-muted-foreground">Previous period unavailable.</p>:null)}
         <details className="mt-2 text-sm"><summary className="min-h-10 cursor-pointer content-center">Collection amounts</summary>
           <dl>{(available.trend).map(b=><div key={b.key} className="flex justify-between border-t py-1.5"><dt>{label(b.key)}</dt><dd>{homeCedi(b.amount)}</dd></div>)}</dl>
         </details>
