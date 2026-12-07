@@ -41,14 +41,14 @@ export function WorkspaceHome() {
     { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
   ];
   return <>{tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
-    <Card key={id} aria-labelledby={`home-service-${id}`} className="min-w-0 gap-3 border shadow-none">
-      <CardHeader className="px-4">
+    <Card key={id} aria-labelledby={`home-service-${id}`} className="min-w-0 gap-0 border pt-0 shadow-none">
+      <CardHeader className="border-b border-blue-100/80 bg-linear-to-r from-blue-50 to-blue-50/30 px-4 pt-2.5 [.border-b]:pb-2.5 dark:border-blue-400/15 dark:from-blue-500/15 dark:to-blue-500/5">
         <CardTitle id={`home-service-${id}`} className="flex items-center gap-2 text-sm font-medium">
-          <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-muted/40 text-muted-foreground"><Icon size={16} aria-hidden="true" /></span>
+          <span className="grid size-8 shrink-0 place-items-center rounded-md border border-blue-200/80 bg-card/80 text-blue-700 dark:border-blue-400/25 dark:bg-blue-400/10 dark:text-blue-300"><Icon size={16} aria-hidden="true" /></span>
           {title}
         </CardTitle>
       </CardHeader>
-      <CardContent className="px-4">
+      <CardContent className="px-4 py-3">
         {error ? <p role="status" className="text-sm text-muted-foreground">Count unavailable</p> :
           value===null ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> :
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -56,7 +56,7 @@ export function WorkspaceHome() {
             <span className="text-sm text-muted-foreground">{id==="tasks" ? (value===1?"upcoming task":"upcoming tasks") : (value===1?"upcoming visit":"upcoming visits")}</span>
           </p>}
       </CardContent>
-      <CardFooter className="mt-auto border-t px-4">
+      <CardFooter className="mt-auto border-t px-4 py-0.5">
         <Link href={href} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-sm text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
           {action}<ArrowUpRight size={15} aria-hidden="true" />
         </Link>
@@ -64,3 +64,4 @@ export function WorkspaceHome() {
     </Card>
   ))}</>;
 }
+
