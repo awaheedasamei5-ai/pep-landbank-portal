@@ -637,7 +637,7 @@ export function PipelineListScreen() {
                     <td className={styles.td}>
                       <button
                         type="button"
-                        className={styles.editIconBtn}
+                        className={`${styles.editIconBtn} ${styles.quoteIcon}`}
                         title="Download quotation"
                         aria-label={`Download quotation for ${l.name}`}
                         disabled={!config || downloadLeadQuotation.isPending}
