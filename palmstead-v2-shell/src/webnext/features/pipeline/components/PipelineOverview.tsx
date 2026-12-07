@@ -1,72 +1,50 @@
-import { useId, type CSSProperties } from 'react';
-import { CircleCheck, Clock3, Flag, Layers3, MapPin, ScanLine, Wallet } from 'lucide-react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { PipelineKpis } from '../lib/pipelineListLogic';
 import { collectionCoverage, formatPipelineAmount } from '../lib/pipelineOverviewPresentation';
-import styles from './PipelineRegister.module.css';
 
+// Metric card arrangement adapted from OrbynAdmin Real Estate (6c2796f, MIT).
+// Unlike the demo, this uses the current scoped register, not sample metrics.
 interface PipelineOverviewProps {
   kpis: PipelineKpis | null;
   siteVisits: number | null;
   loading: boolean;
 }
 
-function Amount({ amount }: { amount: number | null }) {
-  return (
-    <dd className={styles.amount}>
-      {amount === null ? '—' : <><span className={styles.currency}>GHS</span>{' '}{formatPipelineAmount(amount)}</>}
-    </dd>
-  );
-}
-
 export function PipelineOverview({ kpis, siteVisits, loading }: PipelineOverviewProps) {
-  const headingId = useId();
   const coverage = kpis ? collectionCoverage(kpis.collected, kpis.pipelineValue) : null;
+  const metrics = [
+    { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline' },
+    { label: 'Collected', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Recorded payments' },
+    { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance' },
+  ];
   const signals = [
-    { label: 'Fully paid', value: kpis?.fullyPaid, Icon: CircleCheck, tone: 'ok' },
-    { label: 'Site visits', value: siteVisits, Icon: MapPin, tone: 'visit' },
-    { label: 'High priority', value: kpis?.highPriority, Icon: Flag, tone: 'due' },
-    { label: 'Allocation ready', value: kpis?.allocationReady, Icon: ScanLine, tone: 'ok' },
-  ] as const;
-
-  return (
-    <section className={styles.overview} aria-labelledby={headingId} aria-busy={loading}>
-      <div className={styles.overviewHeading}>
-        <h2 id={headingId}>Pipeline snapshot</h2>
-        <p>{kpis ? 'Register totals' : loading ? 'Loading figures…' : 'Figures unavailable'}</p>
-      </div>
-      <dl className={styles.ledger}>
-        <div className={`${styles.metric} ${styles.total}`}>
-          <dt><Layers3 className={styles.metricIcon} aria-hidden="true" /> Pipeline value</dt>
-          <Amount amount={kpis?.pipelineValue ?? null} />
-          <dd className={styles.note}>Total value of included leads</dd>
-        </div>
-        <div className={`${styles.metric} ${styles.collected}`}>
-          <dt><Wallet className={styles.metricIcon} aria-hidden="true" /> Collected</dt>
-          <Amount amount={kpis?.collected ?? null} />
-          <dd className={styles.note}>
-            {coverage ? `${coverage.label} of pipeline value` : 'Payments recorded against leads'}
-            {coverage && (
-              <span aria-hidden="true" className={styles.track}>
-                <span className={styles.fill} style={{ '--fill': coverage.fraction } as CSSProperties} />
-              </span>
-            )}
-          </dd>
-        </div>
-        <div className={`${styles.metric} ${styles.outstanding}`}>
-          <dt><Clock3 className={styles.metricIcon} aria-hidden="true" /> Outstanding</dt>
-          <Amount amount={kpis?.outstanding ?? null} />
-          <dd className={styles.note}>Remaining balance</dd>
-        </div>
-      </dl>
-      <dl className={styles.signals}>
-        {signals.map(({ label, value, Icon, tone }) => (
-          <div className={styles.signal} data-tone={tone} key={label}>
-            <Icon className={styles.signalIcon} aria-hidden="true" />
-            <dt>{label}</dt>
-            <dd>{value === undefined || value === null ? '—' : value.toLocaleString('en-GH')}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
+    { label: 'Fully paid', value: kpis?.fullyPaid },
+    { label: 'Site visits', value: siteVisits },
+    { label: 'High priority', value: kpis?.highPriority },
+    { label: 'Allocation ready', value: kpis?.allocationReady },
+  ];
+  return <section aria-label="Pipeline snapshot" aria-busy={loading} className="min-w-0 space-y-3">
+    <div>
+      <h2 className="text-lg font-semibold tracking-tight">Pipeline snapshot</h2>
+      <p className="text-sm text-muted-foreground">{loading ? 'Loading figures…' : kpis ? 'Current pipeline totals' : 'Figures unavailable'}</p>
+    </div>
+    <div className="grid gap-3 md:grid-cols-3">
+      {metrics.map(({ label, amount, note }) => <Card key={label} className="min-w-0 gap-2 shadow-none">
+        <CardHeader><CardDescription>{label}</CardDescription><CardTitle className="break-words text-xl font-semibold tracking-tight tabular-nums">
+          {amount == null ? '—' : <><span className="text-xs font-medium text-muted-foreground">GH₵</span>{' '}{formatPipelineAmount(amount)}</>}
+        </CardTitle></CardHeader>
+        <CardContent className="text-xs text-muted-foreground">{note}</CardContent>
+      </Card>)}
+    </div>
+    <Card className="min-w-0 shadow-none">
+      <CardContent>
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {signals.map(({ label, value }) => <div key={label} className="min-w-0 border-s ps-3">
+            <dt className="break-words text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums">{value == null ? '—' : value.toLocaleString('en-GH')}</dd>
+          </div>)}
+        </dl>
+      </CardContent>
+    </Card>
+  </section>;
 }

@@ -21,6 +21,7 @@ type LeadAction = {
 
 type LeadRegisterCardProps = {
   lead: Lead;
+  variant?: 'pipeline' | 'default';
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void;
   selection?: { checked: boolean; onChange: () => void };
   actions: LeadAction[];
@@ -28,9 +29,10 @@ type LeadRegisterCardProps = {
 };
 
 /** Shared mobile register for personal, master and company sales, with caller-owned actions. */
-export function LeadRegisterCard({ lead, onOpen, selection, actions, children }: LeadRegisterCardProps) {
+export function LeadRegisterCard({ lead, onOpen, selection, actions, children, variant = 'default' }: LeadRegisterCardProps) {
   const initials = lead.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase() ?? '').join('');
-  const overdue = isLeadOverdue(lead);
+  const isPipeline = variant === 'pipeline';
+  const overdue = !isPipeline && isLeadOverdue(lead);
   return (
     <article className={styles.row}>
       <div className={styles.rowTop}>
@@ -49,11 +51,13 @@ export function LeadRegisterCard({ lead, onOpen, selection, actions, children }:
         <StageBadge stage={lead.stage} />
         {lead.leadSource && <span className={styles.sourceTag}>{lead.leadSource}</span>}
       </div>
+      {isPipeline && <p className="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-muted-foreground"><span>{lead.contact || 'No contact'}</span><span>{lead.plotType || 'Plot not specified'}</span></p>}
       <dl className={styles.amounts}>
         <div><dt>Lead value</dt><dd>{ghs(lead.grandTotal)}</dd></div>
         <div><dt>Balance due</dt><dd>{ghs(Math.max(lead.grandTotal - lead.amtPaid, 0))}</dd></div>
       </dl>
-      {(lead.nextAction || overdue) && <div className={styles.nextAction}>
+      {isPipeline && <p className="text-xs tabular-nums text-muted-foreground">Paid <strong className="ml-1 font-semibold text-foreground">{ghs(lead.amtPaid)}</strong></p>}
+      {!isPipeline && (lead.nextAction || overdue) && <div className={styles.nextAction}>
         <span className={styles.nextActionLabel}>{overdue && <AlertTriangle size={14} aria-hidden="true" />}{overdue ? 'Overdue follow-up' : 'Next action'}</span>
         {lead.nextAction && <span>{lead.nextAction}</span>}
       </div>}

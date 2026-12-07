@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { matchesPipelineBalance, pipelineBalanceFilter, pipelineDrilldownSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
+import { ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
+import { OrbynDealsBoard } from '../components/OrbynDealsBoard';
 import { PipelineOverview } from '../components/PipelineOverview';
 import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
 import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
@@ -29,7 +30,6 @@ import {
   STAGE_FUNNEL_ORDER,
   computePipelineKpis,
   filterLeads,
-  isLeadOverdue,
   type PipelineFilters,
 } from '../lib/pipelineListLogic';
 import { qtyOfType } from '../lib/pipelineLogic';
@@ -96,6 +96,13 @@ export function PipelineListScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
   const basePath = '/dashboard/pipeline';
+  const dashboardView = searchParams.get('view') === 'dashboard';
+  function showPipelineView(view: 'dashboard' | 'register') {
+    const next = new URLSearchParams(searchParams);
+    if (view === 'dashboard') next.set('view', 'dashboard');
+    else next.delete('view');
+    setSearchParams(next);
+  }
   // Real fix, caught live: the detail route is now nested under this
   // one (see router.tsx's own comment) so the list stays mounted while
   // the drawer is open -- necessary for the desktop split view to have
@@ -158,7 +165,7 @@ export function PipelineListScreen() {
 
   const byAgent = useMemo(() => (leads ?? []).filter((l) => !isMaster || !staffFilter || l.agent === staffFilter), [leads, isMaster, staffFilter]);
   const all = byAgent;
-  const engagementLeads = leads ? all : undefined;
+  const engagementLeads = dashboardView && leads ? all : undefined;
   const scopedActivity = useScopedActivity(engagementLeads, workspace);
   const visitsQuery = useScopedVisits(engagementLeads, workspace);
   const paymentsQuery = useScopedPayments(engagementLeads, workspace);
@@ -180,7 +187,7 @@ export function PipelineListScreen() {
 
   const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
-  const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
+  const activeFilterCount = Object.entries(filters).filter(([k, v]) => k !== 'overdueOnly' && v !== '').length;
 
   const registerFiltered = Boolean(q || activeFilterCount || staffFilter || balanceFilter);
   const shownCount = filtered.length;
@@ -347,6 +354,11 @@ export function PipelineListScreen() {
 
       {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
 
+      <nav aria-label="Pipeline views" className="mb-5 flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
+        <button type="button" aria-pressed={!dashboardView} onClick={() => showPipelineView('register')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Client register</button>
+        <button type="button" aria-pressed={dashboardView} onClick={() => showPipelineView('dashboard')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Pipeline dashboard</button>
+      </nav>
+      {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
       <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null} loading={isLoading} />
 
       {pipelineEngagementError ? (
@@ -361,6 +373,7 @@ export function PipelineListScreen() {
         heading={isMaster && !staffFilter ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
       />)}
 
+      </section> : <section aria-label="Client register">
       {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
         <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
@@ -405,6 +418,8 @@ export function PipelineListScreen() {
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
       </div>
+
+      {leads && !register.isError && !register.isPaused && <OrbynDealsBoard rows={filtered} openClient={openClient}/>}
 
       {showFilters && (
         <div className={styles.filterPanel}>
@@ -461,10 +476,6 @@ export function PipelineListScreen() {
             <label className={styles.filterField}>
               <span>Added to</span>
               <input type="date" value={filters.dateTo} onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))} />
-            </label>
-            <label className={styles.filterCheck}>
-              <input type="checkbox" checked={filters.overdueOnly} onChange={(e) => setFilters((f) => ({ ...f, overdueOnly: e.target.checked }))} />
-              Overdue next action only
             </label>
           </div>
           {activeFilterCount > 0 && (
@@ -553,7 +564,6 @@ export function PipelineListScreen() {
                 <th className={styles.th}>Grand total</th>
                 <th className={styles.th}>Paid</th>
                 <th className={styles.th}>Balance</th>
-                <th className={styles.th}>Next action</th>
                 <th className={styles.th}>Stage</th>
                 <th className={styles.th}>Priority</th>
                 <th className={styles.th} />
@@ -561,7 +571,6 @@ export function PipelineListScreen() {
             </thead>
             <tbody>
               {filtered.map((l) => {
-                const overdue = isLeadOverdue(l);
                 return (
                   <tr key={l.id} className={styles.tr}>
                     <td className={styles.td}>
@@ -578,10 +587,6 @@ export function PipelineListScreen() {
                     <td className={`${styles.td} ${styles.tdMono}`}>{ghs(l.grandTotal)}</td>
                     <td className={`${styles.td} ${styles.tdMono}`}>{ghs(l.amtPaid)}</td>
                     <td className={`${styles.td} ${styles.tdMono}`}>{ghs(Math.max(l.grandTotal - l.amtPaid, 0))}</td>
-                    <td className={`${styles.td} ${overdue ? styles.tdOverdue : ''}`}>
-                      {l.nextAction || '—'}
-                      {overdue ? <AlertTriangle className="inline size-3" aria-hidden="true" /> : ''}
-                    </td>
                     <td className={styles.td}>
                       <StageBadge stage={l.stage} />
                     </td>
@@ -614,6 +619,7 @@ export function PipelineListScreen() {
           <LeadRegisterCard
             key={lead.id}
             lead={lead}
+            variant="pipeline"
             onOpen={(event) => openClient(lead.id, event.currentTarget)}
             selection={{ checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) }}
             actions={[
@@ -644,6 +650,7 @@ export function PipelineListScreen() {
           View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />
         </button>
       )}
+      </section>}
     </div>
     {/* Nested route for a lead's own detail drawer -- see router.tsx's
         own comment. Sibling of .wrap (not inside it) so it renders
