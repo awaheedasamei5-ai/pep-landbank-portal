@@ -30,3 +30,8 @@
 .delta[data-trend="down"] { color:#a5123a; background:#fce7ee; }
 :global(.dark) .delta[data-trend="up"] { color:#73e1b6; background:#12352a; }
 :global(.dark) .delta[data-trend="down"] { color:#ff9eb5; background:#411d2a; }
+
+/* Tint the full Home canvas, including the spacing outside the content. */
+:global(html:not(.dark)) :global([data-slot="sidebar-inset"]):has(.home) {
+  background-color: var(--muted);
+}
