@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Minus } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
 import { homeMetricHref, type HomeMetric } from "@/lib/palmstead/home-drilldown";
@@ -40,12 +40,19 @@ export function MetricCards() {
       <ul role="list" aria-label={isManager ? "Company sales figures" : "My sales figures"} className={reference.tiles}>
         {cards.map(({ label, value, metric }) => {
           const { isError, isLoading, isPaused } = metric === "complaints" ? complaints : leads;
+          const shown = isError || isPaused ? "Unavailable" : isLoading ? "Loading…" : value ?? "—";
+          const hasValue = !isError && !isPaused && !isLoading && value != null;
           return (
             <li key={metric}>
               <Link prefetch={false} href={homeMetricHref(metric)} className={reference.tile} data-metric={metric}>
                 <span className={reference.tileTitle}>{label}</span>
                 <span className={reference.tileArrow} aria-hidden="true"><ArrowUpRight size={13} /></span>
-                <strong className={reference.tileAmount}>{isError || isPaused ? "Unavailable" : isLoading ? "Loading…" : value ?? "—"}</strong>
+                <div className={reference.tileReading}>
+                  <strong className={reference.tileAmount} data-live-value={hasValue || undefined} key={String(shown)}>{shown}</strong>
+                  <span className={reference.tileDelta} data-trend="unavailable" aria-label="No verified comparison">
+                    <Minus size={11} aria-hidden="true" /> <span>No trend yet</span>
+                  </span>
+                </div>
               </Link>
             </li>
           );

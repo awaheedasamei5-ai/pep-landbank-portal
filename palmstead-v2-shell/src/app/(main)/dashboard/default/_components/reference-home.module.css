@@ -88,3 +88,29 @@
 
 .chart [role="group"] { overflow-x:auto; scrollbar-width:thin; }
 .chart [role="group"] > button { min-width:0; }
+
+
+/* Move only the rendered value, never display temporary invented totals. */
+.tileReading { display:flex; flex-wrap:wrap; align-items:baseline; gap:.36rem .5rem; min-width:0; }
+.tileReading > strong { max-inline-size:100%; }
+.tileArrow { transition:transform 180ms ease; }
+.tileDelta {
+  display:inline-flex; align-items:center; gap:.2rem; flex:0 0 auto;
+  padding:.18rem .38rem; border-radius:.38rem; font-size:.66rem; line-height:1.15;
+  font-weight:550; white-space:nowrap; background:var(--ref-canvas); color:var(--ref-muted);
+}
+.tile[data-metric="leads"] .tileDelta { background:#ffffff24; color:#fff; }
+.tileAmount[data-live-value], .tileDelta { animation:homeMetricArrival 240ms ease-out both; }
+.tileDelta { animation-delay:45ms; }
+@keyframes homeMetricArrival {
+  from { opacity:.35; transform:translateY(3px); }
+  to { opacity:1; transform:translateY(0); }
+}
+@media(max-width:42rem) {
+  .tileReading { align-items:flex-start; flex-direction:column; }
+  .tile[data-metric="outstanding"] .tileAmount { font-size:clamp(.87rem,3.7vw,1.13rem); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .tileAmount[data-live-value], .tileDelta { animation:none; }
+  .tileArrow { transition:none; }
+}

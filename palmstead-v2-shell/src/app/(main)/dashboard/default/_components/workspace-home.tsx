@@ -5,7 +5,7 @@ import reference from "./reference-home.module.css";
 import { ReferenceWave } from "./reference-wave";
 import Image from "next/image";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
-import { ArrowUpRight, CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPinned } from "lucide-react";
+import { ArrowUpRight, CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPin } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { Badge } from "@/components/ui/badge";
@@ -79,7 +79,7 @@ export function WorkspaceHome({ lead, breakdown }: { lead?: ReactNode; breakdown
         </div>
         <div className={`${agendaRegister.workspaceLinks}`}>
           {canViewOperations && <Link href="/dashboard/operations" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><ClipboardList className="size-4 text-primary" aria-hidden="true" />Operations</Link>}
-          <Link href="/dashboard/site-visits" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><MapPinned className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
+          <Link href="/dashboard/site-visits" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><MapPin className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
           <Link href="/dashboard/banners" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><FlagTriangleRight className="size-4 text-primary" aria-hidden="true" />Banners</Link>
           {canViewAnnouncements && <Link href="/dashboard/announcements" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><Megaphone className="size-4 text-primary" aria-hidden="true" />Company updates{unread ? <Badge variant="secondary">{unread}</Badge> : null}</Link>}
         </div>
@@ -126,7 +126,7 @@ export function WorkspaceHome({ lead, breakdown }: { lead?: ReactNode; breakdown
           <section aria-labelledby="home-site-visits-agenda" className={`${agendaRegister.panel} ${reference.serviceCard}`}>
             <ReferenceWave />
             <header className={agendaRegister.panelHead}>
-              <span className={agendaRegister.icon} data-kind="visits"><MapPinned size={19} aria-hidden="true" /></span>
+              <span className={agendaRegister.icon} data-kind="visits"><MapPin size={19} aria-hidden="true" /></span>
               <div><p>Site Visits</p><h3 id="home-site-visits-agenda">{isManager ? "Upcoming team visits" : "My upcoming visits"}</h3></div>
             </header>
             <div className={agendaRegister.body}>
