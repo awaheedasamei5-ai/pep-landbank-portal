@@ -6,7 +6,8 @@ import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Archive, Trash2, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipelineReportingPeriod } from '../components/PipelineReportingPeriod';
-import { defaultPeriodFilter, inRange, periodToRange, type PeriodFilter } from '../../../shared/lib/engagementPeriod';
+import { inRange, periodToRange } from '../../../shared/lib/engagementPeriod';
+import { readPipelineReportingPeriod, writePipelineReportingPeriod } from '../lib/pipelineDashboardPeriod';
 import { pipelineVisitsHref } from '../../../shared/lib/pipelineVisitsLink';
 import { PipelineFinancialOverview } from '../components/PipelineFinancialOverview';
 import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
@@ -134,8 +135,9 @@ export function PipelineListScreen() {
   const demoMode = useSessionStore((s) => s.demoMode);
 
   const [query, setQuery] = useState('');
-  const [period, setPeriod] = useState<PeriodFilter>(defaultPeriodFilter);
-  const [leadCohort, setLeadCohort] = useState(false);
+  const reportPeriod = searchParams.get('report');
+  const period = useMemo(() => readPipelineReportingPeriod(reportPeriod), [reportPeriod]);
+  const leadCohort = searchParams.get('balanceScope') === 'added';
   const wantedStage = pipelineStageFilter(searchParams.get('stage'));
   const wantedStaff = isMaster ? searchParams.get('agent') ?? '' : '';
   const wantedBalance = pipelineBalanceFilter(searchParams.get('balance'));
@@ -424,8 +426,8 @@ export function PipelineListScreen() {
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
       <PipelineFinancialOverview kpis={leads ? kpis : null} siteVisits={attendedInPeriod}
         loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} cohort={leadCohort} visitsHref={visitsHref}
-        periodControl={<PipelineReportingPeriod filter={period} onChange={next => {setPeriod(next);setLeadCohort(true);}}
-          dates={reportingDates} cohort={leadCohort} setCohort={setLeadCohort}/>} />
+        periodControl={<PipelineReportingPeriod filter={period} onChange={next => setSearchParams(writePipelineReportingPeriod(searchParams, next, true), { replace: true })}
+          dates={reportingDates} cohort={leadCohort} setCohort={active => setSearchParams(writePipelineReportingPeriod(searchParams, period, active), { replace: true })}/>} />
       <PipelineEngagement leadRows={all} activity={scopedActivity.data} visits={siteVisits ?? []}
         payments={paymentsQuery.data ?? []} states={engagementStates}
         scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement} filter={period} visitsHref={visitsHref}
