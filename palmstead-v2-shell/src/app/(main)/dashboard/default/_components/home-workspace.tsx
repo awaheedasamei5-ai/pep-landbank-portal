@@ -9,6 +9,7 @@ import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import styles from "./home-workspace.module.css";
+import reference from "./reference-home.module.css";
 
 const ghanaDate = new Intl.DateTimeFormat("en-GH", { timeZone: "Africa/Accra", weekday: "short", day: "numeric", month: "short" });
 
@@ -20,10 +21,10 @@ function HomeMasthead() {
   const announcements = isManager || access.data?.["announcements.view"] === true;
   const initials = profile?.name?.trim().split(/\s+/).slice(0, 2).map((part) => [...part][0] ?? "").join("").toUpperCase();
   return (
-    <header className={styles.masthead}>
+    <header className={`${styles.masthead} ${reference.masthead}`}>
       <div className={styles.mastheadTitle}>
         <p className={styles.sectionLabel}>Palmstead workspace</p>
-        <h1>Home</h1>
+        <h1 className={reference.pageName}>Home</h1>
         <p className={styles.mastheadDate}>{ghanaDate.format(new Date())} · Ghana</p>
       </div>
       <div className={styles.utilities} aria-label="Home tools">

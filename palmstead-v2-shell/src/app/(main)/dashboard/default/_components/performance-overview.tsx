@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { homeMonthLabel } from "@/lib/palmstead/home-reporting-period";
 import { useOverviewCollections } from "@/lib/palmstead/use-manager-overview";
+import reference from "./reference-home.module.css";
 import styles from "./home-collections-chart.module.css";
 import { homeCedi } from "./home-currency";
 
@@ -33,11 +34,11 @@ export function PerformanceOverview() {
   const level = (amount: number) => span ? (max - amount) / span * 100 : 100;
 
   return (
-    <section className={styles.panel} aria-labelledby="home-collections-title">
+    <section className={`${styles.panel} ${reference.chart}`} aria-labelledby="home-collections-title">
       <header className={styles.heading}>
         <div>
           <h2 id="home-collections-title">Collected this month</h2>
-          <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
+          <p className={`${styles.amount} ${reference.chartAmount}`}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
         </div>
         <p className={styles.period}>{homeMonthLabel(period)} · {isManager ? "Company-wide" : "Credited to you"}</p>
       </header>
@@ -63,7 +64,7 @@ export function PerformanceOverview() {
                     onClick={() => {setSelected(month);setPointed(null);}}
                     onPointerEnter={(event) => {if (event.pointerType === "mouse") setPointed(month);}}>
                     <span className={styles.track} aria-hidden="true">
-                      <span className={styles.bar} data-current={month === period} data-negative={collected < 0}
+                      <span className={`${styles.bar} ${reference.chartColumn}`} data-current={month === period} data-negative={collected < 0}
                         style={{ top: `${level(Math.max(0, collected))}%`, height: `${Math.abs(collected) / span * 100}%` }} />
                       {displayPoint?.month === month && <span className={styles.marker} style={{ top: `${level(collected)}%` }} />}
                     </span>

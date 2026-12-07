@@ -1,11 +1,12 @@
 "use client";
 
+import { ArrowUpRight } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
 import { homeMetricHref, type HomeMetric } from "@/lib/palmstead/home-drilldown";
 import { useOverviewComplaints, useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
-import styles from "./home-workspace.module.css";
+import reference from "./reference-home.module.css";
 import { homeCedi } from "./home-currency";
 
 export function MetricCards() {
@@ -34,16 +35,17 @@ export function MetricCards() {
   ];
 
   return (
-    <div className={styles.metrics}>
+    <div>
       {(leads.isError || complaints.isError) && <p role="status" className="text-xs text-destructive">Some sales figures couldn’t be loaded.</p>}
-      <ul role="list" aria-label={isManager ? "Company sales figures" : "My sales figures"} className={styles.metricCells}>
+      <ul role="list" aria-label={isManager ? "Company sales figures" : "My sales figures"} className={reference.tiles}>
         {cards.map(({ label, value, metric }) => {
           const { isError, isLoading, isPaused } = metric === "complaints" ? complaints : leads;
           return (
             <li key={metric}>
-              <Link prefetch={false} href={homeMetricHref(metric)} className={styles.metricCard} data-metric={metric}>
-                <span className={styles.metricLabel}>{label}</span>
-                <strong className={styles.metricValue}>{isError || isPaused ? "Unavailable" : isLoading ? "Loading…" : value ?? "—"}</strong>
+              <Link prefetch={false} href={homeMetricHref(metric)} className={reference.tile} data-metric={metric}>
+                <span className={reference.tileTitle}>{label}</span>
+                <span className={reference.tileArrow} aria-hidden="true"><ArrowUpRight size={13} /></span>
+                <strong className={reference.tileAmount}>{isError || isPaused ? "Unavailable" : isLoading ? "Loading…" : value ?? "—"}</strong>
               </Link>
             </li>
           );

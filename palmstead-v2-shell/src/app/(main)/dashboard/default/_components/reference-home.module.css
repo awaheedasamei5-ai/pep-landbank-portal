@@ -1,0 +1,62 @@
+/* Layout and visual hierarchy from Abdul's December 7 Home reference. */
+.workspace {
+  --reference-blue: #4d3af4;
+  --ref-ink: #14151d;
+  --ref-muted: #565965;
+  --ref-surface: #fff;
+  --ref-canvas: #f0f1f7;
+  min-inline-size: 0;
+  border-radius: 1.4rem;
+  background: var(--ref-canvas);
+  padding: clamp(.65rem, 1.5vw, 1.25rem);
+}
+:global(.dark) .workspace {
+  --ref-ink: #f1f0f9;
+  --ref-muted: #b4b6c6;
+  --ref-surface: #212332;
+  --ref-canvas: #191b27;
+}
+.featureGrid { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1fr); gap: .8rem; align-items: stretch; }
+.featureGrid > * { min-width: 0; }
+.lowerGrid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: .8rem; align-items: start; }
+.lowerGrid > * { min-width: 0; }
+.tiles { list-style: none; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .8rem; height: 100%; margin: 0; padding: 0; }
+.tiles > li { min-width: 0; }
+.tile { display: flex; position: relative; flex-direction: column; justify-content: space-between; gap: .85rem; height: 100%; min-height: 7.6rem; min-width: 0; background: var(--ref-surface); color: var(--ref-ink); border-radius: 1.15rem; padding: .9rem 1rem; }
+.tile[data-metric="leads"] { background: var(--reference-blue); color: white; border-end-end-radius: .35rem; }
+.tileTitle { font-size: .78rem; font-weight: 450; line-height: 1.25; padding-inline-end: 1.6rem; }
+.tileAmount { font-size: clamp(1rem,1.6vw,1.55rem); font-weight: 600; letter-spacing: -.035em; line-height: 1.15; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.tileArrow, .cardIcon { display:grid; place-items:center; inline-size:2.25rem; block-size:2.25rem; border-radius:50%; background: var(--ref-canvas); color:var(--ref-ink); flex-shrink:0; }
+.tileArrow { position:absolute; inset: .4rem .4rem auto auto; inline-size:1.8rem; block-size:1.8rem; }
+.tile[data-metric="leads"] .tileArrow { background:white; color:#292040; }
+.tile:hover .tileArrow { transform: translate(1px,-1px); }
+.tile:focus-visible,.lowerLink:focus-visible { outline:2px solid #6254ff; outline-offset:2px; }
+.chart { min-width:0; height:100%; background:var(--ref-surface)!important; color:var(--ref-ink); border:0!important; border-radius:1.15rem!important; box-shadow:none!important; }
+.chart h2, .pipeline h2 { font-size:.91rem; font-weight:620; }
+.chartAmount { font-size:clamp(1.04rem,1.65vw,1.42rem)!important; font-weight:600!important; }
+.chartColumn { background:var(--reference-blue)!important; border-radius:.56rem!important; }
+.serviceCard { position:relative; background:var(--ref-surface)!important; color:var(--ref-ink); border:0!important; box-shadow:none!important; border-radius:1.15rem!important; }
+.serviceCard h3 { font-weight:550; font-size: .97rem; }
+.serviceCard [data-kind] { background:var(--ref-canvas); color:var(--ref-ink); border-radius:50%; }
+.lowerLink { display:inline-flex; align-items:center; gap:.35rem; min-height:2.75rem; }
+.pipeline { min-width:0; background:var(--ref-surface)!important; color:var(--ref-ink); border:0!important; border-radius:1.15rem!important; box-shadow:none!important; }
+.ring { min-inline-size:0; inline-size:clamp(4.25rem,8vw,8rem); aspect-ratio:1; display:block; }
+.greeting { font-size:clamp(1.2rem,2vw,1.62rem); font-weight:570; letter-spacing:-.04em; line-height:1.13; }
+@media(max-width:56rem) { .lowerGrid { grid-template-columns:1fr; } }
+@media(max-width:42rem) {
+ .featureGrid,.lowerGrid { grid-template-columns:1fr; gap:.65rem; }
+ .tiles { gap:.55rem; }
+ .tile { min-height:5.7rem; padding:.75rem .6rem; }
+ .tileTitle { font-size:.73rem; padding-inline-end:1.25rem; }
+ .tileArrow { inline-size:1.48rem; block-size:1.48rem; }
+ .tileAmount { font-size:clamp(.91rem,4.2vw,1.27rem); }
+}
+@media(prefers-reduced-motion:reduce) { .tile:hover .tileArrow { transform:none; } }
+
+.breakdown { min-width:0; flex:1; }
+.accordion { min-width:0; font-size:.8rem; }
+.accordion > summary { min-height:2.75rem; align-content:center; cursor:pointer; color:var(--ref-ink); font-weight:550; }
+.serviceMeasure { display:flex; align-items:baseline; flex-wrap:wrap; gap:.35rem; color:var(--ref-ink); font-size:.8rem; padding:.25rem 0; }
+.serviceMeasure strong { font-size:clamp(1.25rem,2.4vw,1.82rem); line-height:1; font-weight:620; letter-spacing:-.045em; }
+
+.masthead .pageName { font-size:clamp(1.05rem,1.85vw,1.4rem); font-weight:580; letter-spacing:-.03em; line-height:1.2; }

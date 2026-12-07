@@ -5,11 +5,12 @@ import { useState } from "react";
 import { pipelineGroupHref } from "@/lib/palmstead/home-drilldown";
 import { useOverviewPipeline } from "@/lib/palmstead/use-manager-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import reference from "./reference-home.module.css";
 import styles from "./home-workspace.module.css";
 import { homeCedi } from "./home-currency";
 
 const stageNames: Record<string,string> = { "1":"New", "2A":"Site visit", "2B":"Reserved", "3":"Documents", "4":"Closed", Lost:"Lost" };
-const colors = ["#2868e9", "#0d9488", "#7c52d7", "#d18424", "#5588c5", "#ba617d", "#0891b2", "#65a30d"];
+const colors = ["#6489f4", "#f3a078", "#f5cc50", "#ef7e83", "#46d69b", "#9784ef", "#3bbacf", "#939bb8"];
 function percentage(value: number, total: number) {
   if (total <= 0 || value <= 0) return "0%";
   const share = value / total * 100;
@@ -37,8 +38,6 @@ export function SubscriberOverview() {
   const plotted = segments.filter(({amount}) => amount > 0);
   const total = plotted.reduce((sum,{amount}) => sum + amount,0);
   const active = segments.find(({ key }) => key === selected) ?? plotted[0] ?? segments[0];
-  const shownRings = plotted.slice(0,4);
-  const rings = active && active.amount > 0 && !shownRings.some(({key}) => key === active.key) ? [...shownRings.slice(0,3),active] : shownRings;
   const ready = isReady && !isLoading && !isError;
   const renderChoice = (segment: (typeof segments)[number]) => (
     <li key={segment.key}>
@@ -51,7 +50,7 @@ export function SubscriberOverview() {
   );
 
   return (
-    <section className={styles.pipelinePanel} aria-label="Pipeline at a glance">
+    <section className={`${styles.pipelinePanel} ${reference.pipeline}`} aria-label="Pipeline at a glance">
       <header className={styles.pipelineHead}>
         <h2>Pipeline at a glance</h2>
         {manager && <fieldset aria-label="Pipeline view">
@@ -67,29 +66,25 @@ export function SubscriberOverview() {
           </div>
           <div className={styles.pipelineBalance}>
             {total > 0 && (
-              <div className={styles.pipelineChart} aria-hidden="true">
-                <svg viewBox="0 0 160 160" xmlns="http://www.w3.org/2000/svg">
-                  {rings.map(({key,color,amount},index) => {
-                    const radius = 68 - index * 10;
+              <div className={reference.ring} aria-hidden="true">
+                <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+                  {plotted.map(({key,color,amount},index) => {
                     const share = amount / total * 100;
-                    return <g key={key}>
-                      <circle cx="80" cy="80" r={radius} fill="none" stroke="currentColor" strokeWidth="6" className={styles.pipelineTrack} />
-                      <circle cx="80" cy="80" r={radius} fill="none" stroke={color} strokeWidth="6" pathLength="100"
-                        strokeDasharray={`${share} 100`} strokeLinecap="round" transform="rotate(-90 80 80)" opacity={active?.key === key ? 1 : .67} />
-                    </g>;
+                    const offset = plotted.slice(0,index).reduce((value,segment) => value + segment.amount / total * 100, 0);
+                    return <circle key={key} cx="64" cy="64" r="42" fill="none" stroke={color} strokeWidth="23" pathLength="100"
+                      strokeDasharray={`${share} ${100-share}`} strokeDashoffset={-offset} transform="rotate(-90 64 64)" />;
                   })}
                 </svg>
-                <div className={styles.pipelineChartCenter}>
-                  <strong>{active ? percentage(active.amount,total) : "—"}</strong>
-                  <span>of total</span>
-                </div>
               </div>
             )}
-            {segments.length > 0 ? <>
-              <ul className={styles.pipelineChoices} aria-label={mode === "team" ? "Pipeline value by person" : "Leads by stage"}>{segments.slice(0,4).map(renderChoice)}</ul>
+            {segments.length > 0 ? <div className={reference.breakdown}>
+              <details open className={reference.accordion}>
+                <summary>By {mode === "team" ? "person" : "stage"}</summary>
+                <ul className={styles.pipelineChoices} aria-label={mode === "team" ? "Pipeline value by person" : "Leads by stage"}>{segments.slice(0,4).map(renderChoice)}</ul>
+              </details>
               {active && <p className={styles.pipelineRead}><span>{active.name}</span><strong>{active.value}{total > 0 && ` · ${percentage(active.amount,total)}`}</strong></p>}
-              {segments.length > 4 && <details className={styles.pipelineMore}><summary>More {mode === "team" ? "people" : "stages"} ({segments.length - 4})</summary><ul>{segments.slice(4).map(renderChoice)}</ul></details>}
-            </> : <p className={styles.pipelineStatus}>No pipeline data yet.</p>}
+              {segments.length > 4 && <details className={reference.accordion}><summary>More {mode === "team" ? "people" : "stages"} ({segments.length - 4})</summary><ul className={styles.pipelineChoices}>{segments.slice(4).map(renderChoice)}</ul></details>}
+            </div> : <p className={styles.pipelineStatus}>No pipeline data yet.</p>}
           </div>
         </div>
       )}

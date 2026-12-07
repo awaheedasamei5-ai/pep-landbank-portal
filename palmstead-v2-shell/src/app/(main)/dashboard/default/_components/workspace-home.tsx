@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+import reference from "./reference-home.module.css";
 import Image from "next/image";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { ArrowUpRight, CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPinned } from "lucide-react";
@@ -24,7 +26,7 @@ function weekEnd(start: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function WorkspaceHome() {
+export function WorkspaceHome({ lead, breakdown }: { lead?: ReactNode; breakdown?: ReactNode }) {
   const profile = useAuthStore((state) => state.profile);
   const isManager = profile?.role === "manager";
   const access = useNavigationAccess(profile?.key, isManager);
@@ -65,7 +67,7 @@ export function WorkspaceHome() {
         </div>
         <div className={`${agendaRegister.workspaceGreeting}`}>
           <div>
-            <h2 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h2>
+            <h2 className={reference.greeting}>Hello, {firstName}</h2>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
               {profile?.role === "manager" ? "Review the team and open the work that needs attention." : "Your next tasks, client visits and company updates are here."}
             </p>
@@ -82,16 +84,19 @@ export function WorkspaceHome() {
         </div>
       </div>
 
+      {lead}
+      <div className={reference.lowerGrid}>
       <section className={agendaRegister.agenda} aria-labelledby="home-agenda-title">
         <h2 id="home-agenda-title" className={agendaRegister.agendaTitle}>Today and next</h2>
         <div className={agendaRegister.grid} data-lanes={canViewSchedule ? "2" : "1"}>
           {canViewSchedule && (
-            <section aria-labelledby="home-operations-agenda" className={agendaRegister.panel}>
+            <section aria-labelledby="home-operations-agenda" className={`${agendaRegister.panel} ${reference.serviceCard}`}>
               <header className={agendaRegister.panelHead}>
                 <span className={agendaRegister.icon} data-kind="operations"><ClipboardList size={19} aria-hidden="true" /></span>
                 <div><p>Operations Tracker</p><h3 id="home-operations-agenda">Coming up</h3></div>
               </header>
               <div className={agendaRegister.body}>
+                {schedule.isSuccess && upcoming.length > 0 && <p className={reference.serviceMeasure}><strong>{upcoming.length}</strong> next {upcoming.length === 1 ? "task" : "tasks"}</p>}
                 {schedule.isError ? (
                   <div className={agendaRegister.state} role="status">
                     <p>Operations schedule could not load.</p>
@@ -117,12 +122,13 @@ export function WorkspaceHome() {
               <footer className={agendaRegister.footer}><Link href="/dashboard/operations?view=schedule">View schedule <ArrowUpRight size={14} aria-hidden="true" /></Link></footer>
             </section>
           )}
-          <section aria-labelledby="home-site-visits-agenda" className={agendaRegister.panel}>
+          <section aria-labelledby="home-site-visits-agenda" className={`${agendaRegister.panel} ${reference.serviceCard}`}>
             <header className={agendaRegister.panelHead}>
               <span className={agendaRegister.icon} data-kind="visits"><MapPinned size={19} aria-hidden="true" /></span>
               <div><p>Site Visits</p><h3 id="home-site-visits-agenda">{isManager ? "Upcoming team visits" : "My upcoming visits"}</h3></div>
             </header>
             <div className={agendaRegister.body}>
+              {visibleVisits.isSuccess && nextVisits.length > 0 && <p className={reference.serviceMeasure}><strong>{nextVisits.length}</strong> next {nextVisits.length === 1 ? "visit" : "visits"}</p>}
               {visibleVisits.isError ? (
                 <div className={agendaRegister.state} role="status">
                   <p>Site visits could not load.</p>
@@ -149,6 +155,8 @@ export function WorkspaceHome() {
           </section>
         </div>
       </section>
+      {breakdown}
+      </div>
     </section>
   );
 }
