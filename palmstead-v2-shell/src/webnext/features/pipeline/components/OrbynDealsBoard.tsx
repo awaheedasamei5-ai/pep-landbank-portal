@@ -11,7 +11,7 @@ import type { Lead } from "../../../types/domain";
 
 const colors = ["#4c76e3","#14a690","#b48124","#8e5ad3","#21945f","#d46775"];
 const perLane=6;
-type OpenClient=(id:string,source?:HTMLElement)=>void;
+type OpenClient=(id:string,source:HTMLButtonElement)=>void;
 export function OrbynDealsBoard({ rows, openClient }: {rows:readonly Lead[];openClient:OpenClient}) {
   const [open,setOpen]=useState(false);
   const [limits,setLimits]=useState<Record<string,number>>({});
