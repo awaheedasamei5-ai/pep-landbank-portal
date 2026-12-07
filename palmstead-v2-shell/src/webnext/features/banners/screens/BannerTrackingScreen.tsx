@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowUpRight, ClipboardList, Download, Gauge, MapPin, Plus, Route, Search, Wrench } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, Download, Gauge, MapPin, MapPinned, Plus, Route, Search, Wrench } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router';
 import Link from '@/app/(main)/dashboard/_components/portal-route-link';
 import { Button } from '@/components/ui/button';
@@ -74,7 +74,7 @@ export function BannerTrackingScreen() {
   }
   const unavailable = query.isError || query.isPaused;
   const showData = !unavailable && rows && snapshot;
-  return <main className="min-w-0 space-y-4 pb-14 lg:pb-4">
+  return <main className={`${styles.workspace} min-w-0 space-y-4 pb-14 lg:pb-4`}>
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p className="text-xs font-medium uppercase tracking-[.14em] text-muted-foreground">Field operations</p>
@@ -118,21 +118,43 @@ function Overview({ rows,snapshot,onList,onMap,onOpen }: {
   const canReadCounts = leadCounts.isSuccess && !leadCounts.isPaused;
   const attributed = canReadCounts ? rows.reduce((sum,b) => sum + (leadCounts.data[b.id] ?? 0),0) : null;
   const metrics = [
-    { label:'Banner records', value:snapshot.total, sub:'Placements and scouted sites', take:() => onList() },
-    { label:'Mapped', value:snapshot.mapped, sub:'With saved locations', take:onMap },
-    { label:'Needs attention', value:snapshot.attention, sub:'Maintenance or replacement', take:() => onList({focus:'attention'}) },
-    { label:'Missing map pin', value:snapshot.missing, sub:'No valid saved coordinates', take:() => onList({focus:'unmapped'}) },
+    { label:'Banner records', value:snapshot.total, sub:'Placements and scouted sites', tone:'neutral', Icon:ClipboardList, take:() => onList() },
+    { label:'Mapped', value:snapshot.mapped, sub:'With saved locations', tone:'mapped', Icon:MapPinned, take:onMap },
+    { label:'Needs attention', value:snapshot.attention, sub:'Maintenance or replacement', tone:'attention', Icon:Wrench, take:() => onList({focus:'attention'}) },
+    { label:'Missing map pin', value:snapshot.missing, sub:'No valid saved coordinates', tone:'unmapped', Icon:MapPin, take:() => onList({focus:'unmapped'}) },
   ];
   const months = last6MonthKeys().map(key => ({ key,label:monthShortLabel(key), count:rows.filter(b => b.createdAt?.slice(0,7) === key).length }));
   const peak = Math.max(1,...months.map(m => m.count));
+  const mappedPercent = snapshot.total ? Math.round(snapshot.mapped / snapshot.total * 100) : null;
   return <section aria-label="Banner overview" className="grid min-w-0 gap-4">
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {metrics.map(({label,value,sub,take}) => <Card key={label} className="relative min-w-0">
-        <CardContent className="space-y-2">
-          <button type="button" onClick={take} className="flex min-h-9 w-full items-center justify-between gap-1 text-left text-xs font-medium text-muted-foreground after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-ring sm:text-sm">
-            {label}<ArrowUpRight size={14} className="shrink-0" aria-hidden="true"/>
-          </button>
-          <p className="text-[clamp(1.35rem,2.3vw,2rem)] font-semibold tracking-tight tabular-nums">{fmt.format(value)}</p>
+    <section aria-labelledby="banner-coverage-title" className={styles.coverageHero}>
+      <FieldArtwork />
+      <div className={styles.heroCopy}>
+        <p className={styles.heroEyebrow}><MapPinned size={14} aria-hidden="true" /> Coverage workspace</p>
+        <h2 id="banner-coverage-title">Banner coverage &amp; routes</h2>
+        <div className={styles.heroActions}>
+          <button type="button" className={styles.heroPrimary} onClick={onMap}>Open coverage map <ArrowUpRight size={15} aria-hidden="true" /></button>
+          <button type="button" className={styles.heroSecondary} onClick={() => onList()}>Open register <ArrowUpRight size={15} aria-hidden="true" /></button>
+        </div>
+      </div>
+      <div className={styles.heroSummary}>
+        <span>Saved map pins</span>
+        <strong>{fmt.format(snapshot.mapped)} <small>of {fmt.format(snapshot.total)} records</small></strong>
+        {mappedPercent !== null && <div className={styles.coverageTrack} aria-hidden="true"><i style={{ inlineSize:`${mappedPercent}%` }} /></div>}
+        <small>{mappedPercent === null ? 'No banner records yet' : `${fmt.format(mappedPercent)}% mapped · ${fmt.format(snapshot.areas.length)} recorded areas`}</small>
+      </div>
+    </section>
+    <div className={styles.metrics}>
+      {metrics.map(({label,value,sub,tone,Icon,take}) => <Card key={label} className={styles.metricCard} data-tone={tone}>
+        <CardContent className={styles.metricContent}>
+          <div className={styles.metricTop}>
+            <span className={styles.metricIcon}><Icon size={16} aria-hidden="true" /></span>
+            <button type="button" onClick={take} className={styles.metricLink} aria-label={`${label}: ${fmt.format(value)}. Open details`}>
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <p className={styles.metricValue}>{fmt.format(value)}</p>
+          <p className={styles.metricLabel}>{label}</p>
           <p className="text-xs text-muted-foreground">{sub}</p>
         </CardContent>
       </Card>)}
@@ -152,16 +174,17 @@ function Overview({ rows,snapshot,onList,onMap,onOpen }: {
       <Card className="min-w-0">
         <CardHeader><CardTitle>Coverage by area</CardTitle><CardDescription>{fmt.format(snapshot.areas.length)} recorded areas</CardDescription></CardHeader>
         <CardContent className="space-y-2">
-          {snapshot.coverage.slice(0,6).map(item => <button type="button" key={item.area} onClick={() => onList({area:item.area})}
-            className="flex min-h-10 w-full items-center justify-between gap-3 rounded-md border-b text-left text-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
-            <span className="break-words">{item.area}</span>
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.count} records{item.attention > 0 ? ` · ${item.attention} to review` : ''} <ArrowUpRight size={13} className="inline" aria-hidden="true"/></span></button>)}
+          {snapshot.coverage.slice(0,6).map(item => <button type="button" key={item.area} onClick={() => onList({area:item.area})} className={styles.coverageRow}>
+            <span className={styles.coverageRowLabel}>{item.area}</span>
+            <span className={styles.coverageRowCount}>{fmt.format(item.count)} records{item.attention > 0 ? ` · ${fmt.format(item.attention)} to review` : ''} <ArrowUpRight size={13} aria-hidden="true"/></span>
+            <span className={styles.areaTrack} aria-hidden="true"><i style={{inlineSize:`${snapshot.total ? item.count / snapshot.total * 100 : 0}%`}}/></span>
+          </button>)}
           {!snapshot.areas.length && <p className="text-sm text-muted-foreground">No areas recorded yet.</p>}
           <div className="flex flex-wrap gap-1.5 border-t pt-3" aria-label="Banner conditions">
-            {BANNER_STATUS_ORDER.map(status => <Button key={status} variant="outline" size="sm" className="min-h-10 max-w-full" onClick={() => onList({condition:status})}>
-              <span className="size-2 shrink-0 rounded-full" style={{backgroundColor:BANNER_STATUS[status].color}} aria-hidden="true"/>
-              {BANNER_STATUS[status].label} <span className="tabular-nums">{rows.filter(b => b.status === status).length}</span>
-            </Button>)}
+            {BANNER_STATUS_ORDER.map(status => <button key={status} type="button" className={styles.conditionFilter} data-condition={status} onClick={() => onList({condition:status})}>
+              <span className={styles.conditionDot} aria-hidden="true" />
+              {BANNER_STATUS[status].label} <strong>{fmt.format(rows.filter(b => b.status === status).length)}</strong>
+            </button>)}
           </div>
           <div className="grid grid-cols-2 gap-3 border-t pt-3 text-sm">
             <div><strong className="block text-lg tabular-nums">{snapshot.health == null ? '—' : `${snapshot.health}%`}</strong><span className="text-xs text-muted-foreground">Placed banners in good condition</span></div>
@@ -176,7 +199,7 @@ function Overview({ rows,snapshot,onList,onMap,onOpen }: {
           {months.map(m => <li key={m.key} className="min-w-0 text-center text-xs">
             <div className="flex h-24 flex-col items-center justify-end gap-1 border-b">
               <strong className="tabular-nums">{m.count}</strong>
-              <span aria-hidden="true" className="w-1/2 max-w-12 rounded-t-md bg-blue-600/75 dark:bg-blue-400/75" style={{height:m.count ? `${m.count/peak*68}%` : '2px'}}/>
+              <span aria-hidden="true" className={styles.trendBar} style={{height:m.count ? `${m.count/peak*68}%` : '2px'}}/>
             </div><span className="mt-1 block text-muted-foreground">{m.label}</span>
           </li>)}
         </ol></CardContent></Card>
@@ -188,23 +211,58 @@ function Overview({ rows,snapshot,onList,onMap,onOpen }: {
   </section>;
 }
 
+// Original abstract contour artwork. It is decorative, not a geographic
+// representation or substitute for the actual saved locations in Map & routes.
+function FieldArtwork() {
+  return <svg className={styles.artwork} viewBox="0 0 490 270" fill="none" aria-hidden="true" focusable="false">
+    <g stroke="currentColor" strokeWidth="1">
+      <path d="M61 281C34 242 49 202 91 188C127 176 136 143 119 113C96 72 115 30 165 19C210 9 243 36 284 22C326 9 349-21 384-26"/>
+      <path d="M79 282C56 248 75 217 111 203C156 185 158 144 142 114C123 76 137 47 174 36C216 25 247 50 292 35C334 20 356-4 386-13"/>
+      <path d="M101 279C85 249 97 228 132 217C175 203 186 153 168 119C151 86 162 61 197 54C231 47 262 62 304 48C344 34 370 11 406 1"/>
+      <path d="M123 277C110 255 126 241 151 230C199 209 209 162 193 127C177 93 190 82 213 74C251 62 279 79 320 62C353 48 376 31 422 18"/>
+      <path d="M150 280C145 263 157 251 179 241C217 222 236 175 219 135C208 110 220 95 244 94C273 92 300 92 339 76C362 66 390 43 433 37"/>
+      <path d="M178 279C176 263 189 258 205 248C240 228 259 186 242 143C234 121 243 112 273 112C310 112 333 107 356 91C384 72 414 60 458 56"/>
+      <path d="M210 285C218 268 249 251 265 220C279 192 273 172 264 150C256 131 273 127 300 128C330 130 350 123 379 104C405 87 439 74 487 80"/>
+      <path d="M237 286C248 274 272 250 285 223C301 192 295 180 284 153C279 143 295 142 318 145C355 149 376 138 406 120C434 101 467 97 502 103"/>
+      <path d="M265 286C277 269 292 251 307 216C320 182 308 178 309 165C310 158 333 160 352 161C383 162 406 149 428 135C450 120 477 118 491 122"/>
+      <path d="M294 285C298 269 319 244 329 215C337 192 328 187 334 181C346 169 381 188 412 169C443 152 462 141 493 144"/>
+      <path d="M323 286C338 254 353 239 353 212C352 193 373 200 392 196C433 189 448 169 482 164"/>
+      <path d="M353 287C365 263 379 241 373 223C368 209 394 218 407 213C434 203 457 189 491 184"/>
+    </g>
+    <g stroke="currentColor" strokeWidth="1.3" opacity=".65">
+      <circle cx="366" cy="143" r="49" strokeDasharray="2 6"/><circle cx="366" cy="143" r="34"/>
+      <path d="M366 103v80m-40-40h80"/><path d="m354 155 9-15 15-9-9 15-15 9Z" fill="currentColor"/>
+    </g>
+  </svg>;
+}
+
+function BannerThumbnail({ image }: { image?: string | null }) {
+  const [broken, setBroken] = useState(false);
+  return <span className={styles.thumb} aria-hidden="true">
+    <MapPin size={18} />
+    {image && !broken && (
+      // eslint-disable-next-line @next/next/no-img-element -- existing stored photograph; defer off-screen requests.
+      <img src={image} alt="" className={styles.thumbImage} loading="lazy" decoding="async" onError={() => setBroken(true)} />
+    )}
+  </span>;
+}
+
 function BannerRow({ banner:b,onOpen,attention=false,compact=false,linked }: { banner:Banner; onOpen:()=>void; attention?:boolean; compact?:boolean; linked?:number }) {
   const status = BANNER_STATUS[b.status];
   const issue = b.status === 'being_replaced' ? 'Replacement in progress' : b.status === 'needs_maintenance' ? 'Maintenance needed' : 'Location missing';
-  return <button type="button" onClick={onOpen} className={styles.row}>
-    {!compact && (b.image ?
-      // eslint-disable-next-line @next/next/no-img-element -- private stored photograph, lazy-loaded.
-      <img src={b.image} alt="" className={styles.thumb} loading="lazy" decoding="async" /> :
-      <span className={styles.thumb}><MapPin size={17} aria-hidden="true"/></span>)}
-    <span className="min-w-0 flex-1">
-      <strong className="block break-words text-sm font-semibold">{b.name}</strong>
-      <small className="block break-words text-xs text-muted-foreground">{b.area?.trim() || 'Area not recorded'} · {attention ? issue : displayDate(b.updatedAt || b.createdAt)}{linked != null && linked > 0 ? ` · ${fmt.format(linked)} linked lead${linked === 1 ? '' : 's'}` : ''}</small>
+  const place = b.area?.trim() || 'Area not recorded';
+  const pin = hasMapPin(b);
+  return <button type="button" onClick={onOpen} className={styles.row} data-compact={compact || undefined} data-condition={b.status}>
+    {compact ? <span className={styles.compactMark} aria-hidden="true">{attention ? <Wrench size={15} /> : <MapPin size={15} />}</span> : <BannerThumbnail key={b.image ?? ''} image={b.image} />}
+    <span className={styles.rowIdentity}>
+      <strong>{b.name}</strong>
+      <small>{place} · {attention ? issue : displayDate(b.updatedAt || b.createdAt)}{linked != null && linked > 0 ? ` · ${fmt.format(linked)} linked lead${linked === 1 ? '' : 's'}` : ''}</small>
     </span>
     <span className={styles.rowMeta}>
-      <span className={styles.badge}><span aria-hidden="true" style={{ backgroundColor: status?.color ?? 'currentColor' }}/>{status?.label ?? 'Condition not recorded'}</span>
-      {!hasMapPin(b) && !compact && <small className="text-xs text-muted-foreground">No map pin</small>}
+      <span className={styles.badge}><span className={styles.conditionDot} aria-hidden="true" />{status?.label ?? 'Condition not recorded'}</span>
+      {!compact && <small className={styles.pinLabel}><MapPin size={12} aria-hidden="true" />{pin ? 'Mapped' : 'No map pin'}</small>}
     </span>
-    <ArrowUpRight size={15} className="shrink-0 text-muted-foreground" aria-hidden="true"/>
+    <span className={styles.rowArrow}><ArrowUpRight size={15} aria-hidden="true" /></span>
   </button>;
 }
 
@@ -235,7 +293,11 @@ function Register({rows,areas,area,condition,focus,order,setOrder,query,setQuery
   const active = [area,condition,focus,query].some(Boolean);
   return <section aria-label="Banner register" className="space-y-3">
     <Card>
-      <CardHeader><CardTitle>Banner register</CardTitle><CardDescription>{fmt.format(filtered.length)} of {fmt.format(rows.length)} records</CardDescription></CardHeader>
+      <CardHeader className={styles.registerHeader}>
+        <div><CardTitle className="flex items-center gap-2"><ClipboardList size={17} aria-hidden="true" /> Banner register</CardTitle>
+          <CardDescription>Search and filter by area or condition.</CardDescription></div>
+        <span className={styles.recordCount}>{fmt.format(filtered.length)} of {fmt.format(rows.length)} records</span>
+      </CardHeader>
       <CardContent className="space-y-3">
         <div className={styles.filters}>
           <label className={styles.field}>Find a banner <span className={styles.search}><Search size={16} aria-hidden="true"/><input type="search" value={query} onChange={e => {setQuery(e.target.value);setShown(24);}} placeholder="Name or area" /></span></label>
@@ -250,8 +312,8 @@ function Register({rows,areas,area,condition,focus,order,setOrder,query,setQuery
         </div>
       </CardContent>
     </Card>
-    <Card><CardContent>
-      {filtered.length ? <ul className="divide-y">{filtered.slice(0,shown).map(b => <li key={b.id}><BannerRow banner={b} linked={counts.isSuccess && !counts.isPaused ? counts.data[b.id] : undefined} onOpen={() => onOpen(b.id)} /></li>)}</ul> :
+    <Card className={styles.registerCard}><CardContent>
+      {filtered.length ? <ul className={styles.registerRows}>{filtered.slice(0,shown).map(b => <li key={b.id}><BannerRow banner={b} linked={counts.isSuccess && !counts.isPaused ? counts.data[b.id] : undefined} onOpen={() => onOpen(b.id)} /></li>)}</ul> :
         <p role="status" className="py-3 text-sm text-muted-foreground">{rows.length ? 'No banners match these filters.' : 'No banners recorded yet.'}</p>}
       {filtered.length > shown && <Button variant="outline" className="mt-3 min-h-11" onClick={() => setShown(n => n + 24)}>Show more ({fmt.format(filtered.length-shown)} remaining)</Button>}
     </CardContent></Card>
