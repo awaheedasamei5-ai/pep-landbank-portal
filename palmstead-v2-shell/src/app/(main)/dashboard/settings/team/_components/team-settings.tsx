@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
-import { readTeamInviteWorkspace, readTeamWorkReviews } from "./team-settings-reads";
+import { readTeamInvitations, readTeamRoster, readTeamWorkReviews, verifyTeamManager } from "./team-settings-reads";
 
 type Staff = {
   id: string;
@@ -31,12 +31,21 @@ type WorkReview = {
 };
 type Invite = { email: string; name: string | null; created_at: string | null; expires_at?: string | null };
 
+type PanelState = "loading" | "ready" | "error";
+type Panel = "roster" | "invites" | "reviews";
+
 export function TeamSettings() {
   const [managerKey, setManagerKey] = useState("");
   const [staff, setStaff] = useState<Staff[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const loadGeneration = useRef(0);
-  const [workReviewState, setWorkReviewState] = useState<"loading" | "ready" | "error">("loading");
+  const viewer = useRef<{ userId: string; managerKey: string } | null>(null);
+  const requestInFlight = useRef(false);
+  const [rosterState, setRosterState] = useState<PanelState>("loading");
+  const [inviteState, setInviteState] = useState<PanelState>("loading");
+  const [workReviewState, setWorkReviewState] = useState<PanelState>("loading");
+  const [accessError, setAccessError] = useState("");
+  const [checkingAccess, setCheckingAccess] = useState(true);
   const [workReviews, setWorkReviews] = useState<WorkReview[]>([]);
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [reviewBusy, setReviewBusy] = useState("");
@@ -49,36 +58,64 @@ export function TeamSettings() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [message, setMessage] = useState("");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (requested: Panel | "all" = "all") => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     const generation = ++loadGeneration.current;
-    setWorkReviewState("loading");
+    const isCurrent = () => generation === loadGeneration.current;
+    setLoading(true);
+    setCheckingAccess(true);
+    setAccessError("");
     try {
       const client = requireSupabase();
-      const team = await readTeamInviteWorkspace(client);
-      if (generation !== loadGeneration.current) return;
-      setManagerKey(team.managerKey);
-      setStaff(team.staff as Staff[]);
-      setInvites(team.invites as Invite[]);
+      const verified = await verifyTeamManager(client);
+      if (!isCurrent()) return;
 
-      // Review data must not delay or hide the invitation form.
-      void readTeamWorkReviews(client).then((rows) => {
-        if (generation !== loadGeneration.current) return;
-        setWorkReviews(rows as WorkReview[]);
-        setWorkReviewState("ready");
-      }).catch(() => {
-        if (generation !== loadGeneration.current) return;
-        setWorkReviews([]);
-        setWorkReviewState("error");
-      });
+      // A new signed-in identity must never inherit another manager's panels.
+      const previous = viewer.current;
+      const scope = previous?.userId === verified.userId && previous?.managerKey === verified.managerKey
+        ? requested : "all";
+      viewer.current = verified;
+      setManagerKey(verified.managerKey);
+
+      async function readPanel<T>(
+        target: Panel, read: () => Promise<T[]>, setRows: (rows: T[]) => void, setState: (state: PanelState) => void,
+      ) {
+        if (scope !== "all" && scope !== target) return;
+        setRows([]);
+        setState("loading");
+        try {
+          const rows = await read();
+          if (!isCurrent()) return;
+          setRows(rows);
+          setState("ready");
+        } catch {
+          if (!isCurrent()) return;
+          setState("error");
+        }
+      }
+
+      const panels = [
+        readPanel<Staff>("roster", () => readTeamRoster(client), setStaff, setRosterState),
+        readPanel<Invite>("invites", () => readTeamInvitations(client), setInvites, setInviteState),
+        readPanel<WorkReview>("reviews", () => readTeamWorkReviews(client), setWorkReviews, setWorkReviewState),
+      ];
+      setCheckingAccess(false);
+      await Promise.all(panels);
     } catch (error) {
-      if (generation !== loadGeneration.current) return;
+      if (!isCurrent()) return;
+      viewer.current = null;
       setManagerKey("");
       setStaff([]);
       setInvites([]);
       setWorkReviews([]);
-      setMessage(error instanceof Error ? error.message : "The team roster could not be loaded.");
+      setAccessError(error instanceof Error ? error.message : "Management access could not be verified.");
     } finally {
-      if (generation === loadGeneration.current) setLoading(false);
+      if (isCurrent()) {
+        requestInFlight.current = false;
+        setLoading(false);
+        setCheckingAccess(false);
+      }
     }
   }, []);
 
@@ -86,6 +123,7 @@ export function TeamSettings() {
     void load();
     return () => {
       ++loadGeneration.current;
+      requestInFlight.current = false;
     };
   }, [load]);
 
@@ -98,7 +136,7 @@ export function TeamSettings() {
 
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !managerKey) return;
+    if (busy || loading || checkingAccess || !managerKey || rosterState !== "ready" || inviteState !== "ready") return;
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
     if (!cleanEmail || !cleanName || staff.some((person) => person.email?.toLowerCase() === cleanEmail)) {
@@ -116,22 +154,22 @@ export function TeamSettings() {
       setName("");
       setEmail("");
       setMessage("Staff email approved for registration. Share the registration link below; this action does not email the person.");
-      await load();
+      await load("invites");
     }
     setBusy(false);
   }
 
   async function removeInvite(value: string) {
-    if (busy) return;
+    if (busy || loading || checkingAccess || !managerKey || inviteState !== "ready") return;
     setBusy(true);
     const { error } = await requireSupabase().from("allowed_emails").delete().eq("email", value);
     setMessage(error ? "Invitation could not be removed." : "Invitation removed.");
-    if (!error) await load();
+    if (!error) await load("invites");
     setBusy(false);
   }
 
   async function sendRecovery(person: Staff) {
-    if (!person.email || resetBusy || Date.now() < (resetCooldowns[person.id] ?? 0)) return;
+    if (checkingAccess || !managerKey || rosterState !== "ready" || !person.email || resetBusy || Date.now() < (resetCooldowns[person.id] ?? 0)) return;
     setResetBusy(person.id);
     try {
       const { error } = await requireSupabase().auth.resetPasswordForEmail(person.email, {
@@ -149,6 +187,7 @@ export function TeamSettings() {
 
   async function reviewWork(profileId: string, approve: boolean) {
     const reason = reviewReasons[profileId]?.trim() ?? "";
+    if (loading || checkingAccess || !managerKey || rosterState !== "ready" || workReviewState !== "ready") return;
     if (reviewBusy || reason.length < 3) {
       setMessage("Enter a review reason of at least three characters.");
       return;
@@ -163,7 +202,7 @@ export function TeamSettings() {
     else {
       setReviewReasons((current) => ({ ...current, [profileId]: "" }));
       setMessage(approve ? "Work roles confirmed." : "Work roles returned to staff.");
-      await load();
+      await load("reviews");
     }
     setReviewBusy("");
   }
@@ -176,11 +215,15 @@ export function TeamSettings() {
           Invite staff and review the roster. Each person maintains their biodata in My settings.
         </p>
       </div>
-      {loading && (
+      {loading && !managerKey && (
         <p role="status" className="text-muted-foreground text-sm">
           Loading team…
         </p>
       )}
+      {accessError && <div role="alert" className="space-y-2 text-sm">
+        <p>{accessError}</p>
+        <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>Retry team access</Button>
+      </div>}
       {message && (
         <p role="status" className="text-sm">
           {message}
@@ -192,10 +235,15 @@ export function TeamSettings() {
             <Card>
               <CardHeader>
                 <CardTitle>Staff</CardTitle>
-                <CardDescription>{staff.length} accounts in the system</CardDescription>
+                <CardDescription>{rosterState === "ready" ? `${staff.length} accounts in the system` : "Staff account directory"}</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-2">
-                {staff.map((person) => (
+                {rosterState === "loading" ? <p role="status" className="text-muted-foreground text-sm">Loading staff…</p>
+                  : rosterState === "error" ? <div role="status" className="space-y-2 text-sm">
+                    <p>The staff roster could not be loaded.</p>
+                    <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load("roster")}>Retry staff roster</Button>
+                  </div> : !staff.length ? <p className="text-muted-foreground text-sm">No staff accounts found.</p>
+                  : staff.map((person) => (
                   <div
                     key={person.id}
                     className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-3"
@@ -212,7 +260,7 @@ export function TeamSettings() {
                         {person.active ? "Active" : "Inactive"}
                       </Badge>
                       {person.email && <Button type="button" size="sm" variant="outline"
-                        disabled={!!resetBusy || Date.now() < (resetCooldowns[person.id] ?? 0)}
+                        disabled={checkingAccess || !!resetBusy || Date.now() < (resetCooldowns[person.id] ?? 0)}
                         onClick={() => void sendRecovery(person)}>
                         {resetBusy === person.id ? "Requesting…" : "Send reset link"}
                       </Button>}
@@ -235,7 +283,7 @@ export function TeamSettings() {
                 {workReviewState === "loading" ? <p role="status" className="text-muted-foreground text-sm">Loading work-role reviews…</p>
                   : workReviewState === "error" ? <div role="status" className="text-muted-foreground text-sm">
                     <p>Work-role reviews could not be loaded.</p>
-                    <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Retry reviews</Button>
+                    <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load("reviews")}>Retry reviews</Button>
                   </div> : workReviews.length ? workReviews.map((item) => (
                   <div key={item.profile_id} className="space-y-2 rounded-md border p-3 text-sm">
                     <strong className="block break-words">
@@ -250,10 +298,10 @@ export function TeamSettings() {
                     <Input id={`review-reason-${item.profile_id}`} value={reviewReasons[item.profile_id] ?? ""} maxLength={500}
                       onChange={(event) => setReviewReasons((current) => ({ ...current, [item.profile_id]: event.target.value }))} />
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" disabled={!!reviewBusy} onClick={() => void reviewWork(item.profile_id, true)}>
+                      <Button size="sm" disabled={loading || checkingAccess || rosterState !== "ready" || !!reviewBusy} onClick={() => void reviewWork(item.profile_id, true)}>
                         Confirm
                       </Button>
-                      <Button size="sm" variant="outline" disabled={!!reviewBusy}
+                      <Button size="sm" variant="outline" disabled={loading || checkingAccess || rosterState !== "ready" || !!reviewBusy}
                         onClick={() => void reviewWork(item.profile_id, false)}>Return</Button>
                     </div>
                   </div>
@@ -289,7 +337,10 @@ export function TeamSettings() {
                       />
                     </Field>
                   </FieldGroup>
-                  <Button type="submit" disabled={busy}>
+                  {(rosterState !== "ready" || inviteState !== "ready") && <p role="status" className="text-muted-foreground text-sm">
+                    Saving is available once the staff roster and pending invitations are loaded.
+                  </p>}
+                  <Button type="submit" disabled={busy || loading || checkingAccess || rosterState !== "ready" || inviteState !== "ready"}>
                     {busy ? "Saving…" : "Save invitation"}
                   </Button>
                 </form>
@@ -311,7 +362,11 @@ export function TeamSettings() {
                 <CardDescription>Remove invitations that should no longer be used.</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-2">
-                {invites.length ? (
+                {inviteState === "loading" ? <p role="status" className="text-muted-foreground text-sm">Loading pending invitations…</p>
+                  : inviteState === "error" ? <div role="status" className="space-y-2 text-sm">
+                    <p>Pending invitations could not be loaded.</p>
+                    <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load("invites")}>Retry invitations</Button>
+                  </div> : invites.length ? (
                   invites.map((item) => (
                     <div
                       key={item.email}
@@ -325,7 +380,7 @@ export function TeamSettings() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={busy}
+                        disabled={busy || loading || checkingAccess}
                         onClick={() => void removeInvite(item.email)}
                       >
                         Remove
@@ -343,3 +398,4 @@ export function TeamSettings() {
     </div>
   );
 }
+
