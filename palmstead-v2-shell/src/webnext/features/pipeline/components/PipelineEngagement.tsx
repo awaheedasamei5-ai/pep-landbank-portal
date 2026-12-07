@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
-import { ArrowUpRight, CalendarDays, ChartNoAxesColumnIncreasing, Wallet, PhoneCall, Route } from "lucide-react";
+import { useState } from "react";
+import { ArrowUpRight, CalendarDays, Wallet, PhoneCall, Route } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useEngagementDashboard, type EngagementDrillDownKey } from "../../../shared/hooks/useEngagementDashboard";
 import { bucketByWeek, bucketByYear, filterDatesInRange, periodToRange, type PeriodFilter } from "../../../shared/lib/engagementPeriod";
@@ -10,43 +10,9 @@ import { EngagementDrillDownSheet } from "../../../shared/ui/EngagementDrillDown
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import type { ActivityLogEntry, Lead, Payment, SiteVisit } from "../../../types/domain";
 
-export type EvidenceStatus = "ready" | "loading" | "unavailable";
+import { PipelineCallTrend } from "./PipelineCallTrend";
 
-function CallTrend({ title, periods, status, annual=false }: {
-  title:string; periods:readonly {label:string;count:number}[];status:EvidenceStatus;annual?:boolean;
-}) {
-  const peak = Math.max(1, ...periods.map(period => period.count));
-  const fillId=useId();
-  const points=periods.map((point,index)=>[periods.length===1?280:16+528*index/(periods.length-1),130-101*point.count/peak]);
-  const polyline=points.map(point=>point.join(",")).join(" ");
-  const area=points.length>1?`16,130 ${polyline} 544,130`:"";
-  const color=annual?"#14A690":"#4c76e3";
-  return <Card className="min-w-0 gap-3 shadow-none">
-    <CardHeader><CardTitle className="flex items-center gap-2 text-sm font-semibold"><ChartNoAxesColumnIncreasing aria-hidden="true" size={16}/>{title}</CardTitle></CardHeader>
-    <CardContent>
-      {status!=="ready" ? <p role="status" className="grid h-36 place-items-center text-sm text-muted-foreground">{status==="loading"?"Loading call activity…":"Call activity unavailable"}</p> :
-      !periods.some(p=>p.count>0) ? <p className="grid h-36 place-items-center text-sm text-muted-foreground">No calls logged in this period.</p> :
-      <>
-        <svg aria-hidden="true" viewBox="0 0 560 142" className="h-40 w-full" preserveAspectRatio="none">
-          <defs><linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity=".30"/><stop offset="100%" stopColor={color} stopOpacity=".025"/>
-          </linearGradient></defs>
-          {[29,62,96,130].map(y=><line key={y} x1="16" x2="544" y1={y} y2={y} stroke="var(--border)" strokeDasharray="4 4"/>)}
-          {area&&<polygon points={area} fill={`url(#${fillId})`}/>}
-          <polyline points={polyline} fill="none" stroke={color} strokeWidth="2.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round"/>
-          {points.length===1&&<circle cx={points[0][0]} cy={points[0][1]} r="4" fill={color}/>}
-        </svg>
-        <div aria-hidden="true" className="flex justify-between gap-2 pt-2 text-xs text-muted-foreground"><span>{periods[0]?.label}</span><span>{periods.at(-1)?.label}</span></div>
-        <details className="mt-2 text-xs text-muted-foreground">
-          <summary className="flex min-h-9 w-fit cursor-pointer items-center underline-offset-4 hover:underline">View exact call counts</summary>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
-            {periods.map((p,i)=><div key={i} className="flex justify-between gap-2 border-b py-1"><dt>{p.label}</dt><dd className="tabular-nums">{p.count}</dd></div>)}
-          </dl>
-        </details>
-      </>}
-    </CardContent>
-  </Card>;
-}
+export type EvidenceStatus = "ready" | "loading" | "unavailable";
 
 export function PipelineEngagement({leadRows,activity,visits,payments,states,scope,onRetry,filter,visitsHref,cashMismatch}:{
   leadRows:Lead[];activity:ActivityLogEntry[];visits:SiteVisit[];payments:Payment[];
@@ -106,8 +72,8 @@ export function PipelineEngagement({leadRows,activity,visits,payments,states,sco
       </CardContent>
     </Card>
     <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-      <CallTrend title={filter.month==="all"?"Calls across the selected year":"Calls in the selected period"} periods={datedSeries} status={states.calls}/>
-      <CallTrend title={`Calls by month · ${filter.year}`} periods={metrics.monthChart} status={states.calls} annual/>
+      <PipelineCallTrend title="Calls in the selected period" period={period} periods={datedSeries} status={states.calls}/>
+      <PipelineCallTrend title={`Calls by month · ${filter.year}`} periods={metrics.monthChart} status={states.calls} annual/>
     </div>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {primary.map(tile=>tile.key==="siteVisitsInPeriod" && visitsHref && state(tile)==="ready" ? <Link key={tile.key} href={visitsHref} className="flex min-w-0 flex-col gap-3 rounded-xl border border-teal-500/25 bg-teal-500/5 p-3 text-left hover:bg-teal-500/10 sm:p-4"><span className="flex justify-between text-teal-700 dark:text-teal-300"><CalendarDays size={16} aria-hidden="true"/><ArrowUpRight size={15} aria-hidden="true"/></span><span className="text-xs font-medium text-muted-foreground">{tile.label}</span><strong className="text-xl font-semibold tabular-nums sm:text-2xl">{tile.value}</strong></Link> : <button type="button" key={tile.key} disabled={state(tile)!=="ready"} onClick={()=>setOpen(tile.key)}

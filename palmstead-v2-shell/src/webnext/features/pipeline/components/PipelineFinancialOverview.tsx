@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import Link from '@/app/(main)/dashboard/_components/portal-route-link';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import type { PipelineKpis } from '../lib/pipelineListLogic';
 import { collectionCoverage, formatPipelineAmount } from '../lib/pipelineOverviewPresentation';
 
-// Metric card arrangement adapted from OrbynAdmin Real Estate (6c2796f, MIT).
-// Unlike the demo, this uses the current scoped register, not sample metrics.
+// The financial cards mirror Home's Orbyn StatCard layout. Pipeline keeps
+// its own scoped totals, exact cedi precision and existing drill-downs.
 interface PipelineFinancialOverviewProps {
   kpis: PipelineKpis | null;
   siteVisits: number | null;
@@ -23,10 +23,10 @@ interface PipelineFinancialOverviewProps {
 export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabel, periodControl, visitsHref, visitsLabel, highPriorityHref, allocationReadyHref, cohort }: PipelineFinancialOverviewProps) {
   const coverage = kpis ? collectionCoverage(kpis.collected, kpis.pipelineValue) : null;
   const metrics = [
-    { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline', tone: 'border-blue-500/25 bg-blue-500/5' },
-    { label: 'Paid on lead records', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Payment amounts recorded on leads', tone: 'border-emerald-500/25 bg-emerald-500/5' },
-    { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance', tone: 'border-amber-500/25 bg-amber-500/5' },
-    { label: 'Fully paid', amount: kpis?.fullyPaid, note: 'Clients who paid in full', count: true, tone: 'border-violet-500/25 bg-violet-500/5' },
+    { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline' },
+    { label: 'Paid on lead records', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Payment amounts recorded on leads' },
+    { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance' },
+    { label: 'Fully paid', amount: kpis?.fullyPaid, note: 'Clients who paid in full', count: true },
   ];
   const overviewTitle = periodControl ? 'Pipeline financial overview' : 'Pipeline snapshot';
   const signals = [
@@ -39,12 +39,17 @@ export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabe
       <h2 className="text-lg font-semibold tracking-tight">{overviewTitle}</h2>
       <p className="text-sm text-muted-foreground">{scopeLabel && <>{scopeLabel} · </>}{loading ? 'Loading figures…' : kpis ? cohort ? 'Current balances for leads added in the selected period' : periodControl ? 'Current balances for all leads in this pipeline' : 'Current pipeline totals' : 'Figures unavailable'}</p>
     </div>
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {metrics.map(({ label, amount, note, tone, count }) => <Card key={label} className={`min-w-0 gap-2 shadow-none ${tone}`}>
-        <CardHeader><CardDescription>{label}</CardDescription><CardTitle className="break-words text-xl font-semibold tracking-tight tabular-nums">
-          {amount == null ? '—' : count ? amount.toLocaleString('en-GH') : <><span className="text-xs font-medium text-muted-foreground">GH₵</span>{' '}{formatPipelineAmount(amount)}</>}
-        </CardTitle></CardHeader>
-        <CardContent className="text-xs text-muted-foreground">{note}</CardContent>
+    <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {metrics.map(({ label, amount, note, count }) => <Card key={label} className="relative h-full min-w-0">
+        <CardContent className="space-y-2.5">
+          <p className="text-sm font-medium text-muted-foreground">{label}</p>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <span className="min-w-0 break-words text-[clamp(1.22rem,2.05vw,1.875rem)] font-semibold tracking-tight tabular-nums">
+              {amount == null ? '—' : count ? amount.toLocaleString('en-GH') : `GH₵ ${formatPipelineAmount(amount)}`}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">{note}</p>
+        </CardContent>
       </Card>)}
     </div>
     {periodControl}
