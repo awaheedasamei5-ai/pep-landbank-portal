@@ -1,7 +1,9 @@
 "use client";
 
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
+import { usePipelineRegister } from '../../../shared/hooks/useScopedActivity';
+import { pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Download, MessageSquareText, Plus } from 'lucide-react';
 import { SiteVisitRouteLink } from '../components/SiteVisitRouteLink';
@@ -41,6 +43,14 @@ export function SiteVisitsScreen() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   const isManager = profile?.role === 'manager';
+  const [urlFilters] = useSearchParams();
+  const pipelineRange = pipelineVisitRange(urlFilters);
+  const fromPipeline = pipelineRange !== null;
+  const pipelineStaff = pipelineRange && isManager ? urlFilters.get('agent') : null;
+  const pipelineRegister = usePipelineRegister(isManager ? 'master' : 'staff', !!pipelineRange);
+  const pipelineLeadIds = useMemo(() => pipelineRange && pipelineRegister.data
+    ? new Set(pipelineRegister.data.filter(lead=>!pipelineStaff || lead.agent===pipelineStaff).map(lead=>lead.id)) : null,
+    [pipelineRange?.from, pipelineRange?.to, pipelineRegister.data, pipelineStaff]);
   // Real user ask (2026-09-11): "give all staff full access to the site
   // visit experience app" -- was manager + elias/emmanuel/elizabeth only,
   // same leftover-pilot scope SveManagementScreen's own gate had, opened
@@ -96,7 +106,7 @@ export function SiteVisitsScreen() {
   const [staffFilter, setStaffFilter] = useState('');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [outcomeFilter, setOutcomeFilter] = useState('all');
+  const [outcomeFilter, setOutcomeFilter] = useState(pipelineRange ? 'attended' : 'all');
   const showingCancelled = outcomeFilter === 'cancelled';
   const cancelled = useAllSiteVisits({ cancelled:true, enabled:showingCancelled });
   const register = showingCancelled ? cancelled : all;
@@ -106,7 +116,7 @@ export function SiteVisitsScreen() {
   const [poolFilter, setPoolFilter] = useState<VisitClientPool | 'all'>('all');
   const [siteFilter, setSiteFilter] = useState('');
   const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>('all');
-  const period = usePeriodFilter();
+  const period = usePeriodFilter(pipelineRange ?? undefined);
   // Real user ask: "site visit... apps, we would be able to delete
   // logged data from our apps and it effects at the other ends of the
   // system in real time." Reuses the existing soft-cancel mutation
@@ -139,7 +149,10 @@ export function SiteVisitsScreen() {
     });
   }
 
-  const byStaff = useMemo(() => (register.data ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [register.data, staffFilter]);
+  const byStaff = useMemo(() => (register.data ?? []).filter(v => (!staffFilter || v.agentKey === staffFilter)
+    && (!fromPipeline || (!!v.leadId && !!pipelineLeadIds?.has(v.leadId) && !v.deletedAt && v.attended===true
+      && (isManager || visitClientPool(v.clientPool,v.leadId)==='personal')))),
+    [register.data, staffFilter, fromPipeline, pipelineLeadIds, isManager]);
   const countable = useMemo(() => (visits ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [visits, staffFilter]);
   const today = new Date().toISOString().slice(0,10);
   const queueCounts = {
@@ -156,7 +169,7 @@ export function SiteVisitsScreen() {
   // A text search is assumed to mean "find this specific record" --
   // widens automatically past the period filter rather than making
   // someone switch to "All time" first just to find an old visit by name.
-  const periodMatches = q || queueFilter !== 'all' ? searched : searched.filter((v) => inPeriodRange(v.visitDate, period.range));
+  const periodMatches = !pipelineRange && (q || queueFilter !== 'all') ? searched : searched.filter((v) => inPeriodRange(v.visitDate, period.range));
   const filtered = periodMatches.filter((v) => {
     const outcome = v.deletedAt ? 'cancelled' : v.attended === true ? 'attended' : v.attended === false ? 'no-show' : 'unconfirmed';
     const matchesQueue = queueFilter === 'all' || (
@@ -275,6 +288,10 @@ export function SiteVisitsScreen() {
         </div>
       </section>
 
+      {pipelineRange && <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+        <span>{pipelineRegister.isError || pipelineRegister.isPaused ? "Could not verify the linked Pipeline visits." : pipelineRegister.isPending ? "Checking linked Pipeline visits…" : "Attended visits linked to the selected Pipeline."}</span>
+        <button type="button" className="min-h-9 font-medium underline" onClick={()=>{setOutcomeFilter("all");period.resetToThisMonth();navigate("/dashboard/site-visits");}}>Show all Site Visits</button>
+      </div>}
       <div className={styles.filterRow}>
         <input className={styles.search} aria-label="Search visits" placeholder="Search client name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
@@ -451,7 +468,7 @@ export function SiteVisitsScreen() {
       })}
       {register.isSuccess && filtered.length > visibleLimit && <button type="button" className={styles.clearBtn}
         onClick={() => setRegisterWindow({key:viewKey,limit:visibleLimit+24})}>Show more visits ({Math.min(visibleLimit,filtered.length)} of {filtered.length})</button>}
-      {register.isSuccess && filtered.length === 0 && (
+      {register.isSuccess && (!pipelineRange || !!pipelineLeadIds) && filtered.length === 0 && (
         <p className={styles.emptyMsg}>
           {byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
         </p>

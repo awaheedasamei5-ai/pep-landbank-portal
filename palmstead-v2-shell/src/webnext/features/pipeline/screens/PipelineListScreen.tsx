@@ -5,7 +5,9 @@ import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, 
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Archive, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
-import { OrbynDealsBoard } from '../components/OrbynDealsBoard';
+import { PipelineReportingPeriod } from '../components/PipelineReportingPeriod';
+import { defaultPeriodFilter, inRange, periodToRange, type PeriodFilter } from '../../../shared/lib/engagementPeriod';
+import { pipelineVisitsHref } from '../../../shared/lib/pipelineVisitsLink';
 import { PipelineOverview } from '../components/PipelineOverview';
 import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
 import { PipelineEngagement, type EvidenceStatus } from '../components/PipelineEngagement';
@@ -132,6 +134,8 @@ export function PipelineListScreen() {
   const demoMode = useSessionStore((s) => s.demoMode);
 
   const [query, setQuery] = useState('');
+  const [period, setPeriod] = useState<PeriodFilter>(defaultPeriodFilter);
+  const [leadCohort, setLeadCohort] = useState(false);
   const wantedStage = pipelineStageFilter(searchParams.get('stage'));
   const wantedStaff = isMaster ? searchParams.get('agent') ?? '' : '';
   const wantedBalance = pipelineBalanceFilter(searchParams.get('balance'));
@@ -232,15 +236,20 @@ export function PipelineListScreen() {
     setBulkValue('');
   }, [bulkBusy, selected, selectedRows]);
 
-  const staffedVisits = siteVisits ?? [];
-  const kpis = computePipelineKpis(all, staffedVisits.length);
+  const range = periodToRange(period);
+  const attendedInPeriod = siteVisits?.filter(visit => visit.attended === true && inRange(visit.visitDate, range)).length ?? null;
+  const registerTotals = computePipelineKpis(all, 0);
+  const kpis = leadCohort ? computePipelineKpis(all.filter(lead => inRange(lead.date, range)), 0) : registerTotals;
+  const reportingDates = dashboardView ? [range.from, ...scopedActivity.data.map(entry => entry.createdAt),
+    ...(siteVisits ?? []).map(visit => visit.visitDate), ...all.map(lead => lead.date)].filter((value):value is string=>typeof value==='string') : [];
+  const visitsHref = pipelineVisitsHref(range, isMaster ? staffFilter : undefined);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => k === 'overdueOnly' ? v === true : v !== '').length;
 
   const registerFiltered = !dashboardView && Boolean(q || activeFilterCount || staffFilter || balanceFilter);
   const shownCount = dashboardView ? all.length : filtered.length;
   const shownPaidCount = registerFiltered
     ? filtered.filter((lead) => matchesPipelineBalance('fully-paid', lead.grandTotal, lead.amtPaid)).length
-    : kpis.fullyPaid;
+    : registerTotals.fullyPaid;
   const registerSubtitle = isLoading ? 'Loading leads…'
     : register.isError || !leads ? 'Lead count unavailable'
     : `${shownCount} ${registerFiltered ? 'matching ' : ''}lead${shownCount === 1 ? '' : 's'}${isMaster && !registerFiltered && !staffFilter ? ' company-wide' : ''} · ${shownPaidCount} paid in full`;
@@ -351,8 +360,9 @@ export function PipelineListScreen() {
   // whole app (see ClientDatabaseScreen's identical structure); fixing it
   // here and only here, applied everywhere this pattern is used, is the
   // actual ask -- not a one-off patch.
+  const reportAction = "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none";
   const pipelineTools = (
-    <section aria-label="Pipeline tools" className="mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4">
+    <section aria-label="Client register tools" className="mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath + '?view=register' } })}>+ Add lead</button>
           <button type="button" className={styles.addBtn} aria-expanded={showImport} aria-controls="pipeline-import-tools" onClick={() => setShowImport(value => !value)}>
@@ -368,18 +378,7 @@ export function PipelineListScreen() {
           </button>
           <button type="button" className={styles.addBtn} disabled={hasDetailOpen} aria-expanded={!dashboardView && showArchiveTools}
             aria-controls="pipeline-archive-tools" onClick={() => openRegisterTools('archive')}>
-            <Archive className="size-4" aria-hidden="true" /> Archive tools
-          </button>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-1">
-          <button type="button" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => navigate('/dashboard/pipeline/calls')}>
-            <Phone className="size-4" aria-hidden="true" /> Call Log
-          </button>
-          <button type="button" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => navigate('/dashboard/pipeline/analytics')}>
-            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
-          </button>
-          <button type="button" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => navigate('/dashboard/pipeline/reports')}>
-            <FileText className="size-4" aria-hidden="true" /> Sales report
+            <Archive className="size-4" aria-hidden="true" /> Archive leads
           </button>
         </div>
         <div id="pipeline-import-tools" hidden={!showImport}>{showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}</div>
@@ -413,12 +412,14 @@ export function PipelineListScreen() {
       </label>}
       </div>
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null}
-        loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
-      {pipelineTools}
+      <PipelineOverview kpis={leads ? kpis : null} siteVisits={attendedInPeriod}
+        loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} cohort={leadCohort} visitsHref={visitsHref}
+        periodControl={<PipelineReportingPeriod filter={period} onChange={next => {setPeriod(next);setLeadCohort(true);}}
+          dates={reportingDates} cohort={leadCohort} setCohort={setLeadCohort}/>} />
       <PipelineEngagement leadRows={all} activity={scopedActivity.data} visits={siteVisits ?? []}
         payments={paymentsQuery.data ?? []} states={engagementStates}
-        scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement}/>
+        scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement} filter={period} visitsHref={visitsHref}
+        cashMismatch={paymentsQuery.isSuccess && !paymentsQuery.cashVerified}/>
       </section> : <section aria-label="Client register">
       {pipelineTools}
       <section id="pipeline-archive-tools" hidden={!showArchiveTools} className="mb-4 rounded-lg border bg-card p-4" aria-label="Archive tools">
@@ -447,7 +448,20 @@ export function PipelineListScreen() {
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
         <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
       </div>}
-      <PipelineRegisterSearch value={query} onChange={setQuery} />
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-64"><PipelineRegisterSearch value={query} onChange={setQuery}/></div>
+        <div className="flex min-w-0 flex-wrap gap-2" aria-label="Pipeline reports">
+          <button type="button" className={`${reportAction} border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300`} onClick={() => navigate('/dashboard/pipeline/calls')}>
+            <Phone className="size-4" aria-hidden="true" /> Call Log
+          </button>
+          <button type="button" className={`${reportAction} border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300`} onClick={() => navigate('/dashboard/pipeline/analytics')}>
+            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
+          </button>
+          <button type="button" className={`${reportAction} border-violet-500/25 bg-violet-500/5 text-violet-700 dark:text-violet-300`} onClick={() => navigate('/dashboard/pipeline/reports')}>
+            <FileText className="size-4" aria-hidden="true" /> Sales report
+          </button>
+        </div>
+      </div>
 
       {/* Real fix, caught live by the user: "Filters" used to sit inside
           the same horizontally-scrolling stage-pill row, so it scrolled
@@ -475,8 +489,6 @@ export function PipelineListScreen() {
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
       </div>
-
-      {leads && !register.isError && !register.isPaused && <OrbynDealsBoard rows={filtered} openClient={openClient}/>}
 
       {showFilters && (
         <div id="pipeline-register-filters" className={styles.filterPanel}>

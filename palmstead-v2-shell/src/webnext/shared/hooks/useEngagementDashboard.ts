@@ -51,8 +51,9 @@ export type EngagementDrillDownKey =
 // staff member's own leads, every company lead, every lead company-wide
 // for a manager) by what it passes in here -- this hook holds no
 // data-fetching or RLS assumptions of its own.
-export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry[], visits: SiteVisit[], payments: Payment[]) {
-  const [filter, setFilter] = useState<PeriodFilter>(defaultPeriodFilter());
+export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry[], visits: SiteVisit[], payments: Payment[], reportingPeriod?: PeriodFilter) {
+  const [localFilter, setFilter] = useState<PeriodFilter>(defaultPeriodFilter);
+  const filter = reportingPeriod ?? localFilter;
 
   const metrics = useMemo(() => {
     const leadIds = new Set(leads.map((l) => l.id));
@@ -66,7 +67,7 @@ export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry
     const visitsInPeriod = allVisits.filter((v) => v.attended === true && inRange(v.visitDate, range));
     const cashInPeriod = allPayments.filter((p) => inRange(p.date, range)).reduce((s, p) => s + p.amount, 0);
 
-    const visitedLeadIds = new Set(allVisits.filter((v) => v.attended === true).map((v) => v.leadId as string));
+    const visitedLeadIds = new Set((reportingPeriod ? visitsInPeriod : allVisits.filter((v) => v.attended === true)).map((v) => v.leadId as string));
     const purchased = leads.filter((l) => l.grandTotal > 0 && l.amtPaid >= l.grandTotal);
     const boughtCount = purchased.length;
     const notBoughtCount = leads.length - boughtCount;
@@ -76,7 +77,7 @@ export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry
 
     const openFollowUps = getOpenFollowUps(activity);
     const todayIso = today();
-    const followUpsDueList = openFollowUps.filter((f) => f.follow <= todayIso);
+    const followUpsDueList = openFollowUps.filter((f) => f.follow <= todayIso && (!reportingPeriod || inRange(f.follow, range)));
 
     const dayChart = filter.month === "all" ? bucketByMonthOfYear(filterDatesInRange(callDates, range), filter.year) : bucketByDayOfMonth(callDates, filter.year, filter.month);
     const monthChart = bucketByMonthOfYear(
@@ -124,7 +125,7 @@ export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry
       },
       drilldown,
     };
-  }, [leads, activity, visits, payments, filter]);
+  }, [leads, activity, visits, payments, filter, reportingPeriod]);
 
   return { filter, setFilter, metrics: metrics.metrics, drilldown: metrics.drilldown, activityDates: activity.map((e) => e.createdAt) };
 }

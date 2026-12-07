@@ -29,14 +29,14 @@ function verifyRows(data: unknown): DbRow[] {
   return data;
 }
 
-export function usePipelineRegister(workspace: Exclude<EngagementWorkspace, "related">) {
+export function usePipelineRegister(workspace: Exclude<EngagementWorkspace, "related">, enabled = true) {
   const viewer = useSessionStore((s) => s.profile);
   const key = viewer?.key ?? "";
   const prefix = workspace === "staff" ? "leads" : workspace === "master" ? "leadsAll" : "companyLeads";
   const query = useQuery({
     // Keep existing prefix invalidation for edits, transfer, archive and import.
     queryKey: [prefix, key, viewer?.role, "projected-pipeline-register", workspace],
-    enabled: !!viewer?.active && isWorkspaceEnabled(workspace, viewer),
+    enabled: enabled && !!viewer?.active && isWorkspaceEnabled(workspace, viewer),
     queryFn: async ({ signal }) => {
       if (!viewer || !viewer.active || !isWorkspaceEnabled(workspace, viewer)) throw new Error("The workspace is unavailable.");
       const rows = await readCompleteRows<DbRow>(async (offset, limit) => {
