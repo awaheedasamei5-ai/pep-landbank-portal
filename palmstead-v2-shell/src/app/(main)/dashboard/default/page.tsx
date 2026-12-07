@@ -1,8 +1,6 @@
 import { Suspense } from "react";
-import { HomeWorkspace } from "./_components/home-workspace";
+import { OrbynHome } from "./_components/orbyn/home";
 
 export default function Page() {
-  return <Suspense fallback={<div role="status" className="py-4 text-sm text-muted-foreground">Loading Home…</div>}>
-    <HomeWorkspace />
-  </Suspense>;
+  return <Suspense fallback={<p role="status" className="p-4 text-sm">Loading Home…</p>}><OrbynHome /></Suspense>;
 }

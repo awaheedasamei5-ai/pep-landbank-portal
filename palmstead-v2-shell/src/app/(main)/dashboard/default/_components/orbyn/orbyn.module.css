@@ -1,0 +1,25 @@
+/* OrbynAdmin's neutral Home palette, scoped to avoid changing other apps. */
+.home {
+  --background:oklch(1 0 0); --foreground:oklch(.145 0 0); --card:oklch(1 0 0);
+  --card-foreground:oklch(.145 0 0); --muted:oklch(.97 0 0); --muted-foreground:oklch(.48 0 0);
+  --primary:oklch(.205 0 0); --primary-foreground:oklch(.985 0 0);
+  --border:oklch(.922 0 0); --input:oklch(.922 0 0);
+  --chart-1:oklch(.55 .22 264); --chart-2:oklch(.7 .16 162); --chart-3:oklch(.72 .17 65);
+  --chart-4:oklch(.65 .24 16); --chart-5:oklch(.62 .21 305); --chart-6:#0ea5b7; --chart-7:#6366f1; --chart-8:#b56b32;
+  --ref-canvas:var(--muted); --ref-surface:var(--card); --ref-ink:var(--foreground); --ref-muted:var(--muted-foreground);
+  min-width:0; color:var(--foreground); background:var(--background);
+  font-family:Geist,"Palmstead Cedi",system-ui,sans-serif;
+}
+:global(.dark) .home {
+  --background:oklch(.145 0 0); --foreground:oklch(.985 0 0); --card:oklch(.205 0 0);
+  --card-foreground:oklch(.985 0 0); --muted:oklch(.269 0 0); --muted-foreground:oklch(.708 0 0);
+  --primary:oklch(.922 0 0); --primary-foreground:oklch(.205 0 0);
+  --border:oklch(1 0 0 / 10%); --input:oklch(1 0 0 / 15%);
+  --chart-1:oklch(.62 .2 264); --chart-2:oklch(.72 .15 162); --chart-3:oklch(.77 .16 65);
+  --chart-4:oklch(.68 .22 16); --chart-5:oklch(.67 .2 305);
+}
+.toolbar { display:flex; align-items:center; gap:.6rem; margin-block-end:1.45rem; border-bottom:1px solid var(--border); padding-block-end:.85rem; }
+.search { display:inline-flex; align-items:center; gap:.55rem; padding-inline:.75rem; min-height:2.5rem; width:min(20rem,65%); margin-inline-start:auto; border:1px solid var(--border); border-radius:.55rem; color:var(--muted-foreground); text-align:start; font-size:.875rem; }
+.search:focus-visible { outline:2px solid var(--chart-1); outline-offset:2px; }
+.home :global([data-slot=card]) { min-inline-size:0; }
+@media(max-width:35rem) { .toolbar { margin-block-end:1rem; } .search { width:min(14rem,65%); } }
