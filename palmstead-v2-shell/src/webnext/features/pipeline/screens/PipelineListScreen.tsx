@@ -394,11 +394,11 @@ export function PipelineListScreen() {
       </label>}
       </div>
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
+      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null}
+        loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
       <PipelineEngagement leadRows={all} activity={scopedActivity.data} visits={siteVisits ?? []}
         payments={paymentsQuery.data ?? []} states={engagementStates}
         scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement}/>
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null}
-        loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
       </section> : <section aria-label="Client register">
       {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
