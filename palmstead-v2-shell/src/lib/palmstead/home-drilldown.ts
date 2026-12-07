@@ -6,7 +6,7 @@ export type HomeMetric = Exclude<BalanceFilter, ""> | "leads" | "complaints";
 
 export function homeMetricHref(metric: HomeMetric): string {
   if (metric === "complaints") return "/dashboard/default/insights?metric=complaints";
-  return metric === "leads" ? pipeline : `${pipeline}?balance=${metric}`;
+  return metric === "leads" ? `${pipeline}?view=register` : `${pipeline}?balance=${metric}`;
 }
 
 export function pipelineGroupHref(mode: "team" | "stages", key: string): string {

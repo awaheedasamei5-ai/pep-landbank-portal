@@ -31,6 +31,7 @@ import {
   filterLeads,
   type PipelineFilters,
 } from '../lib/pipelineListLogic';
+import { visibleBulkSelection } from '../lib/visibleBulkSelection';
 import { qtyOfType } from '../lib/pipelineLogic';
 import type { Lead } from '../../../types/domain';
 import styles from './PipelineListScreen.module.css';
@@ -144,6 +145,7 @@ export function PipelineListScreen() {
   useEffect(() => {
     if (hasDetailOpen) return;
     if (lastDrilldown.current.stage === wantedStage && lastDrilldown.current.staff === wantedStaff && lastDrilldown.current.balance === wantedBalance) return;
+    if (lastDrilldown.current.staff !== wantedStaff) clearBulk();
     lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance };
     setQuery('');
     setFilters({ ...EMPTY_FILTERS, stage: wantedStage });
@@ -159,7 +161,8 @@ export function PipelineListScreen() {
     setSearchParams(next);
   }
   function changeStaffScope(key: string) {
-    if (!isMaster || hasDetailOpen) return;
+    if (!isMaster || hasDetailOpen || bulkBusy || key === staffFilter) return;
+    clearBulk();
     const next = new URLSearchParams(searchParams);
     next.set('view', dashboardView ? 'dashboard' : 'register');
     if (key) next.set('agent', key);
@@ -186,6 +189,7 @@ export function PipelineListScreen() {
   const [bulkMode, setBulkMode] = useState<'assign' | 'tag' | 'archive' | null>(null);
   const [bulkValue, setBulkValue] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState('');
 
   const byAgent = useMemo(() => (leads ?? []).filter((l) => !isMaster || !staffFilter || l.agent === staffFilter), [leads, isMaster, staffFilter]);
   const all = byAgent;
@@ -213,8 +217,20 @@ export function PipelineListScreen() {
   const sources = useMemo(() => Array.from(new Set(all.map((l) => l.leadSource).filter(Boolean))) as string[], [all]);
 
   const q = query.trim().toLowerCase();
-  const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
-  const filtered = dashboardView ? [] : filterLeads(searched, filters).filter((lead) => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
+  const filtered = useMemo(() => {
+    if (dashboardView || !leads || register.isError || register.isPaused) return [];
+    const searched = q ? all.filter(l => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
+    return filterLeads(searched, filters).filter(lead => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
+  }, [all, balanceFilter, dashboardView, filters, leads, q, register.isError, register.isPaused]);
+  const selectedRows = useMemo(() => visibleBulkSelection(filtered, selected), [filtered, selected]);
+
+  // Do not keep or resurrect off-screen selections after a search or filter changes.
+  useEffect(() => {
+    if (selectedRows.length === selected.size || bulkBusy) return;
+    setSelected(new Set(selectedRows.map(lead => lead.id)));
+    setBulkMode(null);
+    setBulkValue('');
+  }, [bulkBusy, selected, selectedRows]);
 
   const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
@@ -230,6 +246,8 @@ export function PipelineListScreen() {
     : `${shownCount} ${registerFiltered ? 'matching ' : ''}lead${shownCount === 1 ? '' : 's'}${isMaster && !registerFiltered && !staffFilter ? ' company-wide' : ''} · ${shownPaidCount} paid in full`;
 
   function toggleSelect(id: string) {
+    if (bulkBusy || !filtered.some(lead => lead.id === id)) return;
+    setBulkError('');
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -244,42 +262,42 @@ export function PipelineListScreen() {
     setBulkValue('');
   }
 
-  async function runBulkAssign() {
-    if (!bulkValue) return;
-    const target = (staff ?? []).find((s) => s.key === bulkValue);
-    if (!target) return;
+  async function applyBulk(action: (lead: Lead) => Promise<unknown>) {
+    if (bulkBusy || !selectedRows.length || selectedRows.length !== selected.size) return;
+    const targets = selectedRows;
+    setBulkError('');
     setBulkBusy(true);
-    for (const id of selected) {
-      await assignLead.mutateAsync({ id, agentKey: target.key }).catch(() => {});
+    let failures = 0;
+    try {
+      for (const lead of targets) {
+        try { await action(lead); } catch { failures++; }
+      }
+    } finally {
+      setBulkBusy(false);
+      clearBulk();
     }
-    setBulkBusy(false);
-    clearBulk();
+    if (failures) setBulkError(`${failures} of ${targets.length} selected leads could not be updated. Check the register before retrying.`);
+  }
+
+  async function runBulkAssign() {
+    const target = (staff ?? []).find(person => person.key === bulkValue);
+    if (!target) return;
+    await applyBulk(lead => assignLead.mutateAsync({ id: lead.id, agentKey: target.key }));
   }
 
   async function runBulkTag() {
     const tag = bulkValue.trim();
     if (!tag) return;
-    setBulkBusy(true);
-    for (const id of selected) {
-      const lead = all.find((l) => l.id === id);
-      if (!lead) continue;
-      const existingTags = (lead.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
-      if (existingTags.includes(tag)) continue;
-      await updateLead.mutateAsync({ id, patch: { tags: [...existingTags, tag].join(', ') } }).catch(() => {});
-    }
-    setBulkBusy(false);
-    clearBulk();
+    await applyBulk(async lead => {
+      const existing = (lead.tags || '').split(',').map(value => value.trim()).filter(Boolean);
+      if (!existing.includes(tag)) await updateLead.mutateAsync({ id: lead.id, patch: { tags: [...existing, tag].join(', ') } });
+    });
   }
 
   async function runBulkArchive() {
     const reason = bulkValue.trim();
     if (!reason) return;
-    setBulkBusy(true);
-    for (const id of selected) {
-      await deleteLead.mutateAsync({ id, reason }).catch(() => {});
-    }
-    setBulkBusy(false);
-    clearBulk();
+    await applyBulk(lead => deleteLead.mutateAsync({ id: lead.id, reason }));
   }
 
   // Ported from V1's real deleteFullPipelineConfirm (index.html) -- same
@@ -387,7 +405,7 @@ export function PipelineListScreen() {
       {isMaster && <label className="flex max-w-full flex-wrap items-center gap-2 text-sm font-medium">
         <span>Staff scope</span>
         <select className={`${styles.staffSelect} min-h-11 max-w-full`} value={staffFilter}
-          onChange={(event) => changeStaffScope(event.target.value)} disabled={hasDetailOpen}>
+          onChange={(event) => changeStaffScope(event.target.value)} disabled={hasDetailOpen || bulkBusy}>
           <option value="">All staff and company leads</option>
           {staffFilter && !staffOptions.some(person => person.key === staffFilter) && <option value={staffFilter}>Selected staff member</option>}
           {staffOptions.map(person => <option key={person.key} value={person.key}>{person.name}</option>)}
@@ -410,7 +428,7 @@ export function PipelineListScreen() {
       {!isMaster && !!leads?.length && (
         <div className={styles.archiveActions}>
           <button type="button" id="deletePipelineBtn" className={styles.archivedLink}
-            disabled={deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
+            disabled={bulkBusy || deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
             {deleteFullPipeline.isPending ? 'Archiving…' : 'Archive all my leads'}
           </button>
           {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>
@@ -529,13 +547,14 @@ export function PipelineListScreen() {
         </div>
       )}
 
-      {selected.size > 0 && (
+      {bulkError && <p role="alert" className={styles.emptyMsg}>{bulkError}</p>}
+      {selectedRows.length > 0 && (
         <div className={styles.bulkBar}>
           {!bulkMode ? (
             <>
-              <span className={styles.bulkCount}>{selected.size} selected</span>
+              <span className={styles.bulkCount}>{selectedRows.length} selected</span>
               <div className={styles.bulkActions}>
-                <button type="button" className={styles.bulkBtn} onClick={() => exportLeadsCsv(all.filter((l) => selected.has(l.id)))}>
+                <button type="button" className={styles.bulkBtn} disabled={bulkBusy || selectedRows.length !== selected.size} onClick={() => exportLeadsCsv(selectedRows)}>
                   Export selected CSV
                 </button>
                 <button type="button" className={styles.bulkBtn} onClick={() => setBulkMode('assign')}>
@@ -556,7 +575,7 @@ export function PipelineListScreen() {
             <>
               {bulkMode === 'assign' && (
                 <select className={styles.bulkInput} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
-                  <option value="">Reassign {selected.size} lead(s) to…</option>
+                  <option value="">Reassign {selectedRows.length} lead(s) to…</option>
                   {(staff ?? []).filter((s) => s.key !== profile?.key).map((s) => (
                     <option key={s.key} value={s.key}>
                       {s.name}
@@ -574,7 +593,7 @@ export function PipelineListScreen() {
                 <button
                   type="button"
                   className={bulkMode === 'archive' ? styles.bulkBtnDanger : styles.bulkBtn}
-                  disabled={bulkBusy || !bulkValue.trim()}
+                  disabled={bulkBusy || selectedRows.length !== selected.size || !bulkValue.trim()}
                   onClick={bulkMode === 'assign' ? runBulkAssign : bulkMode === 'tag' ? runBulkTag : runBulkArchive}
                 >
                   {bulkBusy ? 'Working…' : 'Confirm'}
