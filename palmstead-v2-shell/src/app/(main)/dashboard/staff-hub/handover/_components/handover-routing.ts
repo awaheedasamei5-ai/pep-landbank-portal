@@ -11,3 +11,7 @@ export function visibleHandoverOwners(owners:readonly HandoverOwner[], input:str
     && (!q || [o.name,o.department??''].some(part=>part.toLocaleLowerCase().includes(q))),
   ).sort((a,b)=>Number(a.active)-Number(b.active)||a.name.localeCompare(b.name)||a.agentKey.localeCompare(b.agentKey));
 }
+
+export function archiveForHandover(agentKey: string) {
+  return '/dashboard/staff-hub/handover?' + new URLSearchParams({ archived: agentKey }).toString();
+}
