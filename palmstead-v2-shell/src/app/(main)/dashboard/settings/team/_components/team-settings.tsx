@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
+import { readTeamInviteWorkspace, readTeamWorkReviews } from "./team-settings-reads";
 
 type Staff = {
   id: string;
@@ -34,6 +35,8 @@ export function TeamSettings() {
   const [managerKey, setManagerKey] = useState("");
   const [staff, setStaff] = useState<Staff[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
+  const loadGeneration = useRef(0);
+  const [workReviewState, setWorkReviewState] = useState<"loading" | "ready" | "error">("loading");
   const [workReviews, setWorkReviews] = useState<WorkReview[]>([]);
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [reviewBusy, setReviewBusy] = useState("");
@@ -47,43 +50,42 @@ export function TeamSettings() {
   const [message, setMessage] = useState("");
 
   const load = useCallback(async () => {
-    const client = requireSupabase();
-    const { data: auth, error: authError } = await client.auth.getUser();
-    if (authError || !auth.user) throw new Error("Sign in to review the team roster.");
-    const { data: manager, error: managerError } = await client
-      .from("profiles")
-      .select("agent_key,role,active")
-      .eq("id", auth.user.id)
-      .single();
-    if (managerError || manager?.role !== "manager" || manager.active !== true) {
-      throw new Error("Only active Management can manage staff accounts.");
+    const generation = ++loadGeneration.current;
+    setWorkReviewState("loading");
+    try {
+      const client = requireSupabase();
+      const team = await readTeamInviteWorkspace(client);
+      if (generation !== loadGeneration.current) return;
+      setManagerKey(team.managerKey);
+      setStaff(team.staff as Staff[]);
+      setInvites(team.invites as Invite[]);
+
+      // Review data must not delay or hide the invitation form.
+      void readTeamWorkReviews(client).then((rows) => {
+        if (generation !== loadGeneration.current) return;
+        setWorkReviews(rows as WorkReview[]);
+        setWorkReviewState("ready");
+      }).catch(() => {
+        if (generation !== loadGeneration.current) return;
+        setWorkReviews([]);
+        setWorkReviewState("error");
+      });
+    } catch (error) {
+      if (generation !== loadGeneration.current) return;
+      setManagerKey("");
+      setStaff([]);
+      setInvites([]);
+      setWorkReviews([]);
+      setMessage(error instanceof Error ? error.message : "The team roster could not be loaded.");
+    } finally {
+      if (generation === loadGeneration.current) setLoading(false);
     }
-    const [people, pending, workPending] = await Promise.all([
-      client.from("profiles").select("id,agent_key,name,email,role,active,department,position").order("name"),
-      client.from("allowed_emails").select("email,name,created_at").order("created_at", { ascending: false }),
-      client.from("staff_work_profiles")
-        .select("profile_id,professional_title,sales_role,department_name,head_of_department_requested,status,submitted_at")
-        .eq("status", "pending")
-        .order("submitted_at"),
-    ]);
-    if (people.error || pending.error || workPending.error) throw new Error("The team roster could not be loaded.");
-    setManagerKey(manager.agent_key);
-    setStaff((people.data ?? []) as Staff[]);
-    setInvites((pending.data ?? []) as Invite[]);
-    setWorkReviews((workPending.data ?? []) as WorkReview[]);
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    void load()
-      .catch((error) => {
-        if (!cancelled) setMessage(error instanceof Error ? error.message : "The team roster could not be loaded.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    void load();
     return () => {
-      cancelled = true;
+      ++loadGeneration.current;
     };
   }, [load]);
 
@@ -230,7 +232,11 @@ export function TeamSettings() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                {workReviews.length ? workReviews.map((item) => (
+                {workReviewState === "loading" ? <p role="status" className="text-muted-foreground text-sm">Loading work-role reviews…</p>
+                  : workReviewState === "error" ? <div role="status" className="text-muted-foreground text-sm">
+                    <p>Work-role reviews could not be loaded.</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Retry reviews</Button>
+                  </div> : workReviews.length ? workReviews.map((item) => (
                   <div key={item.profile_id} className="space-y-2 rounded-md border p-3 text-sm">
                     <strong className="block break-words">
                       {staff.find((person) => person.id === item.profile_id)?.name ?? "Staff member"}

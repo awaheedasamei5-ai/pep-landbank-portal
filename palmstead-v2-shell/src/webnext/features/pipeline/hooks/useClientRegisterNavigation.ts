@@ -6,7 +6,7 @@ import { useBeginClientOpen } from './useLead';
 
 /** Return keyboard and screen-reader focus to the exact entry, even when
  *  a register has two clients with the same name. Filters stay mounted. */
-export function useClientRegisterNavigation(basePath: '/dashboard/pipeline' | '/dashboard/company-leads', detailOpen: boolean) {
+export function useClientRegisterNavigation(basePath: '/dashboard/pipeline' | '/dashboard/company-leads', detailOpen: boolean, registerSearch = "") {
   const navigate = useNavigate();
   const beginRead = useBeginClientOpen(basePath === '/dashboard/company-leads' ? 'company' : 'pipeline');
   const previousDetail = useRef(detailOpen);
@@ -39,6 +39,6 @@ export function useClientRegisterNavigation(basePath: '/dashboard/pipeline' | '/
   return (id: string, button: HTMLButtonElement) => {
     source.current = button;
     beginRead(id);
-    navigate(`${basePath}/${id}`);
+    navigate(`${basePath}/${id}${registerSearch}`);
   };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Bell, Compass, MapPin, Route } from "lucide-react";
 import {
   BANNER_STATUS,
@@ -16,6 +16,8 @@ import {
 } from "../lib/bannerLogic";
 import { stopLegs, straightLineKm, suggestStopOrder } from "../lib/bannerStopPlanner";
 import type { Banner, BannerStatus } from "../../../types/domain";
+import { BannerMapTools, type MapAppearance } from "./BannerMapTools";
+import { applyPendingBannerPin, bannerTileOptions, bannerTileUrl, fitBannerPins, locateBannerPin, zoomBannerMap } from "../lib/bannerMapView";
 import styles from "./BannerMapPanel.module.css";
 
 // Keep the existing map filters while letting field staff choose an exact
@@ -23,6 +25,7 @@ import styles from "./BannerMapPanel.module.css";
 export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMapInstance | null>(null);
+  const pendingPin = useRef<string | null>(null);
   const markersRef = useRef<Map<string, { marker: LeafletMarker; color: string }>>(new Map());
   const routeLineRef = useRef<LeafletPolyline | null>(null);
   const selectedRef = useRef<Set<string>>(new Set());
@@ -31,6 +34,11 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<BannerStatus | "">("");
   const [mapError, setMapError] = useState<string | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const [initialPoints, setInitialPoints] = useState<[number, number][] | null>(null);
+  const [appearance, setAppearance] = useState<MapAppearance>("atlas");
+  const [locatedId, setLocatedId] = useState("");
   const [routeLinks, setRouteLinks] = useState<{ label: string; url: string }[]>([]);
   const [fieldMode, setFieldMode] = useState(false);
   const [fieldPosition, setFieldPosition] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
@@ -41,16 +49,19 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const [watchRetry, setWatchRetry] = useState(0);
   const alertedRef = useRef<Set<string>>(new Set());
 
-  const withCoords = banners.filter((b) => validBannerCoordinates(b.lat, b.lng));
+  const withCoords = useMemo(() => banners.filter((b) => validBannerCoordinates(b.lat, b.lng)), [banners]);
   const noCoords = banners.filter((b) => b.lat == null || b.lng == null).length;
   const invalidCoords = banners.length - withCoords.length - noCoords;
   const areas = Array.from(new Set(banners.map((b) => b.area).filter(Boolean))).sort();
-  const shown = withCoords.filter(
+  const shown = useMemo(() => withCoords.filter(
     (b) => (areaFilter === "All areas" || b.area === areaFilter) && (!statusFilter || b.status === statusFilter),
-  );
-  const selected = selectedIds
+  ), [areaFilter, statusFilter, withCoords]);
+  const located = shown.find((banner) => banner.id === locatedId);
+  const shownPoints = useMemo(() => shown.map((banner): [number, number] => [banner.lat!, banner.lng!]), [shown]);
+  const locateBanner = (banner: Banner) => locateBannerPin(mapRef.current, banner);
+  const selected = useMemo(() => selectedIds
     .map((id) => withCoords.find((banner) => banner.id === id))
-    .filter((banner): banner is Banner => !!banner);
+    .filter((banner): banner is Banner => !!banner), [selectedIds, withCoords]);
   const legs = stopLegs(selected);
   const totalKm = legs.reduce((sum, leg) => sum + (leg.distanceKm ?? 0), 0);
   const distances = fieldPosition
@@ -146,91 +157,85 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   }
 
   useEffect(() => {
-    selectedRef.current = new Set(selectedIds);
-    for (const [id, { marker, color }] of markersRef.current) {
-      marker.setStyle({
-        radius: selectedRef.current.has(id) ? 12 : 8,
-        color: selectedRef.current.has(id) ? "#f5b51b" : "#fff",
-        weight: selectedRef.current.has(id) ? 4 : 2,
-        fillColor: color,
-      });
-    }
-    if (mapRef.current && window.L) {
-      if (routeLineRef.current) mapRef.current.removeLayer(routeLineRef.current);
-      routeLineRef.current =
-        selected.length > 1
-          ? window.L.polyline(
-              selected.map((banner) => [banner.lat!, banner.lng!] as [number, number]),
-              { color: "#f5b51b", weight: 3, dashArray: "7 6" },
-            ).addTo(mapRef.current)
-          : null;
-    }
-  }, [selectedIds, banners]);
+    if (!initialPoints && shownPoints.length) setInitialPoints(shownPoints);
+  }, [initialPoints, shownPoints]);
 
   useEffect(() => {
+    if (!initialPoints) return;
     let cancelled = false;
-    ensureLeafletLoaded()
-      .then(() => {
-        if (cancelled || !containerRef.current || !window.L) return;
-        if (mapRef.current) {
-          mapRef.current.remove();
-          mapRef.current = null;
-        }
-        markersRef.current.clear();
-        routeLineRef.current = null;
-        const center: [number, number] = shown.length ? [shown[0].lat!, shown[0].lng!] : [5.6037, -0.187];
-        const map = window.L.map(containerRef.current).setView(center, shown.length ? 12 : 11);
-        window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          attribution: "© OpenStreetMap contributors",
-          maxZoom: 19,
-        }).addTo(map);
-        shown.forEach((b) => {
-          const st = BANNER_STATUS[b.status] || BANNER_STATUS.placed;
-          const fillColor = colorMode === "area" ? bannerAreaColor(b.area, banners) : st.color;
-          const isSelected = selectedRef.current.has(b.id);
-          const marker = window
-            .L!.circleMarker([b.lat!, b.lng!], {
-              radius: isSelected ? 12 : 8,
-              color: isSelected ? "#f5b51b" : "#fff",
-              weight: isSelected ? 4 : 2,
-              fillColor,
-              fillOpacity: 0.9,
-            })
-            .addTo(map);
-          marker.bindPopup(
-            `<b>${escapeHtml(b.name)}</b><br>${escapeHtml(b.area)}<br>${escapeHtml(st.label)}<br><a href="${directionsUrl(b.lat!, b.lng!)}" target="_blank" rel="noopener">Directions →</a>`,
-          );
-          marker.on("click", () => toggleStop(b.id));
-          markersRef.current.set(b.id, { marker, color: fillColor });
-        });
-        const selectedPoints = [...selectedRef.current]
-          .map((id) => banners.find((banner) => banner.id === id))
-          .filter((banner): banner is Banner => !!banner && validBannerCoordinates(banner.lat, banner.lng));
-        if (selectedPoints.length > 1) {
-          routeLineRef.current = window.L.polyline(
-            selectedPoints.map((banner) => [banner.lat!, banner.lng!] as [number, number]),
-            { color: "#f5b51b", weight: 3, dashArray: "7 6" },
-          ).addTo(map);
-        }
-        if (shown.length > 1) {
-          map.fitBounds(window.L.latLngBounds(shown.map((b) => [b.lat!, b.lng!] as [number, number])), {
-            padding: [30, 30],
-          });
-        }
-        mapRef.current = map;
-      })
-      .catch((e: Error) => setMapError(e.message || "Could not load the map"));
+    setMapReady(false);
+    setMapError(null);
+    ensureLeafletLoaded().then(() => {
+      if (cancelled || !containerRef.current || !window.L) return;
+      const leaflet = window.L;
+      const map = leaflet.map(containerRef.current, {
+        zoomControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, scrollWheelZoom: false,
+      }).setView(initialPoints[0], 12);
+      mapRef.current = map;
+      const tiles = leaflet.tileLayer(bannerTileUrl, bannerTileOptions);
+      tiles.on("tileerror", () => { if (!cancelled) setMapError("Some map tiles did not load."); });
+      tiles.addTo(map);
+      fitBannerPins(map, leaflet, initialPoints);
+      setMapReady(true);
+    }).catch(() => { if (!cancelled) setMapError("Could not open the map."); });
     return () => {
       cancelled = true;
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-      markersRef.current.clear();
+      mapRef.current?.remove();
+      mapRef.current = null;
       routeLineRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-runs on banner list, colour mode, or filter changes, not on every render
-  }, [banners, colorMode, areaFilter, statusFilter]);
+  }, [initialPoints, mapAttempt]);
+
+  useEffect(() => {
+    pendingPin.current = applyPendingBannerPin(mapReady ? mapRef.current : null, pendingPin.current, located);
+  }, [mapReady, located]);
+
+  // Update route overlays without resetting the camera or rebuilding the tile layer.
+  useEffect(() => {
+    selectedRef.current = new Set(selectedIds);
+    for (const [id, { marker, color }] of markersRef.current) {
+      const active = selectedRef.current.has(id);
+      marker.setStyle({ radius: active ? 12 : 8, color: active ? "#f5b51b" : "#fff", weight: active ? 4 : 2, fillColor: color });
+    }
+    const map = mapRef.current;
+    const leaflet = window.L;
+    if (!mapReady || !map || !leaflet) return;
+    const route = selected.length > 1 ? leaflet.polyline(
+      selected.map((banner): [number, number] => [banner.lat!, banner.lng!]),
+      { color: "#f5b51b", weight: 3, dashArray: "7 6" },
+    ).addTo(map) : null;
+    routeLineRef.current = route;
+    return () => {
+      if (route && mapRef.current === map) map.removeLayer(route);
+      if (routeLineRef.current === route) routeLineRef.current = null;
+    };
+  }, [selected, selectedIds, mapReady, mapAttempt]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const leaflet = window.L;
+    if (!mapReady || !map || !leaflet) return;
+    const markers = markersRef.current;
+    for (const b of shown) {
+      const st = BANNER_STATUS[b.status] || BANNER_STATUS.placed;
+      const fillColor = colorMode === "area" ? bannerAreaColor(b.area, banners) : st.color;
+      const active = selectedRef.current.has(b.id);
+      const marker = leaflet.circleMarker([b.lat!, b.lng!], {
+        radius: active ? 12 : 8, color: active ? "#f5b51b" : "#fff", weight: active ? 4 : 2, fillColor, fillOpacity: 0.9,
+      }).addTo(map);
+      marker.bindPopup(
+        `<b>${escapeHtml(b.name)}</b><br>${escapeHtml(b.area)}<br>${escapeHtml(st.label)}<br><a href="${directionsUrl(b.lat!, b.lng!)}" target="_blank" rel="noopener">Directions →</a>`,
+      );
+      marker.on("click", () => toggleStop(b.id));
+      markers.set(b.id, { marker, color: fillColor });
+    }
+    return () => {
+      for (const { marker } of markers.values()) marker.remove();
+      markers.clear();
+    };
+  // Click handlers use only stable setters; no camera change on filter updates.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, banners, colorMode, mapReady, mapAttempt]);
 
   function getDirections() {
     const links = bannerRouteLinks(selected);
@@ -250,7 +255,12 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
 
   return (
     <>
-      <div className={styles.card}>
+      <section className={styles.atlas} aria-labelledby="tracker-atlas-title">
+        <header className={styles.atlasHeader}>
+          <div><p>Banner Tracker</p><h2 id="tracker-atlas-title">Coverage map</h2></div>
+          <span className={styles.atlasCount}>{shown.length} shown <span> / {withCoords.length} mapped</span></span>
+        </header>
+        <div className={styles.mapFilters}>
         <div className={styles.grid2}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="banner-map-colour">Colour by</label>
@@ -314,12 +324,33 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
             </select>
           </div>
         </div>
-        <p className={styles.hint}>
-          Select exact stops below or click map pins. Area and status change which pins are shown; stops you already
-          chose stay in your plan.
-        </p>
-      </div>
-      <div ref={containerRef} className={styles.mapContainer} />
+        </div>
+        <div className={styles.mapFrame} data-appearance={appearance}>
+          <div ref={containerRef} className={styles.mapContainer} aria-label="Banner coverage map" />
+          {shown.length > 0 ? <BannerMapTools appearance={appearance} setAppearance={setAppearance} ready={mapReady}
+            onFit={() => { if (mapRef.current && window.L) fitBannerPins(mapRef.current, window.L, shownPoints); }}
+            onZoom={(direction) => zoomBannerMap(mapRef.current, direction)}
+            onLocate={located ? () => locateBanner(located) : undefined} selectedName={located?.name} />
+            : <p className={styles.mapEmpty}>No saved locations match these filters.</p>}
+          {mapError && <div className={styles.mapNotice} role="alert">
+            {mapError} <button type="button" onClick={() => setMapAttempt((count) => count + 1)}>Retry map</button>
+          </div>}
+        </div>
+        <div className={styles.atlasFooter}>
+          <label className={styles.pinPicker}>Find a pin
+            <select className={styles.input} value={located?.id ?? ""} disabled={!shown.length} onChange={(event) => {
+              const banner = shown.find((item) => item.id === event.target.value);
+              setLocatedId(banner?.id ?? "");
+              pendingPin.current = banner && !locateBanner(banner) ? banner.id : null;
+            }}>
+              <option value="">Choose a banner</option>
+              {shown.map((banner) => <option key={banner.id} value={banner.id}>{banner.name} · {banner.area}</option>)}
+            </select>
+          </label>
+          {located && <a className={styles.routeLink} href={`/dashboard/banners/${encodeURIComponent(located.id)}`}>Open banner record</a>}
+          <p className={styles.hint}>Tap pins to add or remove route stops. Filters keep the stops already in your plan.</p>
+        </div>
+      </section>
       <section className={styles.card} aria-label="Nearby banner field mode">
         <div className={styles.plannerHeader}>
           <div>
@@ -497,7 +528,6 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
               ))}
         </div>
       )}
-      {mapError && <p className={styles.errorMsg}>{mapError}</p>}
       {noCoords > 0 && (
         <p className={styles.hint} style={{ marginTop: 10 }}>
           {noCoords} {noCoords === 1 ? "entry has" : "entries have"} no coordinates yet and won&apos;t show on the map.

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Download, MapPin } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import type { Banner, BannerStatus } from '../../../types/domain';
 import { BANNER_STATUS, BANNER_STATUS_ORDER, last6MonthKeys, monthShortLabel, REPORT_PERIODS, reportPeriodRange, type ReportPeriod } from '../lib/bannerLogic';
 import { useBanners, useLeadBannerCounts } from '../hooks/useBanners';
@@ -72,10 +72,16 @@ export function BannerTrackingScreen() {
   const { data: banners, isLoading } = useBanners();
   const { data: leadCounts } = useLeadBannerCounts();
   const downloadPdf = useDownloadBannerReportPdf();
-  const [tab, setTab] = useState<BannerTab>('dashboard');
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('tab') === 'map') setTab('map');
-  }, []);
+  const [search, setSearch] = useSearchParams();
+  const requestedTab = search.get('tab');
+  const tab: BannerTab = requestedTab === 'list' || requestedTab === 'map' || requestedTab === 'reports' ? requestedTab : 'dashboard';
+  function setTab(next: BannerTab) {
+    if (next === tab) return;
+    const params = new URLSearchParams(search);
+    if (next === 'dashboard') params.delete('tab');
+    else params.set('tab', next);
+    setSearch(params, { replace: false });
+  }
   const [showAdd, setShowAdd] = useState(false);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<BannerStatus | ''>('');
@@ -91,16 +97,16 @@ export function BannerTrackingScreen() {
       <p className={styles.sub}>Add, track, and route to every banner placement</p>
 
       <div className={styles.tabRow}>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'dashboard' ? styles.tabBtnOn : ''}`} onClick={() => setTab('dashboard')}>
+        <button type="button" className={`${styles.tabBtn} ${tab === 'dashboard' ? styles.tabBtnOn : ''}`} aria-current={tab === 'dashboard' ? 'page' : undefined} onClick={() => setTab('dashboard')}>
           Dashboard
         </button>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'list' ? styles.tabBtnOn : ''}`} onClick={() => setTab('list')}>
+        <button type="button" className={`${styles.tabBtn} ${tab === 'list' ? styles.tabBtnOn : ''}`} aria-current={tab === 'list' ? 'page' : undefined} onClick={() => setTab('list')}>
           Banners
         </button>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'map' ? styles.tabBtnOn : ''}`} onClick={() => setTab('map')}>
+        <button type="button" className={`${styles.tabBtn} ${tab === 'map' ? styles.tabBtnOn : ''}`} aria-current={tab === 'map' ? 'page' : undefined} onClick={() => setTab('map')}>
           Map &amp; Routes
         </button>
-        <button type="button" className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} onClick={() => setTab('reports')}>
+        <button type="button" className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} onClick={() => setTab('reports')}>
           Reports
         </button>
       </div>

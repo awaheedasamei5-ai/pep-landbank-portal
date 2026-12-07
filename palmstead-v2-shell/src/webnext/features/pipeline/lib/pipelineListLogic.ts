@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesPipelineBalance } from "@/lib/palmstead/home-drilldown";
 import { summarizeRegisterBalances } from "../../../shared/lib/scopedEngagementRead";
 
 import type { Lead, Stage } from '../../../types/domain';
@@ -63,7 +64,7 @@ function pctPaid(l: Lead): number {
 
 function paymentStateOf(l: Lead): PaymentStateFilter {
   const pct = pctPaid(l);
-  if (pct >= 100) return 'fully_paid';
+  if (matchesPipelineBalance('fully-paid', l.grandTotal, l.amtPaid)) return 'fully_paid';
   if (pct > 0) return 'partial';
   return 'not_started';
 }
@@ -111,7 +112,7 @@ export interface PipelineKpis {
 export function computePipelineKpis(leads: Lead[], siteVisitsCount: number): PipelineKpis {
   return {
     ...summarizeRegisterBalances(leads),
-    fullyPaid: leads.filter((l) => l.stage === '4').length,
+    fullyPaid: leads.filter((l) => matchesPipelineBalance('fully-paid', l.grandTotal, l.amtPaid)).length,
     siteVisits: siteVisitsCount,
     highPriority: leads.filter((l) => (l.priority || 'Low') === 'High').length,
     allocationReady: getInsightLists(leads).readyForAllocation.length,

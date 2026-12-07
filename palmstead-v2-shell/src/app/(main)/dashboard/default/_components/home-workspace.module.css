@@ -1,3 +1,14 @@
+/* U+20B5 only. Subset of Inter; see inter-cedi-OFL.txt. */
+@font-face {
+  font-family: "Palmstead Cedi";
+  src: url("data:font/woff;base64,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") format("woff");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+20B5;
+}
+
+.insightCurrency { font-family: "Palmstead Cedi", Inter, Arial, sans-serif; }
 .workspace { display: grid; gap: .95rem; min-inline-size: 0; }
 .masthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.15rem; padding: .26rem 0 .8rem; border-block-end: 1px solid var(--border); min-inline-size: 0; }
 .mastheadTitle { min-inline-size: 0; }
@@ -43,8 +54,9 @@
 .eyebrow { color: var(--muted-foreground); font-size: .73rem; font-weight: 670; letter-spacing: .1em; text-transform: uppercase; }
 .salesHeader :is(h2, p) { overflow-wrap: anywhere; }
 .salesHeader h2 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.06; letter-spacing: -.04em; font-weight: 660; }
-.salesGrid { display: grid; min-inline-size: 0; align-items: start; gap: 1rem; }
-.moneyPanel { min-inline-size: 0; background: var(--card); border: 1px solid var(--border); border-radius: .85rem; padding: clamp(.75rem, 2vw, 1.1rem); }
+.salesGrid { display:grid; min-inline-size:0; align-items:stretch; gap:1rem; }
+.moneyPanel { display:grid; min-inline-size:0; background:var(--card); border:1px solid var(--border); border-radius:.6rem; padding:clamp(.8rem,2vw,1.15rem); }
+.pipelineSlot { display:grid; min-inline-size:0; }
 @media (width >= 56rem) {
   .secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .salesGrid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
@@ -57,18 +69,119 @@
   .navLink { transition: none; }
 }
 
-.metrics { display:grid; gap:.55rem; min-inline-size:0; container-type:inline-size; }
-.metricCells { display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem; margin:0; padding:0; list-style:none; }
+
+
+
+/* Plain title, then one numeric register. Keep labels aligned to their values. */
+.sales { font-family: "Palmstead Cedi", Inter, Arial, sans-serif; gap:1.2rem; }
+.salesHeader { padding:.35rem 0 0; }
+.salesHeader h2 { font-family:inherit; font-size:clamp(1.42rem,3.1vw,2rem); font-weight:650; letter-spacing:-.036em; line-height:1.08; margin:0; }
+.metrics { min-inline-size:0; container-type:inline-size; }
+.metrics > p { padding-block:.35rem; font-size:.8rem; color:var(--destructive); }
+.metricCells { display:grid; grid-template-columns:minmax(0,1fr); margin:0; padding:0; list-style:none; border-block:1px solid var(--border); }
 .metricCells li { min-inline-size:0; }
-.metricCard { display:grid; align-content:start; height:100%; min-inline-size:0; gap:.43rem; border:1px solid var(--border); border-radius:.8rem; background:var(--card); color:var(--foreground); padding:.8rem; overflow-wrap:anywhere; transition:background-color 130ms ease-out,border-color 130ms ease-out; }
-.metricIcon { display:grid; place-items:center; inline-size:2rem; block-size:2rem; border-radius:.5rem; background:var(--muted); color:var(--foreground); }
-.metricIcon[data-metric="fully-paid"] { background:color-mix(in srgb,var(--primary) 13%,var(--card)); color:var(--primary); }
-.metricIcon[data-metric="complaints"] { background:color-mix(in srgb,var(--destructive) 12%,var(--card)); color:var(--destructive); }
-.metricLabel { display:flex; gap:.3rem; justify-content:space-between; align-items:flex-start; font-size:.79rem; font-weight:560; color:var(--muted-foreground); }
-.metricLabel svg { flex:none; }
-.metricValue { font-size:clamp(1.1rem,2.25vw,1.65rem); line-height:1.15; font-variant-numeric:tabular-nums; letter-spacing:-.025em; }
-.metricCard:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
-@container (width >= 21rem) { .metricCells { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@container (width >= 52rem) { .metricCells { grid-template-columns:repeat(4,minmax(0,1fr)); } }
-@media (hover:hover) and (pointer:fine) { .metricCard:hover { border-color:var(--primary); background:color-mix(in srgb,var(--primary) 5%,var(--card)); } }
+.metricCells li + li { border-block-start:1px solid var(--border); }
+.metricCard { display:grid; grid-template-rows:auto 1fr; align-content:start; gap:.24rem; min-block-size:100%; min-inline-size:0; color:var(--foreground); padding:.8rem .22rem .9rem; overflow-wrap:anywhere; border-radius:.24rem; }
+.metricLabel { font-size:.82rem; font-weight:500; color:var(--muted-foreground); }
+.metricValue { align-self:end; font-size:clamp(1.52rem,3.3vw,2.62rem); line-height:1; font-weight:700; font-variant-numeric:tabular-nums lining-nums; letter-spacing:-.04em; }
+.metricCard[data-metric="outstanding"] .metricValue { font-size:clamp(1.28rem,2.7vw,2.35rem); }
+.metricCard:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+@container (width >= 19rem) {
+  .metricCells { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .metricCells li:nth-child(-n + 2) { border-block-start:0; }
+  .metricCells li:nth-child(2n) { padding-inline-start:.7rem; border-inline-start:1px solid var(--border); }
+  .metricCells li:nth-child(odd) { padding-inline-end:.65rem; }
+}
+@container (width >= 46rem) {
+  .metricCells { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .metricCells li:nth-child(n) { border-block-start:0; padding-inline:1.05rem; }
+  .metricCells li:not(:first-child) { border-inline-start:1px solid var(--border); }
+  .metricCells li:first-child { padding-inline-start:0; }
+}
+@media (hover:hover) and (pointer:fine) {
+  .metricCard { transition:background-color 130ms cubic-bezier(.23,1,.32,1); }
+  .metricCard:hover { background:color-mix(in srgb,var(--muted) 60%,transparent); }
+  .metricCard:hover .metricLabel { text-decoration:underline; text-underline-offset:.18em; }
+}
 @media (prefers-reduced-motion:reduce) { .metricCard { transition:none; } }
+
+.pipelinePanel { display:grid; gap:.67rem; min-inline-size:0; container-type:inline-size; padding:clamp(.75rem,2vw,1.1rem); background:var(--card); border:1px solid var(--border); border-radius:.85rem; font-family:"Palmstead Cedi",Inter,Arial,sans-serif; }
+.pipelineHead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.25rem .65rem; }
+.pipelineHead h2 { font-size:1.02rem; line-height:1.25; font-weight:700; letter-spacing:-.018em; margin:0; }
+.pipelineHead fieldset { display:flex; flex-wrap:wrap; gap:.12rem; padding:0; border:0; margin:0; min-inline-size:0; }
+.pipelineHead button,.pipelineChoices a,.pipelineMore a,.pipelineMore summary,.pipelineLink { min-block-size:44px; }
+.pipelineHead button { border:0; background:none; cursor:pointer; padding:.25rem .42rem; border-radius:.28rem; font-size:.73rem; color:var(--muted-foreground); }
+.pipelineHead button[aria-pressed="true"] { color:var(--foreground); background:var(--muted); font-weight:700; }
+.pipelineBody { display:grid; gap:.7rem; min-inline-size:0; }
+.pipelineValue { display:grid; gap:.15rem; min-inline-size:0; }
+.pipelineValue span { color:var(--muted-foreground); font-size:.75rem; }
+.pipelineValue strong { color:var(--foreground); font-size:clamp(1.26rem,2.6vw,1.8rem); font-weight:700; line-height:1.07; font-variant-numeric:tabular-nums; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.pipelineChart { position:relative; inline-size:min(100%,8.5rem); aspect-ratio:1; grid-area:chart; margin-inline:auto; }
+.pipelineChart svg { inline-size:100%; block-size:100%; display:block; }
+.pipelineTrack { color:color-mix(in srgb,var(--muted-foreground) 17%,transparent); }
+.pipelineChartCenter { position:absolute; inset:26%; display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.1; }
+.pipelineChartCenter strong { font-size:1.15rem; letter-spacing:-.04em; }
+.pipelineChartCenter span { font-size:.64rem; color:var(--muted-foreground); }
+.pipelineName { min-inline-size:0; overflow-wrap:anywhere; }
+.pipelineShare { font-variant-numeric:tabular-nums; color:var(--muted-foreground); margin-inline-start:auto; font-size:.69rem; }
+
+.pipelineBalance { min-inline-size:0; display:grid; align-content:start; gap:.1rem .65rem; grid-template-areas:"chart choices" "read read" "more more"; grid-template-columns:minmax(0,.88fr) minmax(0,1fr); align-items:center; }
+.pipelineChoices,.pipelineMore ul { min-inline-size:0; display:grid; margin:0; padding:0; list-style:none; }
+.pipelineChoices { grid-area:choices; }
+.pipelineChoices li + li,.pipelineMore li + li { border-block-start:1px solid var(--border); }
+.pipelineChoices li,.pipelineMore li { min-inline-size:0; max-inline-size:100%; }
+.pipelineChoices a,.pipelineMore li a { border:0; background:none; cursor:pointer; padding:0; inline-size:100%; display:flex; text-align:start; align-items:center; gap:.32rem; color:var(--muted-foreground); overflow-wrap:anywhere; font-size:.75rem; }
+.pipelineChoices a[data-highlight="true"],.pipelineMore li a[data-highlight="true"] { color:var(--foreground); font-weight:700; text-decoration:underline; text-underline-offset:.22em; }
+.pipelineSwatch { inline-size:.54rem; block-size:.54rem; flex:none; border-radius:.15rem; }
+.pipelineRead { grid-area:read; display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:.18rem .48rem; padding:.42rem 0; min-block-size:2.25rem; border-block-start:1px solid var(--border); font-size:.77rem; overflow-wrap:anywhere; }
+.pipelineRead strong { font-variant-numeric:tabular-nums; }
+.pipelineMore { grid-area:more; }
+.pipelineMore summary { cursor:pointer; color:var(--muted-foreground); font-size:.76rem; padding-block:.55rem; }
+.pipelineStatus { font-size:.81rem; color:var(--muted-foreground); }
+.pipelineLink { width:fit-content; display:inline-flex; align-items:center; font-size:.78rem; font-weight:700; text-decoration:underline; text-underline-offset:.2em; }
+.pipelinePanel :is(a,button,summary):focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+@container (width >= 31rem) { .pipelineBody { grid-template-columns:minmax(8rem,.65fr) minmax(0,1.6fr); align-items:start; gap:1.15rem; } }
+@container (width < 14rem) { .pipelineBalance { grid-template-areas:"chart" "choices" "read" "more"; grid-template-columns:minmax(0,1fr); } }
+.mobileSalesNav { display:none; }
+@media (width >= 56rem) {
+  .metricCells { gap:.85rem; border:0; }
+  .metricCells li:nth-child(n) { padding:0; border:1px solid var(--border); border-radius:.6rem; background:var(--card); }
+  .metricCard { padding:.8rem .95rem; }
+  .metricValue { font-size:clamp(1.52rem,2.56vw,2.3rem); }
+  .metricCard[data-metric="outstanding"] .metricValue { font-size:clamp(1.28rem,2.3vw,2rem); }
+}
+@media (width < 44rem) {
+  .sales { display:grid; grid-template-areas:"title" "summary" "picker" "charts"; gap:.95rem; }
+  .salesHeader { grid-area:title; }
+  .salesHeader h2 { font-size:clamp(1.36rem,5.2vw,1.72rem); }
+  .mobileSalesNav {
+    grid-area:picker; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.15rem;
+    background:var(--muted); padding:.18rem; border-radius:.55rem;
+  }
+  .mobileSalesNav button { min-block-size:44px; border:0; background:transparent; border-radius:.38rem; color:var(--muted-foreground); font-size:.85rem; font-weight:550; cursor:pointer; overflow-wrap:anywhere; }
+  .mobileSalesNav button[aria-pressed=true] { background:var(--card); color:var(--foreground); font-weight:670; }
+  .mobileSalesNav button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+  .salesGrid { grid-area:charts; }
+  .salesSummary { grid-area:summary; }
+  [data-mobile-view=collections] .pipelineSlot,[data-mobile-view=pipeline] .moneyPanel { display:none; }
+  .salesGrid .moneyPanel,.salesGrid .pipelinePanel { padding:.8rem 0; border:0; border-block:1px solid var(--border); border-radius:0; background:transparent; }
+  .salesSummary .metricCells { grid-template-columns:minmax(0,1fr); border-block:0; }
+  .salesSummary .metricCells li:nth-child(n) { padding:0; border:0; border-block-end:1px solid var(--border); }
+  .salesSummary .metricCard { display:grid; grid-template:1fr/minmax(0,1fr) minmax(0,1.34fr); align-items:center; gap:.2rem .65rem; padding:.76rem 0; min-block-size:50px; }
+  .salesSummary .metricValue { align-self:center; text-align:end; font-size:clamp(1rem,4.7vw,1.38rem); }
+}
+
+
+/* Compact, but keep full-size press targets. */
+.pipelineValueLink { width:fit-content; max-inline-size:100%; text-decoration:underline; text-decoration-color:color-mix(in srgb,var(--primary) 45%,transparent); text-underline-offset:.15em; }
+.sales .salesGrid { gap:.8rem; }
+.salesGrid .moneyPanel,.pipelinePanel { padding:clamp(.66rem,1.6vw,.92rem); }
+.salesGrid .pipelinePanel { gap:.45rem; }
+@media (width >= 56rem) {
+  .metricCard { padding:.58rem .8rem .63rem; }
+  .sales .salesGrid { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); }
+}
+@media (width < 44rem) {
+  .salesGrid .moneyPanel,.salesGrid .pipelinePanel { padding:.66rem 0; }
+  .salesSummary .metricCard { min-block-size:44px; padding:.54rem 0; }
+}

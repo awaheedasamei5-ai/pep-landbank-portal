@@ -9,10 +9,11 @@ const example=(id,more={})=>({id,visitDate:"2099-06-16",visitTime:"09:00",status
 const long="Long location name and additional instructions ".repeat(12)+"Last visible text";
 function markup(role,schedule,visits,sales){
  const mocks={
-   "next/image":{default:empty}, "@/app/(main)/dashboard/_components/portal-route-link":{default:p=>el("a",p)},
+   "next/image":{default:empty}, "@/app/(main)/dashboard/_components/portal-route-link":{default:({prefetch,...p})=>el("a",p)},
    "lucide-react":new Proxy({},{get:()=>empty}),"@tanstack/react-query":{useQuery:()=>visits},
    "@/components/ui/badge":{Badge:box},"@/components/ui/card":{Card:box,CardContent:box,CardHeader:box,CardTitle:box},
-   "@/lib/palmstead/format":{today:()=>"2099-06-15",ghs:v=>`GHS ${v}`},
+   "@/lib/palmstead/home-drilldown":require("../src/lib/palmstead/home-drilldown.ts"),
+   "@/lib/palmstead/format":{today:()=>"2099-06-15",num:Number},
    "@/lib/permissions/use-navigation-access":{canOpenNavigationItem:()=>true,useNavigationAccess:()=>({data:{}})},
    "@/stores/auth/auth-store":{useAuthStore:fn=>fn({profile:{role,key:"fictional",name:"Sample Staff"}})},
    "../../announcements/_components/use-announcements":{useAnnouncements:()=>({data:[]})},
@@ -35,6 +36,7 @@ function markup(role,schedule,visits,sales){
    const code=ts.transpileModule(fs.readFileSync(path.join(home,file),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText;
    const m={exports:{}};new Function("module","exports","require",code)(m,m.exports,k=>mocks[k]??require(k));return m.exports;
  }
+ mocks["./home-currency"]=load("_components/home-currency.ts");
  mocks["./metric-cards"]=load("_components/metric-cards.tsx");
  mocks["./_components/workspace-home"]=load("_components/workspace-home.tsx");
  mocks["./_components/home-sales"]=load("_components/home-sales.tsx");
@@ -67,8 +69,15 @@ function markup(role,schedule,visits,sales){
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
    await render(task,visits,true);
    await expect(page.getByRole("heading",{name:role==="manager"?"Company Sales Overview":"My Sales Overview",exact:true})).toHaveCount(1);
-   const refs=await page.locator(".metricCard").evaluateAll(els=>els.map(a=>new URL(a.href,"http://fixture.invalid").searchParams.get("metric")));
-   assert.deepEqual(refs,["leads","fully-paid","outstanding","complaints"]);
+   const saleHeader=page.locator(".salesHeader");
+   assert.equal(await saleHeader.evaluate(el=>getComputedStyle(el).backgroundImage),"none");
+   assert.equal(await saleHeader.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+   assert.equal(await saleHeader.locator(".metricCard").count(),0);
+   assert.equal(await page.locator(".metricCard svg").count(),0);
+   assert.equal(await saleHeader.locator("p").count(),0);
+   assert.equal(await saleHeader.evaluate(el=>el.nextElementSibling?.classList.contains("salesSummary")),true);
+   const refs=await page.locator(".metricCard").evaluateAll(els=>els.map(a=>a.getAttribute("href")));
+   assert.deepEqual(refs,["/dashboard/pipeline","/dashboard/pipeline?balance=fully-paid","/dashboard/pipeline?balance=outstanding","/dashboard/default/insights?metric=complaints"]);
    await expect(page.getByText("Unavailable",{exact:true})).toBeVisible();
    await expect(page.locator(".metricCard").nth(1)).toContainText("0");
    assert.ok((await page.locator(".metricCells").boundingBox()).y < (await page.getByRole("heading",{name:"Collections fixture"}).boundingBox()).y);
