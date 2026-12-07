@@ -1,12 +1,3 @@
-import { PortalBackLink } from "../../_components/portal-navigation";
-import { AccessSettings } from "./_components/access-settings";
-
-export default function AccessSettingsPage() {
-  return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <PortalBackLink fallback="/dashboard/settings" />
-      <AccessSettings />
-    </div>
-  );
-}
-
+import { redirect } from "next/navigation";
+// Existing bookmarks still lead to the same access controls.
+export default function LegacyAccessSettingsPage(){ redirect("/dashboard/staff-hub/access"); }

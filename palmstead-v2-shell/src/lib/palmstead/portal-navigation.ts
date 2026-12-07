@@ -72,6 +72,8 @@ export const portalRoutePatterns = [
   "/dashboard/site-visits/experience",
   "/dashboard/site-visits/new",
   "/dashboard/staff-hub",
+  "/dashboard/staff-hub/access",
+  "/dashboard/staff-workspace",
 ] as const;
 
 const appNames: Record<string, string> = {
@@ -87,6 +89,7 @@ const appNames: Record<string, string> = {
   "company-leads": "Company leads",
   directory: "Directory",
   "staff-hub": "Staff Hub",
+  "staff-workspace": "Staff Workspace",
   operations: "Operations",
   memorandum: "Memorandum",
   attendance: "Attendance",
@@ -168,6 +171,7 @@ export function matchPortalRoute(pathname: string): string | null {
 
 export function portalRoleAllows(pathname: string, role?: PortalRole) {
   const restricted = [
+    "/dashboard/staff-hub",
     "/dashboard/clients",
     "/dashboard/leave/management",
     "/dashboard/attendance/management",

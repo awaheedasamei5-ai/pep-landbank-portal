@@ -513,7 +513,7 @@ export function SettingsScreen() {
                 </CardHeader>
                 <CardContent>
                   <Button asChild variant="outline">
-                    <Link href="/dashboard/settings/access">Open access settings</Link>
+                    <Link href="/dashboard/staff-hub/access">Open Staff Hub access</Link>
                   </Button>
                 </CardContent>
               </Card>

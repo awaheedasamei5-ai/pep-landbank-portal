@@ -160,9 +160,9 @@ export const sidebarItems: NavGroup[] = [
 				icon: Contact,
 			},
 			{
-				id: "staff-hub",
-				title: "Staff Hub",
-				url: "/dashboard/staff-hub",
+				id: "staff-workspace",
+				title: "Staff Workspace",
+				url: "/dashboard/staff-workspace",
 				icon: Users,
 			},
 		],
@@ -300,6 +300,7 @@ export const sidebarItems: NavGroup[] = [
 		id: 6,
 		label: "Management",
 		items: [
+			{ id: "staff-hub", title: "Staff Hub", url: "/dashboard/staff-hub", icon: Users },
 			{
 				id: "team-roster",
 				title: "Team Roster",
