@@ -97,7 +97,7 @@ export function WorkspaceHome({ lead, breakdown }: { lead?: ReactNode; breakdown
                 <div><p>Operations Tracker</p><h3 id="home-operations-agenda">Coming up</h3></div>
               </header>
               <div className={agendaRegister.body}>
-                {schedule.isSuccess && upcoming.length > 0 && <p className={reference.serviceMeasure}><strong>{upcoming.length}</strong> next {upcoming.length === 1 ? "task" : "tasks"}</p>}
+                {schedule.isSuccess && upcoming.length > 0 && <p className={reference.serviceMeasure}><strong>{upcoming.length}</strong> <span className={reference.serviceAccent}>next</span> {upcoming.length === 1 ? "task" : "tasks"}</p>}
                 {schedule.isError ? (
                   <div className={agendaRegister.state} role="status">
                     <p>Operations schedule could not load.</p>
@@ -130,7 +130,7 @@ export function WorkspaceHome({ lead, breakdown }: { lead?: ReactNode; breakdown
               <div><p>Site Visits</p><h3 id="home-site-visits-agenda">{isManager ? "Upcoming team visits" : "My upcoming visits"}</h3></div>
             </header>
             <div className={agendaRegister.body}>
-              {visibleVisits.isSuccess && nextVisits.length > 0 && <p className={reference.serviceMeasure}><strong>{nextVisits.length}</strong> next {nextVisits.length === 1 ? "visit" : "visits"}</p>}
+              {visibleVisits.isSuccess && nextVisits.length > 0 && <p className={reference.serviceMeasure}><strong>{nextVisits.length}</strong> <span className={reference.serviceAccent}>next</span> {nextVisits.length === 1 ? "visit" : "visits"}</p>}
               {visibleVisits.isError ? (
                 <div className={agendaRegister.state} role="status">
                   <p>Site visits could not load.</p>

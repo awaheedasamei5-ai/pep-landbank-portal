@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
+import { describeHomeCollectionChange } from "./reference-period";
 import { useReferenceCollections } from "./use-reference-collections";
 import reference from "./reference-home.module.css";
 import styles from "./home-collections-chart.module.css";
@@ -15,6 +17,7 @@ function bucketLabel(key: string, short = false) {
   }).format(date);
 }
 
+const trendPercent = new Intl.NumberFormat("en-GH", { style:"percent", maximumFractionDigits:1, signDisplay:"exceptZero" });
 const axisMarks = new Intl.NumberFormat("en-GH", { notation: "compact", maximumFractionDigits: 1 });
 
 function chartBounds(high: number, low: number) {
@@ -28,12 +31,15 @@ function chartBounds(high: number, low: number) {
 }
 
 export function PerformanceOverview() {
-  const { data, isLoading, isError, isPaused, from, to, isManager, refetch, isFetching } = useReferenceCollections();
+  const { data, isLoading, isError, isPaused, from, to, comparison, comparePeriod, isManager, refetch, isFetching } = useReferenceCollections();
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const verified = isError || isPaused ? undefined : data;
   const trend = verified?.trend;
   const current = verified?.total;
+  const previous = comparison.isSuccess && !comparison.isPaused ? comparison.data?.total : undefined;
+  const change = current === undefined || previous === undefined ? null : describeHomeCollectionChange(current,previous);
+  const ChangeIcon = change?.direction === "up" ? ArrowUpRight : change?.direction === "down" ? ArrowDownRight : Minus;
   const selectedPoint = trend?.find((point) => point.key === selected) ?? trend?.at(-1);
   const displayPoint = trend?.find((point) => point.key === pointed) ?? selectedPoint;
   const amounts = (trend ?? []).map(({ amount }) => amount);
@@ -47,6 +53,17 @@ export function PerformanceOverview() {
         <div>
           <h2 id="home-collections-title">Collections trend</h2>
           <p className={`${styles.amount} ${reference.chartAmount}`}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
+          {current !== undefined && comparePeriod && (
+            <div className={reference.collectionComparison}>
+              {change ? <span className={reference.tileDelta} data-trend={change.direction}>
+                <ChangeIcon size={12} aria-hidden="true" />
+                {change.direction === "unchanged" ? "No change" : change.percent === null
+                  ? `${homeCedi(Math.abs(change.amount))} ${change.direction === "up" ? "higher" : "lower"}`
+                  : trendPercent.format(change.percent / 100)}
+              </span> : <span className={reference.tileDelta}>{comparison.isFetching ? "Comparing…" : "Comparison unavailable"}</span>}
+              <small>vs {bucketLabel(comparePeriod.from)}–{bucketLabel(comparePeriod.to)}</small>
+            </div>
+          )}
         </div>
         <p className={styles.period}>{bucketLabel(from)}–{bucketLabel(to)} · {isManager ? "Company-wide" : "Credited to you"}</p>
       </header>

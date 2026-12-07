@@ -114,3 +114,10 @@
   .tileAmount[data-live-value], .tileDelta { animation:none; }
   .tileArrow { transition:none; }
 }
+
+.collectionComparison { display:flex; align-items:center; flex-wrap:wrap; gap:.3rem .45rem; color:var(--ref-muted); margin-block-start:.25rem; }
+.collectionComparison small { font-size:.68rem; }
+.tileDelta[data-trend="up"] { color:#116743; background:#e2f6eb; }
+.tileDelta[data-trend="down"] { color:#a5253c; background:#fae9ec; }
+.serviceAccent { color:#a94a0b; font-weight:600; }
+:global(.dark) .serviceAccent { color:#ffc482; }

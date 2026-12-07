@@ -74,3 +74,40 @@ export function sumHomeDateScope(scope: HomeDateScope, rows: {payment_date: stri
   return { total: total / 100, trend: [...periods].sort(([a], [b]) => a.localeCompare(b))
     .map(([key, amount]) => ({ key, amount: amount / 100 })) };
 }
+
+const toIsoDay = (date: Date) => date.toISOString().slice(0, 10);
+
+export function previousHomeDateScope(scope: HomeDateScope, today: string): HomeDateScope | null {
+  if (!validHomeDateScope(scope, today)) return null;
+  const start = new Date(parseDay(scope.from));
+  const end = new Date(parseDay(scope.to));
+  if (start.getUTCDate() === 1 && start.getUTCMonth() === end.getUTCMonth()
+    && start.getUTCFullYear() === end.getUTCFullYear()) {
+    const priorStart = new Date(start);
+    priorStart.setUTCMonth(priorStart.getUTCMonth() - 1, 1);
+    const priorEnd = new Date(start);
+    priorEnd.setUTCDate(0);
+    const endOfMonth = new Date(start);
+    endOfMonth.setUTCMonth(endOfMonth.getUTCMonth() + 1, 0);
+    if (end.getUTCDate() !== endOfMonth.getUTCDate()) {
+      priorEnd.setUTCDate(Math.min(priorEnd.getUTCDate(), end.getUTCDate()));
+    }
+    return { from: toIsoDay(priorStart), to: toIsoDay(priorEnd) };
+  }
+  const count = (Number(end) - Number(start)) / daySize + 1;
+  const prior = { from: toIsoDay(new Date(Number(start) - count * daySize)), to: toIsoDay(new Date(Number(start) - daySize)) };
+  return validHomeDateScope(prior, today) ? prior : null;
+}
+
+export function describeHomeCollectionChange(current: number, previous: number) {
+  const now = Math.round(current * 100);
+  const then = Math.round(previous * 100);
+  const change = now - then;
+  if (![now, then, change].every(Number.isSafeInteger)) return null;
+  return {
+    direction: change > 0 ? "up" : change < 0 ? "down" : "unchanged",
+    amount: change / 100,
+    // A zero or negative starting total does not make a meaningful percentage.
+    percent: then > 0 ? (change / then) * 100 : null,
+  } as const;
+}
