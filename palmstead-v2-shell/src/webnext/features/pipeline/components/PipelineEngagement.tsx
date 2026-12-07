@@ -50,7 +50,7 @@ function CallTrend({ title, periods, status, annual=false }: {
 
 export function PipelineEngagement({leadRows,activity,visits,payments,states,scope,onRetry,filter,visitsHref,cashMismatch}:{
   leadRows:Lead[];activity:ActivityLogEntry[];visits:SiteVisit[];payments:Payment[];
-  states:Record<"register"|"calls"|"visits"|"cash",EvidenceStatus>;scope?:string;onRetry:()=>void;filter:PeriodFilter;visitsHref:string;cashMismatch:boolean;
+  states:Record<"register"|"calls"|"visits"|"cash",EvidenceStatus>;scope?:string;onRetry:()=>void;filter:PeriodFilter;visitsHref?:string;cashMismatch:boolean;
 }) {
   const {metrics,drilldown,activityDates} = useEngagementDashboard(leadRows,activity,visits,payments,filter);
   const selectedRange=periodToRange(filter);
@@ -110,7 +110,7 @@ export function PipelineEngagement({leadRows,activity,visits,payments,states,sco
       <CallTrend title={`Calls by month · ${filter.year}`} periods={metrics.monthChart} status={states.calls} annual/>
     </div>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {primary.map(tile=>tile.key==="siteVisitsInPeriod" && state(tile)==="ready" ? <Link key={tile.key} href={visitsHref} className="flex min-w-0 flex-col gap-3 rounded-xl border border-teal-500/25 bg-teal-500/5 p-3 text-left hover:bg-teal-500/10 sm:p-4"><span className="flex justify-between text-teal-700 dark:text-teal-300"><CalendarDays size={16} aria-hidden="true"/><ArrowUpRight size={15} aria-hidden="true"/></span><span className="text-xs font-medium text-muted-foreground">{tile.label}</span><strong className="text-xl font-semibold tabular-nums sm:text-2xl">{tile.value}</strong></Link> : <button type="button" key={tile.key} disabled={state(tile)!=="ready"} onClick={()=>setOpen(tile.key)}
+      {primary.map(tile=>tile.key==="siteVisitsInPeriod" && visitsHref && state(tile)==="ready" ? <Link key={tile.key} href={visitsHref} className="flex min-w-0 flex-col gap-3 rounded-xl border border-teal-500/25 bg-teal-500/5 p-3 text-left hover:bg-teal-500/10 sm:p-4"><span className="flex justify-between text-teal-700 dark:text-teal-300"><CalendarDays size={16} aria-hidden="true"/><ArrowUpRight size={15} aria-hidden="true"/></span><span className="text-xs font-medium text-muted-foreground">{tile.label}</span><strong className="text-xl font-semibold tabular-nums sm:text-2xl">{tile.value}</strong></Link> : <button type="button" key={tile.key} disabled={state(tile)!=="ready"} onClick={()=>setOpen(tile.key)}
         className={`group flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 text-left text-card-foreground transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:hover:bg-card motion-reduce:transition-none sm:p-4 ${accents[tile.key as keyof typeof accents]}`}>
         <span className="flex w-full items-center justify-between gap-1">
           {tile.icon&&<tile.icon aria-hidden="true" className="size-4 shrink-0"/>}
