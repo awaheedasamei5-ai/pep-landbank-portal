@@ -18,9 +18,9 @@ export function PipelineEngagement({leadRows,activity,visits,payments,states,sco
   leadRows:Lead[];activity:ActivityLogEntry[];visits:SiteVisit[];payments:Payment[];
   states:Record<"register"|"calls"|"visits"|"cash",EvidenceStatus>;scope?:string;onRetry:()=>void;filter:PeriodFilter;visitsHref?:string;cashMismatch:boolean;
 }) {
-  const {metrics,drilldown,activityDates} = useEngagementDashboard(leadRows,activity,visits,payments,filter);
+  const {metrics,drilldown,callDates} = useEngagementDashboard(leadRows,activity,visits,payments,filter);
   const selectedRange=periodToRange(filter);
-  const rangedDates=filter.granularity==='custom'?filterDatesInRange(activityDates,selectedRange):[];
+  const rangedDates=filter.granularity==='custom'?filterDatesInRange(callDates,selectedRange):[];
   const datedSeries=filter.granularity!=='custom'?metrics.dayChart:
     Date.parse(selectedRange.to)-Date.parse(selectedRange.from)>366*864e5?bucketByYear(rangedDates):bucketByWeek(rangedDates,selectedRange);
   const [open,setOpen]=useState<EngagementDrillDownKey|null>(null);
