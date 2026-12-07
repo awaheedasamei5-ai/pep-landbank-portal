@@ -12,9 +12,9 @@ interface PipelineOverviewProps {
   siteVisits: number | null;
   loading: boolean;
   scopeLabel?: string;
-  periodControl: ReactNode;
-  visitsHref: string;
-  cohort: boolean;
+  periodControl?: ReactNode;
+  visitsHref?: string;
+  cohort?: boolean;
 }
 
 export function PipelineOverview({ kpis, siteVisits, loading, scopeLabel, periodControl, visitsHref, cohort }: PipelineOverviewProps) {
@@ -25,15 +25,16 @@ export function PipelineOverview({ kpis, siteVisits, loading, scopeLabel, period
     { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance', tone: 'border-amber-500/25 bg-amber-500/5' },
     { label: 'Fully paid', amount: kpis?.fullyPaid, note: 'Clients who paid in full', count: true, tone: 'border-violet-500/25 bg-violet-500/5' },
   ];
+  const overviewTitle = periodControl ? 'Pipeline financial overview' : 'Pipeline snapshot';
   const signals = [
-    { label: 'Attended site visits', value: siteVisits, href: visitsHref },
+    { label: visitsHref ? 'Attended site visits' : 'Site visits', value: siteVisits, href: visitsHref },
     { label: 'High priority', value: kpis?.highPriority },
     { label: 'Allocation ready', value: kpis?.allocationReady },
   ];
-  return <section aria-label="Pipeline financial overview" aria-busy={loading} className="min-w-0 space-y-3">
+  return <section aria-label={overviewTitle} aria-busy={loading} className="min-w-0 space-y-3">
     <div>
-      <h2 className="text-lg font-semibold tracking-tight">Pipeline financial overview</h2>
-      <p className="text-sm text-muted-foreground">{scopeLabel && <>{scopeLabel} · </>}{loading ? 'Loading figures…' : kpis ? cohort ? 'Current balances for leads added in the selected period' : 'Current balances for all leads in this pipeline' : 'Figures unavailable'}</p>
+      <h2 className="text-lg font-semibold tracking-tight">{overviewTitle}</h2>
+      <p className="text-sm text-muted-foreground">{scopeLabel && <>{scopeLabel} · </>}{loading ? 'Loading figures…' : kpis ? cohort ? 'Current balances for leads added in the selected period' : periodControl ? 'Current balances for all leads in this pipeline' : 'Current pipeline totals' : 'Figures unavailable'}</p>
     </div>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {metrics.map(({ label, amount, note, tone, count }) => <Card key={label} className={`min-w-0 gap-2 shadow-none ${tone}`}>
