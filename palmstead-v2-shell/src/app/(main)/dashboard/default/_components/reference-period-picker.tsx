@@ -13,9 +13,11 @@ export function ReferencePeriodPicker() {
   const picker = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useState(false);
   const isCurrent = value.from === date.slice(0,7) + "-01" && value.to === date;
-  function apply(scope: HomeDateScope, clear = false) {
+  function apply(scope: HomeDateScope, clear = false, preset?: "year") {
     if (!validHomeDateScope(scope,date)) { setError(true); return; }
     const next = new URLSearchParams(params.toString());
+    if (preset) next.set("period", preset);
+    else next.delete("period");
     if (clear) { next.delete("from"); next.delete("to"); }
     else { next.set("from", scope.from); next.set("to",scope.to); }
     window.history.pushState(null, "", "/dashboard/default" + (next.size ? "?" + next.toString() : ""));
@@ -46,7 +48,7 @@ export function ReferencePeriodPicker() {
         <label>Month <input type="month" name="month" max={date.slice(0,7)} required defaultValue={value.from.slice(0,7)} /></label>
         <button type="submit">Apply month</button>
       </form>
-      <form onSubmit={(e) => { e.preventDefault(); const year = String(new FormData(e.currentTarget).get("year") ?? ""); apply({from:`${year}-01-01`,to:year===date.slice(0,4)?date:`${year}-12-31`}); }}>
+      <form onSubmit={(e) => { e.preventDefault(); const year = String(new FormData(e.currentTarget).get("year") ?? ""); apply({from:`${year}-01-01`,to:year===date.slice(0,4)?date:`${year}-12-31`},false,"year"); }}>
         <label>Year <input inputMode="numeric" type="number" name="year" min="1900" max={date.slice(0,4)} defaultValue={value.from.slice(0,4)} required /></label>
         <button type="submit">Apply year</button>
       </form>

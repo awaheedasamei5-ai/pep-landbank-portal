@@ -77,10 +77,22 @@ export function sumHomeDateScope(scope: HomeDateScope, rows: {payment_date: stri
 
 const toIsoDay = (date: Date) => date.toISOString().slice(0, 10);
 
-export function previousHomeDateScope(scope: HomeDateScope, today: string): HomeDateScope | null {
+export function previousHomeDateScope(scope: HomeDateScope, today: string, preset?: string | null): HomeDateScope | null {
   if (!validHomeDateScope(scope, today)) return null;
   const start = new Date(parseDay(scope.from));
   const end = new Date(parseDay(scope.to));
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  if (preset === "year" && sameYear && scope.from.endsWith("-01-01")
+      && (scope.to.endsWith("-12-31") || scope.to === today)) {
+    const year = start.getUTCFullYear() - 1;
+    if (year < 1) return null;
+    const priorStart = new Date(start);
+    priorStart.setUTCFullYear(year, 0, 1);
+    const priorEnd = new Date(end);
+    priorEnd.setUTCFullYear(year, end.getUTCMonth() + 1, 0);
+    priorEnd.setUTCDate(Math.min(priorEnd.getUTCDate(), end.getUTCDate()));
+    return { from: toIsoDay(priorStart), to: toIsoDay(priorEnd) };
+  }
   if (start.getUTCDate() === 1 && start.getUTCMonth() === end.getUTCMonth()
     && start.getUTCFullYear() === end.getUTCFullYear()) {
     const priorStart = new Date(start);

@@ -53,6 +53,7 @@ export function MetricCards() {
                     <Minus size={11} aria-hidden="true" /> <span>No trend yet</span>
                   </span>
                 </div>
+                <small className={reference.metricCaption}>Current total</small>
               </Link>
             </li>
           );

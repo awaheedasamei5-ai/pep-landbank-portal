@@ -13,7 +13,8 @@ export function useReferenceCollections() {
   const isManager = profile?.role === "manager";
   const today = homeGhanaDay();
   const { from, to } = resolveHomeDateScope(params, today);
-  const comparePeriod = previousHomeDateScope({ from, to }, today);
+  const preset = params.get("period");
+  const comparePeriod = previousHomeDateScope({ from, to }, today, preset);
   const staffKey = profile?.key;
   const readPeriod = async ({from, to}: HomeDateScope, signal: AbortSignal) => {
     const read = requireSupabase().from("payments").select("payment_date,amount", {count:"exact"})
@@ -31,5 +32,5 @@ export function useReferenceCollections() {
     enabled: Boolean(staffKey && comparePeriod && query.isSuccess && !query.isPaused),
     queryFn: ({signal}) => readPeriod(comparePeriod!,signal),
   });
-  return {...query, comparison, comparePeriod, from, to, isManager};
+  return {...query, comparison, comparePeriod, preset, from, to, isManager};
 }

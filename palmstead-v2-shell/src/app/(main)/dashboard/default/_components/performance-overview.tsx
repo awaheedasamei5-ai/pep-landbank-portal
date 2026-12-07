@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { describeHomeCollectionChange } from "./reference-period";
 import { useReferenceCollections } from "./use-reference-collections";
 import reference from "./reference-home.module.css";
@@ -31,7 +31,8 @@ function chartBounds(high: number, low: number) {
 }
 
 export function PerformanceOverview() {
-  const { data, isLoading, isError, isPaused, from, to, comparison, comparePeriod, isManager, refetch, isFetching } = useReferenceCollections();
+  const { data, isLoading, isError, isPaused, from, to, comparison, refetch, isFetching } = useReferenceCollections();
+  const [expanded,setExpanded]=useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const verified = isError || isPaused ? undefined : data;
@@ -39,7 +40,7 @@ export function PerformanceOverview() {
   const current = verified?.total;
   const previous = comparison.isSuccess && !comparison.isPaused ? comparison.data?.total : undefined;
   const change = current === undefined || previous === undefined ? null : describeHomeCollectionChange(current,previous);
-  const ChangeIcon = change?.direction === "up" ? ArrowUpRight : change?.direction === "down" ? ArrowDownRight : Minus;
+
   const selectedPoint = trend?.find((point) => point.key === selected) ?? trend?.at(-1);
   const displayPoint = trend?.find((point) => point.key === pointed) ?? selectedPoint;
   const amounts = (trend ?? []).map(({ amount }) => amount);
@@ -49,23 +50,11 @@ export function PerformanceOverview() {
 
   return (
     <section className={`${styles.panel} ${reference.chart}`} aria-labelledby="home-collections-title">
-      <header className={styles.heading}>
-        <div>
-          <h2 id="home-collections-title">Collections trend</h2>
-          <p className={`${styles.amount} ${reference.chartAmount}`}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
-          {current !== undefined && comparePeriod && (
-            <div className={reference.collectionComparison}>
-              {change ? <span className={reference.tileDelta} data-trend={change.direction}>
-                <ChangeIcon size={12} aria-hidden="true" />
-                {change.direction === "unchanged" ? "No change" : change.percent === null
-                  ? `${homeCedi(Math.abs(change.amount))} ${change.direction === "up" ? "higher" : "lower"}`
-                  : trendPercent.format(change.percent / 100)}
-              </span> : <span className={reference.tileDelta}>{comparison.isFetching ? "Comparing…" : "Comparison unavailable"}</span>}
-              <small>vs {bucketLabel(comparePeriod.from)}–{bucketLabel(comparePeriod.to)}</small>
-            </div>
-          )}
-        </div>
-        <p className={styles.period}>{bucketLabel(from)}–{bucketLabel(to)} · {isManager ? "Company-wide" : "Credited to you"}</p>
+      <header className={reference.revenueHead}>
+        <h2 id="home-collections-title">Revenue <small>(Collections)</small></h2>
+        <button type="button" aria-expanded={expanded} aria-controls="home-collections-details" aria-label={expanded?"Hide collection details":"Show collection details"} className={reference.darkArrow} onClick={()=>setExpanded(v=>!v)}>
+          <ArrowUpRight size={17} aria-hidden="true"/>
+        </button>
       </header>
       {isLoading ? <p className={styles.status} role="status">Loading collections…</p> : !trend ? (
         <div className={styles.status} role="status">
@@ -75,10 +64,10 @@ export function PerformanceOverview() {
       ) : (
         <div className={styles.trend}>
           {span > 0 ? (
-            <div className={styles.plot} onPointerLeave={() => setPointed(null)}>
+            <div className={`${styles.plot} ${reference.cleanPlot}`} onPointerLeave={() => setPointed(null)}>
               <div className={styles.axis} aria-hidden="true">{marks.map((value) => <span key={value} data-zero={value === 0} style={{ top: `${level(value)}%` }}>{axisMarks.format(value)}</span>)}</div>
               <div className={styles.guides} aria-hidden="true">
-                {marks.map((value) => <span key={value} className={value === 0 ? styles.zero : styles.gridline} style={{ top: `${level(value)}%` }} />)}
+                {marks.map((value) => <span key={value} className={value === 0 ? styles.zero : `${styles.gridline} ${reference.dotGrid}`} style={{ top: `${level(value)}%` }} />)}
                 {displayPoint && <span className={styles.guide} style={{ top: `${level(displayPoint.amount)}%` }} />}
               </div>
               <div className={styles.columns} style={{gridTemplateColumns:`repeat(${trend.length}, minmax(1.7rem, 1fr))`}} role="group" aria-label="Select a reporting bucket to inspect approved collections">
@@ -88,12 +77,12 @@ export function PerformanceOverview() {
                     data-highlight={key === displayPoint?.key}
                     onClick={() => {setSelected(key);setPointed(null);}}
                     onPointerEnter={(event) => {if (event.pointerType === "mouse") setPointed(key);}}>
-                    <span className={styles.track} aria-hidden="true">
+                    <span className={`${styles.track} ${reference.cleanTrack}`} aria-hidden="true">
                       <span className={`${styles.bar} ${reference.chartColumn}`} data-current={key === trend.at(-1)?.key} data-negative={amount < 0}
                         style={{ top: `${level(Math.max(0, amount))}%`, height: `${Math.abs(amount) / span * 100}%` }} />
                       {displayPoint?.key === key && <span className={styles.marker} style={{ top: `${level(amount)}%` }} />}
                     </span>
-                    <span className={styles.month}>{bucketLabel(key, true)}</span>
+                    <span className={styles.month} aria-hidden="true">{bucketLabel(key, true)}</span>
                   </button>
                 ))}
               </div>
@@ -105,15 +94,20 @@ export function PerformanceOverview() {
               <strong>{homeCedi(displayPoint.amount)}</strong>
             </p>}
           </div>
-          <details className={styles.values}>
-            <summary>View period amounts</summary>
+          <div className={styles.values} id="home-collections-details" hidden={!expanded}>
+            <p className={reference.collectionDetail}>Approved collections: <strong>{current===undefined?"Unavailable":homeCedi(current)}</strong>
+              {change && <span className={reference.tileDelta} data-trend={change.direction}>
+                {change.direction === "unchanged" ? "No change" : change.percent === null
+                  ? `${homeCedi(Math.abs(change.amount))} ${change.direction === "up" ? "higher" : "lower"}` : trendPercent.format(change.percent/100)}
+              </span>}
+            </p>
             <dl>
               {trend.map(({ key, amount }) => <div key={key}>
                 <dt>{bucketLabel(key)}</dt>
                 <dd>{homeCedi(amount)}</dd>
               </div>)}
             </dl>
-          </details>
+          </div>
         </div>
       )}
     </section>
