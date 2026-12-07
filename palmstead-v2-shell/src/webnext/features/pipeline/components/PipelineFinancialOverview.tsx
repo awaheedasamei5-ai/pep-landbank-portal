@@ -14,10 +14,13 @@ interface PipelineFinancialOverviewProps {
   scopeLabel?: string;
   periodControl?: ReactNode;
   visitsHref?: string;
+  visitsLabel?: string;
+  highPriorityHref?: string;
+  allocationReadyHref?: string;
   cohort?: boolean;
 }
 
-export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabel, periodControl, visitsHref, cohort }: PipelineFinancialOverviewProps) {
+export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabel, periodControl, visitsHref, visitsLabel, highPriorityHref, allocationReadyHref, cohort }: PipelineFinancialOverviewProps) {
   const coverage = kpis ? collectionCoverage(kpis.collected, kpis.pipelineValue) : null;
   const metrics = [
     { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline', tone: 'border-blue-500/25 bg-blue-500/5' },
@@ -27,9 +30,9 @@ export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabe
   ];
   const overviewTitle = periodControl ? 'Pipeline financial overview' : 'Pipeline snapshot';
   const signals = [
-    { label: visitsHref ? 'Attended site visits' : 'Site visits', value: siteVisits, href: visitsHref },
-    { label: 'High priority', value: kpis?.highPriority },
-    { label: 'Allocation ready', value: kpis?.allocationReady },
+    { label: visitsLabel ?? (visitsHref ? 'Attended site visits' : 'Site visits'), value: siteVisits, href: visitsHref },
+    { label: 'High priority', value: kpis?.highPriority, href: highPriorityHref },
+    { label: 'Allocation ready', value: kpis?.allocationReady, href: allocationReadyHref },
   ];
   return <section aria-label={overviewTitle} aria-busy={loading} className="min-w-0 space-y-3">
     <div>
@@ -48,9 +51,9 @@ export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabe
     <Card className="min-w-0 shadow-none">
       <CardContent>
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          {signals.map(({ label, value, href }) => <div key={label} className="min-w-0 border-s ps-3">
-            <dt className="break-words text-xs text-muted-foreground">{href && value!=null
-              ? <Link href={href} className="inline-flex min-h-8 items-center gap-1 font-medium text-primary hover:underline">{label}<ArrowUpRight size={13} aria-hidden="true"/></Link>
+          {signals.map(({ label, value, href }) => <div key={label} className="relative min-w-0 rounded-e border-s ps-3">
+            <dt className="break-words text-xs text-muted-foreground">{href && value != null
+              ? <Link href={href} aria-label={`${label}: ${value.toLocaleString('en-GH')}, view records`} className="inline-flex min-h-8 items-center gap-1 font-medium text-primary hover:underline after:absolute after:inset-0 after:rounded-e focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">{label}<ArrowUpRight size={13} aria-hidden="true"/></Link>
               : label}</dt>
             <dd className="mt-1 text-lg font-semibold tabular-nums">{value == null ? '—' : value.toLocaleString('en-GH')}</dd>
           </div>)}

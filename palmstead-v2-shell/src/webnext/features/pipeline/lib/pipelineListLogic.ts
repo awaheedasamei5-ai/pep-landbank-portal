@@ -1,6 +1,6 @@
 "use client";
 
-import { matchesPipelineBalance } from "@/lib/palmstead/home-drilldown";
+import { matchesPipelineBalance, type PipelineRegisterSignal } from "@/lib/palmstead/home-drilldown";
 import { summarizeRegisterBalances } from "../../../shared/lib/scopedEngagementRead";
 
 import type { Lead, Stage } from '../../../types/domain';
@@ -73,7 +73,9 @@ function paymentStateOf(l: Lead): PaymentStateFilter {
 // state, site-visit state, allocation readiness, source, date range,
 // overdue next action.
 export function filterLeads(leads: Lead[], f: PipelineFilters): Lead[] {
-  const readyIds = new Set(getInsightLists(leads).readyForAllocation.map((l) => l.id));
+  const readyIds = f.allocationReady
+    ? new Set(filterPipelineSignalLeads(leads, 'allocation-ready').map((l) => l.id))
+    : null;
   return leads.filter((l) => {
     if (f.stage && l.stage !== f.stage) return false;
     if (f.priority && (l.priority || 'Low') !== f.priority) return false;
@@ -83,7 +85,7 @@ export function filterLeads(leads: Lead[], f: PipelineFilters): Lead[] {
       if (f.siteVisitState === 'visited' && !visited) return false;
       if (f.siteVisitState === 'not_yet' && visited) return false;
     }
-    if (f.allocationReady) {
+    if (readyIds) {
       const ready = readyIds.has(l.id);
       if (f.allocationReady === 'ready' && !ready) return false;
       if (f.allocationReady === 'not_ready' && ready) return false;
@@ -94,6 +96,13 @@ export function filterLeads(leads: Lead[], f: PipelineFilters): Lead[] {
     if (f.overdueOnly && !isLeadOverdue(l)) return false;
     return true;
   });
+}
+
+// The dashboard count and its filtered register use the same predicate and eligible lead pool.
+export function filterPipelineSignalLeads(leads: Lead[], signal: PipelineRegisterSignal): Lead[] {
+  return signal === 'high-priority'
+    ? leads.filter((lead) => lead.priority === 'High')
+    : getInsightLists(leads).readyForAllocation;
 }
 
 export interface PipelineKpis {
@@ -114,7 +123,7 @@ export function computePipelineKpis(leads: Lead[], siteVisitsCount: number): Pip
     ...summarizeRegisterBalances(leads),
     fullyPaid: leads.filter((l) => matchesPipelineBalance('fully-paid', l.grandTotal, l.amtPaid)).length,
     siteVisits: siteVisitsCount,
-    highPriority: leads.filter((l) => (l.priority || 'Low') === 'High').length,
-    allocationReady: getInsightLists(leads).readyForAllocation.length,
+    highPriority: filterPipelineSignalLeads(leads, 'high-priority').length,
+    allocationReady: filterPipelineSignalLeads(leads, 'allocation-ready').length,
   };
 }

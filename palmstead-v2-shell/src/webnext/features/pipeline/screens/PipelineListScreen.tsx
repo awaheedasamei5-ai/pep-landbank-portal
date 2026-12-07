@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
+import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineRegisterSignal, pipelineStageFilter, type PipelineRegisterSignal } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Archive, Trash2, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
@@ -32,6 +32,7 @@ import {
   STAGE_FUNNEL_ORDER,
   computePipelineKpis,
   filterLeads,
+  filterPipelineSignalLeads,
   type PipelineFilters,
 } from '../lib/pipelineListLogic';
 import { visibleBulkSelection } from '../lib/visibleBulkSelection';
@@ -100,12 +101,14 @@ export function PipelineListScreen() {
   const isMaster = profile?.role === 'manager';
   const basePath = '/dashboard/pipeline';
   const view = searchParams.get('view');
-  const hasDrilldown = Boolean(pipelineStageFilter(searchParams.get('stage'))
+  const signal = pipelineRegisterSignal(searchParams.get('signal'));
+  const hasDrilldown = Boolean(signal || pipelineStageFilter(searchParams.get('stage'))
     || pipelineBalanceFilter(searchParams.get('balance')) || (isMaster && searchParams.get('agent')));
   const dashboardView = location.pathname === basePath && (view === 'dashboard' || (view !== 'register' && !hasDrilldown));
   function showPipelineView(view: 'dashboard' | 'register') {
     const next = new URLSearchParams(searchParams);
     next.set('view', view);
+    if (view === 'dashboard') next.delete('signal');
     setSearchParams(next);
   }
   // Real fix, caught live: the detail route is now nested under this
@@ -138,6 +141,7 @@ export function PipelineListScreen() {
   const reportPeriod = searchParams.get('report');
   const period = useMemo(() => readPipelineReportingPeriod(reportPeriod), [reportPeriod]);
   const leadCohort = searchParams.get('balanceScope') === 'added';
+  const range = useMemo(() => periodToRange(period), [period]);
   const wantedStage = pipelineStageFilter(searchParams.get('stage'));
   const wantedStaff = isMaster ? searchParams.get('agent') ?? '' : '';
   const wantedBalance = pipelineBalanceFilter(searchParams.get('balance'));
@@ -147,23 +151,23 @@ export function PipelineListScreen() {
   // This list remains mounted when the client drawer opens. Only new
   // drill-down parameters reset its filters; drawer navigation carries them.
   // An explicit bare register URL also clears the previous drill-down.
-  const lastDrilldown = useRef({ stage: wantedStage, staff: wantedStaff, balance: wantedBalance });
+  const lastDrilldown = useRef({ stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal });
   useEffect(() => {
     if (hasDetailOpen) return;
-    if (lastDrilldown.current.stage === wantedStage && lastDrilldown.current.staff === wantedStaff && lastDrilldown.current.balance === wantedBalance) return;
+    if (lastDrilldown.current.stage === wantedStage && lastDrilldown.current.staff === wantedStaff && lastDrilldown.current.balance === wantedBalance && lastDrilldown.current.signal === signal) return;
     if (lastDrilldown.current.staff !== wantedStaff) clearBulk();
-    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance };
+    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal };
     setQuery('');
     setFilters({ ...EMPTY_FILTERS, stage: wantedStage });
     setStaffFilter(wantedStaff);
     setBalanceFilter(wantedBalance);
-  }, [hasDetailOpen, lastDrilldown, wantedStage, wantedStaff, wantedBalance]);
+  }, [hasDetailOpen, signal, wantedStage, wantedStaff, wantedBalance]);
   function clearBalanceFilter() {
     setBalanceFilter('');
     const next = new URLSearchParams(searchParams);
     next.delete('balance');
     next.set('view', 'register');
-    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: '' };
+    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: '', signal };
     setSearchParams(next);
   }
   function changeStaffScope(key: string) {
@@ -174,7 +178,7 @@ export function PipelineListScreen() {
     if (key) next.set('agent', key);
     else next.delete('agent');
     // A deliberate scope change should not discard the current search or filters.
-    lastDrilldown.current = { stage: wantedStage, staff: key, balance: wantedBalance };
+    lastDrilldown.current = { stage: wantedStage, staff: key, balance: wantedBalance, signal };
     setStaffFilter(key);
     setSearchParams(next);
   }
@@ -199,6 +203,14 @@ export function PipelineListScreen() {
 
   const byAgent = useMemo(() => (leads ?? []).filter((l) => !isMaster || !staffFilter || l.agent === staffFilter), [leads, isMaster, staffFilter]);
   const all = byAgent;
+  const periodLeads = useMemo(() => leadCohort ? all.filter(lead => inRange(lead.date, range)) : all, [all, leadCohort, range]);
+  function signalHref(metric: PipelineRegisterSignal) {
+    // Start from a clean register so unrelated filters cannot change the card's count.
+    const next = writePipelineReportingPeriod(new URLSearchParams(), period, leadCohort);
+    if (isMaster && staffFilter) next.set('agent', staffFilter);
+    next.set('signal', metric);
+    return basePath + pipelineRegisterSearch(next, isMaster);
+  }
   const engagementLeads = dashboardView && leads ? all : undefined;
   const scopedActivity = useScopedActivity(engagementLeads, workspace);
   const visitsQuery = useScopedVisits(engagementLeads, workspace);
@@ -225,9 +237,10 @@ export function PipelineListScreen() {
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     if (dashboardView || !leads || register.isError || register.isPaused) return [];
-    const searched = q ? all.filter(l => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
+    const registerRows = signal ? filterPipelineSignalLeads(periodLeads, signal) : all;
+    const searched = q ? registerRows.filter(l => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : registerRows;
     return filterLeads(searched, filters).filter(lead => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
-  }, [all, balanceFilter, dashboardView, filters, leads, q, register.isError, register.isPaused]);
+  }, [all, balanceFilter, dashboardView, filters, leads, periodLeads, q, register.isError, register.isPaused, signal]);
   const selectedRows = useMemo(() => visibleBulkSelection(filtered, selected), [filtered, selected]);
 
   // Do not keep or resurrect off-screen selections after a search or filter changes.
@@ -238,16 +251,15 @@ export function PipelineListScreen() {
     setBulkValue('');
   }, [bulkBusy, selected, selectedRows]);
 
-  const range = periodToRange(period);
   const attendedInPeriod = siteVisits?.filter(visit => visit.attended === true && inRange(visit.visitDate, range)).length ?? null;
   const registerTotals = computePipelineKpis(all, 0);
-  const kpis = leadCohort ? computePipelineKpis(all.filter(lead => inRange(lead.date, range)), 0) : registerTotals;
+  const kpis = leadCohort ? computePipelineKpis(periodLeads, 0) : registerTotals;
   const reportingDates = dashboardView ? [range.from, ...scopedActivity.data.map(entry => entry.createdAt),
     ...(siteVisits ?? []).map(visit => visit.visitDate), ...all.map(lead => lead.date)].filter((value):value is string=>typeof value==='string') : [];
   const visitsHref = pipelineVisitsHref(range, isMaster ? staffFilter : undefined);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => k === 'overdueOnly' ? v === true : v !== '').length;
 
-  const registerFiltered = !dashboardView && Boolean(q || activeFilterCount || staffFilter || balanceFilter);
+  const registerFiltered = !dashboardView && Boolean(q || activeFilterCount || staffFilter || balanceFilter || signal);
   const shownCount = dashboardView ? all.length : filtered.length;
   const shownPaidCount = registerFiltered
     ? filtered.filter((lead) => matchesPipelineBalance('fully-paid', lead.grandTotal, lead.amtPaid)).length
@@ -424,7 +436,8 @@ export function PipelineListScreen() {
       </label>}
       </div>
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
-      <PipelineFinancialOverview kpis={leads ? kpis : null} siteVisits={attendedInPeriod}
+      <PipelineFinancialOverview kpis={leads && !register.isError && !register.isPaused ? kpis : null} siteVisits={attendedInPeriod}
+        highPriorityHref={signalHref('high-priority')} allocationReadyHref={signalHref('allocation-ready')}
         loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} cohort={leadCohort} visitsHref={visitsHref}
         periodControl={<PipelineReportingPeriod filter={period} onChange={next => setSearchParams(writePipelineReportingPeriod(searchParams, next, true), { replace: true })}
           dates={reportingDates} cohort={leadCohort} setCohort={active => setSearchParams(writePipelineReportingPeriod(searchParams, period, active), { replace: true })}/>} />
@@ -445,6 +458,16 @@ export function PipelineListScreen() {
       )}
         </>}
       </section>
+      {signal && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
+        <strong>{signal === 'high-priority' ? 'High priority leads' : 'Leads ready for allocation'}</strong>
+        {leadCohort && <span className="text-muted-foreground">Added {range.from} to {range.to}</span>}
+        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={() => {
+          const next = new URLSearchParams(searchParams);
+          next.delete('signal');
+          lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal: '' };
+          setSearchParams(next);
+        }}>Clear dashboard filter</button>
+      </div>}
       {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
         <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
@@ -667,19 +690,21 @@ export function PipelineListScreen() {
                     </td>
                     <td className={styles.td}>{l.priority || 'Low'}</td>
                     <td className={styles.td}>
-                      <button
-                        type="button"
-                        className={`${styles.editIconBtn} ${styles.quoteIcon}`}
-                        title="Download quotation"
-                        aria-label={`Download quotation for ${l.name}`}
-                        disabled={!config || downloadLeadQuotation.isPending}
-                        onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
-                      >
-                        <span aria-hidden="true" className="grid size-4 place-items-center rounded-[3px] border border-current text-[11px] leading-none font-semibold">₵</span>
-                      </button>
-                      <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
-                        <Pencil className="size-4" aria-hidden="true" />
-                      </button>
+                      <div className={styles.rowActions}>
+                        <button
+                          type="button"
+                          className={styles.editIconBtn}
+                          title="Download quotation"
+                          aria-label={`Download quotation for ${l.name}`}
+                          disabled={!config || downloadLeadQuotation.isPending}
+                          onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
+                        >
+                          <span aria-hidden="true" className="grid size-4 place-items-center rounded-[3px] border border-current text-[11px] leading-none font-semibold">₵</span>
+                        </button>
+                        <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
+                          <Pencil className="size-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

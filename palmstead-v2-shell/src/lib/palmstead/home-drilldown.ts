@@ -2,6 +2,7 @@ const pipeline = "/dashboard/pipeline";
 const stages = ["1", "2A", "2B", "3", "4", "Lost"] as const;
 export type DrilldownStage = (typeof stages)[number];
 type BalanceFilter = "fully-paid" | "outstanding" | "";
+export type PipelineRegisterSignal = "high-priority" | "allocation-ready";
 export type HomeMetric = Exclude<BalanceFilter, ""> | "leads" | "complaints";
 
 export function homeMetricHref(metric: HomeMetric): string {
@@ -38,6 +39,10 @@ export function pipelineDrilldownSearch(search: Pick<URLSearchParams, "get">, is
   return next.size ? `?${next}` : "";
 }
 
+export function pipelineRegisterSignal(value: string | null): PipelineRegisterSignal | "" {
+  return value === "high-priority" || value === "allocation-ready" ? value : "";
+}
+
 export function matchesPipelineBalance(filter: BalanceFilter, total: number, paid: number): boolean {
   if (!filter) return true;
   return filter === "fully-paid" ? total > 0 && paid >= total : total > paid;
@@ -50,6 +55,15 @@ export function complaintRecordHref(id: string): string {
 /** Keep the client register selected when a Pipeline detail closes. */
 export function pipelineRegisterSearch(search: Pick<URLSearchParams, "get">, isManager: boolean): string {
   const next = new URLSearchParams(pipelineDrilldownSearch(search, isManager));
+  const signal = pipelineRegisterSignal(search.get("signal"));
+  if (signal) {
+    next.set("signal", signal);
+    const report = search.get("report");
+    if (report && /^\d{4}(?:-\d{2}(?:-\d{2}\.\.\d{4}-\d{2}-\d{2})?)?$/.test(report)) {
+      next.set("report", report);
+      if (search.get("balanceScope") === "added") next.set("balanceScope", "added");
+    }
+  }
   next.set("view", "register");
   return `?${next}`;
 }
