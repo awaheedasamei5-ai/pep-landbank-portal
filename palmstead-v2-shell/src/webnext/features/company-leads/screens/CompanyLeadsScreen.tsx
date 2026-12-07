@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Archive, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, SlidersHorizontal, Upload, UserPlus } from 'lucide-react';
+import { Archive, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, Upload, UserPlus } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipelineRegisterSearch } from '../../pipeline/components/PipelineRegisterSearch';
 import { useClientRegisterNavigation } from '../../pipeline/hooks/useClientRegisterNavigation';
@@ -243,9 +243,6 @@ export function CompanyLeadsScreen() {
           </button>}
           <button type="button" className={styles.addBtn} disabled={downloadCompanyLeads.isPending} onClick={() => downloadCompanyLeads.mutate()}>
             <Download className="size-4" aria-hidden="true" /> Export workbook
-          </button>
-          <button type="button" className={styles.addBtn} aria-expanded={showFilters} aria-controls="company-leads-filters" onClick={() => setShowFilters((value) => !value)}>
-            <SlidersHorizontal className="size-4" aria-hidden="true" /> Register filters
           </button>
           {canManage && <button type="button" className={styles.addBtn} aria-expanded={showArchive} aria-controls="company-leads-archive" onClick={() => setShowArchive((value) => !value)}>
             <Archive className="size-4" aria-hidden="true" /> Archive leads

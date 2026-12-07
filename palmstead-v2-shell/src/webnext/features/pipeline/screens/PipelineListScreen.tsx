@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineRegisterSignal, pipelineStageFilter, type PipelineRegisterSignal } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Archive, Trash2, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
+import { Archive, Trash2, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipelineReportingPeriod } from '../components/PipelineReportingPeriod';
 import { inRange, periodToRange } from '../../../shared/lib/engagementPeriod';
@@ -189,10 +189,9 @@ export function PipelineListScreen() {
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showArchiveTools, setShowArchiveTools] = useState(false);
-  function openRegisterTools(tool: 'filters' | 'archive') {
+  function toggleArchiveTools() {
     if (hasDetailOpen) return;
-    if (tool === 'filters') setShowFilters(active => dashboardView || !active);
-    else setShowArchiveTools(active => dashboardView || !active);
+    setShowArchiveTools(active => dashboardView || !active);
     if (dashboardView) showPipelineView('register');
   }
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -386,12 +385,8 @@ export function PipelineListScreen() {
             onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}>
             <Download className="size-4" aria-hidden="true" /> Export workbook
           </button>
-          <button type="button" className={styles.addBtn} disabled={hasDetailOpen} aria-expanded={!dashboardView && showFilters}
-            aria-controls="pipeline-register-filters" onClick={() => openRegisterTools('filters')}>
-            <SlidersHorizontal className="size-4" aria-hidden="true" /> Register filters
-          </button>
           <button type="button" className={styles.addBtn} disabled={hasDetailOpen} aria-expanded={!dashboardView && showArchiveTools}
-            aria-controls="pipeline-archive-tools" onClick={() => openRegisterTools('archive')}>
+            aria-controls="pipeline-archive-tools" onClick={toggleArchiveTools}>
             <Archive className="size-4" aria-hidden="true" /> Archive leads
           </button>
         </div>
