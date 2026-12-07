@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
-import { ArrowUpRight, Check, MapPin } from "lucide-react";
+import { ArrowUpRight, CalendarDays, MapPin } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
@@ -10,8 +10,7 @@ import { useSiteVisits } from "@/webnext/features/site-visits/hooks/useSiteVisit
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
 import { homeGhanaDay } from "./reference-period";
-import { ReferenceWave } from "./reference-wave";
-import reference from "./reference-home.module.css";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
 function nextWeek(start:string) {
   const date=new Date(start+"T00:00:00Z");
@@ -38,21 +37,30 @@ export function WorkspaceHome() {
   const taskCount=schedule.isSuccess?(schedule.data??[]).filter(item=>item.status==="open").length:null;
   const visitCount=visits.isSuccess?(visits.data??[]).filter(v=>!v.deletedAt&&v.visitDate>=start&&v.visitDate<=until&&v.status.toLowerCase()!=="cancelled").length:null;
   const tiles=[
-    { ready:canViewSchedule, id:"tasks", title:"Today and next", icon:Check, value:taskCount, href:"/dashboard/operations?view=schedule", action:"View schedule", error:schedule.isError },
-    { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"View site visits", error:visits.isError },
+    { ready:canViewSchedule, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
+    { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
   ];
-  return <>{tiles.filter(t=>t.ready).map(({id,title,icon:Icon,value,href,action,error})=>(
-    <section key={id} className={reference.compactService} aria-labelledby={`home-service-${id}`}>
-      {id==="visits"&&<ReferenceWave />}
-      <span className={reference.serviceIcon}><Icon size={18} aria-hidden="true"/></span>
-      <div className={reference.compactServiceBody}>
-        <p className={reference.serviceMeasure}><strong data-ready={value!==null||undefined}>{value===null?"—":value}</strong>
-          <span id={`home-service-${id}`} className="sr-only">{title}</span><span>{id==="tasks"?(value===1?"task":"tasks"):(value===1?"site visit":"site visits")}</span></p>
-        {error?<p role="status" className={reference.serviceFoot}>Couldn’t load the count</p>:
-          <Link href={href} className={reference.serviceFoot}>
-            <span className={reference.serviceAccent}>{action.split(" ")[0]}</span> {action.split(" ").slice(1).join(" ")} <ArrowUpRight size={13} aria-hidden="true"/>
-          </Link>}
-      </div>
-    </section>
+  return <>{tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
+    <Card key={id} aria-labelledby={`home-service-${id}`} className="min-w-0 gap-3 border shadow-none">
+      <CardHeader className="px-4">
+        <CardTitle id={`home-service-${id}`} className="flex items-center gap-2 text-sm font-medium">
+          <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-muted/40 text-muted-foreground"><Icon size={16} aria-hidden="true" /></span>
+          {title}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-4">
+        {error ? <p role="status" className="text-sm text-muted-foreground">Count unavailable</p> :
+          value===null ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> :
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <strong className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{value}</strong>
+            <span className="text-sm text-muted-foreground">{id==="tasks" ? (value===1?"upcoming task":"upcoming tasks") : (value===1?"upcoming visit":"upcoming visits")}</span>
+          </p>}
+      </CardContent>
+      <CardFooter className="mt-auto border-t px-4">
+        <Link href={href} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-sm text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          {action}<ArrowUpRight size={15} aria-hidden="true" />
+        </Link>
+      </CardFooter>
+    </Card>
   ))}</>;
 }

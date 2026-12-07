@@ -16,6 +16,7 @@ import { useReferenceCollections } from "../use-reference-collections";
 import { describeHomeCollectionChange } from "../reference-period";
 import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
+import { BannerOverview } from "../banner-overview";
 import { PageHeader } from "./page-header";
 import { StatCard, type HomeStat } from "./stat-card";
 import { RevenueAreaChart } from "./revenue-area-chart";
@@ -140,7 +141,8 @@ export function OrbynHome() {
         <RevenuePanel/>
         <PipelinePanel manager={manager}/>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2"><WorkspaceHome/></div>
+      <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2"><WorkspaceHome/></section>
+      {profile?.key && profile.active===true && <BannerOverview/>}
     </div>
   </main>;
 }
