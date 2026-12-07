@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, CalendarDays, ChartNoAxesCombined, LayoutDashboard, UserPlus } from "lucide-react";
+import { Bell, CalendarDays, ChartNoAxesCombined, LayoutDashboard, Search, Settings2, UserPlus } from "lucide-react";
 import NextLink from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
@@ -9,6 +9,8 @@ import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import styles from "./home-workspace.module.css";
+import reference from "./reference-home.module.css";
+import { ReferencePeriodPicker } from "./reference-period-picker";
 
 const ghanaDate = new Intl.DateTimeFormat("en-GH", { timeZone: "Africa/Accra", weekday: "short", day: "numeric", month: "short" });
 
@@ -20,13 +22,15 @@ function HomeMasthead() {
   const announcements = isManager || access.data?.["announcements.view"] === true;
   const initials = profile?.name?.trim().split(/\s+/).slice(0, 2).map((part) => [...part][0] ?? "").join("").toUpperCase();
   return (
-    <header className={styles.masthead}>
-      <div className={styles.mastheadTitle}>
-        <p className={styles.sectionLabel}>Palmstead workspace</p>
-        <h1>Home</h1>
-        <p className={styles.mastheadDate}>{ghanaDate.format(new Date())} · Ghana</p>
+    <header className={`${styles.masthead} ${reference.masthead}`}>
+      <div className={reference.searchRow}>
+        <h1 className="sr-only">Home</h1>
+        <button type="button" className={reference.searchPill} aria-label="Search Palmstead"
+          onClick={() => window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={17} aria-hidden="true"/><span>Search</span></button>
+        <time className={reference.searchDate}>Today, {ghanaDate.format(new Date())}</time>
       </div>
       <div className={styles.utilities} aria-label="Home tools">
+        <Link href="/dashboard/settings" aria-label="Settings" className={styles.utilityLink}><Settings2 size={17} aria-hidden="true" /></Link>
         {calendar && <Link href="/dashboard/operations?view=schedule" aria-label="Open schedule" className={styles.utilityLink}><CalendarDays size={17} aria-hidden="true" /></Link>}
         {announcements && <Link href="/dashboard/announcements" aria-label="Company announcements" className={styles.utilityLink}><Bell size={17} aria-hidden="true" /></Link>}
         {initials && <span aria-label="Your initials" className={styles.initials}>{initials}</span>}
@@ -48,7 +52,7 @@ export function HomeWorkspace({ overview, sales }: { overview: ReactNode; sales:
   return (
     <div className={styles.workspace}>
       <HomeMasthead />
-      <nav className={styles.navigation} aria-label="Home views">
+      <nav className={`${styles.navigation} ${reference.viewControls}`} aria-label="Home views">
         <div className={styles.navLinks}>
           {sections.map(({ key, title, icon: Icon }) => {
             const next = new URLSearchParams(params.toString());
@@ -73,6 +77,7 @@ export function HomeWorkspace({ overview, sales }: { overview: ReactNode; sales:
             );
           })}
         </div>
+        <ReferencePeriodPicker />
       </nav>
       <div key={active} className={styles.currentView}>
         {active === "overview" ? overview : sales}

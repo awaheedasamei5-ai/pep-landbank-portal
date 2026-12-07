@@ -1,10 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { homeMonthLabel } from "@/lib/palmstead/home-reporting-period";
-import { useOverviewCollections } from "@/lib/palmstead/use-manager-overview";
+import { useReferenceCollections } from "./use-reference-collections";
+import reference from "./reference-home.module.css";
 import styles from "./home-collections-chart.module.css";
 import { homeCedi } from "./home-currency";
+
+function bucketLabel(key: string, short = false) {
+  if (key.length === 4) return key;
+  const date = new Date((key.length === 7 ? key + "-01" : key) + "T00:00:00Z");
+  return new Intl.DateTimeFormat("en-GH", {
+    month: "short", ...(key.length === 7 ? (short ? {} : {year:"numeric"}) : {day:"numeric"}),
+    timeZone: "Africa/Accra",
+  }).format(date);
+}
 
 const axisMarks = new Intl.NumberFormat("en-GH", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -19,31 +28,31 @@ function chartBounds(high: number, low: number) {
 }
 
 export function PerformanceOverview() {
-  const { data, isLoading, isError, isPaused, period, isManager, refetch, isFetching } = useOverviewCollections();
+  const { data, isLoading, isError, isPaused, from, to, isManager, refetch, isFetching } = useReferenceCollections();
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const verified = isError || isPaused ? undefined : data;
   const trend = verified?.trend;
-  const current = verified?.current;
-  const selectedPoint = trend?.find((point) => point.month === selected) ?? trend?.at(-1);
-  const displayPoint = trend?.find((point) => point.month === pointed) ?? selectedPoint;
-  const amounts = (trend ?? []).map(({ collected }) => collected);
+  const current = verified?.total;
+  const selectedPoint = trend?.find((point) => point.key === selected) ?? trend?.at(-1);
+  const displayPoint = trend?.find((point) => point.key === pointed) ?? selectedPoint;
+  const amounts = (trend ?? []).map(({ amount }) => amount);
   const { max, min, marks } = chartBounds(Math.max(0, ...amounts), Math.min(0, ...amounts));
   const span = max - min;
   const level = (amount: number) => span ? (max - amount) / span * 100 : 100;
 
   return (
-    <section className={styles.panel} aria-labelledby="home-collections-title">
+    <section className={`${styles.panel} ${reference.chart}`} aria-labelledby="home-collections-title">
       <header className={styles.heading}>
         <div>
-          <h2 id="home-collections-title">Collected this month</h2>
-          <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
+          <h2 id="home-collections-title">Collections trend</h2>
+          <p className={`${styles.amount} ${reference.chartAmount}`}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
         </div>
-        <p className={styles.period}>{homeMonthLabel(period)} · {isManager ? "Company-wide" : "Credited to you"}</p>
+        <p className={styles.period}>{bucketLabel(from)}–{bucketLabel(to)} · {isManager ? "Company-wide" : "Credited to you"}</p>
       </header>
       {isLoading ? <p className={styles.status} role="status">Loading collections…</p> : !trend ? (
         <div className={styles.status} role="status">
-          <p>{verified?.trend === null ? "This month is verified. The six-month history could not be loaded in full." : "Collections could not be verified."}</p>
+          <p>Collections could not be verified for these dates.</p>
           <button type="button" className={styles.retry} disabled={isFetching || isPaused} onClick={() => void refetch()}>Retry</button>
         </div>
       ) : (
@@ -53,38 +62,38 @@ export function PerformanceOverview() {
               <div className={styles.axis} aria-hidden="true">{marks.map((value) => <span key={value} data-zero={value === 0} style={{ top: `${level(value)}%` }}>{axisMarks.format(value)}</span>)}</div>
               <div className={styles.guides} aria-hidden="true">
                 {marks.map((value) => <span key={value} className={value === 0 ? styles.zero : styles.gridline} style={{ top: `${level(value)}%` }} />)}
-                {displayPoint && <span className={styles.guide} style={{ top: `${level(displayPoint.collected)}%` }} />}
+                {displayPoint && <span className={styles.guide} style={{ top: `${level(displayPoint.amount)}%` }} />}
               </div>
-              <div className={styles.columns} role="group" aria-label="Select a month to inspect approved collections">
-                {trend.map(({ month, collected }) => (
-                  <button key={month} type="button" className={styles.column}
-                    aria-label={`${homeMonthLabel(month)}: ${homeCedi(collected)}`} aria-pressed={month === selectedPoint?.month}
-                    data-highlight={month === displayPoint?.month}
-                    onClick={() => {setSelected(month);setPointed(null);}}
-                    onPointerEnter={(event) => {if (event.pointerType === "mouse") setPointed(month);}}>
+              <div className={styles.columns} style={{gridTemplateColumns:`repeat(${trend.length}, minmax(1.7rem, 1fr))`}} role="group" aria-label="Select a reporting bucket to inspect approved collections">
+                {trend.map(({ key, amount }) => (
+                  <button key={key} type="button" className={styles.column}
+                    aria-label={`${bucketLabel(key)}: ${homeCedi(amount)}`} aria-pressed={key === selectedPoint?.key}
+                    data-highlight={key === displayPoint?.key}
+                    onClick={() => {setSelected(key);setPointed(null);}}
+                    onPointerEnter={(event) => {if (event.pointerType === "mouse") setPointed(key);}}>
                     <span className={styles.track} aria-hidden="true">
-                      <span className={styles.bar} data-current={month === period} data-negative={collected < 0}
-                        style={{ top: `${level(Math.max(0, collected))}%`, height: `${Math.abs(collected) / span * 100}%` }} />
-                      {displayPoint?.month === month && <span className={styles.marker} style={{ top: `${level(collected)}%` }} />}
+                      <span className={`${styles.bar} ${reference.chartColumn}`} data-current={key === trend.at(-1)?.key} data-negative={amount < 0}
+                        style={{ top: `${level(Math.max(0, amount))}%`, height: `${Math.abs(amount) / span * 100}%` }} />
+                      {displayPoint?.key === key && <span className={styles.marker} style={{ top: `${level(amount)}%` }} />}
                     </span>
-                    <span className={styles.month}>{homeMonthLabel(month, true)}</span>
+                    <span className={styles.month}>{bucketLabel(key, true)}</span>
                   </button>
                 ))}
               </div>
             </div>
-          ) : <p className={styles.status}>Approved collections totalled zero in each of these months.</p>}
+          ) : <p className={styles.status}>Approved collections totalled zero in this period.</p>}
           <div className={styles.trendHeading}>
-            {displayPoint && displayPoint.month !== period && span > 0 && <p className={styles.readout}>
-              <span>{homeMonthLabel(displayPoint.month)}</span>
-              <strong>{homeCedi(displayPoint.collected)}</strong>
+            {displayPoint && displayPoint.key !== trend.at(-1)?.key && span > 0 && <p className={styles.readout}>
+              <span>{bucketLabel(displayPoint.key)}</span>
+              <strong>{homeCedi(displayPoint.amount)}</strong>
             </p>}
           </div>
           <details className={styles.values}>
-            <summary>View monthly amounts</summary>
+            <summary>View period amounts</summary>
             <dl>
-              {trend.map(({ month, collected }) => <div key={month}>
-                <dt>{homeMonthLabel(month)}{month === period && <small>So far</small>}</dt>
-                <dd>{homeCedi(collected)}</dd>
+              {trend.map(({ key, amount }) => <div key={key}>
+                <dt>{bucketLabel(key)}</dt>
+                <dd>{homeCedi(amount)}</dd>
               </div>)}
             </dl>
           </details>

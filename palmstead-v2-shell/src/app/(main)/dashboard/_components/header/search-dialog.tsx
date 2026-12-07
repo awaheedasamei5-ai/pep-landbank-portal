@@ -118,8 +118,13 @@ export function SearchDialog() {
         setOpen((prev) => !prev);
       }
     };
+    const fromHome = () => setOpen(true);
     document.addEventListener("keydown", down);
-    return () => document.removeEventListener("keydown", down);
+    window.addEventListener("palmstead:open-global-search", fromHome);
+    return () => {
+      document.removeEventListener("keydown", down);
+      window.removeEventListener("palmstead:open-global-search", fromHome);
+    };
   }, []);
 
   const handleOpenChange = (value: boolean) => {
