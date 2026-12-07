@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, CalendarDays, ChartNoAxesColumnIncreasing, CircleDollarSign, PhoneCall, Route } from "lucide-react";
+import { ArrowUpRight, CalendarDays, ChartNoAxesColumnIncreasing, Wallet, PhoneCall, Route } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useEngagementDashboard, type EngagementDrillDownKey } from "../../../shared/hooks/useEngagementDashboard";
 import { periodToRange } from "../../../shared/lib/engagementPeriod";
@@ -24,7 +24,7 @@ function CallBars({ title, periods, status, annual=false }: {
       <>
         <div aria-hidden="true" className="flex h-32 items-end gap-1 border-b px-1 [background:repeating-linear-gradient(to_top,transparent_0,transparent_calc(25%-1px),var(--border)_25%)] sm:gap-2">
           {periods.map((p,i)=><span key={i} className="flex h-full min-w-0 flex-1 items-end" title={`${p.label}: ${p.count} calls`}>
-            <span className={`w-full rounded-t-sm ${annual?"bg-chart-2":"bg-chart-1"}`} style={{height:`${100*p.count/peak}%`}}/>
+            <span className={`w-full rounded-t-sm ${annual?"bg-teal-600 dark:bg-teal-400":"bg-blue-600 dark:bg-blue-400"}`} style={{height:`${100*p.count/peak}%`}}/>
           </span>)}
         </div>
         <div aria-hidden="true" className="flex justify-between gap-2 pt-2 text-xs text-muted-foreground"><span>{periods[0]?.label}</span><span>{periods.at(-1)?.label}</span></div>
@@ -52,8 +52,14 @@ export function PipelineEngagement({leadRows,activity,visits,payments,states,sco
     {key:"callsLogged",label:"Calls logged",value:String(metrics.callsLogged),source:"calls",icon:PhoneCall},
     {key:"siteVisitsInPeriod",label:"Confirmed site visits",value:String(metrics.siteVisitsInPeriod),source:"visits",icon:CalendarDays},
     {key:"openFollowUpsDue",label:"Follow-ups due",value:String(metrics.openFollowUpsDue),source:"calls",icon:Route},
-    {key:"cashInPeriod",label:"Approved collections",value:ghs(metrics.cashInPeriod),source:"cash",icon:CircleDollarSign},
+    {key:"cashInPeriod",label:"Approved collections",value:ghs(metrics.cashInPeriod),source:"cash",icon:Wallet},
   ];
+  const accents = {
+    callsLogged: "border-blue-500/20 bg-blue-500/5 text-blue-700 dark:text-blue-300",
+    siteVisitsInPeriod: "border-teal-500/20 bg-teal-500/5 text-teal-700 dark:text-teal-300",
+    openFollowUpsDue: "border-amber-500/20 bg-amber-500/5 text-amber-800 dark:text-amber-300",
+    cashInPeriod: "border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300",
+  } as const;
   const secondary:Tile[]=[
     {key:"avgCallsPerActiveDay",label:"Avg. calls / active day",value:metrics.avgCallsPerActiveDay.toFixed(1),source:"calls"},
     {key:"callDaysInPeriod",label:"Active call days",value:String(metrics.callDaysInPeriod),source:"calls"},
@@ -79,8 +85,8 @@ export function PipelineEngagement({leadRows,activity,visits,payments,states,sco
     </header>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {primary.map(tile=><button type="button" key={tile.key} disabled={state(tile)!=="ready"} onClick={()=>setOpen(tile.key)}
-        className="group flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 text-left text-card-foreground transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:hover:bg-card motion-reduce:transition-none sm:p-4">
-        <span className="flex w-full items-center justify-between gap-1 text-muted-foreground">
+        className={`group flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 text-left text-card-foreground transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:hover:bg-card motion-reduce:transition-none sm:p-4 ${accents[tile.key as keyof typeof accents]}`}>
+        <span className="flex w-full items-center justify-between gap-1">
           {tile.icon&&<tile.icon aria-hidden="true" className="size-4 shrink-0"/>}
           {state(tile)==="ready"&&<ArrowUpRight aria-hidden="true" size={15}/>}
         </span>

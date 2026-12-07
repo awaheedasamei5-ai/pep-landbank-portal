@@ -14,10 +14,10 @@ interface PipelineOverviewProps {
 export function PipelineOverview({ kpis, siteVisits, loading, scopeLabel }: PipelineOverviewProps) {
   const coverage = kpis ? collectionCoverage(kpis.collected, kpis.pipelineValue) : null;
   const metrics = [
-    { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline', emphasis: true },
-    { label: 'Paid on lead records', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Payment amounts recorded on leads' },
-    { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance' },
-    { label: 'Fully paid', amount: kpis?.fullyPaid, note: 'Clients who paid in full', count: true },
+    { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline', tone: 'border-blue-500/25 bg-blue-500/5' },
+    { label: 'Paid on lead records', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Payment amounts recorded on leads', tone: 'border-emerald-500/25 bg-emerald-500/5' },
+    { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance', tone: 'border-amber-500/25 bg-amber-500/5' },
+    { label: 'Fully paid', amount: kpis?.fullyPaid, note: 'Clients who paid in full', count: true, tone: 'border-violet-500/25 bg-violet-500/5' },
   ];
   const signals = [
     { label: 'Site visits', value: siteVisits },
@@ -30,7 +30,7 @@ export function PipelineOverview({ kpis, siteVisits, loading, scopeLabel }: Pipe
       <p className="text-sm text-muted-foreground">{scopeLabel && <>{scopeLabel} · </>}{loading ? 'Loading figures…' : kpis ? 'Current pipeline totals' : 'Figures unavailable'}</p>
     </div>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {metrics.map(({ label, amount, note, emphasis, count }) => <Card key={label} className={`min-w-0 gap-2 shadow-none ${emphasis?'border-primary/25 bg-muted/50':''}`}>
+      {metrics.map(({ label, amount, note, tone, count }) => <Card key={label} className={`min-w-0 gap-2 shadow-none ${tone}`}>
         <CardHeader><CardDescription>{label}</CardDescription><CardTitle className="break-words text-xl font-semibold tracking-tight tabular-nums">
           {amount == null ? '—' : count ? amount.toLocaleString('en-GH') : <><span className="text-xs font-medium text-muted-foreground">GH₵</span>{' '}{formatPipelineAmount(amount)}</>}
         </CardTitle></CardHeader>

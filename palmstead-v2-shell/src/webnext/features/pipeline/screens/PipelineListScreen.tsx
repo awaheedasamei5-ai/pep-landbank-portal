@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
+import { Archive, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { OrbynDealsBoard } from '../components/OrbynDealsBoard';
 import { PipelineOverview } from '../components/PipelineOverview';
@@ -175,6 +175,13 @@ export function PipelineListScreen() {
     : 'All staff and company leads';
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showArchiveTools, setShowArchiveTools] = useState(false);
+  function openRegisterTools(tool: 'filters' | 'archive') {
+    if (hasDetailOpen) return;
+    if (tool === 'filters') setShowFilters(active => dashboardView || !active);
+    else setShowArchiveTools(active => dashboardView || !active);
+    if (dashboardView) showPipelineView('register');
+  }
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkMode, setBulkMode] = useState<'assign' | 'tag' | 'archive' | null>(null);
   const [bulkValue, setBulkValue] = useState('');
@@ -211,7 +218,7 @@ export function PipelineListScreen() {
 
   const staffedVisits = siteVisits ?? [];
   const kpis = computePipelineKpis(all, staffedVisits.length);
-  const activeFilterCount = Object.entries(filters).filter(([k, v]) => k !== 'overdueOnly' && v !== '').length;
+  const activeFilterCount = Object.entries(filters).filter(([k, v]) => k === 'overdueOnly' ? v === true : v !== '').length;
 
   const registerFiltered = !dashboardView && Boolean(q || activeFilterCount || staffFilter || balanceFilter);
   const shownCount = dashboardView ? all.length : filtered.length;
@@ -326,6 +333,43 @@ export function PipelineListScreen() {
   // whole app (see ClientDatabaseScreen's identical structure); fixing it
   // here and only here, applied everywhere this pattern is used, is the
   // actual ask -- not a one-off patch.
+  const pipelineTools = (
+    <section aria-label="Pipeline tools" className="mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath + '?view=register' } })}>+ Add lead</button>
+          <button type="button" className={styles.addBtn} aria-expanded={showImport} aria-controls="pipeline-import-tools" onClick={() => setShowImport(value => !value)}>
+            <Upload className="size-4" aria-hidden="true" /> Import workbook
+          </button>
+          <button type="button" className={styles.addBtn} disabled={!profile || (isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending)}
+            onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}>
+            <Download className="size-4" aria-hidden="true" /> Export workbook
+          </button>
+          <button type="button" className={styles.addBtn} disabled={hasDetailOpen} aria-expanded={!dashboardView && showFilters}
+            aria-controls="pipeline-register-filters" onClick={() => openRegisterTools('filters')}>
+            <SlidersHorizontal className="size-4" aria-hidden="true" /> Register filters
+          </button>
+          <button type="button" className={styles.addBtn} disabled={hasDetailOpen} aria-expanded={!dashboardView && showArchiveTools}
+            aria-controls="pipeline-archive-tools" onClick={() => openRegisterTools('archive')}>
+            <Archive className="size-4" aria-hidden="true" /> Archive tools
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-1">
+          <button type="button" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => navigate('/dashboard/pipeline/calls')}>
+            <Phone className="size-4" aria-hidden="true" /> Call Log
+          </button>
+          <button type="button" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => navigate('/dashboard/pipeline/analytics')}>
+            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
+          </button>
+          <button type="button" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => navigate('/dashboard/pipeline/reports')}>
+            <FileText className="size-4" aria-hidden="true" /> Sales report
+          </button>
+        </div>
+        <div id="pipeline-import-tools" hidden={!showImport}>{showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}</div>
+        {downloadAgentPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadAgentPipeline.error, 'Could not build the export.')}</p>}
+        {downloadMasterPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadMasterPipeline.error, 'Could not build the export.')}</p>}
+      </section>
+  );
+
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
     <div className={`${styles.wrap} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
@@ -334,54 +378,11 @@ export function PipelineListScreen() {
           <h1 className={styles.title}>{isMaster ? 'Master Pipeline' : 'My pipeline'}</h1>
           <p className={styles.sub}>{registerSubtitle}</p>
         </div>
-        <div className={styles.headActions}>
-          {/* Real gap the user caught live: this screen used to only offer
-              a plain CSV export, with no counterpart to Master Pipeline's
-              full canonical-workbook export+import round trip on Reports.
-              Same buildCanonicalPipelineWorkbook this agent's own data
-              already flows through there (via useDownloadAgentPipeline,
-              called here with the signed-in agent's own key/name) --
-              matching column set, Lead ID and all, so a file round-tripped
-              here can also be read back in by the Import panel below.
-              Master mode swaps in the company-wide counterparts of both
-              (useDownloadMasterPipeline / PipelineImportCard) -- the same
-              two components Reports already used, not new ones. */}
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/calls')}>
-            <Phone className="size-4" aria-hidden="true" /> Call Log
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/analytics')}>
-            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/reports')}>
-            <FileText className="size-4" aria-hidden="true" /> Sales report
-          </button>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            title={isMaster ? 'Export Master Pipeline (.xlsx)' : 'Export my pipeline (.xlsx)'}
-            disabled={isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending}
-            onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}
-          >
-            <Download className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.iconBtn} title={isMaster ? 'Import Master Pipeline (.xlsx)' : 'Import my pipeline (.xlsx)'} onClick={() => setShowImport((v) => !v)}>
-            <Upload className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath } })}>
-            + Add lead
-          </button>
-        </div>
       </div>
-
-      {downloadAgentPipeline.isError && <p className={styles.emptyMsg}>{friendlyError(downloadAgentPipeline.error, 'Could not build the export.')}</p>}
-      {downloadMasterPipeline.isError && <p className={styles.emptyMsg}>{friendlyError(downloadMasterPipeline.error, 'Could not build the export.')}</p>}
-
-      {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
-
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <nav aria-label="Pipeline views" className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
-        <button type="button" aria-pressed={!dashboardView} onClick={() => showPipelineView('register')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Client register</button>
-        <button type="button" aria-pressed={dashboardView} onClick={() => showPipelineView('dashboard')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Pipeline dashboard</button>
+        <button type="button" aria-pressed={dashboardView} disabled={hasDetailOpen} onClick={() => showPipelineView('dashboard')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Pipeline dashboard</button>
+        <button type="button" aria-pressed={!dashboardView} disabled={hasDetailOpen} onClick={() => showPipelineView('register')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Client register</button>
       </nav>
       {isMaster && <label className="flex max-w-full flex-wrap items-center gap-2 text-sm font-medium">
         <span>Staff scope</span>
@@ -396,10 +397,34 @@ export function PipelineListScreen() {
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
       <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null}
         loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
+      {pipelineTools}
       <PipelineEngagement leadRows={all} activity={scopedActivity.data} visits={siteVisits ?? []}
         payments={paymentsQuery.data ?? []} states={engagementStates}
         scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement}/>
       </section> : <section aria-label="Client register">
+      {pipelineTools}
+      <section id="pipeline-archive-tools" hidden={!showArchiveTools} className="mb-4 rounded-lg border bg-card p-4" aria-label="Archive tools">
+        {showArchiveTools && <>
+          <h2 className="text-sm font-semibold">Remove leads from the active register</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Select leads in the table to archive them. Archiving is not permanent deletion.</p>
+      {!isMaster && !!leads?.length && (
+        <div className={styles.archiveActions}>
+          <button type="button" id="deletePipelineBtn" className={styles.archivedLink}
+            disabled={deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
+            {deleteFullPipeline.isPending ? 'Archiving…' : 'Archive all my leads'}
+          </button>
+          {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>
+            {friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}
+          </p>}
+        </div>
+      )}
+      {profile?.role === 'manager' && (
+        <button type="button" className={styles.archivedLink} onClick={() => navigate('/dashboard/pipeline/archived')}>
+          View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />
+        </button>
+      )}
+        </>}
+      </section>
       {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
         <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
@@ -428,7 +453,7 @@ export function PipelineListScreen() {
           </button>
         ))}
       </div>
-      <button type="button" className={styles.filterToggle} onClick={() => setShowFilters((v) => !v)}>
+      <button type="button" className={styles.filterToggle} aria-expanded={showFilters} aria-controls="pipeline-register-filters" onClick={() => setShowFilters((v) => !v)}>
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
       </div>
@@ -436,7 +461,7 @@ export function PipelineListScreen() {
       {leads && !register.isError && !register.isPaused && <OrbynDealsBoard rows={filtered} openClient={openClient}/>}
 
       {showFilters && (
-        <div className={styles.filterPanel}>
+        <div id="pipeline-register-filters" className={styles.filterPanel}>
           <div className={styles.filterGrid}>
             <label className={styles.filterField}>
               <span>Priority</span>
@@ -491,6 +516,10 @@ export function PipelineListScreen() {
               <span>Added to</span>
               <input type="date" value={filters.dateTo} onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))} />
             </label>
+            <label className={styles.filterCheck}>
+              <input type="checkbox" checked={filters.overdueOnly} onChange={(e) => setFilters((f) => ({ ...f, overdueOnly: e.target.checked }))} />
+              Follow-ups overdue
+            </label>
           </div>
           {activeFilterCount > 0 && (
             <button type="button" className={styles.clearFiltersBtn} onClick={() => setFilters(EMPTY_FILTERS)}>
@@ -507,7 +536,7 @@ export function PipelineListScreen() {
               <span className={styles.bulkCount}>{selected.size} selected</span>
               <div className={styles.bulkActions}>
                 <button type="button" className={styles.bulkBtn} onClick={() => exportLeadsCsv(all.filter((l) => selected.has(l.id)))}>
-                  Export
+                  Export selected CSV
                 </button>
                 <button type="button" className={styles.bulkBtn} onClick={() => setBulkMode('assign')}>
                   Assign
@@ -614,7 +643,7 @@ export function PipelineListScreen() {
                         disabled={!config || downloadLeadQuotation.isPending}
                         onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
                       >
-                        <Receipt className="size-4" aria-hidden="true" />
+                        <span aria-hidden="true" className="grid size-4 place-items-center rounded-[3px] border border-current text-[11px] leading-none font-semibold">₵</span>
                       </button>
                       <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
                         <Pencil className="size-4" aria-hidden="true" />
@@ -638,7 +667,7 @@ export function PipelineListScreen() {
             selection={{ checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) }}
             actions={[
               {
-                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt,
+                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt, glyph: "₵",
                 disabled: !config || downloadLeadQuotation.isPending,
                 onClick: () => { if (config) downloadLeadQuotation.mutate({ lead, config }); },
               },
@@ -648,22 +677,6 @@ export function PipelineListScreen() {
         ))}
       </div>
 
-      {!isMaster && !!leads?.length && (
-        <div className={styles.archiveActions}>
-          <button type="button" id="deletePipelineBtn" className={styles.archivedLink}
-            disabled={deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
-            {deleteFullPipeline.isPending ? 'Archiving…' : 'Archive all my leads'}
-          </button>
-          {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>
-            {friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}
-          </p>}
-        </div>
-      )}
-      {profile?.role === 'manager' && (
-        <button type="button" className={styles.archivedLink} onClick={() => navigate('/dashboard/pipeline/archived')}>
-          View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />
-        </button>
-      )}
       </section>}
     </div>
     {/* Nested route for a lead's own detail drawer -- see router.tsx's

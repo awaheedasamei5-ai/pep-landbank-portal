@@ -13,6 +13,7 @@ type LeadAction = {
   label: string;
   accessibleLabel: string;
   icon: LucideIcon;
+  glyph?: string;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   opensClient?: boolean;
   disabled?: boolean;
@@ -62,9 +63,9 @@ export function LeadRegisterCard({ lead, onOpen, selection, actions, children, v
         {lead.nextAction && <span>{lead.nextAction}</span>}
       </div>}
       <div className={styles.rowActions}>
-        {actions.map(({ label, accessibleLabel, icon: Icon, onClick, disabled, expanded, opensClient }) => (
+        {actions.map(({ label, accessibleLabel, icon: Icon, onClick, disabled, expanded, opensClient, glyph }) => (
           <button key={label} type="button" className={styles.action} aria-label={accessibleLabel} disabled={disabled} aria-expanded={expanded} data-client-entry={opensClient ? "true" : undefined} onClick={onClick}>
-            <Icon size={15} aria-hidden="true" /><span>{label}</span>
+            {glyph ? <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center rounded-[3px] border border-current text-[11px] leading-none font-semibold">{glyph}</span> : <Icon size={15} aria-hidden="true" />}<span>{label}</span>
           </button>
         ))}
       </div>
