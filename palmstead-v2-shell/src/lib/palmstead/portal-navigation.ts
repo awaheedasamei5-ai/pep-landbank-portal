@@ -14,6 +14,8 @@ export const portalRoutePatterns = [
   "/dashboard/banners/[id]",
   "/dashboard/chat",
   "/dashboard/clients",
+  "/dashboard/clients/analytics",
+  "/dashboard/clients/calls",
   "/dashboard/clients/[key]",
   "/dashboard/company-leads",
   "/dashboard/company-leads/[id]",
@@ -166,6 +168,7 @@ export function matchPortalRoute(pathname: string): string | null {
 
 export function portalRoleAllows(pathname: string, role?: PortalRole) {
   const restricted = [
+    "/dashboard/clients",
     "/dashboard/leave/management",
     "/dashboard/attendance/management",
     "/dashboard/operations/settings/data",

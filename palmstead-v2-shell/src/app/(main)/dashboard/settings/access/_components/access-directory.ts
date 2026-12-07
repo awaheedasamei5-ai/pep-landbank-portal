@@ -25,7 +25,7 @@ const paired = (summary: string, capabilities: Capability[]): AppDetails => ({ c
 const details: Record<string, AppDetails> = {
   home: standard("Staff landing page. The records and shortcuts shown here follow their own access rules."),
   "master-pipeline": profile("Master and My Pipeline follow existing roles and record ownership. Cross-staff viewing, archives and daily management reports are separately scoped."),
-  "client-database": profile("Uses inherited lead and client record scope. No app-wide override here."),
+  "client-database": profile("Management only. Staff use their own records in My Pipeline."),
   "plot-inventory": profile("Inventory, reconciliation and record changes keep their current rules."),
   allocations: partial("This controls the allocation management capability, not app visibility, approval, or SMS.", [
     { key: "allocations.manage", label: "Manage allocations" },
