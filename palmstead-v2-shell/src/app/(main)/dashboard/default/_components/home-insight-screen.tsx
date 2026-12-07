@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { complaintRecordHref } from "@/lib/palmstead/home-drilldown";
 import { completeHomeRows } from "@/lib/palmstead/home-reporting-period";
+import { homeComplaintKey, listOpenComplaints } from "@/webnext/features/complaints/lib/complaintReads";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { homeCedi } from "./home-currency";
@@ -24,14 +25,7 @@ type LeadRow = {
   grand_total: number | null;
   amt_paid: number | null;
 };
-type ComplaintRow = {
-  id: string;
-  name: string | null;
-  agent_key: string;
-  category: string | null;
-  status: string;
-  created_at: string;
-};
+type ComplaintRow = Awaited<ReturnType<typeof listOpenComplaints>>[number];
 
 const metrics: { key: Metric; title: string; description: string }[] = [
   { key: "leads", title: "Leads", description: "Every active lead in this view" },
@@ -43,11 +37,7 @@ const metrics: { key: Metric; title: string; description: string }[] = [
 async function loadInsight(staffKey: string, isManager: boolean, metric: Metric, signal: AbortSignal) {
   const client = requireSupabase();
   if (metric === "complaints") {
-    const query = client.from("complaints")
-      .select("id,name,agent_key,category,status,created_at", { count: "exact" })
-      .order("created_at", { ascending: false });
-    const read = await (isManager ? query : query.eq("agent_key", staffKey)).abortSignal(signal);
-    return { leads: [] as LeadRow[], complaints: completeHomeRows<ComplaintRow>(read).filter((row) => row.status !== "Resolved") };
+    return { leads: [] as LeadRow[], complaints: await listOpenComplaints(client, staffKey, isManager, signal) };
   }
   const query = client.from("leads")
     .select("id,name,agent_key,stage,date_added,grand_total,amt_paid", { count: "exact" })
@@ -71,7 +61,7 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
   const isManager = profile?.role === "manager";
   const [search, setSearch] = useState("");
   const insight = useQuery({
-    queryKey: ["homeInsight", metric, staffKey, isManager],
+    queryKey: metric === "complaints" ? homeComplaintKey("list", staffKey, isManager) : ["homeInsight", metric, staffKey, isManager],
     enabled: Boolean(staffKey),
     queryFn: ({ signal }) => loadInsight(staffKey as string, isManager, metric, signal),
   });
@@ -115,7 +105,7 @@ export function HomeInsightScreen({ metric: rawMetric }: { metric?: string }) {
       <div className="grid gap-3">
         {metric === "complaints" ? (rows as ComplaintRow[]).map((row) => (
           <Link key={row.id} href={complaintRecordHref(row.id)} className="flex min-w-0 items-center justify-between gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-primary">
-            <div className="min-w-0"><p className="truncate font-medium">{row.name || "Unnamed client"}</p><p className="mt-1 text-sm text-muted-foreground">{row.category || "Complaint"} · {row.status} · {row.created_at.slice(0, 10)}</p></div><ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0"><p className="truncate font-medium">{row.name || "Unnamed client"}</p><p className="mt-1 text-sm text-muted-foreground">{row.category || "Complaint"} · {row.status || "Status not recorded"} · {row.created_at?.slice(0, 10) || "No date"}</p></div><ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
           </Link>
         )) : (rows as LeadRow[]).map((row) => (
           <Link key={row.id} href={row.agent_key === "company" ? `/dashboard/company-leads/${row.id}` : `/dashboard/pipeline/${row.id}`} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-primary sm:flex-row sm:items-center sm:justify-between">

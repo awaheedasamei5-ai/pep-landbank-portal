@@ -51,6 +51,7 @@ const banners=[
   {id:"b",name:"South bulletin",area:"South",status:"needs_maintenance",lat:5.6,lng:.04},
   {id:"c",name:"No-location poster",area:"North",status:"location_only",lat:null,lng:null},
 ];
+if(!window.fixtureTracker)use("../lib/bannerLogic").ensureLeafletLoaded=()=>new Promise(resolve=>window.finishLeaflet=resolve);
 const R=use("react");use("react-dom/client").createRoot(document.querySelector("main")).render(
   window.fixtureTracker ? R.createElement(use("tracker").BannerTrackingScreen) : R.createElement(use("app").BannerMapPanel,{banners}));
 `;
@@ -65,6 +66,10 @@ const R=use("react");use("react-dom/client").createRoot(document.querySelector("
     await expect(p.getByRole("region",{name:"Selected banner stops"}).getByText("North poster")).toBeVisible();
     await p.getByRole("combobox",{name:"Find a pin"}).selectOption("b");
     await expect(p.getByRole("link",{name:"Open banner record"})).toHaveAttribute("href","/dashboard/banners/b");
+    await expect.poll(()=>p.evaluate(()=>typeof window.finishLeaflet)).toBe("function");
+    await expect.poll(()=>p.evaluate(()=>window.actions.length)).toBe(0);
+    await p.evaluate(()=>window.finishLeaflet());
+    await expect.poll(()=>p.evaluate(()=>window.actions.at(-1))).toEqual(["center",[5.6,.04],15,{animate:false}]);
     await p.getByRole("button",{name:"Locate South bulletin"}).click();
     await expect.poll(()=>p.evaluate(()=>window.actions.at(-1))).toEqual(["center",[5.6,.04],15,{animate:false}]);
     await p.getByRole("button",{name:"Switch to Street view"}).click();

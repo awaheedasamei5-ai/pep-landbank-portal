@@ -17,7 +17,7 @@ import {
 import { stopLegs, straightLineKm, suggestStopOrder } from "../lib/bannerStopPlanner";
 import type { Banner, BannerStatus } from "../../../types/domain";
 import { BannerMapTools, type MapAppearance } from "./BannerMapTools";
-import { bannerTileOptions, bannerTileUrl, fitBannerPins, zoomBannerMap } from "../lib/bannerMapView";
+import { applyPendingBannerPin, bannerTileOptions, bannerTileUrl, fitBannerPins, locateBannerPin, zoomBannerMap } from "../lib/bannerMapView";
 import styles from "./BannerMapPanel.module.css";
 
 // Keep the existing map filters while letting field staff choose an exact
@@ -25,6 +25,7 @@ import styles from "./BannerMapPanel.module.css";
 export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMapInstance | null>(null);
+  const pendingPin = useRef<string | null>(null);
   const markersRef = useRef<Map<string, { marker: LeafletMarker; color: string }>>(new Map());
   const routeLineRef = useRef<LeafletPolyline | null>(null);
   const selectedRef = useRef<Set<string>>(new Set());
@@ -57,7 +58,7 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
   ), [areaFilter, statusFilter, withCoords]);
   const located = shown.find((banner) => banner.id === locatedId);
   const shownPoints = useMemo(() => shown.map((banner): [number, number] => [banner.lat!, banner.lng!]), [shown]);
-  const locateBanner = (banner: Banner) => mapRef.current?.setView([banner.lat!, banner.lng!], 15, { animate: false });
+  const locateBanner = (banner: Banner) => locateBannerPin(mapRef.current, banner);
   const selected = useMemo(() => selectedIds
     .map((id) => withCoords.find((banner) => banner.id === id))
     .filter((banner): banner is Banner => !!banner), [selectedIds, withCoords]);
@@ -184,6 +185,10 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
       routeLineRef.current = null;
     };
   }, [initialPoints, mapAttempt]);
+
+  useEffect(() => {
+    pendingPin.current = applyPendingBannerPin(mapReady ? mapRef.current : null, pendingPin.current, located);
+  }, [mapReady, located]);
 
   // Update route overlays without resetting the camera or rebuilding the tile layer.
   useEffect(() => {
@@ -336,7 +341,7 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
             <select className={styles.input} value={located?.id ?? ""} disabled={!shown.length} onChange={(event) => {
               const banner = shown.find((item) => item.id === event.target.value);
               setLocatedId(banner?.id ?? "");
-              if (banner) locateBanner(banner);
+              pendingPin.current = banner && !locateBanner(banner) ? banner.id : null;
             }}>
               <option value="">Choose a banner</option>
               {shown.map((banner) => <option key={banner.id} value={banner.id}>{banner.name} · {banner.area}</option>)}

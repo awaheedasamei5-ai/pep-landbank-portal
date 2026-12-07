@@ -1,6 +1,9 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { requireSupabase } from '@/lib/supabase.client';
+import { mapComplaintRow } from '../../../data/mappers';
+import { readComplaintById } from '../lib/complaintReads';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { ComplaintUpdate, NewComplaint } from '../../../types/domain';
@@ -11,7 +14,7 @@ import type { ComplaintUpdate, NewComplaint } from '../../../types/domain';
 // agent sees complaints they logged OR were escalated to via `owner`
 // (see data/source.ts's listForAgent -- fixed the same day: `owner` used
 // to be pure free text with no query path back to whoever it named).
-export function useComplaints() {
+export function useComplaints(enabled = true) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const isManager = profile?.role === 'manager';
@@ -19,8 +22,31 @@ export function useComplaints() {
 
   return useQuery({
     queryKey: ['complaints', isManager ? 'all' : agentKey],
-    enabled: !!agentKey,
+    enabled: enabled && !!agentKey,
     queryFn: () => (isManager ? getDataSource(demoMode).complaints.listAll() : getDataSource(demoMode).complaints.listForAgent(agentKey)),
+  });
+}
+
+export function useComplaintRecord(id: string | null) {
+  const profile = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const key = profile?.key ?? '';
+  const manager = profile?.role === 'manager';
+  return useQuery({
+    queryKey: ['complaints', 'record', key, manager, demoMode, id],
+    enabled: Boolean(key && id),
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      if (!id) return null;
+      if (demoMode) {
+        const source = getDataSource(true).complaints;
+        const rows = await (manager ? source.listAll() : source.listForAgent(key));
+        return rows.find((row) => row.id === id) ?? null;
+      }
+      const row = await readComplaintById(requireSupabase(), key, manager, id, signal);
+      return row ? mapComplaintRow(row) : null;
+    },
   });
 }
 

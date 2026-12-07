@@ -19,12 +19,13 @@ function chartBounds(high: number, low: number) {
 }
 
 export function PerformanceOverview() {
-  const { data, isLoading, isError, isPaused, period, refetch, isFetching } = useOverviewCollections();
+  const { data, isLoading, isError, isPaused, period, isManager, refetch, isFetching } = useOverviewCollections();
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
-  const trend = isError || isPaused ? undefined : data;
-  const current = trend?.find((point) => point.month === period);
-  const selectedPoint = trend?.find((point) => point.month === selected) ?? current ?? trend?.at(-1);
+  const verified = isError || isPaused ? undefined : data;
+  const trend = verified?.trend;
+  const current = verified?.current;
+  const selectedPoint = trend?.find((point) => point.month === selected) ?? trend?.at(-1);
   const displayPoint = trend?.find((point) => point.month === pointed) ?? selectedPoint;
   const amounts = (trend ?? []).map(({ collected }) => collected);
   const { max, min, marks } = chartBounds(Math.max(0, ...amounts), Math.min(0, ...amounts));
@@ -36,13 +37,13 @@ export function PerformanceOverview() {
       <header className={styles.heading}>
         <div>
           <h2 id="home-collections-title">Collected this month</h2>
-          <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current.collected)}</p>
+          <p className={styles.amount}>{isLoading ? "Loading…" : current === undefined ? "Unavailable" : homeCedi(current)}</p>
         </div>
-        <p className={styles.period}>{homeMonthLabel(period)} · Ghana time</p>
+        <p className={styles.period}>{homeMonthLabel(period)} · {isManager ? "Company-wide" : "Credited to you"}</p>
       </header>
       {isLoading ? <p className={styles.status} role="status">Loading collections…</p> : !trend ? (
         <div className={styles.status} role="status">
-          <p>Collections could not be verified.</p>
+          <p>{verified?.trend === null ? "This month is verified. The six-month history could not be loaded in full." : "Collections could not be verified."}</p>
           <button type="button" className={styles.retry} disabled={isFetching || isPaused} onClick={() => void refetch()}>Retry</button>
         </div>
       ) : (

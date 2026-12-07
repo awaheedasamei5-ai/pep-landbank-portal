@@ -17,3 +17,22 @@ export function zoomBannerMap(map: LeafletMapInstance | null, direction: -1 | 1)
   if (direction === 1) map?.zoomIn(1, { animate: false });
   else map?.zoomOut(1, { animate: false });
 }
+
+type FocusablePin = { id: string; lat: number | null; lng: number | null };
+
+export function locateBannerPin(map: LeafletMapInstance | null, pin: FocusablePin) {
+  if (!map || pin.lat === null || pin.lng === null) return false;
+  map.setView([pin.lat, pin.lng], 15, { animate: false });
+  return true;
+}
+
+// A loading map consumes only the latest visible picker selection. Once applied,
+// ordinary filter changes or zooming must not re-center the camera.
+export function applyPendingBannerPin(
+  map: LeafletMapInstance | null,
+  pendingId: string | null,
+  selected: FocusablePin | undefined,
+) {
+  if (!pendingId || selected?.id !== pendingId) return null;
+  return locateBannerPin(map, selected) ? null : pendingId;
+}

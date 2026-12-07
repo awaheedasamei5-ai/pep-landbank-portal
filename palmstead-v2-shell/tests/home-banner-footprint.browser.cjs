@@ -35,7 +35,7 @@ const modules={
   "@/webnext/features/banners/lib/bannerLogic":`
     exports.validBannerCoordinates=(a,b)=>Number.isFinite(a)&&Number.isFinite(b);
     exports.BANNER_STATUS={placed:{color:"green",label:"Perfect condition"},needs_maintenance:{color:"purple",label:"Needs maintenance"},location_only:{color:"blue",label:"Scouted location"}};
-    exports.ensureLeafletLoaded=async()=>{window.mapLoads++;};`,
+    exports.ensureLeafletLoaded=async()=>{window.mapLoads++;if(window.mapLoads===1)await new Promise(resolve=>window.finishLeaflet=resolve);};`,
   "./home-banner-footprint.module.css":`module.exports={__esModule:true,default:${JSON.stringify(Object.fromEntries([...css.matchAll(/\.([a-zA-Z]\w*)/g)].map(([,k])=>[k,k])))}};`,
   app:ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText,
 };
@@ -87,6 +87,12 @@ req("react-dom/client").createRoot(document.getElementById("root")).render(req("
     await p.getByRole("button",{name:"All",exact:true}).click();
     await p.getByRole("button",{name:"Show map"}).click();
     await expect.poll(()=>p.evaluate(()=>window.mapLoads)).toBe(1);
+    await p.getByRole("combobox",{name:"Find a pin"}).selectOption("b-west-2");
+    await p.getByRole("combobox",{name:"Find a pin"}).selectOption("b-west-1");
+    await expect(p.getByRole("complementary",{name:"Selected banner"}).getByRole("link",{name:"Open banner"})).toHaveAttribute("href","/dashboard/banners/b-west-1");
+    assert.equal(await p.evaluate(()=>window.mapEvents.length),0);
+    await p.evaluate(()=>window.finishLeaflet());
+    await expect.poll(()=>p.evaluate(()=>window.mapEvents.at(-1))).toEqual(["locate",[5.763,.075],15,{animate:false}]);
     await p.evaluate(()=>window.firstMarker?.());
     await expect(p.getByRole("complementary",{name:"Selected banner"}).getByRole("link",{name:"Open banner"})).toHaveAttribute("href","/dashboard/banners/b-east-1");
     await p.getByRole("button",{name:"Fit all visible pins"}).click();

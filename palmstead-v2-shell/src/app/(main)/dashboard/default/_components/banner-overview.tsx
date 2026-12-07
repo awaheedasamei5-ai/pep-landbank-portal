@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import footprint from "./home-banner-footprint.module.css";
 import { type FootprintRow, useHomeBannerFootprint } from "./use-home-banner-footprint";
 import { BannerMapTools, type MapAppearance } from "@/webnext/features/banners/components/BannerMapTools";
-import { bannerTileOptions, bannerTileUrl, fitBannerPins, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
+import { applyPendingBannerPin, bannerTileOptions, bannerTileUrl, fitBannerPins, locateBannerPin, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
 import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance, type LeafletMarker } from "@/webnext/features/banners/lib/bannerLogic";
 
 type Filter = "all" | "attention" | "placed" | "scouted";
@@ -23,6 +23,7 @@ function matchesFilter(banner: FootprintRow, filter: Filter): boolean {
 function MiniMap({ banners }: { banners: FootprintRow[] }) {
   const container = useRef<HTMLElement>(null);
   const map = useRef<LeafletMapInstance | null>(null);
+  const pendingPin = useRef<string | null>(null);
   const [appearance, setAppearance] = useState<MapAppearance>("atlas");
   const [error, setError] = useState<"tiles" | "library" | null>(null);
   const [ready, setReady] = useState(false);
@@ -74,8 +75,12 @@ function MiniMap({ banners }: { banners: FootprintRow[] }) {
     return () => { markers.forEach((marker) => marker.remove()); };
   }, [plotted, ready, attempt]);
 
+  useEffect(() => {
+    pendingPin.current = applyPendingBannerPin(ready ? map.current : null, pendingPin.current, selected);
+  }, [ready, selected]);
+
   function locateSelected() {
-    if (selected) map.current?.setView([selected.lat!, selected.lng!], 15, { animate: false });
+    if (selected) locateBannerPin(map.current, selected);
   }
   return (
     <div className={footprint.mapShell}>
@@ -102,7 +107,7 @@ function MiniMap({ banners }: { banners: FootprintRow[] }) {
           <select disabled={!points.length} value={selected?.id ?? ""} onChange={(event) => {
             const banner = plotted.find((item) => item.id === event.target.value);
             setSelectedId(banner?.id ?? null);
-            if (banner) map.current?.setView([banner.lat!, banner.lng!], 15, { animate: false });
+            pendingPin.current = banner && !locateBannerPin(map.current, banner) ? banner.id : null;
           }}>
             <option value="">Choose a banner</option>
             {plotted.map((banner) => <option key={banner.id} value={banner.id}>{banner.name}{banner.area ? ` · ${banner.area}` : ""}</option>)}
