@@ -430,11 +430,12 @@ export function BannerMapPanel({ banners }: { banners: Banner[] }) {
           </p>
         )}
         <button type="button" className={styles.directionsBtn} disabled={!selected.length} onClick={getDirections}>
-          <Compass className="inline size-4" aria-hidden="true" /> Open road directions in Google Maps
+          <Compass className="inline size-4" aria-hidden="true" /> Start driving in Google Maps
         </button>
+        <p className={styles.hint}>Set up your stops before driving. Google Maps provides road directions and voice prompts where navigation is available; the line above is a route sketch.</p>
         {selected.length > 4 && (
           <p className={styles.hint}>
-            Large plans are split into mobile-safe linked routes of up to four new stops. Open each part in order.
+            Plans with more than four stops are split for mobile. After finishing one part, open the next part from your current location.
           </p>
         )}
         {routeLinks.length > 0 && (

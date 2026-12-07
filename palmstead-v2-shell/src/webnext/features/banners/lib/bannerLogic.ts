@@ -56,29 +56,33 @@ export function parseGoogleMapsLatLng(text: string): { lat: number; lng: number 
   return null;
 }
 
-export function directionsUrl(lat: number, lng: number): string {
-  return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+function bannerDrivingUrl(lat: number, lng: number, waypoints: readonly string[] = []): string {
+  // Google Maps uses the device's current position when origin is omitted.
+  // This addresses navigation, not an embedded preview or Palmstead tracking.
+  const params = new URLSearchParams({
+    api: '1', destination: `${lat},${lng}`, travelmode: 'driving', dir_action: 'navigate',
+  });
+  if (waypoints.length) params.set('waypoints', waypoints.join('|'));
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
 
-// Maps URLs support only three waypoints in mobile browsers. Each part has
-// at most four new stops; later parts begin at the previous destination.
+export function directionsUrl(lat: number, lng: number): string {
+  return bannerDrivingUrl(lat, lng);
+}
+
+// Three intermediate stops is the mobile-browser limit. Start each part
+// from the driver's current position after completing the previous part.
 export function bannerRouteLinks(banners: Banner[]): { label: string; url: string }[] {
   const mapped = banners.filter((b) => validBannerCoordinates(b.lat, b.lng));
-  if (!mapped.length) return [];
   const chunks: Banner[][] = [];
-  for (let i = 0; i < mapped.length; i += 4) chunks.push(mapped.slice(i, i + 4));
-  return chunks.map((chunk, i) => {
+  for (let i = 0; i < mapped.length; i += 4) chunks.push(mapped.slice(i,i+4));
+  return chunks.map((chunk,i) => {
     const destination = chunk[chunk.length - 1];
-    const previous = i ? chunks[i - 1][chunks[i - 1].length - 1] : null;
-    const waypoints = chunk
-      .slice(0, -1)
-      .map((b) => `${b.lat},${b.lng}`)
-      .join('|');
-    let url = `https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}`;
-    if (previous) url += `&origin=${previous.lat},${previous.lng}`;
-    if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
-    const label = chunks.length > 1 ? `Stops ${i * 4 + 1}-${i * 4 + chunk.length} →` : `Open route (${chunk.length} stop${chunk.length === 1 ? '' : 's'}) →`;
-    return { label, url };
+    const points = chunk.slice(0,-1).map(b => `${b.lat},${b.lng}`);
+    const label = chunks.length > 1
+      ? `Drive stops ${i * 4 + 1}–${i * 4 + chunk.length}`
+      : `Drive ${chunk.length} selected stop${chunk.length === 1 ? '' : 's'}`;
+    return { label, url: bannerDrivingUrl(destination.lat!, destination.lng!, points) };
   });
 }
 
@@ -202,3 +206,4 @@ export function ensureLeafletLoaded(): Promise<void> {
   });
   return window.__leafletLoading;
 }
+
