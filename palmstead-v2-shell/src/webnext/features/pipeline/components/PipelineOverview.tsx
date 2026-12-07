@@ -8,13 +8,14 @@ interface PipelineOverviewProps {
   kpis: PipelineKpis | null;
   siteVisits: number | null;
   loading: boolean;
+  scopeLabel?: string;
 }
 
-export function PipelineOverview({ kpis, siteVisits, loading }: PipelineOverviewProps) {
+export function PipelineOverview({ kpis, siteVisits, loading, scopeLabel }: PipelineOverviewProps) {
   const coverage = kpis ? collectionCoverage(kpis.collected, kpis.pipelineValue) : null;
   const metrics = [
     { label: 'Pipeline value', amount: kpis?.pipelineValue, note: 'Value of leads in this pipeline' },
-    { label: 'Collected', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Recorded payments' },
+    { label: 'Paid on lead records', amount: kpis?.collected, note: coverage ? `${coverage.label} of pipeline value` : 'Payment amounts recorded on leads' },
     { label: 'Outstanding', amount: kpis?.outstanding, note: 'Remaining balance' },
   ];
   const signals = [
@@ -26,7 +27,7 @@ export function PipelineOverview({ kpis, siteVisits, loading }: PipelineOverview
   return <section aria-label="Pipeline snapshot" aria-busy={loading} className="min-w-0 space-y-3">
     <div>
       <h2 className="text-lg font-semibold tracking-tight">Pipeline snapshot</h2>
-      <p className="text-sm text-muted-foreground">{loading ? 'Loading figures…' : kpis ? 'Current pipeline totals' : 'Figures unavailable'}</p>
+      <p className="text-sm text-muted-foreground">{scopeLabel && <>{scopeLabel} · </>}{loading ? 'Loading figures…' : kpis ? 'Current pipeline totals' : 'Figures unavailable'}</p>
     </div>
     <div className="grid gap-3 md:grid-cols-3">
       {metrics.map(({ label, amount, note }) => <Card key={label} className="min-w-0 gap-2 shadow-none">

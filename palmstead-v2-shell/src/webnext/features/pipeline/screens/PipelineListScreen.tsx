@@ -156,6 +156,20 @@ export function PipelineListScreen() {
     lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: '' };
     setSearchParams(next);
   }
+  function changeStaffScope(key: string) {
+    if (!isMaster || hasDetailOpen) return;
+    const next = new URLSearchParams(searchParams);
+    if (key) next.set('agent', key);
+    else next.delete('agent');
+    // A deliberate scope change should not discard the current search or filters.
+    lastDrilldown.current = { stage: wantedStage, staff: key, balance: wantedBalance };
+    setStaffFilter(key);
+    setSearchParams(next);
+  }
+  const staffOptions = (staff ?? []).filter(person => person.role === 'agent');
+  const staffScopeLabel = staffFilter
+    ? staffOptions.find(person => person.key === staffFilter)?.name ?? 'Selected staff member'
+    : 'All staff and company leads';
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -354,12 +368,23 @@ export function PipelineListScreen() {
 
       {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
 
-      <nav aria-label="Pipeline views" className="mb-5 flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <nav aria-label="Pipeline views" className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
         <button type="button" aria-pressed={!dashboardView} onClick={() => showPipelineView('register')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Client register</button>
         <button type="button" aria-pressed={dashboardView} onClick={() => showPipelineView('dashboard')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Pipeline dashboard</button>
       </nav>
+      {isMaster && <label className="flex max-w-full flex-wrap items-center gap-2 text-sm font-medium">
+        <span>Staff scope</span>
+        <select className={`${styles.staffSelect} min-h-11 max-w-full`} value={staffFilter}
+          onChange={(event) => changeStaffScope(event.target.value)} disabled={hasDetailOpen}>
+          <option value="">All staff and company leads</option>
+          {staffFilter && !staffOptions.some(person => person.key === staffFilter) && <option value={staffFilter}>Selected staff member</option>}
+          {staffOptions.map(person => <option key={person.key} value={person.key}>{person.name}</option>)}
+        </select>
+      </label>}
+      </div>
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null} loading={isLoading} />
+      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null} loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} />
 
       {pipelineEngagementError ? (
         <EngagementUnavailable register={register.isError} onRetry={retryPipelineEngagement} />
@@ -370,7 +395,7 @@ export function PipelineListScreen() {
         payments={paymentsQuery.data ?? []}
         cashVerified={paymentsQuery.cashVerified}
         isLoading={pipelineEngagementLoading}
-        heading={isMaster && !staffFilter ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
+        heading={isMaster ? `Engagement dashboard · ${staffScopeLabel}` : 'Engagement dashboard'}
       />)}
 
       </section> : <section aria-label="Client register">
@@ -378,19 +403,7 @@ export function PipelineListScreen() {
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
         <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
       </div>}
-      <PipelineRegisterSearch value={query} onChange={setQuery}>
-        {isMaster && (
-          <select className={styles.staffSelect} aria-label="Filter leads by staff" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
-            <option value="">All staff</option>
-              {staffFilter && !(staff ?? []).some((s) => s.role === 'agent' && s.key === staffFilter) && <option value={staffFilter}>Selected staff member</option>}
-            {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </PipelineRegisterSearch>
+      <PipelineRegisterSearch value={query} onChange={setQuery} />
 
       {/* Real fix, caught live by the user: "Filters" used to sit inside
           the same horizontally-scrolling stage-pill row, so it scrolled
