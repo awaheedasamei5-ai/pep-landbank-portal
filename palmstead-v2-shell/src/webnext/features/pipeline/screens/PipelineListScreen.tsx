@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineStageFilter } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Archive, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
+import { Archive, Trash2, SlidersHorizontal, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
 import { PipelineReportingPeriod } from '../components/PipelineReportingPeriod';
 import { defaultPeriodFilter, inRange, periodToRange, type PeriodFilter } from '../../../shared/lib/engagementPeriod';
@@ -318,14 +318,14 @@ export function PipelineListScreen() {
   // underlying delete is soft (archive_lead_and_vacate), not V1's hard
   // DELETE.
   async function confirmDeleteFullPipeline() {
-    if (!profile || isMaster || !leads) return;
+    if (!profile?.active || isMaster || !leads || hasDetailOpen || bulkBusy || register.isError || register.isPaused || deleteFullPipeline.isPending) return;
     const mineCount = leads.length;
     if (mineCount === 0) {
       window.alert('Your pipeline is already empty');
       return;
     }
     const sure = window.confirm(
-      `Archive all ${mineCount} leads in My Pipeline? They will leave the active register, and Management can restore them. Management will be notified by SMS after records are archived.`
+      `Delete all ${mineCount} leads from the active pipeline? They will leave the active register, and Management can restore them. Management will be notified by SMS after records are archived.`
     );
     if (!sure) return;
     let archived: number;
@@ -380,8 +380,18 @@ export function PipelineListScreen() {
             aria-controls="pipeline-archive-tools" onClick={() => openRegisterTools('archive')}>
             <Archive className="size-4" aria-hidden="true" /> Archive leads
           </button>
+          {!isMaster && profile?.active && (
+            <button type="button" id="deletePipelineBtn" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 text-sm font-semibold text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive disabled:opacity-50 sm:ml-auto"
+              title="Removes your leads from the active register. Management can restore them."
+              disabled={hasDetailOpen || bulkBusy || deleteFullPipeline.isPending || register.isError || register.isPaused || !leads?.length}
+              onClick={() => void confirmDeleteFullPipeline()}>
+              <Trash2 className="size-4" aria-hidden="true"/>
+              {deleteFullPipeline.isPending ? 'Archiving…' : 'Delete entire pipeline'}
+            </button>
+          )}
         </div>
         <div id="pipeline-import-tools" hidden={!showImport}>{showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}</div>
+        {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}</p>}
         {downloadAgentPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadAgentPipeline.error, 'Could not build the export.')}</p>}
         {downloadMasterPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadMasterPipeline.error, 'Could not build the export.')}</p>}
       </section>
@@ -426,17 +436,6 @@ export function PipelineListScreen() {
         {showArchiveTools && <>
           <h2 className="text-sm font-semibold">Remove leads from the active register</h2>
           <p className="mt-1 text-sm text-muted-foreground">Select leads in the table to archive them. Archiving is not permanent deletion.</p>
-      {!isMaster && !!leads?.length && (
-        <div className={styles.archiveActions}>
-          <button type="button" id="deletePipelineBtn" className={styles.archivedLink}
-            disabled={bulkBusy || deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
-            {deleteFullPipeline.isPending ? 'Archiving…' : 'Archive all my leads'}
-          </button>
-          {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>
-            {friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}
-          </p>}
-        </div>
-      )}
       {profile?.role === 'manager' && (
         <button type="button" className={styles.archivedLink} onClick={() => navigate('/dashboard/pipeline/archived')}>
           View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />
