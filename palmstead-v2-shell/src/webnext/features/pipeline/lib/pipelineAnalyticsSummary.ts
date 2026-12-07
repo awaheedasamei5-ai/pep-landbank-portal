@@ -1,9 +1,10 @@
 import type { Lead } from '../../../types/domain';
 import type { DateRange } from '../../../shared/lib/engagementPeriod';
+import { summarizeRegisterBalances } from '../../../shared/lib/scopedEngagementRead';
 
 type AnalyticsLead = Pick<Lead, 'agent' | 'date' | 'stage' | 'leadSource' | 'amtPaid' | 'grandTotal'>;
 export type PipelineOutcome = {
-  recorded: number; startedPaying: number; fullyPaid: number; value: number; outstanding: number;
+  recorded: number; startedPaying: number; fullyPaid: number;
 };
 const stages = ['1', '2A', '2B', '3', '4', 'Lost'] as const;
 
@@ -15,7 +16,7 @@ function dateOnly(value: string | null | undefined): string | undefined {
 }
 
 function newOutcome(): PipelineOutcome {
-  return { recorded: 0, startedPaying: 0, fullyPaid: 0, value: 0, outstanding: 0 };
+  return { recorded: 0, startedPaying: 0, fullyPaid: 0 };
 }
 
 function addLead(outcome: PipelineOutcome, lead: AnalyticsLead) {
@@ -24,8 +25,6 @@ function addLead(outcome: PipelineOutcome, lead: AnalyticsLead) {
   outcome.recorded++;
   outcome.startedPaying += paid > 0 ? 1 : 0;
   outcome.fullyPaid += value > 0 && paid >= value ? 1 : 0;
-  outcome.value += value;
-  outcome.outstanding += Math.max(0, value - paid);
 }
 
 export function summarizePipelineAnalytics(leads: readonly AnalyticsLead[], range: DateRange) {
@@ -34,11 +33,13 @@ export function summarizePipelineAnalytics(leads: readonly AnalyticsLead[], rang
   const stageCounts = new Map<string, number>(stages.map((stage) => [stage, 0]));
   const sourceCounts = new Map<string, { label: string; count: number }>();
   const dayCounts = new Map<string, number>();
+  const included: AnalyticsLead[] = [];
   let missingDate = 0;
   for (const lead of leads) {
     const date = dateOnly(lead.date);
     if (!date) { missingDate++; continue; }
     if (date < range.from || date > range.to) continue;
+    included.push(lead);
     addLead(summary, lead);
     const owner = owners.get(lead.agent) ?? newOutcome();
     addLead(owner, lead);
@@ -72,8 +73,11 @@ export function summarizePipelineAnalytics(leads: readonly AnalyticsLead[], rang
       if (points[index]) points[index].count += count;
     }
   }
+  const balances = summarizeRegisterBalances(included);
   return {
     ...summary,
+    value: balances.pipelineValue,
+    outstanding: balances.outstanding,
     missingDate,
     owners,
     stages: [...stageCounts].map(([key, count]) => ({ key, count })),

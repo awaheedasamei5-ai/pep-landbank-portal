@@ -15,7 +15,7 @@ import { summarizePipelineAnalytics, type PipelineOutcome } from '../lib/pipelin
 const count = (value: number) => value.toLocaleString('en-GH');
 const percent = new Intl.NumberFormat('en-GH', { style: 'percent', maximumFractionDigits: 1 });
 const paidRate = (row: PipelineOutcome) => row.recorded ? percent.format(row.fullyPaid / row.recorded) : '—';
-const cedis = (value: number) => `GH₵ ${formatPipelineAmount(value)}`;
+const cedis = (value: number) => Number.isFinite(value) ? `GH₵ ${formatPipelineAmount(value)}` : 'Unavailable';
 const stageLabels: Record<string, string> = { ...STAGE_FUNNEL_LABELS, unknown: 'Other stage' };
 const stageColors: Record<string, string> = {
   '1': 'bg-blue-500', '2A': 'bg-cyan-500', '2B': 'bg-teal-500', '3': 'bg-violet-500', '4': 'bg-emerald-500', Lost: 'bg-rose-500',
@@ -26,7 +26,7 @@ function StaffOutcomes({ owners }: { owners: ReadonlyMap<string, PipelineOutcome
   const names = directory.isSuccess && !directory.isPaused
     ? new Map(directory.data.map((person) => [person.key, person.name])) : new Map<string, string>();
   const rows: { key: string; label: string; totals: PipelineOutcome }[] = [];
-  const other: PipelineOutcome = { recorded: 0, startedPaying: 0, fullyPaid: 0, value: 0, outstanding: 0 };
+  const other: PipelineOutcome = { recorded: 0, startedPaying: 0, fullyPaid: 0 };
   for (const [key, totals] of owners) {
     if (key === 'company') { rows.push({ key, label: 'Company Leads', totals }); continue; }
     const label = names.get(key);
