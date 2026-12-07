@@ -21,7 +21,7 @@ export function useDownloadBannerReportPdf() {
       const ds = getDataSource(demoMode);
       const [logo, logs] = await Promise.all([
         loadImageAsDataUri('/logo.png').catch(() => null),
-        Promise.all(banners.map((b) => ds.banners.statusLog(b.id).catch(() => []))),
+        Promise.all(banners.map((b) => ds.banners.statusLog(b.id))),
       ]);
       const doc = buildBannerReportPdf(banners, logs, logo, profile?.name);
       const filename = bannerReportFilename();

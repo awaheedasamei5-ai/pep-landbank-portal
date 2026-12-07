@@ -99,3 +99,10 @@
 .atlasFooter .routeLink { min-block-size:44px; display:inline-flex; align-items:center; }
 .atlas :is(a,button,select):focus-visible { outline:2px solid var(--c-accent,#1559c4); outline-offset:2px; }
 @media (width < 55rem) { .mapFilters { grid-template-columns:minmax(0,1fr); } }
+
+.atlas,.card { background:var(--card); border:1px solid var(--border); border-radius:.85rem; box-shadow:none; }
+.atlasHeader { padding:1rem 1rem .65rem; }
+.mapFrame { margin:.35rem .65rem 0; }
+.mapFrame .mapContainer { height:clamp(18rem,57svh,38rem); }
+.atlas .input,.card .input,.card button,.atlasFooter a { min-block-size:44px; }
+@media (max-width:480px) { .mapFrame { margin-inline:.38rem; } .atlasHeader { padding-inline:.75rem; } }

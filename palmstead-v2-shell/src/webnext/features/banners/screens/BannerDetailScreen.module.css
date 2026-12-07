@@ -147,3 +147,14 @@
 .inspectionPhotoButton:disabled { opacity: .6; }
 @media (width <= 480px) { .head { flex-wrap: wrap; } .photoRow > .ghostBtn { min-width: 130px; } .inspectionLocation .ghostBtn { flex: 1 1 100%; } }
 
+
+.wrap { padding:0 0 3rem; }
+.head { flex-wrap:wrap; align-items:center; }
+.title { font-size:clamp(1.45rem,3vw,2rem); letter-spacing:-.025em; }
+.recordCover { display:grid; gap:.8rem; align-items:start; min-width:0; }
+.recordSummary { min-width:0; overflow-wrap:anywhere; }
+.recordSummary strong { display:block; margin-top:.25rem; font-size:1.06rem; }
+.recordCover .bannerPhoto { max-height:15rem; width:100%; height:auto; object-fit:contain; background:var(--muted); }
+.recordCover .directionsChip { justify-self:start; }
+.backBtn { min-height:44px; display:inline-flex; gap:.35rem; align-items:center; padding:0; margin-bottom:.25rem; }
+@media (min-width:850px) { .recordCover:has(.bannerPhoto) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .recordCover .directionsChip { grid-column:1; } }
