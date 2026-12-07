@@ -8,7 +8,7 @@ import { ghs } from '../../../shared/lib/format';
 import { PipelineReportingPeriod } from '../components/PipelineReportingPeriod';
 import { defaultPeriodFilter, inRange, periodToRange, type PeriodFilter } from '../../../shared/lib/engagementPeriod';
 import { pipelineVisitsHref } from '../../../shared/lib/pipelineVisitsLink';
-import { PipelineOverview } from '../components/PipelineOverview';
+import { PipelineFinancialOverview } from '../components/PipelineFinancialOverview';
 import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
 import { PipelineEngagement, type EvidenceStatus } from '../components/PipelineEngagement';
 import { usePipelineRegister, useScopedActivity, useScopedPayments, useScopedVisits } from '../../../shared/hooks/useScopedActivity';
@@ -422,7 +422,7 @@ export function PipelineListScreen() {
       </label>}
       </div>
       {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={attendedInPeriod}
+      <PipelineFinancialOverview kpis={leads ? kpis : null} siteVisits={attendedInPeriod}
         loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} cohort={leadCohort} visitsHref={visitsHref}
         periodControl={<PipelineReportingPeriod filter={period} onChange={next => {setPeriod(next);setLeadCohort(true);}}
           dates={reportingDates} cohort={leadCohort} setCohort={setLeadCohort}/>} />
