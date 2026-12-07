@@ -16,6 +16,7 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { getDataSource } from '../../../data/source';
 import { useClientRegisterNavigation } from '../hooks/useClientRegisterNavigation';
 import { LeadRegisterCard } from '../components/LeadRegisterCard';
+import { OrbynDealsBoard } from '../components/OrbynDealsBoard';
 import { StageBadge } from '../components/StageBadge';
 import { StaffPipelineImportCard } from '../components/StaffPipelineImportCard';
 import { PipelineImportCard } from '../../manager/components/PipelineImportCard';
@@ -406,6 +407,8 @@ export function PipelineListScreen() {
       </button>
       </div>
 
+      {!register.isError && !!leads && <OrbynDealsBoard rows={filtered} openClient={openClient} />}
+
       {showFilters && (
         <div className={styles.filterPanel}>
           <div className={styles.filterGrid}>
@@ -655,3 +658,4 @@ export function PipelineListScreen() {
     </div>
   );
 }
+
