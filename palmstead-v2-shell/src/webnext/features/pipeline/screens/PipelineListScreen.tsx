@@ -380,15 +380,6 @@ export function PipelineListScreen() {
             aria-controls="pipeline-archive-tools" onClick={() => openRegisterTools('archive')}>
             <Archive className="size-4" aria-hidden="true" /> Archive leads
           </button>
-          {!isMaster && profile?.active && (
-            <button type="button" id="deletePipelineBtn" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 text-sm font-semibold text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive disabled:opacity-50 sm:ml-auto"
-              title="Removes your leads from the active register. Management can restore them."
-              disabled={hasDetailOpen || bulkBusy || deleteFullPipeline.isPending || register.isError || register.isPaused || !leads?.length}
-              onClick={() => void confirmDeleteFullPipeline()}>
-              <Trash2 className="size-4" aria-hidden="true"/>
-              {deleteFullPipeline.isPending ? 'Archiving…' : 'Delete entire pipeline'}
-            </button>
-          )}
         </div>
         <div id="pipeline-import-tools" hidden={!showImport}>{showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}</div>
         {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}</p>}
@@ -411,6 +402,15 @@ export function PipelineListScreen() {
         <button type="button" aria-pressed={dashboardView} disabled={hasDetailOpen} onClick={() => showPipelineView('dashboard')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Pipeline dashboard</button>
         <button type="button" aria-pressed={!dashboardView} disabled={hasDetailOpen} onClick={() => showPipelineView('register')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Client register</button>
       </nav>
+          {!dashboardView && !isMaster && profile?.active && (
+            <button type="button" id="deletePipelineBtn" className="ml-auto inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50"
+              title="Removes your leads from the active register. Management can restore them."
+              disabled={hasDetailOpen || bulkBusy || deleteFullPipeline.isPending || register.isError || register.isPaused || !leads?.length}
+              onClick={() => void confirmDeleteFullPipeline()}>
+              <Trash2 className="size-4" aria-hidden="true"/>
+              {deleteFullPipeline.isPending ? 'Archiving…' : 'Delete pipeline'}
+            </button>
+          )}
       {isMaster && <label className="flex max-w-full flex-wrap items-center gap-2 text-sm font-medium">
         <span>Staff scope</span>
         <select className={`${styles.staffSelect} min-h-11 max-w-full`} value={staffFilter}
