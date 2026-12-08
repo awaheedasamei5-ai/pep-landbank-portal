@@ -10,6 +10,8 @@ import { TeamFeedbackScreen } from "@/app/(main)/dashboard/team-feedback/_compon
 import { PageHeader } from "@/components/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
+import { WorkspaceStarter } from "./workspace-starter";
+
 const SECTIONS = [
   { key: "notice-board", label: "Notice Board", Screen: NoticeBoardScreen },
   { key: "polls", label: "Polls", Screen: PollsScreen },
@@ -78,6 +80,7 @@ export function StaffWorkspaceScreen() {
         </ul>
       </nav>
 
+      <WorkspaceStarter current={tab} open={setTab} />
       <Tabs value={tab} onValueChange={setTab} activationMode="manual" className="min-w-0">
         <TabsList
           aria-label="Staff Workspace sections"
@@ -91,7 +94,11 @@ export function StaffWorkspaceScreen() {
         </TabsList>
         {SECTIONS.map(({ key, Screen }) => (
           <TabsContent key={key} value={key} className="mt-3 min-w-0">
-            {tab === key && <Screen />}
+            {tab === key && <>
+              {key === "feedback" && <p className="mb-3 rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">Team suggestions are visible to signed-in users. Keep personal or sensitive matters out of this discussion.</p>}
+              {key === "polls" && <p className="mb-3 rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">Use team polls for quick input. Votes are not a secret ballot.</p>}
+              <Screen />
+            </>}
           </TabsContent>
         ))}
       </Tabs>
