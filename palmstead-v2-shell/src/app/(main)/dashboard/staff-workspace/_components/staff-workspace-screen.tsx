@@ -1,59 +1,100 @@
 "use client";
 
-import { useState } from "react";
+import { ArrowUpRight, CalendarClock, CalendarDays, MapPin } from "lucide-react";
 
-import { PageHeader } from "@/components/page-header";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PortalForwardLink, usePortalTab } from "@/app/(main)/dashboard/_components/portal-navigation";
 import { NoticeBoardScreen } from "@/app/(main)/dashboard/notice-board/_components/notice-board-screen";
 import { PollsScreen } from "@/app/(main)/dashboard/polls/_components/polls-screen";
 import { StaffComplaintsScreen } from "@/app/(main)/dashboard/staff-complaints/_components/staff-complaints-screen";
 import { TeamFeedbackScreen } from "@/app/(main)/dashboard/team-feedback/_components/team-feedback-screen";
+import { PageHeader } from "@/components/page-header";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-// Staff Hub -- consolidates 4 real OSS item-2 modules (Notice Board,
-// Polls, Staff Complaints, Team Feedback) that each got their own
-// standalone sidebar item in the previous pass. Real user correction
-// 2026-10-09: when something new relates to an existing concept, it
-// goes inside that app's own navigation, not a personal sidebar slot --
-// these 4 are all "staff culture/voice" features with no single
-// existing Palmstead app to nest under individually (unlike Attendance
-// Corrections, which has an obvious home inside Attendance), so they're
-// grouped under one real app instead, same shape the real source repo
-// itself uses (a staff portal with internal sections, not top-level
-// items in the host app's own nav). Each screen's own component and
-// data layer is untouched -- only the routing/entry point changed.
-const TABS = [
-  { key: "notice-board", label: "Notice Board" },
-  { key: "polls", label: "Polls" },
-  { key: "complaints", label: "Complaints" },
-  { key: "feedback", label: "Feedback" },
+const SECTIONS = [
+  { key: "notice-board", label: "Notice Board", Screen: NoticeBoardScreen },
+  { key: "polls", label: "Polls", Screen: PollsScreen },
+  { key: "complaints", label: "Complaints", Screen: StaffComplaintsScreen },
+  { key: "feedback", label: "Feedback", Screen: TeamFeedbackScreen },
+] as const;
+const SECTION_KEYS = SECTIONS.map(({ key }) => key);
+
+// These shortcuts only route to existing screens. The destination still owns
+// permissions, data scoping, and any action the staff member chooses to take.
+const WORK_SHORTCUTS = [
+  {
+    href: "/dashboard/operations?view=schedule",
+    title: "My Schedule",
+    description: "Tasks and meetings",
+    Icon: CalendarClock,
+    tone: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  },
+  {
+    href: "/dashboard/site-visits",
+    title: "Site Visits",
+    description: "Open the visit register",
+    Icon: MapPin,
+    tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
+  {
+    href: "/dashboard/leave/requests",
+    title: "My Leave Requests",
+    description: "Check request status",
+    Icon: CalendarDays,
+    tone: "bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  },
 ] as const;
 
-type TabKey = (typeof TABS)[number]["key"];
-
 export function StaffWorkspaceScreen() {
-  const [tab, setTab] = useState<TabKey>("notice-board");
+  const [tab, setTab] = usePortalTab("tab", SECTION_KEYS, "notice-board");
 
   return (
-    <div>
+    <div className="min-w-0">
       <PageHeader
         title="Staff Workspace"
-        description="Notice board, polls, workplace concerns, and feedback to Management."
-        action={
-          <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
-            <TabsList>
-              {TABS.map((t) => (
-                <TabsTrigger key={t.key} value={t.key}>
-                  {t.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        }
+        description="Start your daily work, catch up on notices, or share feedback."
       />
-      {tab === "notice-board" && <NoticeBoardScreen />}
-      {tab === "polls" && <PollsScreen />}
-      {tab === "complaints" && <StaffComplaintsScreen />}
-      {tab === "feedback" && <TeamFeedbackScreen />}
+
+      <nav aria-label="Work shortcuts" className="mb-6">
+        <h2 className="mb-2 text-sm font-semibold">Work shortcuts</h2>
+        <ul className="grid gap-2 sm:grid-cols-3">
+          {WORK_SHORTCUTS.map(({ href, title, description, Icon, tone }) => (
+            <li key={href} className="min-w-0">
+              <PortalForwardLink
+                href={href}
+                prefetch={false}
+                className="group flex min-h-16 min-w-0 items-center gap-3 rounded-xl border bg-card px-3 py-2.5 text-start transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${tone}`}>
+                  <Icon className="size-[18px]" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words text-sm font-semibold">{title}</span>
+                  <span className="block break-words text-xs text-muted-foreground">{description}</span>
+                </span>
+                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+              </PortalForwardLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <Tabs value={tab} onValueChange={setTab} activationMode="manual" className="min-w-0">
+        <TabsList
+          aria-label="Staff Workspace sections"
+          className="grid w-full grid-cols-2 gap-1 self-start group-data-horizontal/tabs:h-auto sm:w-auto sm:grid-cols-4"
+        >
+          {SECTIONS.map(({ key, label }) => (
+            <TabsTrigger key={key} value={key} className="h-auto min-h-11 px-2">
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {SECTIONS.map(({ key, Screen }) => (
+          <TabsContent key={key} value={key} className="mt-3 min-w-0">
+            {tab === key && <Screen />}
+          </TabsContent>
+        ))}
+      </Tabs>
     </div>
   );
 }
