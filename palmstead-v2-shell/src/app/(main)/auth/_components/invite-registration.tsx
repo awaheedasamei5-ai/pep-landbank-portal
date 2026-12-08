@@ -15,6 +15,7 @@ export function InviteRegistration() {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<"register" | "confirm" | "signed-in">("register");
   const [submittedEmail, setSubmittedEmail] = useState("");
+  const [showResendForm, setShowResendForm] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendState, setResendState] = useState<"idle" | "requested" | "failed">("idle");
   const [cooling, setCooling] = useState(false);
@@ -28,13 +29,14 @@ export function InviteRegistration() {
     return () => window.clearTimeout(timer);
   }, [cooling]);
 
-  async function resend() {
-    if (result !== "confirm" || !submittedEmail || activeRequest.current || Date.now() < nextResendAt.current) return;
+  async function resend(address: string) {
+    const destination = address.trim().toLowerCase();
+    if (!destination || activeRequest.current || Date.now() < nextResendAt.current) return;
     activeRequest.current = true;
     setResending(true);
     setResendState("idle");
     try {
-      const { error } = await requireSupabase().auth.resend({ type: "signup", email: submittedEmail });
+      const { error } = await requireSupabase().auth.resend({ type: "signup", email: destination });
       if (error) throw error;
       setResendState("requested");
     } catch {
@@ -89,21 +91,55 @@ export function InviteRegistration() {
     );
   }
 
+  function switchForm(show: boolean) {
+    if (activeRequest.current) return;
+    setShowResendForm(show);
+    setPassword("");
+    setConfirm("");
+    setMessage("");
+    setResendState("idle");
+  }
+
+  const resendFeedback = (
+    <>
+      {resendState === "requested" && <p role="status" className="text-sm">Request received. If a confirmation is still needed, check your work email. This doesn’t confirm delivery.</p>}
+      {resendState === "failed" && <p role="alert" className="text-sm">The confirmation request didn’t go through. Wait a minute and retry, or contact Management.</p>}
+      {cooling && !resending && <p className="text-muted-foreground text-sm">You can resend after one minute.</p>}
+    </>
+  );
+
   if (result === "confirm") {
     return (
       <section className="grid gap-3" aria-label="Confirm your work email">
         <h2 className="font-medium">Check your work email</h2>
         <p className="text-muted-foreground text-sm">If your registration was accepted, use the confirmation link in your work inbox. Check spam too.</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => { void resend(); }} disabled={resending || cooling}>
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => { void resend(submittedEmail); }} disabled={resending || cooling}>
             {resending ? "Requesting…" : "Resend confirmation"}
           </Button>
           <Button asChild variant="ghost" className="min-h-11"><Link href="/auth/v1/login">Go to sign in</Link></Button>
         </div>
-        {resendState === "requested" && <p role="status" className="text-sm">Request received. If a confirmation is still needed, check your work email. This doesn’t confirm delivery.</p>}
-        {resendState === "failed" && <p role="alert" className="text-sm">The confirmation request didn’t go through. Wait a minute and retry, or contact Management.</p>}
-        {cooling && !resending && <p className="text-muted-foreground text-sm">You can resend after one minute.</p>}
+        {resendFeedback}
       </section>
+    );
+  }
+
+  if (showResendForm) {
+    return (
+      <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void resend(email); }}>
+        <h2 className="font-medium">Resend your confirmation</h2>
+        <p className="text-sm text-muted-foreground">Enter the work email you used to register. You don’t need to enter your password again.</p>
+        <Field>
+          <FieldLabel htmlFor="resend-work-email">Work email</FieldLabel>
+          <Input id="resend-work-email" type="email" autoComplete="email" required readOnly={resending} value={email} onChange={(event) => setEmail(event.target.value)} />
+        </Field>
+        <Button type="submit" className="min-h-11" disabled={!email.trim() || resending || cooling}>{resending ? "Requesting…" : "Resend confirmation"}</Button>
+        {resendFeedback}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="ghost" className="min-h-11" disabled={resending} onClick={() => switchForm(false)}>Back to registration</Button>
+          <Button asChild variant="ghost" className="min-h-11"><Link href="/auth/v1/login">Go to sign in</Link></Button>
+        </div>
+      </form>
     );
   }
 
@@ -157,6 +193,9 @@ export function InviteRegistration() {
           {message}
         </p>
       )}
+      <Button type="button" variant="ghost" className="min-h-11 h-auto whitespace-normal" disabled={pending} onClick={() => switchForm(true)}>
+        Already registered? Resend confirmation
+      </Button>
     </form>
   );
 }

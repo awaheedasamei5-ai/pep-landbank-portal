@@ -21,7 +21,7 @@ export async function readTeamRoster(client: SupabaseClient) {
 
 export async function readTeamInvitations(client: SupabaseClient) {
   const { data, error } = await client.from("allowed_emails")
-    .select("email,name,created_at").order("created_at", { ascending: false });
+    .select("email,name,created_at,expires_at").order("created_at", { ascending: false });
   if (error || !data) throw new Error("Pending invitations could not be loaded.");
   return data;
 }
