@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
+import { buildInvitationMessage, STAFF_REGISTRATION_URL } from "./invitation-message";
 import { describeInvitationExpiry } from "./invite-expiry";
 import { readTeamInvitations, readTeamRoster, readTeamWorkReviews, verifyTeamManager } from "./team-settings-reads";
 
@@ -158,6 +159,21 @@ export function TeamSettings() {
       await load("invites");
     }
     setBusy(false);
+  }
+
+  async function copyInvitation(item: Invite) {
+    if (checkingAccess || !managerKey || inviteState !== "ready") return;
+    const draft = buildInvitationMessage(item, Date.now());
+    if (!draft) {
+      setMessage("This approval has expired or its expiry could not be verified.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(draft);
+      setMessage("Invitation message copied. Paste it into the staff member’s work email or chat. Nothing was sent.");
+    } catch {
+      setMessage("Could not copy the message. Copy the registration link shown above instead.");
+    }
   }
 
   async function removeInvite(value: string) {
@@ -349,7 +365,7 @@ export function TeamSettings() {
                   <span className="font-medium">Staff registration link</span>
                   <span className="break-all text-muted-foreground">https://palmstead-v2-shell.vercel.app/auth/v1/register</span>
                   <Button type="button" size="sm" variant="outline" className="w-fit"
-                    onClick={() => void navigator.clipboard.writeText("https://palmstead-v2-shell.vercel.app/auth/v1/register")
+                    onClick={() => void navigator.clipboard.writeText(STAFF_REGISTRATION_URL)
                       .then(() => setLinkCopied(true))
                       .catch(() => setMessage("Copy the registration link shown above."))}>
                     {linkCopied ? "Copied" : "Copy link"}
@@ -382,15 +398,25 @@ export function TeamSettings() {
                           {expiry.label}{expiry.iso && <> · <time dateTime={expiry.iso}>{expiry.formatted} GMT</time></>}
                         </span>
                       </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy || loading || checkingAccess}
-                        onClick={() => void removeInvite(item.email)}
-                      >
-                        Remove
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        {expiry.label === "Expires" && (
+                          <Button type="button" size="sm" variant="outline" className="min-h-10"
+                            aria-label={`Copy invitation message for ${item.name ?? item.email}`}
+                            disabled={busy || loading || checkingAccess}
+                            onClick={() => void copyInvitation(item)}>
+                            Copy invitation
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy || loading || checkingAccess}
+                          onClick={() => void removeInvite(item.email)}
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     </div>
                     );
                   })
