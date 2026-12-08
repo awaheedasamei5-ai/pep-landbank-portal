@@ -22,6 +22,7 @@ import {
   useCreateNoticePost,
   useDeleteNoticePost,
   useNoticeBoard,
+  useNoticeModeration,
   useReportNoticePost,
 } from "./use-notice-board";
 
@@ -84,8 +85,8 @@ function ReportDialog({ postId, reportedBy }: { postId: string; reportedBy: stri
 }
 
 function NoticeCard({
-  post, myKey, isManager, latest,
-}: { post: NoticePost; myKey: string | undefined; isManager: boolean; latest: boolean }) {
+  post, myKey, isManager, latest, reportCount,
+}: { post: NoticePost; myKey: string | undefined; isManager: boolean; latest: boolean; reportCount?: number }) {
   const deletePost = useDeleteNoticePost();
   const isMine = !!myKey && post.createdBy === myKey;
   const href = safeNoticeLink(post.linkUrl);
@@ -99,9 +100,9 @@ function NoticeCard({
           {latest && <Badge variant="secondary">Latest</Badge>}
           {date && <time dateTime={post.createdAt}>{date}</time>}
           {isMine && <span>Your post</span>}
-          {isManager && post.reportCount > 0 && (
+          {isManager && reportCount !== undefined && reportCount > 0 && (
             <Badge variant="destructive">
-              <AlertTriangle aria-hidden="true" /> {post.reportCount} report{post.reportCount === 1 ? "" : "s"}
+              <AlertTriangle aria-hidden="true" /> {reportCount} report{reportCount === 1 ? "" : "s"}
             </Badge>
           )}
         </div>
@@ -216,13 +217,15 @@ export function NoticeBoardScreen() {
   const staffKey = profile?.active ? profile.key : undefined;
   const isManager = !!staffKey && profile?.role === "manager";
   const noticeQuery = useNoticeBoard();
+  const moderation = useNoticeModeration(isManager ? staffKey : undefined);
   const [showForm, setShowForm] = useState(false);
   const [reportedOnly, setReportedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const posts = noticeQuery.data ?? [];
-  const reported = isManager && reportedOnly;
-  const reportCount = isManager ? posts.filter((post) => post.reportCount > 0).length : 0;
-  const visible = filterNoticeFeed(posts, query, reported);
+  const reportCounts = isManager && moderation.isSuccess ? moderation.data : undefined;
+  const reported = !!reportCounts && reportedOnly;
+  const reportCount = reportCounts && posts.filter(post => reportCounts.has(post.id)).length;
+  const visible = filterNoticeFeed(posts, query, reported ? new Set(reportCounts?.keys()) : undefined);
   const activeComposer = showForm && !!staffKey;
 
   return (
@@ -252,17 +255,25 @@ export function NoticeBoardScreen() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" aria-hidden="true" />
-            <Input type="search" aria-label="Search notices" value={query}
-              onChange={(event) => setQuery(event.target.value)} placeholder="Search notices" className="min-h-11 pl-9" />
+            <Input type="search" aria-label="Search current notices" value={query}
+              onChange={(event) => setQuery(event.target.value)} placeholder="Search current notices" className="min-h-11 pl-9" />
           </div>
           {isManager && (
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Notice view">
               <Button type="button" variant={!reported ? "secondary" : "ghost"} aria-pressed={!reported}
                 onClick={() => setReportedOnly(false)} className="min-h-11">All notices</Button>
               <Button type="button" variant={reported ? "secondary" : "ghost"} aria-pressed={reported}
-                onClick={() => setReportedOnly(true)} className="min-h-11">Reported{reportCount > 0 && ` (${reportCount})`}</Button>
+                disabled={!reportCounts} onClick={() => setReportedOnly(true)} className="min-h-11">Reported{reportCount !== undefined && reportCount > 0 && ` (${reportCount})`}</Button>
             </div>
           )}
+        </div>
+      )}
+
+      {isManager && moderation.isError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-4 text-sm">
+          <span>Report counts are unavailable. The news feed is separate.</span>
+          <Button type="button" variant="outline" disabled={moderation.isFetching}
+            onClick={() => { void moderation.refetch(); }} className="min-h-11">Retry reports</Button>
         </div>
       )}
 
@@ -290,7 +301,7 @@ export function NoticeBoardScreen() {
         <ul aria-label={reported ? "Reported notices" : "Latest notices"} className="grid gap-3">
           {visible.map((post, index) => (
             <li key={post.id} className="min-w-0">
-              <NoticeCard post={post} myKey={staffKey} isManager={isManager} latest={index === 0 && !reported && !query.trim()} />
+              <NoticeCard post={post} myKey={staffKey} isManager={isManager} reportCount={reportCounts?.get(post.id)} latest={index === 0 && !reported && !query.trim()} />
             </li>
           ))}
         </ul>

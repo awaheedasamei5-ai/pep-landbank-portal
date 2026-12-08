@@ -304,6 +304,9 @@ export function useDashboardRealtime() {
     const invalidateNoticeBoard = () => {
       queryClient.invalidateQueries({ queryKey: ['noticeBoard'] });
     };
+    const invalidateNoticeModeration = () => {
+      queryClient.invalidateQueries({ queryKey: ['noticeBoardModeration'] });
+    };
     const invalidatePolls = () => {
       queryClient.invalidateQueries({ queryKey: ['polls'] });
     };
@@ -337,9 +340,6 @@ export function useDashboardRealtime() {
     // useAttendanceComparison/useAttendanceManagement, all keyed ['attendancePolicy'])
     // but was never wired here. attendance_reviews has zero real call sites
     // anywhere in the app (checked) -- left unwired, nothing to invalidate.
-    // notice_board_reports is read inline by useNoticeBoard() under the
-    // existing ['noticeBoard'] key, so it reuses invalidateNoticeBoard rather
-    // than needing its own invalidate function.
     const invalidateAttendancePolicy = () => {
       queryClient.invalidateQueries({ queryKey: ['attendancePolicy'] });
     };
@@ -349,7 +349,8 @@ export function useDashboardRealtime() {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items' }, invalidateTodos)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, invalidatePipeline)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePaymentChange);
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePaymentChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notice_board_reports' }, invalidateNoticeModeration);
     } else {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items', filter: `owner_key=eq.${myKey}` }, invalidateTodos)
@@ -418,7 +419,6 @@ export function useDashboardRealtime() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_request_logs' }, invalidateLeaveRequestLogs)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'office_locations' }, invalidateOfficeLocations)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_policy' }, invalidateAttendancePolicy)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notice_board_reports' }, invalidateNoticeBoard)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, invalidateNotes);
     let subscribedBefore = false;
     channel.subscribe((status) => {

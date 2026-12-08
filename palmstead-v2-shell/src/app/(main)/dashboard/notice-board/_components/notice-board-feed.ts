@@ -18,10 +18,10 @@ export function safeNoticeLink(value: string | null): string | null {
   }
 }
 
-export function filterNoticeFeed(posts: readonly NoticePost[], query: string, reportedOnly: boolean): NoticePost[] {
+export function filterNoticeFeed(posts: readonly NoticePost[], query: string, reportedPostIds?: ReadonlySet<string>): NoticePost[] {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return posts.filter((post) => {
-    if (reportedOnly && post.reportCount === 0) return false;
+    if (reportedPostIds && !reportedPostIds.has(post.id)) return false;
     const text = `${post.content} ${post.linkLabel ?? ""}`.toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   });
