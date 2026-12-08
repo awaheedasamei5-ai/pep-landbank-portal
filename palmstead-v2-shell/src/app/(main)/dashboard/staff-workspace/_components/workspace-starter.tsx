@@ -30,7 +30,7 @@ export function WorkspaceStarter({ current, open }: { current: string; open: (se
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-teal-500/10 text-teal-800 dark:text-teal-200"><Sparkles className="size-[18px]" aria-hidden="true" /></span>
           <div>
-            <h2 id="workspace-starter-title" className="text-sm font-semibold">Workspace starter</h2>
+            <h2 id="workspace-starter-title" className="text-sm font-semibold">Commons tour</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">An optional tour. Progress stays in this session and isn’t shared.</p>
           </div>
         </div>
@@ -42,7 +42,7 @@ export function WorkspaceStarter({ current, open }: { current: string; open: (se
         </span>}
       </header>
       {state.started && <>
-        <progress aria-label="Workspace tour progress" className="mt-3 block h-2 w-full accent-teal-600" max={starterSteps.length} value={done} />
+        <progress aria-label="Commons tour progress" className="mt-3 block h-2 w-full accent-teal-600" max={starterSteps.length} value={done} />
         <ul className="mt-2 grid gap-2 sm:grid-cols-3">
           {starterSteps.map(step => {
             const explored = state.explored.includes(step.key);

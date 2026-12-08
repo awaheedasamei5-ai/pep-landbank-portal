@@ -160,7 +160,7 @@ export const sidebarItems: NavGroup[] = [
 			},
 			{
 				id: "staff-workspace",
-				title: "Staff Workspace",
+				title: "Staff Commons",
 				url: "/dashboard/staff-workspace",
 				icon: Users,
 			},

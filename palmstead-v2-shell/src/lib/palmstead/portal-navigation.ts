@@ -91,7 +91,7 @@ const appNames: Record<string, string> = {
   "company-leads": "Company leads",
   directory: "Directory",
   "staff-hub": "Staff Hub",
-  "staff-workspace": "Staff Workspace",
+  "staff-workspace": "Staff Commons",
   operations: "Operations",
   memorandum: "Memorandum",
   attendance: "Attendance",
