@@ -9,6 +9,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
 import { buildInvitationMessage, STAFF_REGISTRATION_URL } from "./invitation-message";
+import { StaffHandoverReview } from "./staff-handover-review";
 import { describeInvitationExpiry } from "./invite-expiry";
 import { readTeamInvitations, readTeamRoster, readTeamWorkReviews, verifyTeamManager } from "./team-settings-reads";
 
@@ -274,7 +275,7 @@ export function TeamSettings() {
                     <span className="flex flex-wrap items-center gap-1">
                       <Badge variant="secondary">{person.role}</Badge>
                       <Badge variant={person.active ? "secondary" : "outline"}>
-                        {person.active ? "Active" : "Inactive"}
+                        {person.active ? "Active staff profile" : "Inactive staff profile"}
                       </Badge>
                       {person.email && <Button type="button" size="sm" variant="outline"
                         disabled={checkingAccess || !!resetBusy || Date.now() < (resetCooldowns[person.id] ?? 0)}
@@ -282,6 +283,11 @@ export function TeamSettings() {
                         {resetBusy === person.id ? "Requesting…" : "Send reset link"}
                       </Button>}
                     </span>
+                    {rosterState === "ready" && !checkingAccess && person.role === "agent" && person.agent_key && person.agent_key !== "company" && (
+                      <div className="basis-full">
+                        <StaffHandoverReview key={person.agent_key} person={person} />
+                      </div>
+                    )}
                   </div>
                 ))}
               </CardContent>
