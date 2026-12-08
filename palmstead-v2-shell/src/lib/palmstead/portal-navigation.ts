@@ -73,6 +73,7 @@ export const portalRoutePatterns = [
   "/dashboard/site-visits/new",
   "/dashboard/staff-hub",
   "/dashboard/staff-hub/access",
+  "/dashboard/staff-hub/team",
   "/dashboard/staff-hub/handover",
   "/dashboard/staff-workspace",
 ] as const;

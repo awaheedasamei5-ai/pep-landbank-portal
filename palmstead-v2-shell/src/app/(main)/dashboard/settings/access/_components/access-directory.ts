@@ -67,7 +67,6 @@ const details: Record<string, AppDetails> = {
   "my-portfolio": profile("Portfolio remains governed by its existing staff scope."),
   analytics: profile("Reports and totals retain existing role and record scopes."),
   leaderboard: profile("Visibility and leaderboard administration are separate under existing rules."),
-  "team-roster": profile("Management controls team records; this directory does not grant roster or identity administration."),
   "system-health": placeholder("The standalone System Health page is not available."),
   settings: profile("Personal settings are self-service. Staff access and team settings remain Management-only."),
 };

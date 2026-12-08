@@ -29,7 +29,6 @@ import {
 	StickyNote,
 	Trophy,
 	UserCheck,
-	UserPlus,
 	Users,
 	Wallet,
 } from "lucide-react";
@@ -301,12 +300,6 @@ export const sidebarItems: NavGroup[] = [
 		label: "Management",
 		items: [
 			{ id: "staff-hub", title: "Staff Hub", url: "/dashboard/staff-hub", icon: Users },
-			{
-				id: "team-roster",
-				title: "Team Roster",
-				url: "/dashboard/settings/team",
-				icon: UserPlus,
-			},
 			{
 				id: "system-health",
 				title: "System Health",

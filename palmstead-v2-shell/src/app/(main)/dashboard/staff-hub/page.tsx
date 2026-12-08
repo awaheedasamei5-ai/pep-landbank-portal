@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 const destinations = [
   { href: "/dashboard/staff-hub/handover", title: "Pipeline handover", body: "Open company-owned records for current or inactive staff without using their account.", action: "Open pipeline handover", icon: ArrowDownUp, tone: "border-amber-500/25 bg-amber-500/5 text-amber-800 dark:text-amber-300" },
   { href: "/dashboard/staff-hub/access", title: "Application access", body: "Review access by staff member, app, and capability.", action: "Manage app access", icon: ShieldCheck, tone: "border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300" },
-  { href: "/dashboard/settings/team", title: "Staff accounts", body: "Review the team roster, invited email addresses, and existing reset controls.", action: "Open team roster", icon: Users, tone: "border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300" },
+  { href: "/dashboard/staff-hub/team", title: "Team roster", body: "Review the team roster, invited email addresses, and existing reset controls.", action: "Open team roster", icon: Users, tone: "border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300" },
   { href: "/dashboard/staff-workspace", title: "Staff Workspace", body: "Open the notice board, polls, workplace concerns, and feedback.", action: "Open staff tools", icon: ClipboardList, tone: "border-violet-500/25 bg-violet-500/5 text-violet-700 dark:text-violet-300" },
 ] as const;
 export default function StaffHubPage() {
