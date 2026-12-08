@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
+import { describeInvitationExpiry } from "./invite-expiry";
 import { readTeamInvitations, readTeamRoster, readTeamWorkReviews, verifyTeamManager } from "./team-settings-reads";
 
 type Staff = {
@@ -29,7 +30,7 @@ type WorkReview = {
   status: string;
   submitted_at: string;
 };
-type Invite = { email: string; name: string | null; created_at: string | null; expires_at?: string | null };
+type Invite = { email: string; name: string | null; created_at: string | null; expires_at: string | null };
 
 type PanelState = "loading" | "ready" | "error";
 type Panel = "roster" | "invites" | "reviews";
@@ -358,8 +359,8 @@ export function TeamSettings() {
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle>Pending invitations</CardTitle>
-                <CardDescription>Remove invitations that should no longer be used.</CardDescription>
+                <CardTitle>Registration approvals</CardTitle>
+                <CardDescription>Check when registration approvals expire. Approving an email does not send an invitation.</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-2">
                 {inviteState === "loading" ? <p role="status" className="text-muted-foreground text-sm">Loading pending invitations…</p>
@@ -367,7 +368,9 @@ export function TeamSettings() {
                     <p>Pending invitations could not be loaded.</p>
                     <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load("invites")}>Retry invitations</Button>
                   </div> : invites.length ? (
-                  invites.map((item) => (
+                  invites.map((item) => {
+                    const expiry = describeInvitationExpiry(item.expires_at, Date.now());
+                    return (
                     <div
                       key={item.email}
                       className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b py-2"
@@ -375,6 +378,9 @@ export function TeamSettings() {
                       <span className="min-w-0">
                         <strong className="block break-words text-sm">{item.name ?? "Staff invitation"}</strong>
                         <span className="block break-all text-muted-foreground text-xs">{item.email}</span>
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {expiry.label}{expiry.iso && <> · <time dateTime={expiry.iso}>{expiry.formatted} GMT</time></>}
+                        </span>
                       </span>
                       <Button
                         type="button"
@@ -386,9 +392,10 @@ export function TeamSettings() {
                         Remove
                       </Button>
                     </div>
-                  ))
+                    );
+                  })
                 ) : (
-                  <p className="text-muted-foreground text-sm">No pending invitations.</p>
+                  <p className="text-muted-foreground text-sm">No registration approvals found.</p>
                 )}
               </CardContent>
             </Card>
