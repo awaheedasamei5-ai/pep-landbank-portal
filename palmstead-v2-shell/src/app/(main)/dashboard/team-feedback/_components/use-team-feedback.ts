@@ -22,7 +22,6 @@ export interface FeedbackItem {
   body: string;
   category: string;
   createdAt: string;
-  commentCount: number;
 }
 
 export interface FeedbackComment {
@@ -35,26 +34,19 @@ export interface FeedbackComment {
 
 async function fetchFeedback(): Promise<FeedbackItem[]> {
   const sb = requireSupabase();
-  const [feedbackRes, commentsRes] = await Promise.all([
-    sb.from("feedback").select("id,author_key,author_name,body,category,created_at").order("created_at", { ascending: false }),
-    sb.from("feedback_comments").select("feedback_id"),
-  ]);
-  if (feedbackRes.error) throw feedbackRes.error;
-  if (commentsRes.error) throw commentsRes.error;
+  const { data, error } = await sb.from("feedback")
+    .select("id,author_key,author_name,body,category,created_at")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  if (!Array.isArray(data)) throw new Error("Could not verify the topics.");
 
-  const countByFeedback = new Map<string, number>();
-  for (const c of (commentsRes.data ?? []) as { feedback_id: string }[]) {
-    countByFeedback.set(c.feedback_id, (countByFeedback.get(c.feedback_id) ?? 0) + 1);
-  }
-
-  return (feedbackRes.data ?? []).map((f) => ({
+  return data.map((f) => ({
     id: f.id,
     authorKey: f.author_key,
     authorName: f.author_name,
     body: f.body,
     category: f.category,
     createdAt: f.created_at,
-    commentCount: countByFeedback.get(f.id) ?? 0,
   }));
 }
 
@@ -74,15 +66,24 @@ export function useCreateFeedback(authorKey: string | undefined, authorName: str
   });
 }
 
-async function fetchComments(feedbackId: string): Promise<FeedbackComment[]> {
+async function fetchComments(feedbackId: string): Promise<{ comments: FeedbackComment[]; total: number }> {
   const sb = requireSupabase();
-  const { data, error } = await sb.from("feedback_comments").select("id,author_key,author_name,body,created_at").eq("feedback_id", feedbackId).order("created_at");
+  const { data, error, count } = await sb.from("feedback_comments")
+    .select("id,author_key,author_name,body,created_at", { count: "exact" })
+    .eq("feedback_id", feedbackId).order("created_at").order("id");
   if (error) throw error;
-  return (data ?? []).map((c) => ({ id: c.id, authorKey: c.author_key, authorName: c.author_name, body: c.body, createdAt: c.created_at }));
+  if (!Array.isArray(data) || count === null || !Number.isSafeInteger(count)
+    || count < data.length || (count > 0 && data.length === 0)) {
+    throw new Error("Could not verify the replies.");
+  }
+  return {
+    total: count,
+    comments: data.map((c) => ({ id: c.id, authorKey: c.author_key, authorName: c.author_name, body: c.body, createdAt: c.created_at })),
+  };
 }
 
-export function useFeedbackComments(feedbackId: string | null) {
-  return useQuery({ queryKey: ["feedbackComments", feedbackId], queryFn: () => fetchComments(feedbackId as string), enabled: Boolean(feedbackId) });
+export function useFeedbackComments(feedbackId: string, open: boolean) {
+  return useQuery({ queryKey: ["feedbackComments", feedbackId], queryFn: () => fetchComments(feedbackId), enabled: open });
 }
 
 export function usePostFeedbackComment(feedbackId: string | null) {
@@ -95,7 +96,6 @@ export function usePostFeedbackComment(feedbackId: string | null) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["feedbackComments", feedbackId] });
-      qc.invalidateQueries({ queryKey: ["teamFeedback"] });
     },
   });
 }
