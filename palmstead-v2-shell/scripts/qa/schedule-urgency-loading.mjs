@@ -22,6 +22,14 @@ function fixture() {
       const request = new URL(url);
       calls.push({ request, signal });
       const openOnly = request.searchParams.has("status");
+      const linked = request.searchParams.has("id");
+      if (linked) {
+        if (fails) return new Response(JSON.stringify({ message: "Temporary read failure" }), { status: 400, headers: { "Content-Type": "application/json" } });
+        const exactMatch = request.searchParams.get("id") === "eq.task-fixture" &&
+          request.searchParams.get("assigned_to") === "eq.staff-a" &&
+          request.searchParams.get("item_date") === "eq.2026-12-09";
+        return new Response(JSON.stringify(exactMatch ? [{ id: "task-fixture", status: "open", assigned_to: "staff-a", item_date: "2026-12-09", notes: "Fixture notes" }] : []), { headers: { "Content-Type": "application/json" } });
+      }
       const person = request.searchParams.get("assigned_to").slice(3);
       const body = fails && openOnly
         ? { message: "Temporary read failure" }
@@ -102,4 +110,66 @@ test("screen distinguishes an unavailable urgency check without replacing the ca
   assert.match(screen, /!triageTodos\.isError && overdue\.length > 0/);
   assert.match(screen, /!triageTodos\.isError && dueSoon\.length > 0/);
   assert.match(screen, /onClick=\{\(\) => setSelected\(todo\)\}/);
+});
+
+
+const reminder = { id: "task-fixture", date: "2026-12-09" };
+
+test("a reminder fetches one matching task and does not start a second polling loop", async () => {
+  const { calls, useLinkedScheduleTask } = fixture();
+  const opts = useLinkedScheduleTask("staff-a", reminder);
+  const cache = new QueryClient();
+  try {
+    const task = await cache.fetchQuery(opts);
+    assert.equal(calls.length, 1);
+    const filter = calls[0].request.searchParams;
+    assert.equal(filter.get("assigned_to"), "eq.staff-a");
+    assert.equal(filter.get("item_date"), "eq.2026-12-09");
+    assert.equal(filter.get("id"), "eq.task-fixture");
+    assert.equal(task.id, reminder.id);
+    assert.equal(task.notes, "Fixture notes");
+    assert.ok(calls[0].signal);
+    assert.equal(opts.refetchInterval, undefined);
+    assert.equal(opts.queryKey[0], "myTodos");
+  } finally { cache.clear(); }
+});
+
+test("another assignee, an old date, and an absent task return no record", async () => {
+  const { useLinkedScheduleTask } = fixture();
+  const cache = new QueryClient();
+  try {
+    for (const opts of [
+      useLinkedScheduleTask("staff-b", reminder),
+      useLinkedScheduleTask("staff-a", { ...reminder, date: "2026-12-08" }),
+      useLinkedScheduleTask("staff-a", { ...reminder, id: "absent" }),
+    ]) assert.equal(await cache.fetchQuery(opts), null);
+  } finally { cache.clear(); }
+});
+
+test("no granted profile or no link means no read, and failure is distinct from no match", async () => {
+  const { calls, fail, useLinkedScheduleTask } = fixture();
+  const cache = new QueryClient();
+  const observer = new QueryObserver(cache, useLinkedScheduleTask(undefined, reminder));
+  const stop = observer.subscribe(() => {});
+  try {
+    observer.setOptions(useLinkedScheduleTask("staff-a", null));
+    await tick();
+    assert.equal(calls.length, 0);
+    fail(true);
+    observer.setOptions({ ...useLinkedScheduleTask("staff-a", reminder), retry: false });
+    await tick();
+    assert.equal(observer.getCurrentResult().isError, true);
+    assert.equal(observer.getCurrentResult().data, undefined);
+    fail(false);
+    assert.equal((await observer.refetch()).data.id, reminder.id);
+  } finally { stop(); cache.clear(); }
+});
+
+test("linked task dialog waits for a successful fresh result and offers its own retry", () => {
+  const screen = read("my-schedule-screen.tsx");
+  assert.match(screen, /useLinkedScheduleTask\(canViewTodos \? profile\?\.key : undefined, linkedTodo\)/);
+  assert.match(screen, /!linkedTodoQuery\.isSuccess \|\| linkedTodoQuery\.isFetching/);
+  assert.match(screen, /setSelected\(linkedTodoQuery\.data\)/);
+  assert.match(screen, /linkedTodoQuery\.data === null[\s\S]+?Task unavailable/);
+  assert.match(screen, /linkedTodoQuery\.isError[\s\S]+?void linkedTodoQuery\.refetch\(\)/);
 });

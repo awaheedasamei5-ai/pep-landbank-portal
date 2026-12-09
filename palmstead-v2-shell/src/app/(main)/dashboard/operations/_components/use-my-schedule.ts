@@ -133,6 +133,27 @@ export function useUrgentScheduleTasks(viewer: string | undefined, assignee: str
   });
 }
 
+// A reminder names one task on one date and never follows reassignment or rescheduling.
+export function useLinkedScheduleTask(staffKey: string | undefined, task: { id: string; date: string } | null) {
+  return useQuery({
+    queryKey: ["myTodos", "linked", staffKey, task?.id, task?.date],
+    enabled: Boolean(staffKey && task),
+    queryFn: async ({ signal }): Promise<Todo | null> => {
+      if (!staffKey || !task) return null;
+      const { data, error } = await requireSupabase()
+        .from("op_todos")
+        .select(TODO_COLUMNS)
+        .eq("assigned_to", staffKey)
+        .eq("id", task.id)
+        .eq("item_date", task.date)
+        .abortSignal(signal)
+        .maybeSingle();
+      if (error) throw error;
+      return data ? mapTodo(data as Raw) : null;
+    },
+  });
+}
+
 interface NewTodoInput {
   title: string;
   notes: string | null;

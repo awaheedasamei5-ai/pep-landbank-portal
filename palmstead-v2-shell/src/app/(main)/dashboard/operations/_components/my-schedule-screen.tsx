@@ -68,6 +68,7 @@ import {
   useCreateTodo,
   useDeleteTodo,
   useEscalateTodo,
+  useLinkedScheduleTask,
   useMySchedule,
   useUrgentScheduleTasks,
   useRescheduleTodo,
@@ -875,16 +876,13 @@ export function MyScheduleScreen() {
     addScheduleDays(today, -90),
     addScheduleDays(today, 3),
   );
-  const linkedDate = linkedTodo?.date ?? today;
-  const linkedTodoQuery = useMySchedule(canViewTodos && linkedTodo ? profile?.key : undefined, linkedDate, linkedDate);
+  const linkedTodoQuery = useLinkedScheduleTask(canViewTodos ? profile?.key : undefined, linkedTodo);
   useEffect(() => {
-    if (!linkedTodo || !canViewTodos || !linkedTodoQuery.data || openedLinkedTodo.current === linkedTodo.id) return;
-    const todo = linkedTodoQuery.data.find((item) => item.id === linkedTodo.id);
-    if (todo) {
-      openedLinkedTodo.current = linkedTodo.id;
-      setSelected(todo);
-    }
-  }, [linkedTodo, linkedTodoQuery.data, canViewTodos]);
+    if (!linkedTodo || !canViewTodos || !linkedTodoQuery.isSuccess || linkedTodoQuery.isFetching ||
+        !linkedTodoQuery.data || openedLinkedTodo.current === linkedTodo.id) return;
+    openedLinkedTodo.current = linkedTodo.id;
+    setSelected(linkedTodoQuery.data);
+  }, [linkedTodo, linkedTodoQuery.data, linkedTodoQuery.isSuccess, linkedTodoQuery.isFetching, canViewTodos]);
   const meetingsQuery = useScheduleMeetings(canViewMeetings ? profile?.key : undefined, range.from, range.to);
   const meetings = meetingsQuery.data;
 
@@ -1019,8 +1017,18 @@ export function MyScheduleScreen() {
 
   return (
     <div className="grid gap-4">
-      {linkedTodo && canViewTodos && linkedTodoQuery.data && !linkedTodoQuery.data.some((item) => item.id === linkedTodo.id) && (
+      {linkedTodo && canViewTodos && linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching && linkedTodoQuery.data === null && (
         <Alert><AlertTitle>Task unavailable</AlertTitle><AlertDescription>This task may have moved, been removed, or is not assigned to you. Your own schedule remains available below.</AlertDescription></Alert>
+      )}
+      {linkedTodo && canViewTodos && linkedTodoQuery.isError && (
+        <Alert variant="destructive">
+          <AlertTitle>Could not load the task from this reminder</AlertTitle>
+          <AlertDescription>
+            <Button type="button" variant="outline" size="sm" disabled={linkedTodoQuery.isFetching} onClick={() => void linkedTodoQuery.refetch()}>
+              {linkedTodoQuery.isFetching ? "Checking…" : "Retry opening task"}
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
       <SchedulePushSettings />
       {todoAccess.isError && (
