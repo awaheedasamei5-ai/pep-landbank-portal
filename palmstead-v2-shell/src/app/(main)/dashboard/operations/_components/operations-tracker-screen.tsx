@@ -17,12 +17,9 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
-import { MyScheduleScreen } from "./my-schedule-screen";
-import { OperationsAuditLog } from "./operations-audit-log";
-import { OperationsArchive } from "./operations-archive";
 import { OperationsCommandCenter } from "./operations-command-center";
+import { OperationsDeferredView } from "./operations-deferred-views";
 import { bootstrapOperationsProjects } from "./operations-project-bootstrap";
-import { OperationsWorkQueuePage } from "./operations-work-queue-page";
 
 // Home page: a real Command Center (operations-command-center.tsx) built
 // from real op_issues/op_states/op_issue_activity rows across every
@@ -238,10 +235,7 @@ export const OperationsTrackerScreen = observer(
 					</>
 				)}
 
-				{view === "schedule" && <MyScheduleScreen />}
-				{view === "queue" && <OperationsWorkQueuePage />}
-				{view === "audit" && <OperationsAuditLog />}
-				{view === "archive" && <OperationsArchive />}
+				{view !== "overview" && <OperationsDeferredView view={view} />}
 			</div>
 		);
 	},
