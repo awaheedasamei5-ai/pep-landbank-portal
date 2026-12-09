@@ -11,12 +11,14 @@ import { previewGrandTotal } from '../lib/pipelineLogic';
 import { ghs, today } from '../../../shared/lib/format';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig, usePricingPromotions } from '../../manager/hooks/useConfigSettings';
-import { useClients } from '../../clients/hooks/useClients';
 import { clientKey } from '../../clients/lib/groupClients';
 import { useBanners } from '../../banners/hooks/useBanners';
 import { useCreateReferral, useLinkReferralLead } from '../../referrals/hooks/useReferrals';
 import { useLinkSiteVisitToLead } from '../../site-visits/hooks/useSiteVisits';
 import { PartialPlotAdder } from '../components/PartialPlotAdder';
+import { ClientRecognition } from '../components/recognition/ClientRecognition';
+import { recognizeClients, safeOwner, type RecognitionLead } from '../components/recognition/recognition';
+import { useRecognitionSearch } from '../components/recognition/useRecognitionSearch';
 import { clearQuotationLeadDraft, readQuotationLeadDraft } from '../../quotation/lib/quotationLeadDraft';
 import { quoteMoney } from '../../quotation/lib/quotationLogic';
 import styles from './AddLeadScreen.module.css';
@@ -85,6 +87,7 @@ export function AddLeadScreen() {
   const location = useLocation();
   const [quotationDraft] = useState(readQuotationLeadDraft);
   const profile = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
   // Company Leads' own "+ Add lead" passes agentKeyOverride:'company' so
   // this creates into that real pool instead of the signed-in staff
   // member's own pipeline -- see useCreateLead's own comment for why the
@@ -120,7 +123,6 @@ export function AddLeadScreen() {
   const createLead = useCreateLead(prefill?.agentKeyOverride, prefill?.agentNameOverride);
   const linkSiteVisitToLead = useLinkSiteVisitToLead();
   const { data: leads } = useLeads();
-  const { data: clients } = useClients();
   const { data: config } = useConfig();
   const { data: promotions } = usePricingPromotions();
   const { data: banners } = useBanners();
@@ -285,11 +287,28 @@ export function AddLeadScreen() {
 
   const watchedName = watch('name') || '';
   const watchedContact = watch('contact') || '';
-  const duplicateClient = useMemo(() => {
-    if (!watchedName.trim() || !watchedContact.trim()) return null;
-    const key = clientKey(watchedName, watchedContact);
-    return (clients ?? []).find((c) => clientKey(c.name, c.contact) === key) ?? null;
-  }, [watchedName, watchedContact, clients]);
+  const owner = safeOwner(profile?.key ?? '', profile?.role, prefill?.agentKeyOverride);
+  const localCandidates = owner === profile?.key ? leads : undefined;
+  const recognition = useRecognitionSearch(profile?.key ?? '', profile?.role, owner, watchedName, !demoMode);
+  const [selectedRecognition, setSelectedRecognition] = useState<RecognitionLead | null>(null);
+  const [confirmedNewDeal, setConfirmedNewDeal] = useState('');
+  const personKey = watchedName.trim() && watchedContact.trim() ? clientKey(watchedName, watchedContact) : '';
+  const selected = personKey && selectedRecognition?.agent === owner
+    && clientKey(selectedRecognition.name, selectedRecognition.contact) === personKey ? selectedRecognition : null;
+  const candidates = useMemo(() => [...(recognition.rows ?? []), ...(localCandidates ?? [])], [recognition.rows, localCandidates]);
+  const recognitionMatches = useMemo(() => selected ? [] : recognizeClients(candidates, watchedName, owner),
+    [selected, candidates, watchedName, owner]);
+  const exactExisting = selected || (personKey ? candidates.find((lead) => lead.agent === owner
+    && clientKey(lead.name, lead.contact) === personKey) : undefined);
+  const newDealAcknowledged = !!exactExisting && confirmedNewDeal === personKey;
+  function chooseExistingClient(lead: RecognitionLead) {
+    if (lead.agent !== owner) return;
+    setSelectedRecognition(lead);
+    setConfirmedNewDeal('');
+    setSaveError(null);
+    setValue('name', lead.name, { shouldDirty: true, shouldValidate: true });
+    setValue('contact', lead.contact, { shouldDirty: true, shouldValidate: true });
+  }
 
   const bannerAreas = useMemo(() => Array.from(new Set((banners ?? []).map((b) => b.area))).sort(), [banners]);
   const bannersInArea = useMemo(() => (banners ?? []).filter((b) => b.area === bannerArea), [banners, bannerArea]);
@@ -302,6 +321,17 @@ export function AddLeadScreen() {
 
   async function onSubmit(values: FormOutput) {
     setSaveError(null);
+    const submitIdentity = clientKey(values.name, values.contact);
+    const submitMatch = (selectedRecognition?.agent === owner && clientKey(selectedRecognition.name, selectedRecognition.contact) === submitIdentity)
+      || candidates.some((lead) => lead.agent === owner && clientKey(lead.name, lead.contact) === submitIdentity);
+    if (recognition.checking && !submitMatch) {
+      setSaveError("Wait for the client check before saving.");
+      return;
+    }
+    if (submitMatch && confirmedNewDeal !== submitIdentity) {
+      setSaveError('This client is already in this pipeline. Open the existing deal or confirm that you want to add a separate deal.');
+      return;
+    }
     const discount = values.discount?.trim() ? discountNum ?? undefined : undefined;
     const depositTarget = values.depositTarget?.trim() ? Number(values.depositTarget) : undefined;
     const { lead, depositError } = await createLead.mutateAsync({
@@ -396,12 +426,15 @@ export function AddLeadScreen() {
               <div className={styles.grid2}>
                 <div className={styles.field}>
                   <label className={styles.label}>Lead name *</label>
-                  <input className={styles.input} placeholder="e.g. Kwame Mensah" {...register('name')} />
+                  <input className={styles.input} placeholder="e.g. Kwame Mensah" {...register('name', { onChange: () => setConfirmedNewDeal('') })} />
                   {errors.name && <div className={styles.err}>{errors.name.message}</div>}
+                  <ClientRecognition matches={recognitionMatches} onPick={chooseExistingClient} />
+                  {!recognitionMatches.length && recognition.checking && !selected && <p className={styles.hint} role="status">Checking this pipeline…</p>}
+                  {recognition.unavailable && !selected && <p className={styles.hint}>Live suggestions are unavailable. Verify the client before saving.</p>}
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>Contact *</label>
-                  <input className={styles.input} placeholder="e.g. +233 24 400 1234" {...register('contact')} />
+                  <input className={styles.input} placeholder="e.g. +233 24 400 1234" {...register('contact', { onChange: () => setConfirmedNewDeal('') })} />
                   {errors.contact && <div className={styles.err}>{errors.contact.message}</div>}
                   <p className={styles.hint}>Include the country code for clients outside Ghana (e.g. +44…, +1…).</p>
                 </div>
@@ -416,10 +449,18 @@ export function AddLeadScreen() {
                   <input className={styles.input} placeholder="Client's physical address" {...register('address')} />
                 </div>
               </div>
-              {duplicateClient && (
-                <p className={styles.hint}>
-                  {duplicateClient.name} is already a client with {duplicateClient.leadCount} {duplicateClient.leadCount === 1 ? 'deal' : 'deals'} on file ({ghs(duplicateClient.totalValue)} total) — saving will add another deal for them, not a new client.
-                </p>
+              {exactExisting && (
+                <div className="grid gap-2 rounded-md border border-border p-3 text-sm">
+                  <p>Existing client: <strong>{exactExisting.name}</strong>. This form does not change the original deal.</p>
+                  <a className="w-fit font-medium underline underline-offset-2"
+                    href={`/dashboard/${owner === 'company' ? 'company-leads' : 'pipeline'}/${encodeURIComponent(exactExisting.id)}`}
+                    target="_blank" rel="noopener noreferrer">Open existing deal (new tab)</a>
+                  <label className="flex min-h-10 items-center gap-2">
+                    <input type="checkbox" checked={newDealAcknowledged}
+                      onChange={(event) => setConfirmedNewDeal(event.target.checked ? personKey : '')} />
+                    Save as a separate new deal for this client
+                  </label>
+                </div>
               )}
             </div>
 
@@ -666,7 +707,7 @@ export function AddLeadScreen() {
           <button type="button" className={styles.cancel} onClick={() => navigate(returnTo)}>
             Cancel
           </button>
-          <button type="submit" className={styles.save} disabled={createLead.isPending}>
+          <button type="submit" className={styles.save} disabled={createLead.isPending || recognition.checking}>
             {createLead.isPending ? 'Saving…' : 'Save lead'}
           </button>
         </div>
