@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Download, MapPin, RotateCw, UserRound } from "lucide-react";
 import { DutyHandoverDialog } from "./DutyHandoverDialog";
 import { requireSupabase } from "@/lib/supabase.client";
-import { decodeRosterForecast, decodeRosterRows, forecastWeekEnd, forecastYearRange, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange, type RosterPreviewRow } from "../lib/dutyRosterPreview";
+import { decodeRosterForecast, decodeRosterRows, forecastWeekEnd, forecastYearRange, previousRosterOffset, rosterForecastCsv, rosterLabel, rosterPreviewCsv, rosterRange, type RosterPreviewRow } from "../lib/dutyRosterPreview";
 
 const alwaysAccra = new Intl.DateTimeFormat("en-GH", {
   weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Accra",
@@ -19,13 +19,15 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
   const [offset, setOffset] = useState(0);
   const [handover, setHandover] = useState<RosterPreviewRow | null>(null);
   const [transferMessage, setTransferMessage] = useState("");
+  const isHistory = offset === previousRosterOffset;
   const { from, through } = rosterRange(offset, new Date());
   const preview = useQuery({
     queryKey: ["siteDuties", "rosterPreview", profileScope, from, through],
     queryFn: async () => {
       const { data, error } = await requireSupabase().rpc("list_site_visit_roster_preview", { p_from: from, p_through: through });
       if (error) throw new Error("The duty roster could not be loaded.");
-      return decodeRosterRows(data, from, through);
+      const rows = decodeRosterRows(data, from, through);
+      return isHistory ? rows.filter((row) => row.status !== "projected" && row.status !== "needs_cover") : rows;
     },
     retry: 1,
   });
@@ -33,6 +35,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
   const forecast = useQuery({
     queryKey: ["siteDuties", "rosterForecast", profileScope, from, through],
     queryFn: ({ signal }) => loadForecast(from, through, signal),
+    enabled: !isHistory,
     retry: 1,
   });
   const [yearExport, setYearExport] = useState<"idle" | "loading" | "error" | "empty">("idle");
@@ -40,6 +43,12 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
   useEffect(() => {
     return () => { exportController.current?.abort(); };
   }, []);
+
+  function changeWindow(nextOffset: number) {
+    setHandover(null);
+    setTransferMessage("");
+    setOffset(nextOffset);
+  }
 
   function download() {
     if (!preview.isSuccess || preview.isFetching || !preview.data.length) return;
@@ -70,17 +79,19 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
     <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
       <nav aria-label="Duty roster four-week window" className="grid min-w-0 grid-cols-2 items-stretch gap-[6px] rounded-2xl border border-border bg-muted/35 p-[8px] lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <p aria-live="polite" aria-atomic="true" className="col-span-2 grid content-center rounded-xl border border-border bg-card px-[8px] py-[8px] text-center text-sm leading-snug lg:order-2 lg:col-span-1">
-          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Viewing four weeks</span>
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{isHistory ? "Previous four weeks" : offset === 0 ? "Current four weeks" : "Upcoming four weeks"}</span>
           <span className="mt-0.5 font-semibold text-foreground"><time dateTime={from}>{dateLabel(from)}</time> to <time dateTime={through}>{dateLabel(through)}</time></span>
         </p>
-        <button type="button" className={`${quietButton} min-w-0 lg:order-1 lg:justify-start`} disabled={offset === 0}
-          onClick={() => setOffset((n) => Math.max(0, n - 4))}>
+        <button type="button" className={`${quietButton} min-w-0 lg:order-1 lg:justify-start`} disabled={isHistory}
+          onClick={() => changeWindow(Math.max(previousRosterOffset, offset - 4))}>
           <ChevronLeft className="size-[16px] shrink-0" aria-hidden="true" /><span>Previous four weeks</span>
         </button>
         <button type="button" className={`${quietButton} min-w-0 lg:order-3 lg:justify-end`} disabled={offset >= 48}
-          onClick={() => setOffset((n) => Math.min(48, n + 4))}>
+          onClick={() => changeWindow(Math.min(48, offset + 4))}>
           <span>Next four weeks</span><ChevronRight className="size-[16px] shrink-0" aria-hidden="true" />
         </button>
+        {offset !== 0 && <button type="button" className={`${quietButton} col-span-2 lg:order-4 lg:col-span-3`}
+          onClick={() => changeWindow(0)}>Back to current four weeks</button>}
       </nav>
 
       <section id="site-visit-roster" aria-labelledby="duty-confirmed-heading" className="min-w-0 scroll-mt-24 overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
@@ -91,8 +102,8 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
             </span>
             <div className="min-w-0">
               <p className="text-[0.7rem] font-bold uppercase tracking-[0.15em] text-emerald-800 dark:text-emerald-200">Booking calendar</p>
-              <h2 id="duty-confirmed-heading" className="mt-1 text-lg font-semibold tracking-tight text-foreground">Upcoming Site Visit duty roster</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Confirmed outings show their actual date and time. Visits can be booked Monday through Sunday.</p>
+              <h2 id="duty-confirmed-heading" className="mt-1 text-lg font-semibold tracking-tight text-foreground">{isHistory ? "Past Site Visit duty roster" : "Upcoming Site Visit duty roster"}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{isHistory ? "Review recorded duties without changing assignments." : "Confirmed outings show their actual date and time. Visits can be booked Monday through Sunday."}</p>
             </div>
           </div>
           <button type="button" className={quietButton} disabled={!preview.isSuccess || preview.isFetching || !preview.data.length} onClick={download}>
@@ -103,7 +114,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
           {transferMessage && <p role="status" className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">{transferMessage}</p>}
           {preview.isPending ? <RosterState role="status">Loading duty roster…</RosterState>
             : preview.isError ? <RosterState role="alert">Could not verify this roster. <RetryRoster onClick={() => void preview.refetch()} /></RosterState>
-            : !preview.data.length ? <RosterState>No confirmed outings in these four weeks.</RosterState>
+            : !preview.data.length ? <RosterState>{isHistory ? "No recorded duties in these four weeks." : "No confirmed outings in these four weeks."}</RosterState>
             : <ul className="grid min-w-0 gap-2.5">{preview.data.map((row) => (
               <li key={JSON.stringify([row.duty_date, row.site, row.slot_time, row.status === "manual" ? row.manager_name : null])}
                 className="grid min-w-0 items-center gap-2.5 rounded-xl border border-border bg-background p-3.5 text-sm sm:grid-cols-2 xl:grid-cols-[minmax(10rem,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,auto)]">
@@ -117,7 +128,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
                   {(row.status === "assigned" || row.status === "manual") && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
                   {rosterLabel[row.status]}
                 </span>
-                {isManagement && row.status === "assigned" && row.slot_time &&
+                {!isHistory && isManagement && row.status === "assigned" && row.slot_time &&
                   Date.parse(`${row.duty_date}T${row.slot_time.slice(0, 5)}:00Z`) > Date.now() &&
                   <button type="button" className={`${quietButton} w-fit xl:col-span-4 xl:justify-self-end`}
                     onClick={() => { setTransferMessage(""); setHandover(row); }}>
@@ -128,7 +139,7 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
         </div>
       </section>
 
-      <section id="site-visit-provisional-rota" aria-labelledby="duty-forecast-heading" className="min-w-0 scroll-mt-24 overflow-hidden rounded-2xl border border-violet-200 bg-card shadow-sm dark:border-violet-900/70">
+      {!isHistory && <section id="site-visit-provisional-rota" aria-labelledby="duty-forecast-heading" className="min-w-0 scroll-mt-24 overflow-hidden rounded-2xl border border-violet-200 bg-card shadow-sm dark:border-violet-900/70">
         <header className="grid gap-4 border-b border-violet-200/80 bg-violet-50/75 p-[12px] sm:p-5 dark:border-violet-900/70 dark:bg-violet-950/25">
           <div className="flex min-w-0 items-start gap-[9px]">
             <span className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-violet-100 text-violet-800 dark:bg-violet-900/60 dark:text-violet-200"><CalendarRange className="size-[19px]" aria-hidden="true" /></span>
@@ -183,13 +194,13 @@ export function DutyRosterPreview({ profileScope, isManagement }: { profileScope
               </li>
             ))}</ul>}
         </div>
-      </section>
+      </section>}
 
-      {isManagement && handover && <DutyHandoverDialog key={JSON.stringify([handover.duty_date,handover.site,handover.slot_time])}
+      {!isHistory && isManagement && handover && <DutyHandoverDialog key={JSON.stringify([handover.duty_date,handover.site,handover.slot_time])}
         row={handover} profileScope={profileScope} date={dateLabel(handover.duty_date)}
         onDone={() => { setHandover(null); setTransferMessage("Duty handed over. The visit booking has not changed."); }}
         onClose={() => setHandover(null)} />}
-      {isManagement && <RosterConfirmationQueue key={`${from}:${through}`} profileScope={profileScope} from={from} through={through} />}
+      {!isHistory && isManagement && <RosterConfirmationQueue key={`${from}:${through}`} profileScope={profileScope} from={from} through={through} />}
     </div>
   );
 }

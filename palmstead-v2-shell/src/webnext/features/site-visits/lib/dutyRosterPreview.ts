@@ -25,8 +25,10 @@ function validDate(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+export const previousRosterOffset = -4;
+
 export function rosterRange(weekOffset: number, now: Date) {
-  if (!Number.isInteger(weekOffset) || weekOffset < 0 || weekOffset > 48) throw new Error("Invalid roster window");
+  if (!Number.isInteger(weekOffset) || (weekOffset < 0 && weekOffset !== previousRosterOffset) || weekOffset > 48) throw new Error("Invalid roster window");
   const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7) + weekOffset * 7);
   const from = day.toISOString().slice(0, 10);
