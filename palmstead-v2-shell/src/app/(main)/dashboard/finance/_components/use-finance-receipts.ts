@@ -311,14 +311,26 @@ export function useDownloadEditorialReceipt(config: Config | undefined) {
         for (const byte of bytes) binary += String.fromCharCode(byte);
         return btoa(binary);
       }
-      const [{ buildEditorialFinanceReceipt }, regular, bold, fallbackLogo] = await Promise.all([
+      const [{ buildEditorialFinanceReceipt }, regular, bold, fallbackLogo, dims] = await Promise.all([
         import("@/webnext/features/payments/lib/receiptEditorial"),
         asset("/fonts/DejaVuSans-Dossier.ttf"),
         asset("/fonts/DejaVuSans-Receipt-Bold.ttf"),
         config.receiptLogoImage ? Promise.resolve(null) : asset("/trulander-wordmark.png"),
+        sb.from("app_config")
+          .select("tech_full_plot_length_ft,tech_full_plot_width_ft,tech_half_plot_length_ft,tech_half_plot_width_ft")
+          .limit(1).maybeSingle(),
       ]);
       const doc = buildEditorialFinanceReceipt({
-        config: { ...config, receiptLogoImage: config.receiptLogoImage || (fallbackLogo && `data:image/png;base64,${fallbackLogo}`) },
+        config: {
+          ...config,
+          receiptLogoImage: config.receiptLogoImage || (fallbackLogo && `data:image/png;base64,${fallbackLogo}`),
+        },
+        standardDimensions: dims.error || !dims.data ? undefined : {
+          fullLength: dims.data.tech_full_plot_length_ft,
+          fullWidth: dims.data.tech_full_plot_width_ft,
+          halfLength: dims.data.tech_half_plot_length_ft,
+          halfWidth: dims.data.tech_half_plot_width_ft,
+        },
         receiptNumber: row.receipt_number,
         clientName: row.client_name || leadRow.name,
         payment: {

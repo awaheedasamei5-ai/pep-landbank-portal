@@ -34,7 +34,11 @@ function dateOnly(value?: string) {
   }).format(d);
 }
 
-export function buildEditorialFinanceReceipt(p: BuildReceiptParams, fonts: { regular: string; bold: string }): jsPDF {
+type EditorialParams = BuildReceiptParams & {
+  standardDimensions?: { fullLength?: number | null; fullWidth?: number | null; halfLength?: number | null; halfWidth?: number | null };
+};
+
+export function buildEditorialFinanceReceipt(p: EditorialParams, fonts: { regular: string; bold: string }): jsPDF {
   const { payment, lead, config } = p;
   const doc = new jsPDF({ unit: "mm", format: "a4", putOnlyUsedFonts: true });
   doc.addFileToVFS("ReceiptSans-Regular.ttf", fonts.regular);
@@ -87,14 +91,18 @@ export function buildEditorialFinanceReceipt(p: BuildReceiptParams, fonts: { reg
   const quantity = typeof plotQty === "number" && Number.isFinite(plotQty) && plotQty > 0
     ? new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(plotQty / (plotType === "Half Plot" ? 0.5 : 1))
     : null;
-  const dims = plotType === "Half Plot" ? "70 x 50 ft" : plotType === "Full Plot" ? "70 x 100 ft" : "Not recorded";
+  const [length, width] = plotType === "Half Plot" ? [p.standardDimensions?.halfLength, p.standardDimensions?.halfWidth]
+    : plotType === "Full Plot" ? [p.standardDimensions?.fullLength, p.standardDimensions?.fullWidth] : [null, null];
+  const validDimension = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0;
+  const dims = validDimension(length) && validDimension(width) ? `${length} x ${width} ft` : "Not recorded";
   label("PLOT TYPE / QUANTITY", left, 191);
   label("STANDARD SIZE*", 79, 191);
   label("PAYMENT PLAN", 139, 191);
   txt(doc, plotType ? [plotType, quantity && `x ${quantity}`].filter(Boolean).join(" ") : "Not recorded", left, 198, { bold: true, max: 54 });
   txt(doc, dims, 79, 198, { bold: true, max: 46 });
   txt(doc, lead?.paymentPlan || "Not recorded", 139, 198, { bold: true, max: 54 });
-  txt(doc, "*Current plot details; standard size is not an allocated parcel measurement.", left, 210, { quiet: true, size: 8.5 });
+  txt(doc, "*Current configured standard size, not an allocated parcel measurement.", left, 210, { quiet: true, size: 8.5 });
   if (p.issuerSignature) pdfStampSignature(doc, left, 234, 48, 11, p.issuerSignature);
   rule(doc, 234, true, 71);
   txt(doc, "Authorized signature", left, 240, { bold: true, size: 9 });
@@ -128,14 +136,15 @@ export function buildEditorialFinanceReceipt(p: BuildReceiptParams, fonts: { reg
       && row.leadId === payment.leadId && row.date && row.date < payment.date)
     .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   function historyHeader(y: number, continued = false) {
-    txt(doc, continued ? "Earlier approved payments (continued)" : "Earlier approved payments", left, y, { bold: true, size: 16 });
-    rule(doc, y + 6, true);
-    label("PAYMENT DATE", left, y + 12);
-    label("METHOD", 58, y + 12);
-    label("RECEIPT NO.", 108, y + 12);
-    label("AMOUNT", right, y + 12, true);
-    rule(doc, y + 16);
-    return y + 16;
+    txt(doc, continued ? "Payments dated before this payment (continued)" : "Payments dated before this payment", left, y, { bold: true, size: 15 });
+    txt(doc, "Approved when this copy was downloaded. This is not the at-approval breakdown.", left, y + 5, { quiet: true, size: 8.5 });
+    rule(doc, y + 9, true);
+    label("PAYMENT DATE", left, y + 15);
+    label("METHOD", 58, y + 15);
+    label("RECEIPT NO.", 108, y + 15);
+    label("AMOUNT", right, y + 15, true);
+    rule(doc, y + 19);
+    return y + 19;
   }
   let y = historyHeader(111);
   if (!rows.length) txt(doc, "No approved payments dated before this payment.", left, y + 7, { quiet: true });
