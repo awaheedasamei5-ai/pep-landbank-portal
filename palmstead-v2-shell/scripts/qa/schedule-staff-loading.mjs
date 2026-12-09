@@ -73,5 +73,47 @@ test("schedule, meeting composer and task reassignment use their own visibility 
   assert.match(schedule, /useActiveMeetingStaff\(profile\?\.key, canReassign\)/);
   assert.match(schedule, /QuickAddForm[\s\S]+useActiveMeetingStaff\(profile\?\.key\)/);
   assert.match(meetings, /useActiveMeetingStaff\(profile\?\.key, open\)/);
-  assert.match(meetings, /useActiveMeetingStaff\(profile\?\.key\)/);
+  assert.match(meetings, /const staffQuery = useActiveMeetingStaff\(profile\?\.key, needsStaffDirectory\)/);
+});
+
+test("meeting RSVP never queries the directory, but editing and organizer name fallback keep it", async () => {
+  const { calls, options } = setup();
+  const dialog = read("schedule-meetings-dialogs.tsx");
+  const detail = dialog.slice(dialog.indexOf("export function ScheduleMeetingDetails"));
+  const gateSource = detail.match(/  const canManage = [^\n]+;\n  const needsStaffDirectory = [^\n]+;/)[0];
+  const gate = runInNewContext(`(profile, meeting, canManageAccess, editing, editingInvitees) => {
+    ${gateSource}
+    return needsStaffDirectory;
+  }`);
+  const named = { ownerKey: "owner", invitees: [{ staffKey: "attendee", staffName: "Fictional attendee" }] };
+  const unnamed = { ...named, invitees: [{ ...named.invitees[0], staffName: null }] };
+  const staff = { key: "attendee", role: "staff" };
+  const owner = { key: "owner", role: "staff" };
+  const manager = { key: "manager", role: "manager" };
+  for (const [profile, meeting, allowed, edit, editInvitees, expected] of [
+    [staff, unnamed, true, false, false, false],
+    [owner, unnamed, false, true, true, false],
+    [manager, unnamed, false, true, true, false],
+    [owner, named, true, false, false, false],
+    [manager, named, true, false, false, false],
+    [owner, named, true, true, false, true],
+    [owner, named, true, false, true, true],
+    [manager, unnamed, true, false, false, true],
+  ]) {
+    const enabled = gate(profile, meeting, allowed, edit, editInvitees);
+    assert.equal(enabled, expected);
+    assert.equal(options(profile.key, enabled).enabled, expected);
+  }
+  const cache = new QueryClient();
+  const observer = new QueryObserver(cache, options(staff.key, gate(staff, unnamed, true, false, false)));
+  const stop = observer.subscribe(() => {});
+  try {
+    await tick();
+    assert.equal(calls.length, 0);
+    observer.setOptions(options(owner.key, gate(owner, named, true, false, true)));
+    await tick();
+    assert.equal(calls.length, 1);
+  } finally { stop(); cache.clear(); }
+  assert.match(detail, /ownInvite = meeting\.invitees\.find/);
+  assert.match(detail, /invitee\.staffName \|\| staffNames\.get/);
 });

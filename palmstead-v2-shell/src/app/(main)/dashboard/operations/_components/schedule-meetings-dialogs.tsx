@@ -487,7 +487,6 @@ export function ScheduleMeetingDetails({
   canManageAccess: boolean;
   onClose: () => void;
 }) {
-  const staffQuery = useActiveMeetingStaff(profile?.key);
   const updateMeeting = useUpdateScheduleMeeting();
   const replaceInvitees = useReplaceScheduleMeetingInvitees();
   const respond = useRespondToScheduleMeeting();
@@ -506,6 +505,8 @@ export function ScheduleMeetingDetails({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [acceptBusyInvitees, setAcceptBusyInvitees] = useState(false);
   const canManage = canManageAccess && (profile?.role === "manager" || profile?.key === meeting.ownerKey);
+  const needsStaffDirectory = canManage && (editing || editingInvitees || meeting.invitees.some((invitee) => !invitee.staffName));
+  const staffQuery = useActiveMeetingStaff(profile?.key, needsStaffDirectory);
   const ownInvite = meeting.invitees.find((invitee) => invitee.staffKey === profile?.key);
   const staffNames = new Map((staffQuery.data ?? []).map((person) => [person.key, person.name]));
   const cancelled = meeting.status === "cancelled";
