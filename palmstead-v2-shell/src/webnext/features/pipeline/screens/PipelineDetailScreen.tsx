@@ -1,5 +1,7 @@
 "use client";
 
+import { describePaymentStatus } from '../../payments/lib/paymentStatus';
+
 import { useId, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, ArrowRight, Check, Download, Link2, Pin, User, X } from 'lucide-react';
@@ -354,13 +356,12 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
         <div className={styles.history}>
           {payments.length === 0 && <p className={styles.emptyMsg}>No individual payments logged yet — only a starting total.</p>}
           {payments.map((p) => {
-            const status = p.status ?? 'approved';
-            const isApproved = status === 'approved';
+            const { status, label, isApproved } = describePaymentStatus(p.status);
             return (
               <div className={styles.historyRow} key={p.id}>
                 <div className={styles.historyMain}>
                   <div className={styles.historyDate}>{p.date}</div>
-                  <span className={`${styles.statusPill} ${styles[`status_${status}`]}`}>{status === 'approved' ? 'Successful' : status === 'pending' ? 'Awaiting approval' : 'Declined'}</span>
+                  <span className={`${styles.statusPill} ${styles[`status_${status}`]}`}>{label}</span>
                 </div>
                 <div className={styles.historyRight}>
                   {isApproved && (
@@ -394,7 +395,7 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
                       {copiedId === p.id ? <Check className="size-3.5" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
                     </button>
                   )}
-                  <span className={`${styles.historyAmt} ${!isApproved ? styles.historyAmtMuted : ''}`}>+{ghs(p.amount)}</span>
+                  <span className={`${styles.historyAmt} ${!isApproved ? styles.historyAmtMuted : ''}`}>{isApproved ? '+' : ''}{ghs(p.amount)}</span>
                 </div>
               </div>
             );

@@ -1,5 +1,7 @@
 "use client";
 
+import { describePaymentStatus } from "@/webnext/features/payments/lib/paymentStatus";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
@@ -63,13 +65,6 @@ const STATUS_VARIANT: Record<Payment["status"], "outline" | "default" | "destruc
   voided: "secondary",
 };
 
-const STATUS_LABEL: Record<Payment["status"], string> = {
-  pending: "Pending",
-  approved: "Approved",
-  declined: "Declined",
-  needs_correction: "Needs correction",
-  voided: "Voided",
-};
 
 function money(n: number): string {
   return `GHS ${n.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -1068,7 +1063,7 @@ export function PaymentsPanel() {
                     <TableCell className="tabular-nums">{money(p.amount)}</TableCell>
                     <TableCell>{p.paymentMethod ?? "—"}</TableCell>
                     <TableCell>
-                      <Badge variant={STATUS_VARIANT[p.status]}>{STATUS_LABEL[p.status]}</Badge>
+                      <Badge variant={STATUS_VARIANT[p.status]}>{describePaymentStatus(p.status).label}</Badge>
                       {p.status === "declined" && (
                         <div className="mt-1 text-xs text-muted-foreground">{p.correctionReason}</div>
                       )}

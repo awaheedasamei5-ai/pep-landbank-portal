@@ -10,6 +10,7 @@ import { CallTimingSummary } from '../../../shared/ui/CallTimingSummary';
 import { Icon, type IconName } from '../../../shared/ui/Icon';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
+import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import { StageBadge } from '../../pipeline/components/StageBadge';
 import { LeadConversationTimeline } from '../../pipeline/components/LeadConversationTimeline';
 import { qtyOfType } from '../../pipeline/lib/pipelineLogic';
@@ -218,7 +219,7 @@ export function ClientDetailScreen() {
       events.push({ id: `activity-${entry.id}`, kind: 'contact', at: entry.createdAt, activity: entry, title: entry.action || 'Client contact', detail: [entry.outcome, entry.detail, entry.note, entry.agentName].filter(Boolean).join(' · ') });
     }
     for (const visit of siteVisits) events.push({ id: `visit-${visit.id}`, kind: 'visit', at: visit.visitDate || visit.createdAt, title: `Site visit · ${visit.status}`, detail: [visit.site, visit.plot, visit.agentName].filter(Boolean).join(' · ') });
-    for (const payment of payments) events.push({ id: `payment-${payment.id}`, kind: 'payment', at: payment.date, title: `${ghs(payment.amount)} payment`, detail: [payment.status ?? 'approved', payment.paymentMethod, payment.receiptNumber].filter(Boolean).join(' · ') });
+    for (const payment of payments) events.push({ id: `payment-${payment.id}`, kind: 'payment', at: payment.date, title: `${ghs(payment.amount)} payment`, detail: [describePaymentStatus(payment.status).label, payment.paymentMethod, payment.receiptNumber].filter(Boolean).join(' · ') });
     for (const allocation of allocations) events.push({ id: `allocation-${allocation.id}`, kind: 'allocation', at: allocation.createdAt, title: `Allocation · ${allocation.status}`, detail: allocation.plotNumber || 'Plot selection pending' });
     for (const contract of contractGenerations) events.push({ id: `contract-${contract.id}`, kind: 'contract', at: contract.generatedAt, title: 'Contract of Sale generated', detail: [contract.versionNumberSnapshot ? `Version ${contract.versionNumberSnapshot}` : null, contract.generatedByName].filter(Boolean).join(' · ') });
     for (const request of contractRequests) events.push({ id: `contract-request-${request.id}`, kind: 'contract', at: request.createdAt, title: `Contract requested · ${request.status}`, detail: request.requestedByName });
@@ -395,7 +396,7 @@ export function ClientDetailScreen() {
             <Section title="Payments" count={payments.length} icon="wallet">
               {payments.length === 0 && <EmptyRow text="No payments logged yet." />}
               {payments.map((p) => {
-                const approved = (p.status ?? 'approved') === 'approved';
+                const approved = describePaymentStatus(p.status).isApproved;
                 const lead = clientLeads.find((item) => item.id === p.leadId);
                 return (
                   <div key={p.id} className={`${styles.rowStatic} ${styles.paymentRow}`}>
@@ -657,8 +658,10 @@ function EmptyRow({ text }: { text: string }) {
 }
 
 function PaymentStatusChip({ status }: { status?: string }) {
-  const tone = status === 'approved' ? 'ok' : status === 'needs_correction' ? 'dgr' : 'warn';
-  return <StatusChip tone={tone}>{status ?? 'pending'}</StatusChip>;
+  const payment = describePaymentStatus(status);
+  const tone = payment.isApproved ? 'ok' : payment.status === 'needs_correction' ? 'dgr'
+    : payment.status === 'voided' || payment.status === 'unknown' ? 'muted' : 'warn';
+  return <StatusChip tone={tone}>{payment.label}</StatusChip>;
 }
 
 
