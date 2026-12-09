@@ -19,6 +19,7 @@ import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { allPages } from '../lib/reportPaging';
 import { belongsToPersonalVisitPool, matchesPersonalVisitCharge, visitClientPool, visitClientPoolLabels, type VisitClientPool } from '../lib/visitClientPool';
 import { leadDestination } from '../lib/leadDestination';
+import { visitRegisterReadiness, visitRegisterScope } from '../lib/visitRegisterReadiness';
 import styles from './SiteVisitsScreen.module.css';
 
 const visitDateLabel = new Intl.DateTimeFormat('en-GH', {
@@ -38,15 +39,27 @@ function formatVisitDate(value: string): string {
 // already rely on), same isMaster-style widening Master Pipeline got
 // rather than a second bespoke screen.
 export function SiteVisitsScreen() {
+  const profile = useSessionStore((s) => s.profile);
+  const [urlFilters] = useSearchParams();
+  const pipelineRange = pipelineVisitRange(urlFilters);
+  const pipelineStaff = pipelineRange && profile?.role === 'manager' ? urlFilters.get('agent') : null;
+  return <ScopedSiteVisitsScreen
+    key={visitRegisterScope(profile?.key, profile?.role, pipelineRange, pipelineStaff)}
+    pipelineRange={pipelineRange}
+    pipelineStaff={pipelineStaff}
+  />;
+}
+
+function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
+  pipelineRange: ReturnType<typeof pipelineVisitRange>;
+  pipelineStaff: string | null;
+}) {
   const navigate = useNavigate();
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   const isManager = profile?.role === 'manager';
-  const [urlFilters] = useSearchParams();
-  const pipelineRange = pipelineVisitRange(urlFilters);
   const fromPipeline = pipelineRange !== null;
-  const pipelineStaff = pipelineRange && isManager ? urlFilters.get('agent') : null;
   const pipelineRegister = usePipelineRegister(isManager ? 'master' : 'staff', !!pipelineRange);
   const pipelineLeadIds = useMemo(() => pipelineRange && pipelineRegister.data
     ? new Set(pipelineRegister.data.filter(lead=>!pipelineStaff || lead.agent===pipelineStaff).map(lead=>lead.id)) : null,
@@ -110,6 +123,8 @@ export function SiteVisitsScreen() {
   const showingCancelled = outcomeFilter === 'cancelled';
   const cancelled = useAllSiteVisits({ cancelled:true, enabled:showingCancelled });
   const register = showingCancelled ? cancelled : all;
+  const readiness = visitRegisterReadiness(register, fromPipeline ? pipelineRegister : undefined);
+  const registerReady = readiness === 'ready';
   const [registerWindow, setRegisterWindow] = useState({ key:'', limit:24 });
   const [formDownload, setFormDownload] = useState<{visitId:string; status:'preparing'|'started'|'error'} | null>(null);
   const [linkFilter, setLinkFilter] = useState('all');
@@ -214,7 +229,7 @@ export function SiteVisitsScreen() {
         <div>
           <h1 className={styles.title}>Site visit records</h1>
           <p className={styles.sub}>
-            {register.isError ? 'Visit records unavailable' : register.isPending ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
+            {readiness === 'visit-error' ? 'Visit records unavailable' : readiness === 'pipeline-error' ? 'Linked visit records unavailable' : !registerReady ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
           </p>
         </div>
         <div className={styles.bookingActions}>
@@ -288,9 +303,13 @@ export function SiteVisitsScreen() {
         </div>
       </section>
 
-      {pipelineRange && <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
-        <span>{pipelineRegister.isError || pipelineRegister.isPaused ? "Could not verify the linked Pipeline visits." : pipelineRegister.isPending ? "Checking linked Pipeline visits…" : "Attended visits linked to the selected Pipeline."}</span>
-        <button type="button" className="min-h-9 font-medium underline" onClick={()=>{setOutcomeFilter("all");period.resetToThisMonth();navigate("/dashboard/site-visits");}}>Show all Site Visits</button>
+      {pipelineRange && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+        <span role={readiness === 'pipeline-error' ? 'alert' : 'status'}>
+          {readiness === 'pipeline-error' ? "Could not verify the linked Pipeline visits." : !pipelineRegister.isSuccess ? "Checking linked Pipeline visits…" : "Attended visits linked to the selected Pipeline."}
+        </span>
+        {(pipelineRegister.isError || pipelineRegister.isPaused) && <button type="button" className="min-h-9 font-medium underline"
+          disabled={pipelineRegister.isFetching && !pipelineRegister.isPaused} onClick={()=>void pipelineRegister.refetch()}>Retry linked visits</button>}
+        <button type="button" className="min-h-9 font-medium underline" onClick={()=>navigate("/dashboard/site-visits")}>Show all Site Visits</button>
       </div>}
       <div className={styles.filterRow}>
         <input className={styles.search} aria-label="Search visits" placeholder="Search client name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -319,12 +338,12 @@ export function SiteVisitsScreen() {
         </div>
       </details>
 
-      {register.isSuccess && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
+      {registerReady && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
         <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>)}
 
-      {register.isPending && <p role="status" className={styles.emptyMsg}>Loading visit records…</p>}
-      {register.isError && <div role="alert" className={styles.emptyMsg}>Could not verify the visit register. <button type="button" className={styles.clearBtn} onClick={() => void register.refetch()}>Retry</button></div>}
-      {register.isSuccess && filtered.slice(0, visibleLimit).map((v) => {
+      {readiness === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit records…</p>}
+      {readiness === 'visit-error' && <div role="alert" className={styles.emptyMsg}>Could not verify the visit register. <button type="button" className={styles.clearBtn} disabled={register.isFetching && !register.isPaused} onClick={() => void register.refetch()}>Retry</button></div>}
+      {registerReady && filtered.slice(0, visibleLimit).map((v) => {
         const isOpen = expanded.has(v.id);
         const pool = visitClientPool(v.clientPool, v.leadId);
         const mayOpenRecord = isManager || demoMode || v.agentKey === profile?.key;
@@ -466,9 +485,9 @@ export function SiteVisitsScreen() {
           </div>
         );
       })}
-      {register.isSuccess && filtered.length > visibleLimit && <button type="button" className={styles.clearBtn}
+      {registerReady && filtered.length > visibleLimit && <button type="button" className={styles.clearBtn}
         onClick={() => setRegisterWindow({key:viewKey,limit:visibleLimit+24})}>Show more visits ({Math.min(visibleLimit,filtered.length)} of {filtered.length})</button>}
-      {register.isSuccess && (!pipelineRange || !!pipelineLeadIds) && filtered.length === 0 && (
+      {registerReady && filtered.length === 0 && (
         <p className={styles.emptyMsg}>
           {byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
         </p>
