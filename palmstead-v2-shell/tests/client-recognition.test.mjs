@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { recognizeClients, safeOwner, maskedPhone } from '../src/webnext/features/pipeline/components/recognition/recognition.ts';
+import { recognizeClients, safeOwner, maskedPhone, recognitionNamePattern } from '../src/webnext/features/pipeline/components/recognition/recognition.ts';
 const fixture = (id, agent, name, contact = '0244000000', extra = {}) => ({ id, agent, name, contact, ...extra });
 const leads = [
   fixture('a','mine','Kwame Mensah','0244001122'),
@@ -54,4 +54,23 @@ test('database suggestion query is bounded, cancelable and scoped to the request
   assert.match(code,/\.eq\('agent_key', owner\)\.is\('deleted_at', null\)/);
   assert.match(code,/limit\(24\)\.abortSignal\(signal\)/);
   assert.doesNotMatch(code,/\.select\('\*'\)/);
+});
+
+test('cold name lookup matches surnames after two letters without accepting user wildcards', () => {
+  assert.equal(recognitionNamePattern(' M '), 'M%');
+  assert.equal(recognitionNamePattern(' Mens '), '%Mens%');
+  assert.equal(recognitionNamePattern("O’Ne"), '%O’Ne%');
+  assert.equal(recognitionNamePattern('Kwame  Mensah'), '%Kwame Mensah%');
+  for (const bad of ['','%','_','*','K%','K_','K*','K,a','K)']) {
+    assert.equal(recognitionNamePattern(bad), null, bad);
+  }
+  const project = readFileSync(new URL('../src/webnext/features/pipeline/components/recognition/useRecognitionSearch.ts', import.meta.url), 'utf8');
+  assert.match(project, /const pattern = recognitionNamePattern\(settled\)/);
+  assert.ok(project.includes(".ilike('name', pattern)"));
+  const eligible = [fixture('a','company','Kwame Mensah'), fixture('b','mine','Yaa Mensah')];
+  const coldFilter = (raw, owner) => {
+    const threshold = recognitionNamePattern(raw);
+    return eligible.filter(x => x.agent === owner && x.name.toLowerCase().includes(threshold.slice(1, -1).toLowerCase()));
+  };
+  assert.deepEqual(recognizeClients(coldFilter('Mens','company'),'Mens','company').map(x=>x.id),['a']);
 });

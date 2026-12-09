@@ -18,6 +18,14 @@ export function recognitionQuery(value: string) {
   return words(value).slice(0, 70);
 }
 
+/** Build a bounded literal name fragment; never accept SQL or PostgREST wildcards. */
+export function recognitionNamePattern(input: string): string | null {
+  const query = input.trim().slice(0, 70).replace(/\s+/g, ' ');
+  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '.’-]*$/u.test(query)) return null;
+  // A single character starts names; two or more may match within a name.
+  return Array.from(query).length === 1 ? `${query}%` : `%${query}%`;
+}
+
 /** Matching never expands the owner set; preserve separate deals with the same name. */
 export function recognizeClients(leads: readonly RecognitionLead[], input: string, allowedOwner: string) {
   const query = recognitionQuery(input);

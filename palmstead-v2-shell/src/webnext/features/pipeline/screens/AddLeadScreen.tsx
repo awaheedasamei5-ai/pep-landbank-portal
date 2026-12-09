@@ -429,6 +429,8 @@ export function AddLeadScreen() {
                   <input className={styles.input} placeholder="e.g. Kwame Mensah" {...register('name', { onChange: () => setConfirmedNewDeal('') })} />
                   {errors.name && <div className={styles.err}>{errors.name.message}</div>}
                   <ClientRecognition matches={recognitionMatches} onPick={chooseExistingClient} />
+                  {!selected && (recognition.refine || recognitionMatches.length === 6) &&
+                    <p className={styles.hint}>Not seeing the client? Type more of their first or last name.</p>}
                   {!recognitionMatches.length && recognition.checking && !selected && <p className={styles.hint} role="status">Checking this pipeline…</p>}
                   {recognition.unavailable && !selected && <p className={styles.hint}>Live suggestions are unavailable. Verify the client before saving.</p>}
                 </div>
