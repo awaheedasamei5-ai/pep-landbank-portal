@@ -23,6 +23,7 @@ import { CyclesPanel } from "./cycles-panel";
 import { ModulesPanel } from "./modules-panel";
 import { ProjectSettingsPanel } from "./project-settings-panel";
 import { ViewsPanel, type IssueFilters } from "./views-panel";
+import { loadOperationsProjectTab } from "./project-tab-loading";
 
 // Phase 6 issues slice: a real list + a real kanban board for one project,
 // against the real op_issues/op_states rows rewired in issue.service.ts /
@@ -66,48 +67,41 @@ const ScopedProjectIssues = observer(function ScopedProjectIssues({ projectId }:
 
   useEffect(() => {
     store.router.setQuery({ workspaceSlug: WORKSPACE_SLUG, projectId });
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
       setLoadError(null);
       setError(null);
       try {
         const client = requireSupabase();
         const [viewGrant, manageGrant] = await Promise.all([
-          client.rpc("has_permission", { p_key: "operations.projects.view" }),
-          client.rpc("has_permission", { p_key: "operations.projects.manage" }),
+          client.rpc("has_permission", { p_key: "operations.projects.view" }).abortSignal(signal),
+          client.rpc("has_permission", { p_key: "operations.projects.manage" }).abortSignal(signal),
         ]);
         if (viewGrant.error || manageGrant.error) throw new Error("Project access could not be checked.");
         const nextAccess = { view: viewGrant.data === true, manage: viewGrant.data === true && manageGrant.data === true };
-        if (cancelled) return;
+        if (signal.aborted) return;
         setAccess(nextAccess);
         if (!nextAccess.view) return;
         await ensureCurrentPlaneUser(client, store.user);
+        signal.throwIfAborted();
         if (!project) await store.projectRoot.project.fetchProjectDetails(WORKSPACE_SLUG, projectId);
-        await Promise.all([
-          stateStore.fetchProjectStates(WORKSPACE_SLUG, projectId),
-          labelStore.fetchProjectLabels(WORKSPACE_SLUG, projectId),
-          viewStore.fetchViews(WORKSPACE_SLUG, projectId),
-        ]);
-        if (cancelled) return;
-        if (view === "board" && nextAccess.manage) {
-          await projectIssues.fetchIssues(WORKSPACE_SLUG, projectId, "init-loader", {
-            canGroup: true,
-            perPageCount: 100,
-            groupedBy: "state",
-          });
-        } else if (view === "list") {
-          await projectIssues.fetchIssues(WORKSPACE_SLUG, projectId, "init-loader", { canGroup: false, perPageCount: 100 });
-        }
-        // cycles/modules views load their own data in their own panels
+        await loadOperationsProjectTab(view, nextAccess.manage, {
+          states: () => stateStore.fetchProjectStates(WORKSPACE_SLUG, projectId),
+          labels: () => labelStore.fetchProjectLabels(WORKSPACE_SLUG, projectId),
+          views: () => viewStore.fetchViews(WORKSPACE_SLUG, projectId),
+          issues: (groupByState) => projectIssues.fetchIssues(WORKSPACE_SLUG, projectId, "init-loader", groupByState
+            ? { canGroup: true, perPageCount: 100, groupedBy: "state" }
+            : { canGroup: false, perPageCount: 100 }),
+        }, signal);
+
       } catch (err) {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Project work could not load.");
+        if (!signal.aborted) setLoadError(err instanceof Error ? err.message : "Project work could not load.");
       } finally {
-        if (!cancelled) setSettledScope(scope);
+        if (!signal.aborted) setSettledScope(scope);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, view, scope]);
 
@@ -140,6 +134,8 @@ const ScopedProjectIssues = observer(function ScopedProjectIssues({ projectId }:
   return (
     <div>
       <PortalBackLink fallback="/dashboard/operations" className="mb-2" />
+
+      {loading && !access && <p role="status" className="text-sm text-muted-foreground">Loading project…</p>}
 
       {!loading && loadError && (
         <Card role="alert" className="mb-4">
@@ -225,6 +221,8 @@ const ScopedProjectIssues = observer(function ScopedProjectIssues({ projectId }:
 
       {!access.manage && view !== "list" ? (
         <p className="text-sm text-muted-foreground">This project is read-only for your account. Open the List tab to view work items.</p>
+      ) : loading && view !== "list" ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading project view…</p>
       ) : view === "cycles" ? (
         <CyclesPanel workspaceSlug={WORKSPACE_SLUG} projectId={projectId} />
       ) : view === "modules" ? (
@@ -295,8 +293,6 @@ const ScopedProjectIssues = observer(function ScopedProjectIssues({ projectId }:
               })}
           </CardContent>
         </Card>
-      ) : loading ? (
-        <p className="text-sm text-muted-foreground">Loading board…</p>
       ) : (
         <IssueKanbanBoard workspaceSlug={WORKSPACE_SLUG} projectId={projectId} projectIdentifier={project?.identifier}
           onRefreshError={() => setLoadError("The board could not be refreshed. Retry to check the current state before making another move.")} />
