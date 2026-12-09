@@ -17,8 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
-import { OperationsCommandCenter } from "./operations-command-center";
-import { OperationsDeferredView } from "./operations-deferred-views";
+import { DeferredOperationsCommandCenter, OperationsDeferredView } from "./operations-deferred-views";
 import { bootstrapOperationsProjects } from "./operations-project-bootstrap";
 
 // Home page: a real Command Center (operations-command-center.tsx) built
@@ -134,7 +133,7 @@ export const OperationsTrackerScreen = observer(
 							<Card className="mb-6"><CardContent className="pt-6 text-sm text-muted-foreground">Project access is restricted for this account. Your schedule remains available.</CardContent></Card>
 						)}
 						{projectAccess.view && <div className="mb-6">
-							<OperationsCommandCenter
+							<DeferredOperationsCommandCenter
 								onNewProject={projectAccess.manage ? () => setShowNewProject(true) : undefined}
 							/>
 						</div>}

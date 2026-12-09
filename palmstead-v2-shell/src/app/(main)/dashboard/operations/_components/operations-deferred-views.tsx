@@ -2,6 +2,8 @@
 
 import { Component, lazy, Suspense, type ReactNode } from "react";
 
+const CommandCenter = lazy(() => import("./operations-command-center").then(({ OperationsCommandCenter }) => ({ default: OperationsCommandCenter })));
+
 const views = {
   schedule: {
     label: "My Schedule",
@@ -46,4 +48,12 @@ class PanelBoundary extends Component<PanelProps, { failed: boolean }> {
 export function OperationsDeferredView({ view }: { view: keyof typeof views }) {
   const { label, Screen } = views[view];
   return <PanelBoundary key={view} label={label}><Screen /></PanelBoundary>;
+}
+
+export function DeferredOperationsCommandCenter({ onNewProject }: { onNewProject?: () => void }) {
+  return (
+    <PanelBoundary label="Overview charts">
+      <CommandCenter onNewProject={onNewProject} />
+    </PanelBoundary>
+  );
 }

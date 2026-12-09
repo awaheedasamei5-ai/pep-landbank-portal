@@ -21,10 +21,16 @@ const cases = [
   ["archive", "Deleted", "./operations-archive", "OperationsArchive"],
 ];
 
+const commandCenterModule = "./operations-command-center";
+
 function setup() {
   const imports = [];
   const exports = {};
   runInNewContext(compiled, { exports, require(name) {
+    if (name === commandCenterModule) {
+      imports.push(name);
+      return { OperationsCommandCenter: ({ onNewProject }) => onNewProject ? onNewProject() : "Read-only Overview fixture" };
+    }
     const view = cases.find((entry) => entry[2] === name);
     if (!view) return require(name);
     imports.push(name);
@@ -33,10 +39,12 @@ function setup() {
   return { imports, ...exports };
 }
 
-test("the Operations overview does not start any secondary tab import", async () => {
+test("the shell defers Overview charts behind the existing grant and only renders the selected tab", async () => {
   const { imports } = setup();
   const shell = readFileSync(new URL("operations-tracker-screen.tsx", folder), "utf8");
   assert.match(shell, /view !== "overview" && <OperationsDeferredView view=\{view\}/);
+  assert.doesNotMatch(shell, /from "\.\/operations-command-center"/);
+  assert.match(shell, /view === "overview" && \([\s\S]+?projectAccess\.view && <div className="mb-6">\s*<DeferredOperationsCommandCenter\s+onNewProject=\{projectAccess\.manage \?/);
   await settle();
   assert.deepEqual(imports, []);
 });
@@ -63,4 +71,16 @@ test("a tab load error has a tab-specific fallback and doesn't carry into anothe
   assert.match(renderToString(failed.render()), /Could not open My Schedule\. Reload this page or choose another Operations tab/);
   const next = new other.type(other.props);
   assert.equal(next.state.failed, false);
+});
+
+test("Overview loads its chart chunk alone and forwards the management-only callback", async () => {
+  const { imports, DeferredOperationsCommandCenter } = setup();
+  const readOnly = createElement(DeferredOperationsCommandCenter);
+  assert.match(renderToString(readOnly), /Opening Overview charts/);
+  await settle();
+  assert.deepEqual(imports, [commandCenterModule]);
+  assert.match(renderToString(readOnly), /Read-only Overview fixture/);
+  const manageable = createElement(DeferredOperationsCommandCenter, { onNewProject: () => "New project fixture" });
+  assert.match(renderToString(manageable), /New project fixture/);
+  assert.deepEqual(imports, [commandCenterModule]);
 });
