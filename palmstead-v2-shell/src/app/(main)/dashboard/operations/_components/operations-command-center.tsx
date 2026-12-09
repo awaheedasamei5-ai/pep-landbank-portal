@@ -226,7 +226,7 @@ export function OperationsCommandCenter({
 	];
 
 	const nonZeroStatus = data?.statusBreakdown.filter((s) => s.count > 0) ?? [];
-	if (error && !data) {
+	if (error) {
 		return (
 			<Card role="alert" className="border-destructive/40">
 				<CardContent className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
@@ -253,24 +253,6 @@ export function OperationsCommandCenter({
 
 	return (
 		<div className="grid gap-4">
-			{error && data && (
-				<div
-					role="status"
-					className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-				>
-					<span>
-						Showing the last loaded dashboard data. The latest refresh failed.
-					</span>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => void refetch()}
-						disabled={isFetching}
-					>
-						{isFetching ? "Retrying…" : "Retry refresh"}
-					</Button>
-				</div>
-			)}
 			<div className="grid grid-cols-2 gap-3 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs xl:grid-cols-5 dark:*:data-[slot=card]:bg-card">
 				{statCards.map((c) => (
 					<Card key={c.label}>

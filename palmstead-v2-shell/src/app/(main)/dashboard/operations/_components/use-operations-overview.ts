@@ -4,6 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 
 import { isoDateOnly } from "@/lib/palmstead/format";
 import { requireSupabase } from "@/lib/supabase.client";
+import { useAuthStore } from "@/stores/auth/auth-store";
+
+import { readOperationsReportPages } from "../reports/_components/operations-report-pages";
 
 // Real company-wide Operations Tracker overview -- same house pattern as
 // use-manager-overview.ts (one hook, a handful of real parallel queries,
@@ -107,27 +110,6 @@ function trailingDays(n: number): string[] {
 	return out;
 }
 
-// Fetch stable pages so PostgREST row caps never silently undercount company-wide dashboard totals.
-const POSTGREST_PAGE_SIZE = 1000;
-
-async function fetchAllRows<T>(
-	fetchPage: (
-		from: number,
-		to: number,
-	) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-): Promise<T[]> {
-	const rows: T[] = [];
-	for (let from = 0; ; from += POSTGREST_PAGE_SIZE) {
-		const { data, error } = await fetchPage(
-			from,
-			from + POSTGREST_PAGE_SIZE - 1,
-		);
-		if (error) throw error;
-		const page = data ?? [];
-		rows.push(...page);
-		if (page.length < POSTGREST_PAGE_SIZE) return rows;
-	}
-}
 const PRIORITY_RANK: Record<string, number> = {
 	urgent: 0,
 	high: 1,
@@ -157,55 +139,63 @@ function pctDelta(current: number, previous: number): Delta {
 	};
 }
 
-async function fetchOperationsOverview(): Promise<OperationsOverview> {
+async function fetchOperationsOverview(signal: AbortSignal): Promise<OperationsOverview> {
 	const sb = requireSupabase();
 	const [issues, states, projects, assigneeRows, profiles, activityRes] =
 		await Promise.all([
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_issues")
 					.select(
 						"id,name,sequence_id,priority,target_date,created_at,completed_at,project_id,state_id",
+						{ count: "exact" },
 					)
 					.is("archived_at", null)
 					.order("id", { ascending: true })
-					.range(from, to),
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_states")
-					.select("id,name,color,group")
+					.select("id,name,color,group", { count: "exact" })
 					.order("id", { ascending: true })
-					.range(from, to),
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_projects")
-					.select("id,identifier")
+					.select("id,identifier", { count: "exact" })
 					.order("id", { ascending: true })
-					.range(from, to),
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_issue_assignees")
-					.select("issue_id,assignee_key")
+					.select("issue_id,assignee_key", { count: "exact" })
 					.order("issue_id", { ascending: true })
-					.range(from, to),
+					.order("assignee_key", { ascending: true })
+					.range(from, to).abortSignal(signal),
+				(row) => JSON.stringify([row.issue_id, row.assignee_key]), signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("profiles")
-					.select("agent_key,name")
-					.order("agent_key", { ascending: true })
-					.range(from, to),
+					.select("id,agent_key,name", { count: "exact" })
+					.order("id", { ascending: true })
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
 			sb
 				.from("op_issue_activity")
 				.select("id,issue_id,actor_key,verb,field,new_value,comment,created_at")
-				.order("created_at", { ascending: false })
-				.limit(8),
+				.order("created_at", { ascending: false }).order("id", { ascending: false })
+				.limit(8).abortSignal(signal),
 		]);
-	if (activityRes.error) throw activityRes.error;
+	if (activityRes.error) throw new Error(activityRes.error.message);
+	signal.throwIfAborted();
 
 	type IssueRaw = {
 		id: string;
@@ -434,8 +424,18 @@ async function fetchOperationsOverview(): Promise<OperationsOverview> {
 }
 
 export function useOperationsOverview() {
-	return useQuery({
-		queryKey: ["operationsOverview"],
-		queryFn: fetchOperationsOverview,
+	const profile = useAuthStore((state) => state.profile);
+	const enabled = Boolean(profile?.active && profile.key);
+	const query = useQuery({
+		queryKey: ["operationsOverview", profile?.key, profile?.role],
+		queryFn: ({ signal }) => fetchOperationsOverview(signal),
+		enabled,
 	});
+	return {
+		data: enabled && query.isSuccess ? query.data : undefined,
+		isLoading: !enabled || query.isLoading,
+		error: query.error,
+		isFetching: query.isFetching,
+		refetch: query.refetch,
+	};
 }
