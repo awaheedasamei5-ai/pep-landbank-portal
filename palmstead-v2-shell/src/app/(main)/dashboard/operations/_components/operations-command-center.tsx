@@ -62,6 +62,7 @@ import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import {
 	type OpsIssueRow,
 	useOperationsOverview,
+	useOperationsRecentActivity,
 } from "./use-operations-overview";
 import { filterWorkQueue, paginateWorkQueue } from "./work-queue-data";
 
@@ -157,6 +158,7 @@ export function OperationsCommandCenter({
 }) {
 	const { data, isLoading, error, isFetching, refetch } =
 		useOperationsOverview();
+	const activity = useOperationsRecentActivity(data?.activityLabels);
 	const isManager = useSessionStore((s) => s.profile?.role === "manager");
 	const [trendWindow, setTrendWindow] =
 		useState<(typeof TREND_WINDOWS)[number]["value"]>("14");
@@ -721,45 +723,46 @@ export function OperationsCommandCenter({
 				<CardHeader>
 					<CardTitle className="leading-none">Recent activity</CardTitle>
 					<CardDescription>
-						Real op_issue_activity rows, across every project.
+						Latest recorded changes across the projects you can view.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="grid gap-3">
-					{isLoading && <Skeleton className="h-24 w-full" />}
-					{!isLoading && data?.recentActivity.length === 0 && (
+					{activity.isError ? (
+						<div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+							Recent activity could not load.
+							<Button type="button" size="sm" variant="outline" disabled={activity.isFetching} onClick={() => void activity.refetch()}>
+								{activity.isFetching ? "Retrying…" : "Retry activity"}
+							</Button>
+						</div>
+					) : !activity.rows ? (
+						<Skeleton className="h-24 w-full" />
+					) : activity.rows.length === 0 ? (
 						<p className="text-sm text-muted-foreground">No activity yet.</p>
-					)}
-					{data?.recentActivity.map((a) => (
-						<Link
-							key={a.id}
-							href={`/dashboard/operations/${a.projectId}/issues/${a.issueId}`}
-							className="flex items-start justify-between gap-3 border-b pb-2 text-sm last:border-0 hover:bg-muted/50"
-						>
-							<p className="min-w-0">
-								<span className="font-medium">{a.actorName}</span>{" "}
-								{a.verb === "escalated" ? (
-									<>escalated</>
-								) : a.field === "state" ? (
-									<>changed status to {a.newValue}</>
-								) : a.field ? (
-									<>
-										changed {a.field} to {a.newValue}
-									</>
-								) : (
-									<>commented on</>
-								)}{" "}
-								<span className="font-mono text-xs text-muted-foreground">
-									{a.projectIdentifier}-{a.issueSequence}
-								</span>{" "}
-								<span className="text-muted-foreground">{a.issueName}</span>
-							</p>
-							<span className="shrink-0 text-xs text-muted-foreground">
-								{formatDistanceToNow(new Date(a.createdAt), {
-									addSuffix: true,
-								})}
-							</span>
-						</Link>
-					))}
+					) : activity.rows.map((a) => {
+						const content = (
+							<>
+								<p className="min-w-0">
+									<span className="font-medium">{a.actorName}</span>{" "}
+									{a.verb === "escalated" ? <>escalated</> :
+										a.field === "state" ? <>changed status to {a.newValue}</> :
+										a.field ? <>changed {a.field} to {a.newValue}</> : <>commented on</>}{" "}
+									{a.issueSequence !== null && <span className="font-mono text-xs text-muted-foreground">
+										{a.projectIdentifier}-{a.issueSequence}
+									</span>}{" "}
+									<span className="text-muted-foreground">{a.issueName}</span>
+								</p>
+								<span className="shrink-0 text-xs text-muted-foreground">
+									{formatDistanceToNow(new Date(a.createdAt), { addSuffix: true })}
+								</span>
+							</>
+						);
+						const rowClass = "flex items-start justify-between gap-3 border-b pb-2 text-sm last:border-0";
+						return a.projectId ? (
+							<Link key={a.id} href={`/dashboard/operations/${a.projectId}/issues/${a.issueId}`} className={`${rowClass} hover:bg-muted/50`}>
+								{content}
+							</Link>
+						) : <div key={a.id} className={rowClass}>{content}</div>;
+					})}
 				</CardContent>
 			</Card>
 		</div>
