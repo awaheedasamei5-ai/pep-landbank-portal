@@ -23,9 +23,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { OPERATION_COMMENT_TEXT_LIMIT, operationCommentTextToHtml, safeOperationCommentHtml } from "@/lib/palmstead/operations-comment-html";
 import { requireSupabase } from "@/lib/supabase.client";
+import { useAuthStore } from "@/stores/auth/auth-store";
 
 import { PortalBackLink } from "../../../../../_components/portal-navigation";
 import { OperationCommentBody } from "./operation-comment-body";
+import { readIssueAccessAfterRecord, verifiedIssueCapabilities } from "./issue-detail-loading";
 
 // Phase 6's issue detail slice: real edit (state/priority/dates/assignees/
 // labels/description), real comments (op_issue_comments), and the real
@@ -37,14 +39,6 @@ const WORKSPACE_SLUG = "palmstead";
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 
 type StaffOption = { agent_key: string; name: string };
-type IssueCapabilities = {
-  can_edit: boolean;
-  can_manage_assignments: boolean;
-  can_archive: boolean;
-  can_restore: boolean;
-  actor_key: string;
-  actor_role: string;
-};
 
 const FIELD_LABEL: Record<string, string> = { state: "status", priority: "priority", name: "title", target_date: "due date" };
 
@@ -58,17 +52,32 @@ function operationCommentHtmlToDraft(html: string) {
 
 const issueService = new IssueService();
 
-export const IssueDetailScreen = observer(function IssueDetailScreen({
+export function IssueDetailScreen({ projectId, issueId }: { projectId: string; issueId: string }) {
+  const profile = useAuthStore((state) => state.profile);
+  if (!profile?.active || !profile.key) return null;
+  return <ScopedIssueDetail key={JSON.stringify([profile.key, profile.role, projectId, issueId])}
+    projectId={projectId} issueId={issueId} actorKey={profile.key} actorRole={profile.role} />;
+}
+
+const ScopedIssueDetail = observer(function ScopedIssueDetail({
   projectId,
   issueId,
+  actorKey,
+  actorRole,
 }: {
   projectId: string;
   issueId: string;
+  actorKey: string;
+  actorRole: string;
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffOption[]>([]);
+  const [staffStatus, setStaffStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [staffAttempt, setStaffAttempt] = useState(0);
+  const [accessFailed, setAccessFailed] = useState(false);
   const [newComment, setNewComment] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
@@ -82,7 +91,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
   const [escalateNote, setEscalateNote] = useState("");
   const [escalating, setEscalating] = useState(false);
   const [archiving, setArchiving] = useState(false);
-  const [capabilities, setCapabilities] = useState<IssueCapabilities | null>(null);
+  const [capabilities, setCapabilities] = useState<ReturnType<typeof verifiedIssueCapabilities> | null>(null);
 
   const issueRoot = store.issue;
   const projectIssues = issueRoot.projectIssues;
@@ -96,40 +105,63 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
 
   useEffect(() => {
     store.router.setQuery({ workspaceSlug: WORKSPACE_SLUG, projectId, issueId });
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
       try {
         const sb = requireSupabase();
         await ensureCurrentPlaneUser(sb, store.user);
+        signal.throwIfAborted();
+        const item = detail.issue.fetchIssue(WORKSPACE_SLUG, projectId, issueId);
+        void readIssueAccessAfterRecord(item, issueId, projectId, signal, async () => {
+          const { data, error } = await sb.rpc("get_operation_issue_capabilities", { p_issue_id: issueId }).abortSignal(signal);
+          if (error) throw error;
+          return verifiedIssueCapabilities(data, actorKey, actorRole);
+        }).then((access) => {
+          if (!signal.aborted) setCapabilities(access);
+        }).catch(() => {
+          if (!signal.aborted) setAccessFailed(true);
+        });
         await Promise.all([
+          item,
           stateStore.fetchProjectStates(WORKSPACE_SLUG, projectId),
           labelStore.fetchProjectLabels(WORKSPACE_SLUG, projectId),
           cycleStore.fetchAllCycles(WORKSPACE_SLUG, projectId),
           moduleStore.fetchModules(WORKSPACE_SLUG, projectId),
-          detail.issue.fetchIssue(WORKSPACE_SLUG, projectId, issueId),
           project ? Promise.resolve() : store.projectRoot.project.fetchProjectDetails(WORKSPACE_SLUG, projectId),
         ]);
-        const [{ data: people, error: peopleError }, { data: access, error: accessError }] = await Promise.all([
-          sb.from("profiles").select("agent_key,name").eq("active", true).order("name"),
-          sb.rpc("get_operation_issue_capabilities", { p_issue_id: issueId }),
-        ]);
-        if (peopleError) throw peopleError;
-        if (accessError) throw accessError;
-        if (!cancelled) {
-          setStaff((people ?? []) as StaffOption[]);
-          setCapabilities(access as IssueCapabilities);
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load issue.");
+      } catch {
+        if (!signal.aborted) setLoadError("Work item could not load. Go back and open it again.");
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
+    // Store objects are stable; the wrapper remounts whenever the actor or route changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, issueId]);
+  }, [actorKey, actorRole, projectId, issueId]);
+
+  const issueReady = !loading && !loadError && issue?.id === issueId && issue.project_id === projectId;
+  useEffect(() => {
+    if (!issueReady) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setStaffStatus("loading");
+    (async () => {
+      try {
+        const { data, error } = await requireSupabase().from("profiles").select("agent_key,name").eq("active", true)
+          .order("name").abortSignal(signal);
+        if (error) throw error;
+        if (!signal.aborted) {
+          setStaff((data ?? []) as StaffOption[]);
+          setStaffStatus("ready");
+        }
+      } catch {
+        if (!signal.aborted) setStaffStatus("error");
+      }
+    })();
+    return () => controller.abort();
+  }, [issueReady, staffAttempt]);
 
   useEffect(() => {
     if (issue) setDescriptionDraft(issue.description_html ?? "");
@@ -141,7 +173,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
   // a non-blocking warning (unlike V1's hard block on a literal time slot,
   // two active tasks overlapping is normal here; being on leave isn't).
   useEffect(() => {
-    if (!issue) return;
+    if (!issueReady || !issue) return;
     let cancelled = false;
     issueService
       .checkAssigneeLeaveConflicts(issue.assignee_ids, issue.start_date, issue.target_date)
@@ -156,7 +188,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [issue?.assignee_ids.join(","), issue?.start_date, issue?.target_date]);
+  }, [issueReady, issue?.assignee_ids.join(","), issue?.start_date, issue?.target_date]);
 
   async function patch(data: Parameters<typeof projectIssues.updateIssue>[3]) {
     if (!capabilities?.can_edit || !issue) return;
@@ -173,7 +205,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
   }
 
   async function escalate() {
-    if (!escalateTo || !capabilities?.can_edit) return;
+    if (staffStatus !== "ready" || !escalateTo || !capabilities?.can_edit) return;
     setEscalating(true);
     try {
       await issueService.escalateIssue(issueId, escalateTo, escalateNote.trim());
@@ -192,6 +224,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
   }
 
   async function archiveIssue() {
+    if (!capabilities?.can_archive) return;
     setArchiving(true);
     setError(null);
     try {
@@ -207,7 +240,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
   }
 
   async function postComment() {
-    if (!newComment.trim()) return;
+    if (!capabilities || !newComment.trim()) return;
     setPostingComment(true);
     try {
       await detail.comment.createComment(WORKSPACE_SLUG, projectId, issueId, { comment_html: operationCommentTextToHtml(newComment) });
@@ -221,7 +254,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
 
   async function saveComment(commentId: string) {
     const comment = detail.comment.getCommentById(commentId);
-    if (!comment || !editingCommentDraft.trim()) return;
+    if (!comment || comment.actor !== capabilities?.actor_key || !editingCommentDraft.trim()) return;
     setSavingCommentId(commentId);
     setError(null);
     try {
@@ -241,7 +274,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
 
   async function deleteComment(commentId: string) {
     const comment = detail.comment.getCommentById(commentId);
-    if (!comment) return;
+    if (!comment || comment.actor !== capabilities?.actor_key) return;
     setDeletingCommentId(commentId);
     setError(null);
     try {
@@ -269,7 +302,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
         </div>
       </div>
     );
-  if (!issue) return <div className="flex flex-col gap-3"><PortalBackLink fallback={`/dashboard/operations/${projectId}`} /><p role="status">{error ?? "Work item not found."}</p></div>;
+  if (!issueReady || !issue) return <div className="flex flex-col gap-3"><PortalBackLink fallback={`/dashboard/operations/${projectId}`} /><p role="status">{loadError ?? "Work item not found."}</p></div>;
 
   const states = stateStore.getProjectStates(projectId) ?? [];
   const labels = labelStore.getProjectLabels(projectId) ?? [];
@@ -280,6 +313,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
       <PortalBackLink fallback={`/dashboard/operations/${projectId}`} className="mb-2" />
 
       {error && <p className="mb-4 text-destructive text-sm">{error}</p>}
+      {accessFailed && <p role="alert" className="mb-4 text-sm text-destructive">Could not verify edit access. Reopen the work item to retry.</p>}
 
       <div className="grid gap-6 xl:grid-cols-12">
         <div className="grid gap-4 xl:col-span-7">
@@ -292,7 +326,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!capabilities?.can_edit}
+                disabled={!capabilities?.can_edit || staffStatus !== "ready"}
                 onClick={() => setShowEscalate((v) => !v)}
               >
                 <ArrowUp data-icon="inline-start" />
@@ -504,7 +538,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
                 );
               })}
               <FieldGroup className="pt-2">
-                <Field data-disabled={postingComment}>
+                <Field data-disabled={postingComment || !capabilities}>
                   <FieldLabel htmlFor="operation-comment">Comment</FieldLabel>
                   <Textarea
                     id="operation-comment"
@@ -512,7 +546,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
                     value={newComment}
                     maxLength={OPERATION_COMMENT_TEXT_LIMIT}
                     aria-describedby="operation-comment-count"
-                    disabled={postingComment}
+                    disabled={postingComment || !capabilities}
                     onChange={(e) => setNewComment(e.target.value)}
                     rows={3}
                   />
@@ -520,7 +554,7 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
                     {newComment.length.toLocaleString()} / {OPERATION_COMMENT_TEXT_LIMIT.toLocaleString()} characters
                   </FieldDescription>
                   <div className="flex justify-end">
-                    <SubmitButton type="button" loading={postingComment} disabled={!newComment.trim()} onClick={postComment} className="w-full sm:w-auto">
+                    <SubmitButton type="button" loading={postingComment} disabled={!capabilities || !newComment.trim()} onClick={postComment} className="w-full sm:w-auto">
                       Post comment
                     </SubmitButton>
                   </div>
@@ -609,8 +643,15 @@ export const IssueDetailScreen = observer(function IssueDetailScreen({
               </div>
               <div>
                 <p className="mb-1 text-xs text-muted-foreground">Assignees</p>
+                {staffStatus === "loading" && <p role="status" className="text-xs text-muted-foreground">Loading staff directory…</p>}
+                {staffStatus === "error" && (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                    Staff directory could not load. Assignment and escalation are unavailable.
+                    <Button type="button" variant="outline" size="sm" onClick={() => setStaffAttempt((attempt) => attempt + 1)}>Retry directory</Button>
+                  </div>
+                )}
                 <div className="grid max-h-40 gap-1.5 overflow-y-auto">
-                  {staff.map((s) => {
+                  {staffStatus === "ready" && staff.map((s) => {
                     const checked = issue.assignee_ids.includes(s.agent_key);
                     return (
                       <label key={s.agent_key} className="flex items-center gap-2 text-sm">
