@@ -40,6 +40,11 @@ type Panel = "roster" | "invites" | "reviews";
 export function TeamSettings() {
   const [managerKey, setManagerKey] = useState("");
   const [staff, setStaff] = useState<Staff[]>([]);
+  const [rosterSearch, setRosterSearch] = useState("");
+  const query = rosterSearch.trim().toLowerCase();
+  const visibleStaff = query ? staff.filter(({ name, email, department, position }) =>
+    [name, email, department, position].some((value) => value?.toLowerCase().includes(query)),
+  ) : staff;
   const [invites, setInvites] = useState<Invite[]>([]);
   const loadGeneration = useRef(0);
   const viewer = useRef<{ userId: string; managerKey: string } | null>(null);
@@ -256,12 +261,28 @@ export function TeamSettings() {
                 <CardDescription>{rosterState === "ready" ? `${staff.length} accounts in the system` : "Staff account directory"}</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-2">
+                {rosterState === "ready" && staff.length > 0 && (
+                  <div className="mb-1 grid gap-2">
+                    <FieldLabel htmlFor="find-roster-staff">Find staff</FieldLabel>
+                    <div className="flex min-w-0 flex-wrap gap-2">
+                      <Input id="find-roster-staff" type="search" value={rosterSearch}
+                        onChange={(event) => setRosterSearch(event.target.value)}
+                        placeholder="Name, work email, team or role" className="min-h-11 min-w-0 flex-1" />
+                      {rosterSearch && <Button type="button" variant="outline" className="min-h-11"
+                        onClick={() => setRosterSearch("")}>Clear</Button>}
+                    </div>
+                    {query && <p role="status" className="text-muted-foreground text-xs">
+                      {visibleStaff.length} of {staff.length} accounts
+                    </p>}
+                  </div>
+                )}
                 {rosterState === "loading" ? <p role="status" className="text-muted-foreground text-sm">Loading staff…</p>
                   : rosterState === "error" ? <div role="status" className="space-y-2 text-sm">
                     <p>The staff roster could not be loaded.</p>
                     <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load("roster")}>Retry staff roster</Button>
                   </div> : !staff.length ? <p className="text-muted-foreground text-sm">No staff accounts found.</p>
-                  : staff.map((person) => (
+                  : !visibleStaff.length ? <p className="text-muted-foreground text-sm">No staff match your search.</p>
+                  : visibleStaff.map((person) => (
                   <div
                     key={person.id}
                     className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-3"
