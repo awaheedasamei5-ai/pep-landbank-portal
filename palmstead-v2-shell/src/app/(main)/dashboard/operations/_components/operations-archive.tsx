@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { isArchived, paginateArchive, readArchiveLabels, readArchivePages } from "./operations-archive-data";
 
 const WORKSPACE_SLUG = "palmstead";
 const archiveService = new IssueArchiveService();
@@ -39,82 +40,89 @@ type ArchiveRow = {
 };
 
 export function OperationsArchive() {
-  const isManagement = useAuthStore((state) => state.profile?.role === "manager" && state.profile.active);
+  const managementKey = useAuthStore((state) => state.profile?.role === "manager" && state.profile.active ? state.profile.key : null);
+  if (!managementKey) {
+    return (
+      <Card>
+        <CardContent className="flex gap-3 pt-6">
+          <Archive className="mt-0.5 size-5 text-muted-foreground" />
+          <div>
+            <h2 className="font-semibold">Management access required</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Only Management can review and restore deleted work items.</p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+  return <ManagementArchive key={managementKey} />;
+}
+
+function ManagementArchive() {
   const [rows, setRows] = useState<ArchiveRow[]>([]);
   const [projects, setProjects] = useState<ArchivedProjectRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [projectPage, setProjectPage] = useState(0);
+  const [rowPage, setRowPage] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    if (!isManagement) {
-      setLoading(false);
-      return;
-    }
+    const controller = new AbortController();
+    const { signal } = controller;
 
     (async () => {
       try {
         const sb = requireSupabase();
-        const [issuesResult, archivedProjectsResult] = await Promise.all([
-          sb
-            .from("op_issues")
-            .select("id,name,sequence_id,project_id,state_id,archived_at")
+        const [issues, archivedProjects] = await Promise.all([
+          readArchivePages((from, to) => sb.from("op_issues")
+            .select("id,name,sequence_id,project_id,state_id,archived_at", { count: "exact" })
             .not("archived_at", "is", null)
-            .order("archived_at", { ascending: false })
-            .limit(500),
-          sb
-            .from("op_projects")
-            .select("id,name,identifier,description,archived_at")
+            .order("archived_at", { ascending: false }).order("id", { ascending: false })
+            .range(from, to).abortSignal(signal), signal),
+          readArchivePages((from, to) => sb.from("op_projects")
+            .select("id,name,identifier,description,archived_at", { count: "exact" })
             .not("archived_at", "is", null)
-            .order("archived_at", { ascending: false })
-            .limit(200),
+            .order("archived_at", { ascending: false }).order("id", { ascending: false })
+            .range(from, to).abortSignal(signal), signal),
         ]);
-        const { data: issues, error: issueError } = issuesResult;
-        if (issueError) throw issueError;
-        if (archivedProjectsResult.error) throw archivedProjectsResult.error;
-
-        const projectIds = [...new Set((issues ?? []).map((issue) => issue.project_id))];
-        const stateIds = [...new Set((issues ?? []).map((issue) => issue.state_id).filter(Boolean))] as string[];
-        const [projectsResult, statesResult] = await Promise.all([
-          projectIds.length
-            ? sb.from("op_projects").select("id,name,identifier").in("id", projectIds)
-            : Promise.resolve({ data: [], error: null }),
-          stateIds.length
-            ? sb.from("op_states").select("id,name").in("id", stateIds)
-            : Promise.resolve({ data: [], error: null }),
+        const projectIds = [...new Set(issues.map((issue) => issue.project_id))];
+        const stateIds = [...new Set(issues.flatMap((issue) => issue.state_id ? [issue.state_id] : []))];
+        const [projectLabels, stateLabels] = await Promise.all([
+          readArchiveLabels(projectIds, (keys, from, to) => sb.from("op_projects")
+            .select("id,name,identifier", { count: "exact" }).in("id", keys)
+            .order("id").range(from, to).abortSignal(signal), signal),
+          readArchiveLabels(stateIds, (keys, from, to) => sb.from("op_states")
+            .select("id,name", { count: "exact" }).in("id", keys)
+            .order("id").range(from, to).abortSignal(signal), signal),
         ]);
-        if (projectsResult.error) throw projectsResult.error;
-        if (statesResult.error) throw statesResult.error;
 
-        const projects = new Map((projectsResult.data ?? []).map((project) => [project.id, project]));
-        const states = new Map((statesResult.data ?? []).map((state) => [state.id, state]));
-        const nextRows = (issues ?? []).map((issue) => {
-          const project = projects.get(issue.project_id);
+        const projectById = new Map(projectLabels.map((project) => [project.id, project]));
+        const stateById = new Map(stateLabels.map((state) => [state.id, state]));
+        const nextRows = issues.filter(isArchived).map((issue) => {
+          const project = projectById.get(issue.project_id);
           return {
             ...issue,
-            archived_at: issue.archived_at as string,
             project_name: project?.name ?? "Unknown project",
             project_identifier: project?.identifier ?? "OPS",
-            state_name: issue.state_id ? states.get(issue.state_id)?.name ?? "Unknown" : "Unassigned",
+            state_name: issue.state_id ? stateById.get(issue.state_id)?.name ?? "Unknown" : "Unassigned",
           } satisfies ArchiveRow;
         });
-        if (!cancelled) {
+        if (!signal.aborted) {
           setRows(nextRows);
-          setProjects((archivedProjectsResult.data ?? []) as ArchivedProjectRow[]);
+          setProjects(archivedProjects.filter(isArchived));
         }
-      } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "Could not load archived work items.");
+      } catch {
+        if (!signal.aborted) setLoadFailed(true);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     })();
 
-    return () => {
-      cancelled = true;
-    };
-  }, [isManagement]);
+    return () => controller.abort();
+  }, [attempt]);
 
   const filteredRows = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -162,19 +170,9 @@ export function OperationsArchive() {
     }
   }
 
-  if (!isManagement) {
-    return (
-      <Card>
-        <CardContent className="flex gap-3 pt-6">
-          <Archive className="mt-0.5 size-5 text-muted-foreground" />
-          <div>
-            <h2 className="font-semibold">Management access required</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Only Management can review and restore deleted work items.</p>
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
+  const ready = !loading && !loadFailed;
+  const visibleProjects = useMemo(() => paginateArchive(filteredProjects, projectPage), [filteredProjects, projectPage]);
+  const visibleRows = useMemo(() => paginateArchive(filteredRows, rowPage), [filteredRows, rowPage]);
 
   return (
     <section aria-labelledby="operations-archive-heading" className="space-y-4">
@@ -186,13 +184,23 @@ export function OperationsArchive() {
         <label className="relative block w-full sm:max-w-sm">
           <span className="sr-only">Search deleted work items</span>
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search reference, title, project or state" className="pl-9" />
+          <Input value={query} onChange={(event) => { setQuery(event.target.value); setProjectPage(0); setRowPage(0); }} placeholder="Search reference, title, project or state" className="pl-9" />
         </label>
       </div>
 
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {loadFailed && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+          The archive could not load.
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            setLoadFailed(false);
+            setLoading(true);
+            setAttempt((value) => value + 1);
+          }}>Retry</Button>
+        </div>
+      )}
       {loading && <Skeleton className="h-36 w-full" />}
-      {!loading && filteredProjects.length === 0 && filteredRows.length === 0 && (
+      {ready && filteredProjects.length === 0 && filteredRows.length === 0 && (
         <Card>
           <CardContent className="flex flex-col items-center py-12 text-center">
             <Archive className="mb-3 size-8 text-muted-foreground" />
@@ -204,14 +212,15 @@ export function OperationsArchive() {
         </Card>
       )}
 
-      {!loading && filteredProjects.length > 0 && (
+      {ready && filteredProjects.length > 0 && (
         <div className="grid gap-3">
           <div>
             <h3 className="font-semibold">Projects</h3>
             <p className="text-sm text-muted-foreground">Restoring a project returns its settings and work items to active Operations views.</p>
           </div>
+          <ArchivePager label="Archived projects" view={visibleProjects} onPage={setProjectPage} />
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {filteredProjects.map((project) => (
+            {visibleProjects.rows.map((project) => (
               <Card key={project.id}>
                 <CardContent className="flex h-full flex-col gap-3 pt-5">
                   <div className="min-w-0 flex-1">
@@ -236,14 +245,15 @@ export function OperationsArchive() {
         </div>
       )}
 
-      {!loading && filteredRows.length > 0 && (
+      {ready && filteredRows.length > 0 && (
         <>
           <div>
             <h3 className="font-semibold">Work items</h3>
             <p className="text-sm text-muted-foreground">Restore individual tasks to their previous project, state and assignments.</p>
           </div>
+          <ArchivePager label="Archived work items" view={visibleRows} onPage={setRowPage} />
           <div className="grid gap-3 sm:hidden">
-            {filteredRows.map((row) => (
+            {visibleRows.rows.map((row) => (
               <Card key={row.id}>
                 <CardContent className="space-y-3 pt-5">
                   <div className="min-w-0">
@@ -274,7 +284,7 @@ export function OperationsArchive() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredRows.map((row) => (
+                  {visibleRows.rows.map((row) => (
                     <TableRow key={row.id}>
                       <TableCell className="font-mono text-xs">{row.project_identifier}-{row.sequence_id}</TableCell>
                       <TableCell className="max-w-80 whitespace-normal font-medium">{row.name}</TableCell>
@@ -291,6 +301,27 @@ export function OperationsArchive() {
         </>
       )}
     </section>
+  );
+}
+
+function ArchivePager({
+  label,
+  view,
+  onPage,
+}: {
+  label: string;
+  view: { page: number; pageCount: number; start: number; end: number; total: number };
+  onPage: (page: number) => void;
+}) {
+  if (view.pageCount < 2) return null;
+  return (
+    <nav aria-label={label} className="flex flex-wrap items-center justify-between gap-2">
+      <p aria-live="polite" className="text-xs text-muted-foreground">Showing {view.start}–{view.end} of {view.total}</p>
+      <div className="flex items-center gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={view.page === 0} onClick={() => onPage(view.page - 1)}>Previous</Button>
+        <Button type="button" variant="outline" size="sm" disabled={view.page + 1 >= view.pageCount} onClick={() => onPage(view.page + 1)}>Next</Button>
+      </div>
+    </nav>
   );
 }
 
