@@ -63,6 +63,7 @@ import {
 	type OpsIssueRow,
 	useOperationsOverview,
 } from "./use-operations-overview";
+import { filterWorkQueue, paginateWorkQueue } from "./work-queue-data";
 
 // Operations Tracker Command Center -- the real home page the raw
 // project-list screen (operations-tracker-screen.tsx, still reachable at
@@ -162,28 +163,20 @@ export function OperationsCommandCenter({
 	const [search, setSearch] = useState("");
 	const [statusFilter, setStatusFilter] = useState("all");
 	const [priorityFilter, setPriorityFilter] = useState("all");
+	const [queuePage, setQueuePage] = useState(0);
 
 	const trendData = useMemo(() => {
 		const all = data?.createdTrend ?? [];
 		return all.slice(all.length - Number(trendWindow));
 	}, [data?.createdTrend, trendWindow]);
 
-	const filteredQueue = useMemo(() => {
-		const all = data?.allOpenIssues ?? [];
-		return all.filter((issue) => {
-			if (statusFilter !== "all" && issue.stateGroup !== statusFilter)
-				return false;
-			if (priorityFilter !== "all" && issue.priority !== priorityFilter)
-				return false;
-			if (search.trim()) {
-				const q = search.trim().toLowerCase();
-				const haystack =
-					`${issue.projectIdentifier}-${issue.sequence_id} ${issue.name} ${issue.assignees.join(" ")}`.toLowerCase();
-				if (!haystack.includes(q)) return false;
-			}
-			return true;
-		});
-	}, [data?.allOpenIssues, search, statusFilter, priorityFilter]);
+	const filteredQueue = useMemo(
+		() => filterWorkQueue(data?.allOpenIssues ?? [], {
+			query: search, project: "all", status: statusFilter, priority: priorityFilter,
+		}),
+		[data?.allOpenIssues, search, statusFilter, priorityFilter],
+	);
+	const visibleQueue = useMemo(() => paginateWorkQueue(filteredQueue, queuePage), [filteredQueue, queuePage]);
 
 	const statCards = [
 		{
@@ -563,18 +556,18 @@ export function OperationsCommandCenter({
 					<div>
 						<CardTitle className="leading-none">Work queue</CardTitle>
 						<CardDescription>
-							{filteredQueue.length} open issue
-							{filteredQueue.length === 1 ? "" : "s"}, every project.
+							{isLoading ? "Loading open issues…" : `${filteredQueue.length} open issue${filteredQueue.length === 1 ? "" : "s"}, every project.`}
 						</CardDescription>
 					</div>
 					<div className="flex flex-wrap items-center gap-2">
 						<Input
 							placeholder="Search issues, assignees..."
 							value={search}
-							onChange={(e) => setSearch(e.target.value)}
+							aria-label="Search open issues and assignees"
+							onChange={(e) => { setSearch(e.target.value); setQueuePage(0); }}
 							className="h-8 w-48"
 						/>
-						<Select value={statusFilter} onValueChange={setStatusFilter}>
+						<Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value); setQueuePage(0); }}>
 							<SelectTrigger className="w-32" size="sm">
 								<SelectValue placeholder="Status" />
 							</SelectTrigger>
@@ -585,7 +578,7 @@ export function OperationsCommandCenter({
 								<SelectItem value="started">In progress</SelectItem>
 							</SelectContent>
 						</Select>
-						<Select value={priorityFilter} onValueChange={setPriorityFilter}>
+						<Select value={priorityFilter} onValueChange={(value) => { setPriorityFilter(value); setQueuePage(0); }}>
 							<SelectTrigger className="w-32" size="sm">
 								<SelectValue placeholder="Priority" />
 							</SelectTrigger>
@@ -619,8 +612,19 @@ export function OperationsCommandCenter({
 							No issues match the current filters.
 						</p>
 					)}
-					{!isLoading && filteredQueue.length > 0 && (
-						<div className="max-h-[420px] overflow-y-auto">
+					{!isLoading && visibleQueue.pageCount > 1 && (
+						<nav aria-label="Overview issue pages" className="mb-3 flex flex-wrap items-center justify-between gap-2">
+							<p aria-live="polite" className="text-xs text-muted-foreground">
+								Showing {visibleQueue.start}–{visibleQueue.end} of {filteredQueue.length}
+							</p>
+							<div className="flex items-center gap-2">
+								<Button type="button" size="sm" variant="outline" disabled={visibleQueue.page === 0} onClick={() => setQueuePage(visibleQueue.page - 1)}>Previous</Button>
+								<Button type="button" size="sm" variant="outline" disabled={visibleQueue.page + 1 >= visibleQueue.pageCount} onClick={() => setQueuePage(visibleQueue.page + 1)}>Next</Button>
+							</div>
+						</nav>
+					)}
+					{!isLoading && visibleQueue.rows.length > 0 && (
+						<div key={visibleQueue.page} className="max-h-[420px] overflow-y-auto">
 							<Table>
 								<TableHeader>
 									<TableRow>
@@ -632,7 +636,7 @@ export function OperationsCommandCenter({
 									</TableRow>
 								</TableHeader>
 								<TableBody>
-									{filteredQueue.map((issue) => (
+									{visibleQueue.rows.map((issue) => (
 										<TableRow key={issue.id} className="cursor-pointer">
 											<TableCell>
 												<Link

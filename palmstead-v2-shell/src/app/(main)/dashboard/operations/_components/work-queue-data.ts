@@ -129,10 +129,12 @@ export async function readWorkQueue(sources: WorkQueueSources, signal?: AbortSig
   });
 }
 
-export function filterWorkQueue(
-  issues: WorkQueueIssue[],
+type SearchableQueueIssue = Pick<WorkQueueIssue, "projectId" | "stateGroup" | "priority" | "projectIdentifier" | "sequence_id" | "name" | "assignees">;
+
+export function filterWorkQueue<T extends SearchableQueueIssue>(
+  issues: T[],
   { query, project, status, priority }: { query: string; project: string; status: string; priority: string },
-): WorkQueueIssue[] {
+): T[] {
   const needle = query.trim().toLowerCase();
   return issues.filter((issue) => {
     if (project !== "all" && issue.projectId !== project) return false;
@@ -146,7 +148,7 @@ export function filterWorkQueue(
 
 const DISPLAY_PAGE_SIZE = 25;
 
-export function paginateWorkQueue(issues: WorkQueueIssue[], requestedPage: number) {
+export function paginateWorkQueue<T>(issues: T[], requestedPage: number) {
   const total = issues.length;
   const pageCount = Math.max(1, Math.ceil(total / DISPLAY_PAGE_SIZE));
   const page = Math.min(Math.max(0, requestedPage), pageCount - 1);
