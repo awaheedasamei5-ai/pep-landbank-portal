@@ -117,7 +117,7 @@ async function fetchTodos(staffKey: string | undefined, fromDate: string, toDate
 export function useMySchedule(staffKey: string | undefined, fromDate: string, toDate: string) {
   return useQuery({
     queryKey: ["myTodos", staffKey, fromDate, toDate],
-    queryFn: () => fetchTodos(staffKey, fromDate, toDate),
+    queryFn: ({ signal }) => fetchTodos(staffKey, fromDate, toDate, false, signal),
     enabled: Boolean(staffKey),
     refetchInterval: 15_000,
   });

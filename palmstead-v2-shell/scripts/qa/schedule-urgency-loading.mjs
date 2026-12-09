@@ -44,7 +44,7 @@ test("urgency requests open tasks only with identical bounds and full detail fie
   const full = useMySchedule("staff-a", from, to);
   const urgency = useUrgentScheduleTasks("manager", "staff-a", from, to);
   const result = await urgency.queryFn({ signal: new AbortController().signal });
-  await full.queryFn();
+  await full.queryFn({ signal: new AbortController().signal });
   const [urgent, calendar] = calls.map(({ request }) => request.searchParams);
   assert.equal(urgent.get("status"), "eq.open");
   assert.equal(calendar.has("status"), false);

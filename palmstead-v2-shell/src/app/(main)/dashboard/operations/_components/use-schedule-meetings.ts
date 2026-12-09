@@ -176,7 +176,7 @@ function mapMeeting(row: MeetingRow, invitees: MeetingInvitee[] = []): ScheduleM
   };
 }
 
-async function fetchMeetings(fromDate: string, toDate: string): Promise<ScheduleMeeting[]> {
+async function fetchMeetings(fromDate: string, toDate: string, signal: AbortSignal): Promise<ScheduleMeeting[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from("schedule_items")
@@ -185,8 +185,10 @@ async function fetchMeetings(fromDate: string, toDate: string): Promise<Schedule
     .gte("item_date", fromDate)
     .lte("item_date", toDate)
     .order("item_date")
-    .order("start_time");
+    .order("start_time")
+    .abortSignal(signal);
   if (error) throw error;
+  signal.throwIfAborted();
 
   const rows = (data ?? []) as MeetingRow[];
   if (!rows.length) return [];
@@ -197,7 +199,8 @@ async function fetchMeetings(fromDate: string, toDate: string): Promise<Schedule
     .in(
       "schedule_item_id",
       rows.map((row) => row.id),
-    );
+    )
+    .abortSignal(signal);
   if (inviteeError) throw inviteeError;
 
   const inviteesByMeeting = new Map<string, MeetingInvitee[]>();
@@ -215,7 +218,7 @@ export function useScheduleMeetings(agentKey: string | undefined, fromDate: stri
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: [...MEETINGS_KEY, agentKey, fromDate, toDate],
-    queryFn: () => fetchMeetings(fromDate, toDate),
+    queryFn: ({ signal }) => fetchMeetings(fromDate, toDate, signal),
     enabled: Boolean(agentKey),
   });
 
