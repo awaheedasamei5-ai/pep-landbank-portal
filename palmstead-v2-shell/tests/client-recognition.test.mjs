@@ -34,7 +34,7 @@ test('site match chooses exact identity and owner while preserving current save 
   const code=readFileSync(new URL('../src/webnext/features/site-visits/screens/AddSiteVisitScreen.tsx',import.meta.url),'utf8');
   assert.match(code,/lead\.agent !== suggestionOwner/);
   assert.match(code,/setLeadSelection\(\{ identity: clientKey\(lead.name, lead.contact\), id: lead.id \}\)/);
-  assert.match(code,/\(!recognizedId \|\| !!recognizedClient\)/);
+  assert.match(code,/\(!recognizedId \|\| \(!!recognizedClient && finalCandidatesReady\)\)/);
   assert.match(code,/findDuplicateVisit/);
   assert.match(code,/leadId: selectedExistingLeadId/);
 });

@@ -20,7 +20,9 @@ import { clientKey } from '../../clients/lib/groupClients';
 import { DAY_DEFAULT_TIME, dayTimeLabel, fmtLongDate, upcomingDatesForDay } from '../../site-visit-auth/lib/siteVisitAuthLogic';
 import { useLeads } from '../../pipeline/hooks/useLeads';
 import { ClientRecognition } from '../../pipeline/components/recognition/ClientRecognition';
-import { recognizeClients, type RecognitionLead } from '../../pipeline/components/recognition/recognition';
+import type { RecognitionLead } from '../../pipeline/components/recognition/recognition';
+import { useRecognitionSearch } from '../../pipeline/components/recognition/useRecognitionSearch';
+import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { previewGrandTotal } from '../../pipeline/lib/pipelineLogic';
@@ -280,11 +282,21 @@ export function AddSiteVisitScreen() {
   const recognizedClient = fromGenericBooking && recognizedId && selectedExistingLeadId === recognizedId
     ? selectedExistingLead : null;
   const suggestionOwner = newLeadPool === 'personal' ? profile?.key ?? '' : newLeadPool === 'company' ? 'company' : '';
-  const recognizedMatches = useMemo(() =>
-    fromGenericBooking && leadsReady && !checkingRecognitionRecords && !recognizedClient
-      ? recognizeClients(visiblePipelineLeads, watchedName, suggestionOwner)
-      : [],
-    [fromGenericBooking, leadsReady, checkingRecognitionRecords, recognizedClient, visiblePipelineLeads, watchedName, suggestionOwner]);
+  // The first suggestion does not have to wait for the broader checks used
+  // by submit. Only the verified exact match from those checks can be saved.
+  const finalCandidatesReady = leadsReady && !checkingRecognitionRecords;
+  const earlySearch = useRecognitionSearch(profile?.key ?? '', profile?.role, suggestionOwner, watchedName,
+    fromGenericBooking && !demoMode && !recognizedId && !finalCandidatesReady && !failedLeadLookups.length);
+  const recognizedMatches = useMemo(() => bookingSuggestions({
+    typedName: watchedName,
+    owner: fromGenericBooking ? suggestionOwner : '',
+    checked: finalCandidatesReady,
+    failed: !!failedLeadLookups.length,
+    locked: !!recognizedId,
+    checkedRows: visiblePipelineLeads,
+    earlyRows: earlySearch.rows,
+  }), [fromGenericBooking, finalCandidatesReady, failedLeadLookups.length, recognizedId, visiblePipelineLeads,
+    earlySearch.rows, watchedName, suggestionOwner]);
   function selectRecognizedClient(lead: RecognitionLead) {
     if (lead.agent !== suggestionOwner || !lead.contact.trim()) return;
     setValue('name', lead.name, { shouldDirty: true, shouldValidate: true });
@@ -335,7 +347,7 @@ export function AddSiteVisitScreen() {
   );
   const duplicateOverride = !!duplicate && duplicate.id === overriddenVisitId;
   const busy = isSubmitting || createSiteVisit.isPending;
-  const canCheckBooking = (!recognizedId || !!recognizedClient) && !linkedLeadUnavailable && !linkedLeadIncomplete && !differentStaffOwner && leadsReady && visitsReady;
+  const canCheckBooking = (!recognizedId || (!!recognizedClient && finalCandidatesReady)) && !linkedLeadUnavailable && !linkedLeadIncomplete && !differentStaffOwner && leadsReady && visitsReady;
   const hasLookupError = !!failedLeadLookups.length || visitsFailed;
   const checkingLookup = visitsChecking || leadLookups.some((query) => query.isFetching);
   // Master Spec 9.3: "Prefill client from Pipeline where possible; allow
@@ -540,7 +552,13 @@ export function AddSiteVisitScreen() {
               <input id="site-visit-name" className={styles.input} aria-invalid={!!errors.name} aria-describedby={errors.name ? 'site-visit-name-error' : undefined} readOnly={!fromGenericBooking || !!recognizedId} placeholder="e.g. Kwame Mensah" {...register('name')} />
               {errors.name && <div id="site-visit-name-error" className={styles.err}>{errors.name.message}</div>}
               <ClientRecognition matches={recognizedMatches} onPick={selectRecognizedClient} />
-              {recognizedId && <p className={styles.sub} role="status">{recognizedClient ? 'Using this pipeline record.' : 'This selected record could not be verified.'} <button type="button" className={styles.cancel} onClick={clearRecognizedClient}>Change client</button></p>}
+              {!recognizedId && !recognizedMatches.length && earlySearch.checking &&
+                <p className={styles.sub} role="status">Looking for matches…</p>}
+              {recognizedId && <p className={styles.sub} role="status">{
+                recognizedClient && finalCandidatesReady ? 'Using this pipeline record.'
+                  : failedLeadLookups.length || finalCandidatesReady ? 'This selected record could not be verified.'
+                  : 'Verifying this client before booking…'
+              } <button type="button" className={styles.cancel} onClick={clearRecognizedClient}>Change client</button></p>}
             </div>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="site-visit-contact">Contact *</label>
