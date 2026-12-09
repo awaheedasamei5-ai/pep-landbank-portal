@@ -160,7 +160,9 @@ function mapInvitee(row: InviteeRow): MeetingInvitee {
   };
 }
 
-function mapMeeting(row: MeetingRow, invitees: MeetingInvitee[] = []): ScheduleMeeting {
+export type ScheduleMeetingSummary = Omit<ScheduleMeeting, "invitees">;
+
+function mapMeetingSummary(row: MeetingRow): ScheduleMeetingSummary {
   return {
     id: row.id,
     ownerKey: row.owner_key,
@@ -172,11 +174,10 @@ function mapMeeting(row: MeetingRow, invitees: MeetingInvitee[] = []): ScheduleM
     endTime: row.end_time?.slice(0, 5) ?? null,
     location: row.meeting_location,
     status: row.status,
-    invitees,
   };
 }
 
-async function fetchMeetings(fromDate: string, toDate: string, signal: AbortSignal): Promise<ScheduleMeeting[]> {
+async function fetchMeetings(fromDate: string, toDate: string, signal: AbortSignal): Promise<ScheduleMeetingSummary[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from("schedule_items")
@@ -190,26 +191,32 @@ async function fetchMeetings(fromDate: string, toDate: string, signal: AbortSign
   if (error) throw error;
   signal.throwIfAborted();
 
-  const rows = (data ?? []) as MeetingRow[];
-  if (!rows.length) return [];
+  return ((data ?? []) as MeetingRow[]).map(mapMeetingSummary);
+}
 
-  const { data: inviteeData, error: inviteeError } = await client
+async function fetchMeetingDetails(id: string, signal: AbortSignal): Promise<ScheduleMeeting | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from("schedule_items")
+    .select(MEETING_COLUMNS)
+    .eq("kind", "meeting")
+    .eq("id", id)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error) throw error;
+  signal.throwIfAborted();
+  if (!data) return null;
+
+  const { data: invitees, error: inviteeError } = await client
     .from("schedule_item_invitees")
     .select("id,schedule_item_id,staff_key,staff_name,status,responded_at")
-    .in(
-      "schedule_item_id",
-      rows.map((row) => row.id),
-    )
+    .eq("schedule_item_id", id)
     .abortSignal(signal);
   if (inviteeError) throw inviteeError;
-
-  const inviteesByMeeting = new Map<string, MeetingInvitee[]>();
-  ((inviteeData ?? []) as InviteeRow[]).forEach((row) => {
-    const current = inviteesByMeeting.get(row.schedule_item_id) ?? [];
-    current.push(mapInvitee(row));
-    inviteesByMeeting.set(row.schedule_item_id, current);
-  });
-  return rows.map((row) => mapMeeting(row, inviteesByMeeting.get(row.id)));
+  return {
+    ...mapMeetingSummary(data as MeetingRow),
+    invitees: ((invitees ?? []) as InviteeRow[]).map(mapInvitee),
+  };
 }
 
 const MEETINGS_KEY = ["operationsMeetings"] as const;
@@ -245,6 +252,15 @@ export function useScheduleMeetings(agentKey: string | undefined, fromDate: stri
   }, [agentKey, queryClient]);
 
   return query;
+}
+
+// Use the same invalidation prefix for calendar rows and per-meeting details.
+export function useScheduleMeetingDetails(agentKey: string | undefined, id: string | null) {
+  return useQuery({
+    queryKey: [...MEETINGS_KEY, "details", agentKey, id],
+    queryFn: ({ signal }) => id ? fetchMeetingDetails(id, signal) : Promise.resolve(null),
+    enabled: Boolean(agentKey && id),
+  });
 }
 
 export function useActiveMeetingStaff(profileKey: string | undefined, enabled = true) {

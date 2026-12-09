@@ -11,6 +11,7 @@ const wait = () => new Promise(setImmediate);
 const january = ["2027-01-01", "2027-01-31"];
 const february = ["2027-02-01", "2027-02-28"];
 const meeting = { id: "meeting-fixture", status: "scheduled", title: "Fictional team meeting", start_time: "09:00:00" };
+const other = { ...meeting, id: "second-fixture", title: "Other meeting" };
 const invitee = { id: "invitee-fixture", schedule_item_id: meeting.id, staff_key: "test", status: "accepted" };
 const json = (rows) => new Response(JSON.stringify(rows), { headers: { "Content-Type": "application/json" } });
 
@@ -18,6 +19,7 @@ function setup({ blockOldTask = false, blockInvitees = false, deferOldMeeting = 
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls = [];
   let releaseMeeting;
+  let failInvitees = false;
   const sb = createClient("https://example.invalid", "fixture", {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { fetch: async (url, { signal }) => {
@@ -33,8 +35,14 @@ function setup({ blockOldTask = false, blockInvitees = false, deferOldMeeting = 
       }
       if (table === "op_todos") return json([{ id: isJan ? "jan" : "feb", status: "open" }]);
       if (table === "schedule_items" && isJan && deferOldMeeting) return new Promise(resolve => { releaseMeeting = () => resolve(json([meeting])); });
-      if (table === "schedule_items") return json([meeting]);
-      return json([invitee]);
+      if (table === "schedule_items") {
+        const id = request.searchParams.get("id");
+        return json(id ? [meeting, other].filter(row => id === `eq.${row.id}`) : [meeting, other]);
+      }
+      if (failInvitees && request.searchParams.get("schedule_item_id") === `eq.${meeting.id}`) {
+        return new Response(JSON.stringify({ message: "Invitee read failed" }), {status:400, headers:{"Content-Type":"application/json"}});
+      }
+      return json(request.searchParams.get("schedule_item_id") === `eq.${meeting.id}` ? [invitee] : []);
     } },
   });
   function load(name) {
@@ -52,7 +60,7 @@ function setup({ blockOldTask = false, blockInvitees = false, deferOldMeeting = 
     return exports;
   }
   return { cache, calls, useMySchedule: load("use-my-schedule.ts").useMySchedule,
-    useScheduleMeetings: load("use-schedule-meetings.ts").useScheduleMeetings, finishOldMeeting: () => releaseMeeting() };
+    ...load("use-schedule-meetings.ts"), finishOldMeeting: () => releaseMeeting(), failInvitees: (value) => { failInvitees = value; } };
 }
 
 test("changing month stops the unused task request but completes the new one", async () => {
@@ -71,7 +79,7 @@ test("changing month stops the unused task request but completes the new one", a
   } finally { stop(); cache.clear(); }
 });
 
-test("a late January meeting response cannot start an invitee read after February is selected", async () => {
+test("changing meeting ranges aborts old rows and never requests attendees", async () => {
   const { cache, calls, useScheduleMeetings, finishOldMeeting } = setup({ deferOldMeeting: true });
   const observer = new QueryObserver(cache, useScheduleMeetings("staff-fixture", ...january));
   const stop = observer.subscribe(() => {});
@@ -82,15 +90,15 @@ test("a late January meeting response cannot start an invitee read after Februar
     finishOldMeeting();
     await wait();
     assert.equal(calls[0].signal.aborted, true);
-    assert.deepEqual(calls.map(x => x.table), ["schedule_items", "schedule_items", "schedule_item_invitees"]);
-    assert.equal(calls[2].signal, calls[1].signal);
-    assert.equal(observer.getCurrentResult().data[0].invitees[0].status, "accepted");
+    assert.deepEqual(calls.map(x => x.table), ["schedule_items", "schedule_items"]);
+    assert.equal(observer.getCurrentResult().data.length, 2);
+    assert.equal("invitees" in observer.getCurrentResult().data[0], false);
   } finally { stop(); cache.clear(); }
 });
 
-test("leaving the calendar aborts the invitee read when it is already in flight", async () => {
-  const { cache, calls, useScheduleMeetings } = setup({ blockInvitees: true });
-  const observer = new QueryObserver(cache, useScheduleMeetings("staff-fixture", ...january));
+test("closing selected detail aborts the invitee read when it is already in flight", async () => {
+  const { cache, calls, useScheduleMeetingDetails } = setup({ blockInvitees: true });
+  const observer = new QueryObserver(cache, useScheduleMeetingDetails("staff-fixture", meeting.id));
   const stop = observer.subscribe(() => {});
   await wait();
   assert.equal(calls[1].table, "schedule_item_invitees");
@@ -99,4 +107,53 @@ test("leaving the calendar aborts the invitee read when it is already in flight"
   await wait();
   assert.equal(calls[1].signal.aborted, true);
   cache.clear();
+});
+
+test("one meeting's failed attendee read leaves both tiles visible; its detail can retry independently", async () => {
+  const { cache, calls, useScheduleMeetings, useScheduleMeetingDetails, failInvitees } = setup();
+  const period = useScheduleMeetings("staff-fixture", ...january);
+  const first = useScheduleMeetingDetails("staff-fixture", meeting.id);
+  const second = useScheduleMeetingDetails("staff-fixture", other.id);
+  try {
+    assert.deepEqual(Array.from(await cache.fetchQuery(period), x => x.id), [meeting.id, other.id]);
+    assert.deepEqual(calls.map(x => x.table), ["schedule_items"]);
+    failInvitees(true);
+    await assert.rejects(cache.fetchQuery(first), x => x.message === "Invitee read failed");
+    assert.equal(cache.getQueryData(first.queryKey), undefined);
+    assert.equal(cache.getQueryData(period.queryKey).length, 2);
+    const secondResult = await cache.fetchQuery(second);
+    assert.equal(secondResult.id, other.id);
+    assert.equal(secondResult.invitees.length, 0);
+    failInvitees(false);
+    const detail = await cache.fetchQuery(first);
+    assert.equal(detail.id, meeting.id);
+    assert.equal(detail.invitees[0].status, "accepted");
+    assert.equal(calls.at(-1).request.searchParams.get("schedule_item_id"), `eq.${meeting.id}`);
+    assert.equal(calls.at(-1).signal, calls.at(-2).signal);
+    assert.equal(first.queryKey[0], period.queryKey[0]);
+    assert.notDeepEqual(first.queryKey, useScheduleMeetingDetails("different-staff", meeting.id).queryKey);
+  } finally { cache.clear(); }
+});
+
+test("a closed or blocked detail does not fetch, and an unavailable meeting never reads attendees", async () => {
+  const { cache, calls, useScheduleMeetingDetails } = setup();
+  const observer = new QueryObserver(cache, useScheduleMeetingDetails("staff-fixture", null));
+  const close = observer.subscribe(() => {});
+  try {
+    observer.setOptions(useScheduleMeetingDetails(undefined, meeting.id));
+    await wait();
+    assert.equal(calls.length, 0);
+    assert.equal(await cache.fetchQuery(useScheduleMeetingDetails("staff-fixture", "unavailable")), null);
+    assert.deepEqual(calls.map(x => x.table), ["schedule_items"]);
+  } finally { close(); cache.clear(); }
+});
+
+test("detail actions require exact verified details, and refresh includes both calendar and selected detail", () => {
+  const screen = readFileSync(new URL("my-schedule-screen.tsx", folder), "utf8");
+  const source = readFileSync(new URL("use-schedule-meetings.ts", folder), "utf8");
+  assert.match(screen, /meetingDetails\.isSuccess && meetingDetails\.data\?\.id === selectedMeetingId/);
+  assert.match(screen, /selectedMeetingId && \(verifiedMeeting \? \[?\(?\s*<ScheduleMeetingDetails/);
+  assert.match(screen, /meetingDetails\.isError[\s\S]*?meetingDetails\.refetch\(\)/);
+  assert.match(source, /table: "schedule_item_invitees"[\s\S]*?invalidate/);
+  assert.ok((source.match(/invalidateQueries\(\{ queryKey: MEETINGS_KEY \}\)/g) ?? []).length >= 5);
 });

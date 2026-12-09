@@ -39,7 +39,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -76,8 +76,9 @@ import {
   useUpdateTodoStatus,
 } from "./use-my-schedule";
 import {
-  type ScheduleMeeting,
+  type ScheduleMeetingSummary,
   useActiveMeetingStaff,
+  useScheduleMeetingDetails,
   useScheduleMeetings,
   useUpdateScheduleMeeting,
 } from "./use-schedule-meetings";
@@ -118,7 +119,7 @@ function toEventInput(todo: Todo): EventInput {
   };
 }
 
-function toMeetingEvent(meeting: ScheduleMeeting, canEdit: boolean): EventInput {
+function toMeetingEvent(meeting: ScheduleMeetingSummary, canEdit: boolean): EventInput {
   return {
     id: `meeting:${meeting.id}`,
     title: `Meeting · ${meeting.title}`,
@@ -847,7 +848,7 @@ export function MyScheduleScreen() {
   const [showMeetingForm, setShowMeetingForm] = useState(false);
   const [selected, setSelected] = useState<Todo | null>(null);
   const [now, setNow] = useState(() => new Date());
-  const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
+  const [selectedMeeting, setSelectedMeeting] = useState<{ id: string; viewer: string } | null>(null);
   const [teamScheduleKey, setTeamScheduleKey] = useState("");
   const [meetingDefaultDate, setMeetingDefaultDate] = useState(workspaceDateOnly(new Date()));
   const [meetingDefaultStart, setMeetingDefaultStart] = useState<string | undefined>();
@@ -895,7 +896,12 @@ export function MyScheduleScreen() {
     ],
     [canViewTodos, canViewMeetings, canManageMeetings, meetings, profile?.key, profile?.role, todos],
   );
-  const selectedMeeting = canViewMeetings ? meetings?.find((meeting) => meeting.id === selectedMeetingId) ?? null : null;
+  const meetingViewer = canViewMeetings ? profile?.key : undefined;
+  const selectedMeetingId = meetingViewer && selectedMeeting?.viewer === meetingViewer ? selectedMeeting.id : null;
+  const meetingDetails = useScheduleMeetingDetails(meetingViewer, selectedMeetingId);
+  const verifiedMeeting = meetingDetails.isSuccess && meetingDetails.data?.id === selectedMeetingId
+    ? meetingDetails.data
+    : null;
 
   const urgency = useMemo(
     () =>
@@ -913,7 +919,7 @@ export function MyScheduleScreen() {
     const props = info.event.extendedProps as {
       kind?: string;
       todo?: Todo;
-      meeting?: ScheduleMeeting;
+      meeting?: ScheduleMeetingSummary;
     };
     const newStart = info.event.start;
     if (!newStart) return;
@@ -958,7 +964,7 @@ export function MyScheduleScreen() {
     const props = info.event.extendedProps as {
       kind?: string;
       todo?: Todo;
-      meeting?: ScheduleMeeting;
+      meeting?: ScheduleMeetingSummary;
     };
     const newStart = info.event.start;
     const newEnd = info.event.end;
@@ -995,9 +1001,10 @@ export function MyScheduleScreen() {
     const props = info.event.extendedProps as {
       kind?: string;
       todo?: Todo;
-      meeting?: ScheduleMeeting;
+      meeting?: ScheduleMeetingSummary;
     };
-    if (props.kind === "meeting" && props.meeting) setSelectedMeetingId(props.meeting.id);
+    if (props.kind === "meeting" && props.meeting && meetingViewer)
+      setSelectedMeeting({ id: props.meeting.id, viewer: meetingViewer });
     else if (props.todo) setSelected(props.todo);
   }
 
@@ -1311,14 +1318,37 @@ export function MyScheduleScreen() {
       {selected && canViewTodos && (
         <TodoDetailDialog todo={selected} canManage={canManageTodos} onClose={() => setSelected(null)} />
       )}
-      {selectedMeeting && (
+      {selectedMeetingId && (verifiedMeeting ? (
         <ScheduleMeetingDetails
-          meeting={selectedMeeting}
+          key={verifiedMeeting.id}
+          meeting={verifiedMeeting}
           profile={profile}
           canManageAccess={canManageMeetings}
-          onClose={() => setSelectedMeetingId(null)}
+          onClose={() => setSelectedMeeting(null)}
         />
-      )}
+      ) : (
+        <Dialog open onOpenChange={(open) => !open && setSelectedMeeting(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Meeting details</DialogTitle>
+              <DialogDescription>
+                {meetingDetails.isError
+                  ? "Could not load this meeting and its attendee details."
+                  : meetingDetails.isSuccess
+                    ? "This meeting is no longer available to you."
+                    : "Loading this meeting and its attendee details…"}
+              </DialogDescription>
+            </DialogHeader>
+            {meetingDetails.isError && (
+              <DialogFooter>
+                <Button type="button" disabled={meetingDetails.isFetching} onClick={() => void meetingDetails.refetch()}>
+                  {meetingDetails.isFetching ? "Retrying…" : "Retry"}
+                </Button>
+              </DialogFooter>
+            )}
+          </DialogContent>
+        </Dialog>
+      ))}
     </div>
   );
 }
