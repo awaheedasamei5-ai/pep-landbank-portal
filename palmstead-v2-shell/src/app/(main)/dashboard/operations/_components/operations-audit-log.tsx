@@ -12,13 +12,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { type AuditLogRow, useOperationsAuditLog } from "./use-operations-audit-log";
 
-// Real "Audit Log" page -- the reference dashboard's own sidebar item,
-// grounded in real op_issue_activity rows (not a mockup). Every change
-// patchIssue/escalateIssue write a real activity row for is here,
-// filterable by project/actor/free text, paginated server-side-shaped
-// (client-filters, real slice -- the dataset is company-wide activity on
-// one workspace, small enough that this stays correct without a bespoke
-// SQL view; see use-operations-audit-log.ts for the real reasoning).
 function describe(row: AuditLogRow): string {
   if (row.verb === "escalated") return `escalated to a colleague${row.comment ? `: "${row.comment}"` : ""}`;
   if (row.verb === "created") return "created this issue";
@@ -33,7 +26,7 @@ export function OperationsAuditLog() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
 
-  const { data, isLoading } = useOperationsAuditLog({ projectId, actorKey, search, page });
+  const { data, isLoading, isError, isFetching, refetch } = useOperationsAuditLog({ projectId, actorKey, search, page });
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
@@ -101,6 +94,14 @@ export function OperationsAuditLog() {
             ))}
           </div>
         )}
+        {isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 py-4 text-sm text-destructive">
+            Audit Log could not be loaded.
+            <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+              {isFetching ? "Retrying…" : "Retry"}
+            </Button>
+          </div>
+        )}
         {!isLoading && data?.rows.length === 0 && (
           <p className="py-6 text-center text-sm text-muted-foreground">No activity matches the current filters.</p>
         )}
@@ -146,17 +147,18 @@ export function OperationsAuditLog() {
 
             <div className="mt-3 flex items-center justify-between">
               <p className="text-xs text-muted-foreground">
-                Page {page + 1} of {totalPages} &middot; {data.total} event{data.total === 1 ? "" : "s"}
+                Page {data.page + 1} of {totalPages} &middot; {data.total} event{data.total === 1 ? "" : "s"}
               </p>
               <div className="flex gap-1">
-                <Button variant="outline" size="icon-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                <Button variant="outline" size="icon-sm" aria-label="Previous audit page" disabled={data.page === 0} onClick={() => setPage(data.page - 1)}>
                   <ChevronLeft className="size-4" />
                 </Button>
                 <Button
                   variant="outline"
                   size="icon-sm"
-                  disabled={page + 1 >= totalPages}
-                  onClick={() => setPage((p) => p + 1)}
+                  aria-label="Next audit page"
+                  disabled={data.page + 1 >= totalPages}
+                  onClick={() => setPage(data.page + 1)}
                 >
                   <ChevronRight className="size-4" />
                 </Button>
