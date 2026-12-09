@@ -6,7 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useMySchedule } from "../../operations/_components/use-my-schedule";
-import { useSiteVisits } from "@/webnext/features/site-visits/hooks/useSiteVisits";
+import { getSupabaseClient } from "@/webnext/data/client";
+import { homeUpcomingVisitCountKey, readHomeUpcomingVisitCount } from "./home-visit-count";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
 import { homeGhanaDay } from "./reference-period";
@@ -26,16 +27,24 @@ export function WorkspaceHome() {
   const start=homeGhanaDay();
   const until=nextWeek(start);
   const schedule=useMySchedule(canViewSchedule?profile?.key:undefined,start,until);
-  const personal=useSiteVisits({enabled:!!profile?.key&&!isManager});
   const demo=useSessionStore(s=>s.demoMode);
-  const team=useQuery({
-    queryKey:["siteVisitsAll"],
-    enabled:!!profile?.key&&isManager,
-    queryFn:()=>getDataSource(demo).siteVisits.listAll(),
+  const visitScope={agentKey:profile?.key??"",allVisible:isManager,start,until};
+  const visits=useQuery({
+    queryKey:homeUpcomingVisitCountKey(visitScope,demo),
+    enabled:!!visitScope.agentKey,
+    queryFn:async ({ signal })=>{
+      if (demo) {
+        const ds=getDataSource(true).siteVisits;
+        const sample=isManager?await ds.listAll():await ds.listForAgent(visitScope.agentKey);
+        return sample.filter(v=>!v.deletedAt&&v.visitDate>=start&&v.visitDate<=until&&v.status.toLowerCase()!=="cancelled").length;
+      }
+      const db=getSupabaseClient();
+      if (!db) throw new Error("Site Visits is not connected.");
+      return readHomeUpcomingVisitCount(db,visitScope,signal);
+    },
   });
-  const visits=isManager?team:personal;
   const taskCount=schedule.isSuccess?(schedule.data??[]).filter(item=>item.status==="open").length:null;
-  const visitCount=visits.isSuccess?(visits.data??[]).filter(v=>!v.deletedAt&&v.visitDate>=start&&v.visitDate<=until&&v.status.toLowerCase()!=="cancelled").length:null;
+  const visitCount=visits.isSuccess?visits.data:null;
   const tiles=[
     { ready:canViewSchedule, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
     { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
