@@ -9,8 +9,6 @@ import {
 	FolderPlus,
 	ListChecks,
 	Settings2,
-	TrendingDown,
-	TrendingUp,
 	Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -62,7 +60,6 @@ import {
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 
 import {
-	type Delta,
 	type OpsIssueRow,
 	useOperationsOverview,
 } from "./use-operations-overview";
@@ -110,20 +107,6 @@ const statusChartConfig = {
 const priorityChartConfig = {
 	count: { label: "Issues", color: "var(--chart-1)" },
 } satisfies ChartConfig;
-
-function DeltaBadge({ delta }: { delta: Delta }) {
-	if (delta.direction === "flat" || delta.value === 0) return null;
-	const Icon = delta.direction === "up" ? TrendingUp : TrendingDown;
-	const positive = delta.direction === "up";
-	return (
-		<span
-			className={`inline-flex items-center gap-0.5 text-xs font-medium ${positive ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}
-		>
-			<Icon className="size-3" />
-			{delta.value}%
-		</span>
-	);
-}
 
 function IssueRowLink({ issue }: { issue: OpsIssueRow }) {
 	return (
@@ -207,21 +190,18 @@ export function OperationsCommandCenter({
 			icon: ListChecks,
 			label: "Open issues",
 			value: data?.totalOpen,
-			delta: data?.openDelta,
 		},
 		{
 			icon: AlertTriangle,
 			label: "High priority",
 			value: data?.highPriorityOpen,
-			delta: data?.highPriorityDelta,
 		},
 		{ icon: CalendarClock, label: "Due today", value: data?.dueTodayCount },
 		{ icon: Clock, label: "Overdue", value: data?.overdueCount },
 		{
 			icon: CheckCircle2,
-			label: "Completed",
+			label: "Marked completed",
 			value: data?.completedCount,
-			delta: data?.completedDelta,
 		},
 	];
 
@@ -261,7 +241,6 @@ export function OperationsCommandCenter({
 								<div className="flex size-7 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
 									<c.icon className="size-4" />
 								</div>
-								{!isLoading && c.delta && <DeltaBadge delta={c.delta} />}
 							</div>
 							<CardDescription>{c.label}</CardDescription>
 						</CardHeader>
@@ -273,6 +252,12 @@ export function OperationsCommandCenter({
 					</Card>
 				))}
 			</div>
+
+			{!isLoading && data && (
+				<p className="text-xs text-muted-foreground">
+					These totals reflect current issue status. Past open and priority totals are not available.
+				</p>
+			)}
 
 			{!isLoading && data && data.attention.length > 0 && (
 				<Card className="border-destructive/40 bg-destructive/5">

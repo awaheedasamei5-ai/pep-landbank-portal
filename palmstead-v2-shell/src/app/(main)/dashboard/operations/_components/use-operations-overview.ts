@@ -63,11 +63,6 @@ export interface OpsActivityRow {
 	issueId: string;
 }
 
-export interface Delta {
-	value: number;
-	direction: "up" | "down" | "flat";
-}
-
 export interface WorkloadRow {
 	key: string;
 	name: string;
@@ -83,9 +78,6 @@ export interface OperationsOverview {
 	dueTodayCount: number;
 	overdueCount: number;
 	completedCount: number;
-	openDelta: Delta;
-	highPriorityDelta: Delta;
-	completedDelta: Delta;
 	statusBreakdown: {
 		group: string;
 		label: string;
@@ -125,19 +117,6 @@ const STATUS_GROUP_COLOR: Record<string, string> = {
 	completed: "var(--chart-2)",
 	cancelled: "var(--chart-3)",
 };
-
-function pctDelta(current: number, previous: number): Delta {
-	if (previous === 0)
-		return {
-			value: current > 0 ? 100 : 0,
-			direction: current > 0 ? "up" : "flat",
-		};
-	const change = Math.round(((current - previous) / previous) * 100);
-	return {
-		value: Math.abs(change),
-		direction: change > 0 ? "up" : change < 0 ? "down" : "flat",
-	};
-}
 
 async function fetchOperationsOverview(signal: AbortSignal): Promise<OperationsOverview> {
 	const sb = requireSupabase();
@@ -272,23 +251,6 @@ async function fetchOperationsOverview(signal: AbortSignal): Promise<OperationsO
 	const todayIso = isoDateOnly(new Date());
 	const completed = rows.filter((r) => r.stateGroup === "completed");
 
-	// Real week-over-week deltas, not fabricated: a 7-day-old snapshot
-	// reconstructed from the same created_at/completed_at columns already
-	// fetched (an issue was "open as of" a past date if it existed by then
-	// and either isn't completed yet or completed after that date).
-	const weekAgoIso = isoDateOnly(new Date(Date.now() - 7 * 86400000));
-	const openAsOfWeekAgo = rows.filter(
-		(r) =>
-			r.createdAt.slice(0, 10) <= weekAgoIso &&
-			(!r.completedAt || r.completedAt.slice(0, 10) > weekAgoIso),
-	);
-	const highPriorityAsOfWeekAgo = openAsOfWeekAgo.filter(
-		(r) => r.priority === "high" || r.priority === "urgent",
-	);
-	const completedAsOfWeekAgo = rows.filter(
-		(r) => r.completedAt && r.completedAt.slice(0, 10) <= weekAgoIso,
-	);
-
 	const statusBreakdown = (
 		["backlog", "unstarted", "started", "completed", "cancelled"] as const
 	).map((group) => ({
@@ -398,13 +360,6 @@ async function fetchOperationsOverview(signal: AbortSignal): Promise<OperationsO
 		overdueCount: open.filter((r) => r.target_date && r.target_date < todayIso)
 			.length,
 		completedCount: completed.length,
-		openDelta: pctDelta(open.length, openAsOfWeekAgo.length),
-		highPriorityDelta: pctDelta(
-			open.filter((r) => r.priority === "high" || r.priority === "urgent")
-				.length,
-			highPriorityAsOfWeekAgo.length,
-		),
-		completedDelta: pctDelta(completed.length, completedAsOfWeekAgo.length),
 		statusBreakdown,
 		priorityBreakdown,
 		createdTrend,
