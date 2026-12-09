@@ -16,6 +16,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { store } from "@openplane-web/lib/store-context";
 import { ensureCurrentPlaneUser } from "@openplane-web/lib/palmstead-adapters";
 import { requireSupabase } from "@/lib/supabase.client";
+import { useAuthStore } from "@/stores/auth/auth-store";
 import { ALL_ISSUES } from "@plane/constants";
 import { IssueKanbanBoard } from "./issue-kanban-board";
 import { CyclesPanel } from "./cycles-panel";
@@ -37,9 +38,19 @@ const PRIORITY_VARIANT: Record<string, "outline" | "default" | "destructive"> = 
   none: "outline",
 };
 
-export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ projectId }: { projectId: string }) {
+export function ProjectIssuesScreen({ projectId }: { projectId: string }) {
+  const profile = useAuthStore((state) => state.profile);
+  if (!profile?.active || !profile.key) return null;
+  return <ScopedProjectIssues key={JSON.stringify([profile.key, profile.role, projectId])} projectId={projectId} />;
+}
+
+const ScopedProjectIssues = observer(function ScopedProjectIssues({ projectId }: { projectId: string }) {
   const [view, setView] = usePortalTab("view", ["list", "board", "cycles", "modules", "views", "settings"] as const, "list");
-  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [settledScope, setSettledScope] = useState("");
+  const scope = `${projectId}:${view}:${attempt}`;
+  const loading = settledScope !== scope;
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newIssueName, setNewIssueName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -57,7 +68,8 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
     store.router.setQuery({ workspaceSlug: WORKSPACE_SLUG, projectId });
     let cancelled = false;
     (async () => {
-      setLoading(true);
+      setLoadError(null);
+      setError(null);
       try {
         const client = requireSupabase();
         const [viewGrant, manageGrant] = await Promise.all([
@@ -66,7 +78,8 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
         ]);
         if (viewGrant.error || manageGrant.error) throw new Error("Project access could not be checked.");
         const nextAccess = { view: viewGrant.data === true, manage: viewGrant.data === true && manageGrant.data === true };
-        if (!cancelled) setAccess(nextAccess);
+        if (cancelled) return;
+        setAccess(nextAccess);
         if (!nextAccess.view) return;
         await ensureCurrentPlaneUser(client, store.user);
         if (!project) await store.projectRoot.project.fetchProjectDetails(WORKSPACE_SLUG, projectId);
@@ -75,7 +88,8 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
           labelStore.fetchProjectLabels(WORKSPACE_SLUG, projectId),
           viewStore.fetchViews(WORKSPACE_SLUG, projectId),
         ]);
-        if (view === "board") {
+        if (cancelled) return;
+        if (view === "board" && nextAccess.manage) {
           await projectIssues.fetchIssues(WORKSPACE_SLUG, projectId, "init-loader", {
             canGroup: true,
             perPageCount: 100,
@@ -86,21 +100,21 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
         }
         // cycles/modules views load their own data in their own panels
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load issues.");
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Project work could not load.");
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setSettledScope(scope);
       }
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, view]);
+  }, [projectId, view, scope]);
 
   const allIssueIds = (projectIssues.groupedIssueIds?.[ALL_ISSUES] as string[] | undefined) ?? [];
   const issueIds = allIssueIds.filter((id) => {
     const issue = issueRoot.issues.getIssueById(id);
-    if (!issue) return false;
+    if (!issue || issue.project_id !== projectId) return false;
     if (filters.priority && (issue.priority ?? "none") !== filters.priority) return false;
     if (filters.stateGroup) {
       const state = issue.state_id ? stateStore.stateMap?.[issue.state_id] : undefined;
@@ -110,8 +124,9 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
   });
 
   async function createIssue() {
-    if (!access?.manage || !newIssueName.trim()) return;
+    if (!access?.manage || loading || loadError || !newIssueName.trim()) return;
     setCreating(true);
+    setError(null);
     try {
       await projectIssues.createIssue(WORKSPACE_SLUG, projectId, { name: newIssueName.trim() });
       setNewIssueName("");
@@ -126,11 +141,20 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
     <div>
       <PortalBackLink fallback="/dashboard/operations" className="mb-2" />
 
-      {!loading && access?.view === false && (
+      {!loading && loadError && (
+        <Card role="alert" className="mb-4">
+          <CardContent className="flex flex-wrap items-center gap-3 pt-6 text-sm text-destructive">
+            {loadError}
+            <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Retry project</Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {!loading && !loadError && access?.view === false && (
         <Card><CardContent className="pt-6 text-sm text-muted-foreground">Project access is restricted for this account.</CardContent></Card>
       )}
 
-      {access?.view && <>
+      {access?.view && (loading || !loadError) && <>
 
       <PageHeader
         title={project?.name ?? "Project"}
@@ -159,7 +183,7 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
               onKeyDown={(e) => e.key === "Enter" && createIssue()}
               className="max-w-md"
             />
-            <SubmitButton type="button" loading={creating} onClick={createIssue}>
+            <SubmitButton type="button" loading={creating} disabled={loading} onClick={createIssue}>
               <Plus />
               Add
             </SubmitButton></>}
@@ -233,10 +257,10 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
                   </div>
                 </div>
               ))}
-            {!loading && !error && issueIds.length === 0 && allIssueIds.length === 0 && (
+            {!loading && !loadError && issueIds.length === 0 && allIssueIds.length === 0 && (
               <p className="text-sm text-muted-foreground">No issues yet in {project?.identifier ?? "this project"}.</p>
             )}
-            {!loading && !error && issueIds.length === 0 && allIssueIds.length > 0 && (
+            {!loading && !loadError && issueIds.length === 0 && allIssueIds.length > 0 && (
               <p className="text-sm text-muted-foreground">No issues match the current filters.</p>
             )}
             {!loading &&
@@ -274,7 +298,8 @@ export const ProjectIssuesScreen = observer(function ProjectIssuesScreen({ proje
       ) : loading ? (
         <p className="text-sm text-muted-foreground">Loading board…</p>
       ) : (
-        <IssueKanbanBoard workspaceSlug={WORKSPACE_SLUG} projectId={projectId} projectIdentifier={project?.identifier} />
+        <IssueKanbanBoard workspaceSlug={WORKSPACE_SLUG} projectId={projectId} projectIdentifier={project?.identifier}
+          onRefreshError={() => setLoadError("The board could not be refreshed. Retry to check the current state before making another move.")} />
       )}
       </>}
     </div>

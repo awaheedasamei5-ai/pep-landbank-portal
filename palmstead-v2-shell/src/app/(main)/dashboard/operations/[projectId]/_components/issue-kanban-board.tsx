@@ -108,10 +108,12 @@ export const IssueKanbanBoard = observer(function IssueKanbanBoard({
   workspaceSlug,
   projectId,
   projectIdentifier,
+  onRefreshError,
 }: {
   workspaceSlug: string;
   projectId: string;
   projectIdentifier?: string;
+  onRefreshError?: () => void;
 }) {
   const issueRoot = store.issue;
   const projectIssues = issueRoot.projectIssues;
@@ -156,6 +158,7 @@ export const IssueKanbanBoard = observer(function IssueKanbanBoard({
         await projectIssues.fetchIssues(workspaceSlug, projectId, "mutation", { canGroup: true, perPageCount: 100, groupedBy: "state" });
       } catch {
         setBoard(boardBeforeDrag.current);
+        onRefreshError?.();
       }
     }
   }
