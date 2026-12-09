@@ -96,10 +96,10 @@ function mapTodo(r: Raw): Todo {
 const TODO_COLUMNS =
   "id,owner_key,owner_name,assigned_to,assigned_to_name,title,notes,contact,item_date,start_time,end_time,status,rescheduled_to_id,escalated_to,escalated_to_name,escalation_note,recurs_freq,recurs_interval,recurs_until,recurs_parent_id,created_at,completed_at";
 
-async function fetchTodos(staffKey: string | undefined, fromDate: string, toDate: string): Promise<Todo[]> {
+async function fetchTodos(staffKey: string | undefined, fromDate: string, toDate: string, openOnly = false, signal?: AbortSignal): Promise<Todo[]> {
   if (!staffKey) return [];
   const sb = requireSupabase();
-  const { data, error } = await sb
+  const request = sb
     .from("op_todos")
     .select(TODO_COLUMNS)
     .eq("assigned_to", staffKey)
@@ -107,6 +107,9 @@ async function fetchTodos(staffKey: string | undefined, fromDate: string, toDate
     .lte("item_date", toDate)
     .order("item_date")
     .order("start_time");
+  if (openOnly) request.eq("status", "open");
+  if (signal) request.abortSignal(signal);
+  const { data, error } = await request;
   if (error) throw error;
   return (data as Raw[]).map(mapTodo);
 }
@@ -116,6 +119,16 @@ export function useMySchedule(staffKey: string | undefined, fromDate: string, to
     queryKey: ["myTodos", staffKey, fromDate, toDate],
     queryFn: () => fetchTodos(staffKey, fromDate, toDate),
     enabled: Boolean(staffKey),
+    refetchInterval: 15_000,
+  });
+}
+
+// Retain the mutation invalidation prefix, but never share the calendar's full-row cache.
+export function useUrgentScheduleTasks(viewer: string | undefined, assignee: string | undefined, fromDate: string, toDate: string) {
+  return useQuery({
+    queryKey: ["myTodos", "urgency", viewer, assignee, fromDate, toDate],
+    queryFn: ({ signal }) => fetchTodos(assignee, fromDate, toDate, true, signal),
+    enabled: Boolean(viewer && assignee),
     refetchInterval: 15_000,
   });
 }

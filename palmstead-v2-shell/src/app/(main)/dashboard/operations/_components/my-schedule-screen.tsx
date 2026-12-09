@@ -69,6 +69,7 @@ import {
   useDeleteTodo,
   useEscalateTodo,
   useMySchedule,
+  useUrgentScheduleTasks,
   useRescheduleTodo,
   useUpdateTodo,
   useUpdateTodoStatus,
@@ -868,7 +869,8 @@ export function MyScheduleScreen() {
     range.to,
   );
   const today = workspaceDateOnly(now);
-  const triageTodos = useMySchedule(
+  const triageTodos = useUrgentScheduleTasks(
+    canViewTodos ? profile?.key : undefined,
     profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key,
     addScheduleDays(today, -90),
     addScheduleDays(today, 3),
@@ -1052,7 +1054,21 @@ export function MyScheduleScreen() {
       {meetingAccess.data && canViewMeetings && !canManageMeetings && (
         <Alert><AlertTitle>Meetings are read-only</AlertTitle><AlertDescription>You can review and respond to invitations, but cannot schedule or edit meetings.</AlertDescription></Alert>
       )}
-      {overdue.length > 0 && (
+      {canViewTodos && triageTodos.isLoading && (
+        <p role="status" className="text-sm text-muted-foreground">Checking overdue and upcoming tasks…</p>
+      )}
+      {canViewTodos && triageTodos.isError && (
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>Could not check overdue and upcoming tasks</AlertTitle>
+          <AlertDescription>
+            <Button type="button" variant="outline" size="sm" disabled={triageTodos.isFetching} onClick={() => void triageTodos.refetch()}>
+              {triageTodos.isFetching ? "Checking…" : "Retry task check"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {!triageTodos.isError && overdue.length > 0 && (
         <Alert variant="destructive" className="border-destructive/40 bg-destructive/5">
           <AlertTriangle />
           <AlertTitle>
@@ -1079,7 +1095,7 @@ export function MyScheduleScreen() {
           </AlertDescription>
         </Alert>
       )}
-      {dueSoon.length > 0 && (
+      {!triageTodos.isError && dueSoon.length > 0 && (
         <Alert>
           <CalendarDays />
           <AlertTitle>Due in the next three days</AlertTitle>
