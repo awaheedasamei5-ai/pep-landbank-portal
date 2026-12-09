@@ -522,13 +522,13 @@ function PaymentReviewDialog({
     if (!ready || pending || (kind === "flag" && !reason.trim())) return;
     switch (kind) {
       case "decline":
-        await decline.mutateAsync({ paymentId: payment.id, reason });
+        await decline.mutateAsync({ paymentId: payment.id, leadId: payment.leadId, reason });
         break;
       case "flag":
-        await flag.mutateAsync({ paymentId: payment.id, reason: reason.trim() });
+        await flag.mutateAsync({ paymentId: payment.id, leadId: payment.leadId, reason: reason.trim() });
         break;
       case "resubmit":
-        await resubmit.mutateAsync({ paymentId: payment.id, amount: Number(amount), paymentMethod: method, note });
+        await resubmit.mutateAsync({ paymentId: payment.id, leadId: payment.leadId, amount: Number(amount), paymentMethod: method, note });
         break;
     }
     onClose();

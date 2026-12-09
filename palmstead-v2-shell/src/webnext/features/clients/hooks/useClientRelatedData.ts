@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { ActivityLogEntry, AllocationRequest, Complaint, Contract, ContractGeneration, ContractRequest, Payment, SiteVisit } from '../../../types/domain';
@@ -30,13 +31,20 @@ export function useClientRelatedData(leadIds: string[] = []) {
   const role = profile?.role ?? 'agent';
   const clientLeadIds = [...new Set(leadIds)].sort();
 
-  return useQuery({
-    queryKey: ['clientRelatedData', agentKey, role, clientLeadIds],
-    enabled: !!agentKey,
-    queryFn: async (): Promise<ClientRelatedData> => {
+  const payments = useQuery({
+    queryKey: ['payments', 'client360', agentKey, role, demoMode, clientLeadIds],
+    enabled: !!agentKey && clientLeadIds.length > 0,
+    queryFn: async () => {
       const ds = getDataSource(demoMode);
-      const [paymentsByLead, siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activityByLead] = await Promise.all([
-        Promise.all(clientLeadIds.map((leadId) => ds.payments.listForLead(leadId))),
+      return (await Promise.all(clientLeadIds.map((leadId) => ds.payments.listForLead(leadId)))).flat();
+    },
+  });
+  const related = useQuery({
+    queryKey: ['clientRelatedData', agentKey, role, clientLeadIds, demoMode],
+    enabled: !!agentKey,
+    queryFn: async (): Promise<Omit<ClientRelatedData, 'payments'>> => {
+      const ds = getDataSource(demoMode);
+      const [siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activityByLead] = await Promise.all([
         role === 'manager' ? ds.siteVisits.listAll() : ds.siteVisits.listForAgent(agentKey),
         ds.allocationRequests.list(agentKey, role),
         ds.contractRequests.list(agentKey, role),
@@ -45,7 +53,11 @@ export function useClientRelatedData(leadIds: string[] = []) {
         ds.contractGenerations.list(),
         Promise.all(clientLeadIds.map((leadId) => ds.activityLog.listForLead(leadId))),
       ]);
-      return { payments: paymentsByLead.flat(), siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activity: activityByLead.flat() };
+      return { siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activity: activityByLead.flat() };
     },
   });
+  const data = useMemo(() => related.data && payments.data
+    ? { ...related.data, payments: payments.data }
+    : undefined, [related.data, payments.data]);
+  return { data, isLoading: related.isLoading || payments.isLoading, error: related.error ?? payments.error };
 }

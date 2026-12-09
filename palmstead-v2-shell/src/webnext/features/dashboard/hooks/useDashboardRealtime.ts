@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { invalidatePaymentEvidence, invalidatePaymentLinkedPipeline } from '../../payments/lib/invalidatePaymentViews';
+import { invalidateClientPaymentHistory, invalidatePaymentEvidence, invalidatePaymentLinkedPipeline, isUnpostedPaymentChange, paymentChangeLead } from '../../payments/lib/invalidatePaymentViews';
 
 // Genuine cross-device/cross-tab live sync for every dashboard number
 // this app shows -- mounted once at the app-shell level (same reasoning
@@ -67,10 +67,17 @@ export function useDashboardRealtime() {
       // everywhere else.
       queryClient.invalidateQueries({ queryKey: ['leadBannerCounts'] });
     };
-    const invalidatePaymentChange = () => {
+    const invalidatePaymentChange = (change?: Parameters<typeof paymentChangeLead>[0]) => {
+      const leadId = paymentChangeLead(change);
+      void queryClient.invalidateQueries({ queryKey: ['finance-payments'] });
+      if (leadId && isUnpostedPaymentChange(change)) {
+        void invalidateClientPaymentHistory(queryClient, leadId);
+        void queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+        void queryClient.invalidateQueries({ queryKey: ['report-payments'] });
+        return;
+      }
       invalidatePipeline();
       void invalidatePaymentEvidence(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['finance-payments'] });
     };
     const invalidateLeave = () => {
       queryClient.invalidateQueries({ queryKey: ['leaveRequests'] });

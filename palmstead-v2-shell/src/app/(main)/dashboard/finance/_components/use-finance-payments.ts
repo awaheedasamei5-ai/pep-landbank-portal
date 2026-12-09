@@ -3,7 +3,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
-import { invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
+import { invalidateClientPaymentHistory, invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
 
 import {
   PENDING_APPROVAL_PAGE_SIZE,
@@ -336,8 +336,11 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       };
       return payment;
     },
-    onSettled: () => {
+    onSettled: (result, error, input) => {
       void invalidateUnpostedPaymentViews(qc);
+      if (result || error instanceof PaymentProofAttachmentError) {
+        void invalidateClientPaymentHistory(qc, input.lead.id);
+      }
       void Promise.all([
         qc.invalidateQueries({ queryKey: ["finance-payments"] }),
         qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
@@ -494,12 +497,13 @@ function invalidateUnpostedPaymentViews(qc: ReturnType<typeof useQueryClient>) {
 export function useDeclinePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ paymentId, reason }: { paymentId: string; reason: string }) => {
+    mutationFn: async ({ paymentId, reason }: { paymentId: string; leadId: string; reason: string }) => {
       const sb = requireSupabase();
       const { error } = await sb.rpc("decline_payment", { p_payment_id: paymentId, p_reason: reason || null });
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_data, input) => {
+      void invalidateClientPaymentHistory(qc, input.leadId);
       void invalidateUnpostedPaymentViews(qc);
       return qc.invalidateQueries({ queryKey: ["finance-payments"] });
     },
@@ -509,12 +513,13 @@ export function useDeclinePayment() {
 export function useFlagPaymentCorrection() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ paymentId, reason }: { paymentId: string; reason: string }) => {
+    mutationFn: async ({ paymentId, reason }: { paymentId: string; leadId: string; reason: string }) => {
       const sb = requireSupabase();
       const { error } = await sb.rpc("flag_payment_needs_correction", { p_payment_id: paymentId, p_reason: reason });
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_data, input) => {
+      void invalidateClientPaymentHistory(qc, input.leadId);
       void invalidateUnpostedPaymentViews(qc);
       return qc.invalidateQueries({ queryKey: ["finance-payments"] });
     },
@@ -524,7 +529,7 @@ export function useFlagPaymentCorrection() {
 export function useResubmitPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { paymentId: string; amount: number; paymentMethod: string; note: string }) => {
+    mutationFn: async (input: { paymentId: string; leadId: string; amount: number; paymentMethod: string; note: string }) => {
       const sb = requireSupabase();
       const { error } = await sb.rpc("resubmit_payment", {
         p_payment_id: input.paymentId,
@@ -535,7 +540,8 @@ export function useResubmitPayment() {
       });
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_data, input) => {
+      void invalidateClientPaymentHistory(qc, input.leadId);
       void invalidateUnpostedPaymentViews(qc);
       return qc.invalidateQueries({ queryKey: ["finance-payments"] });
     },
