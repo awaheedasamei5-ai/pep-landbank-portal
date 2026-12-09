@@ -9,10 +9,12 @@ export async function allPages<T>(
   const seen = new Set<string>();
   let total: number | null = null;
   do {
-    const { data, error, count } = await make(rows.length, rows.length + 999, total === null);
+    const { data, error, count } = await make(rows.length, rows.length + 999, true);
     if (error) throw new Error(`Could not read ${source}: ${error.message}`);
-    if (total === null) total = count;
-    if (total === null || !data || (!data.length && rows.length < total) || rows.length + data.length > total) {
+    if (count === null) throw new Error(`Could not verify a complete ${source} list. Retry the report.`);
+    if (total !== null && count !== total) throw new Error(`${source} changed while loading. Retry the report.`);
+    total = count;
+    if (!data || (!data.length && rows.length < total) || rows.length + data.length > total) {
       throw new Error(`Could not verify a complete ${source} list. Retry the report.`);
     }
     for (const row of data) {
