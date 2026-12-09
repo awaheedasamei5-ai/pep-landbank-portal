@@ -143,3 +143,14 @@ export function filterWorkQueue(
       .includes(needle);
   });
 }
+
+const DISPLAY_PAGE_SIZE = 25;
+
+export function paginateWorkQueue(issues: WorkQueueIssue[], requestedPage: number) {
+  const total = issues.length;
+  const pageCount = Math.max(1, Math.ceil(total / DISPLAY_PAGE_SIZE));
+  const page = Math.min(Math.max(0, requestedPage), pageCount - 1);
+  const offset = page * DISPLAY_PAGE_SIZE;
+  const end = Math.min(offset + DISPLAY_PAGE_SIZE, total);
+  return { page, pageCount, start: total ? offset + 1 : 0, end, rows: issues.slice(offset, end) };
+}

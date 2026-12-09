@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { filterWorkQueue, readWorkQueue } from "../src/app/(main)/dashboard/operations/_components/work-queue-data.ts";
+import { filterWorkQueue, paginateWorkQueue, readWorkQueue } from "../src/app/(main)/dashboard/operations/_components/work-queue-data.ts";
 
 const project = { id: "project-1", identifier: "OPS" };
 const states = [
@@ -164,4 +164,27 @@ test("leaving the queue after issue reads prevents related lookups", async () =>
   };
   await assert.rejects(readWorkQueue(readers, controller.signal), { name: "AbortError" });
   assert.ok(!calls.some(([name]) => name === "assignments" || name === "profiles"));
+});
+
+test("display pagination shows 25 rows at once and preserves every issue in order", async () => {
+  const issues = Array.from({ length: 1001 }, (_, i) => issue(String(i + 1).padStart(4, "0")));
+  const queue = await readWorkQueue(fixture({ issues }).readers);
+  const first = paginateWorkQueue(queue, 0);
+  assert.deepEqual([first.page, first.pageCount, first.start, first.end], [0, 41, 1, 25]);
+  const last = paginateWorkQueue(queue, 80);
+  assert.deepEqual([last.page, last.start, last.end, last.rows[0].id], [40, 1001, 1001, "1001"]);
+  const all = Array.from({ length: first.pageCount }, (_, p) => paginateWorkQueue(queue, p).rows).flat();
+  assert.deepEqual(all, queue);
+});
+
+test("search finds issues and assignees on later pages and clamps a narrowed set", async () => {
+  const issues = Array.from({ length: 75 }, (_, i) => issue(String(i + 1).padStart(4, "0")));
+  const assignments = [{ issue_id: "0075", assignee_key: "staff-75" }];
+  const profiles = [{ agent_key: "staff-75", name: "Later Assignee" }];
+  const queue = await readWorkQueue(fixture({ issues, assignments, profiles }).readers);
+  const filter = { query: "later assignee", project: "all", status: "all", priority: "all" };
+  const narrowed = paginateWorkQueue(filterWorkQueue(queue, filter), 2);
+  assert.deepEqual([narrowed.page, narrowed.start, narrowed.end, narrowed.rows[0].id], [0, 1, 1, "0075"]);
+  const empty = paginateWorkQueue(filterWorkQueue(queue, { ...filter, query: "not present" }), 2);
+  assert.deepEqual(empty, { page: 0, pageCount: 1, start: 0, end: 0, rows: [] });
 });
