@@ -4,6 +4,7 @@ import type { PDFDocument } from 'pdf-lib';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { sanitizePdfText } from '../../../shared/lib/pdfText';
 import { buildReceiptPdf } from '../../payments/lib/receiptPdf';
+import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import { buildSiteVisitFormPdf } from '../../site-visits/lib/siteVisitFormPdf';
 import type {
   ActivityLogEntry, AllocationRequest, Client, Complaint, Config,
@@ -223,7 +224,7 @@ export async function buildClientDossierPdf(input: ClientDossierInput): Promise<
   y = section(doc, 'Payment ledger', 'Approved funds are totalled separately from pending or declined entries.');
   y = table(doc, y, ['Date / receipt', 'Status and method', 'Amount / reference'], [...payments].sort((a, b) => a.date.localeCompare(b.date)).map((payment) => [
     `${payment.date}\n${payment.receiptNumber || 'Receipt not issued'}`,
-    `${payment.status ?? 'approved'} | ${payment.paymentMethod || 'Not recorded'}`,
+    `${describePaymentStatus(payment.status).label} | ${payment.paymentMethod || 'Not recorded'}`,
     `${money(payment.amount)}\n${payment.referenceNumber || payment.id}`,
   ]));
   y = prose(doc, Math.min(y + 10, 260), 'Total approved from ledger', money(approved.reduce((sum, payment) => sum + payment.amount, 0)));

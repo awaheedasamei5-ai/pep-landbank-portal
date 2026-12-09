@@ -1,3 +1,4 @@
+import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readDossierArchives, type ArchiveCandidate, type ArchiveResult, type DossierOriginal } from './clientDossierArchive';
 import { privateQuotationArchiveEnabled, canUsePrivateQuotationPilot, listArchivedLeadQuotations, readArchivedLeadQuotation } from '../../quotation/lib/privateQuotationArchive';
@@ -443,7 +444,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
       return {
         title: receipt ? `Receipt ${receipt}` : 'Payment record',
         fields: fieldValues([['Payment date', date(row.payment_date)], ['Amount', money(row.amount)],
-          ['Method', row.payment_method], ['Status', row.status], ['Transaction reference', row.reference_number],
+          ['Method', row.payment_method], ['Status', describePaymentStatus(row.status).label], ['Transaction reference', row.reference_number],
           ['Original client proof', row.receipt_proof_path ? 'Attached in private client record' : 'Not attached (legacy or pending)'],
           ['Evidence review', row.proof_review_status]], true),
         documents: results.flatMap((item) => item.documents ?? []),
