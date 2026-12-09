@@ -277,7 +277,8 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
   const updateTodo = useUpdateTodo();
   const deleteTodo = useDeleteTodo();
   const reassignTodo = useEscalateTodo(profile?.key, profile?.name);
-  const staffQuery = useActiveMeetingStaff();
+  const canReassign = canManage && profile?.role === "manager" && todo.status === "open" && !todo.recursFreq;
+  const staffQuery = useActiveMeetingStaff(profile?.key, canReassign);
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes ?? "");
   const [contact, setContact] = useState(todo.contact ?? "");
@@ -436,7 +437,7 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
               {todo.escalationNote && `: "${todo.escalationNote}"`}
             </p>
           )}
-          {canManage && profile?.role === "manager" && todo.status === "open" && !todo.recursFreq && (
+          {canReassign && (
             <div className="grid gap-2 rounded-md border p-3">
               <p className="text-sm font-medium">Assign to a staff member</p>
               <p className="text-xs text-muted-foreground">Currently assigned to {todo.assignedToName}.</p>
@@ -525,7 +526,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const createTodo = useCreateTodo(profile?.key, profile?.name);
   const createSharedTodo = useCreateSharedTodo();
   const createRecurring = useCreateRecurringTodo(profile?.key, profile?.name);
-  const staffQuery = useActiveMeetingStaff();
+  const staffQuery = useActiveMeetingStaff(profile?.key);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [contact, setContact] = useState("");
@@ -655,6 +656,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         {!repeat && (
           <div className="grid gap-1.5 text-sm font-medium">
             <span>Assign to</span>
+            {staffQuery.isLoading && <p role="status" className="text-xs text-muted-foreground">Loading staff…</p>}
             <div className="grid max-h-40 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2" role="group" aria-label="Task assignees">
               {(staffQuery.data ?? []).map((person) => (
                 <label key={person.key} className="flex min-w-0 items-center gap-2 rounded-md p-1.5 hover:bg-muted">
@@ -838,7 +840,7 @@ export function MyScheduleScreen() {
   }, [controller]);
   const reschedule = useRescheduleTodo(profile?.key, profile?.name);
   const updateMeeting = useUpdateScheduleMeeting();
-  const staffQuery = useActiveMeetingStaff();
+  const staffQuery = useActiveMeetingStaff(profile?.key, profile?.role === "manager");
   const [showForm, setShowForm] = useState(false);
   const [showMeetingForm, setShowMeetingForm] = useState(false);
   const [selected, setSelected] = useState<Todo | null>(null);

@@ -176,7 +176,7 @@ export function ScheduleMeetingComposer({
   defaultDate: string;
   defaultStartTime?: string;
 }) {
-  const staffQuery = useActiveMeetingStaff();
+  const staffQuery = useActiveMeetingStaff(profile?.key, open);
   const createMeeting = useCreateScheduleMeeting();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -487,7 +487,7 @@ export function ScheduleMeetingDetails({
   canManageAccess: boolean;
   onClose: () => void;
 }) {
-  const staffQuery = useActiveMeetingStaff();
+  const staffQuery = useActiveMeetingStaff(profile?.key);
   const updateMeeting = useUpdateScheduleMeeting();
   const replaceInvitees = useReplaceScheduleMeetingInvitees();
   const respond = useRespondToScheduleMeeting();

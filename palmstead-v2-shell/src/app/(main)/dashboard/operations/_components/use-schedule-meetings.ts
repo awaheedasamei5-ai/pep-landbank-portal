@@ -244,15 +244,17 @@ export function useScheduleMeetings(agentKey: string | undefined, fromDate: stri
   return query;
 }
 
-export function useActiveMeetingStaff() {
+export function useActiveMeetingStaff(profileKey: string | undefined, enabled = true) {
   return useQuery({
-    queryKey: ["operationsMeetingStaff"],
-    queryFn: async (): Promise<ActiveStaffOption[]> => {
+    queryKey: ["operationsMeetingStaff", profileKey],
+    enabled: Boolean(profileKey) && enabled,
+    queryFn: async ({ signal }): Promise<ActiveStaffOption[]> => {
+      if (!profileKey || !enabled) throw new Error("The staff picker is not open.");
       const { data, error } = await requireSupabase()
         .from("profiles")
         .select("agent_key,name,department")
         .eq("active", true)
-        .order("name");
+        .order("name").abortSignal(signal);
       if (error) throw error;
       return (data ?? []).flatMap((row: { agent_key: string | null; name: string; department: string | null }) =>
         row.agent_key
