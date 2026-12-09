@@ -27,3 +27,18 @@ export async function readOperationsReportPages<T>(
     if (!data.length || rows.length > expected) throw new Error("The report read was incomplete.");
   }
 }
+
+// Keep URL filters bounded, even for staff with years of assigned work.
+export async function readOperationsReportBatches<T extends { id: string }>(
+  ids: readonly string[],
+  fetchPage: (ids: string[], from: number, to: number) => PromiseLike<CountedPage<T>>,
+  signal: AbortSignal,
+): Promise<T[]> {
+  const keys = [...new Set(ids)].sort();
+  const rows: T[] = [];
+  for (let start = 0; start < keys.length; start += 75) {
+    const batch = keys.slice(start, start + 75);
+    rows.push(...await readOperationsReportPages((from, to) => fetchPage(batch, from, to), (row) => row.id, signal));
+  }
+  return rows;
+}

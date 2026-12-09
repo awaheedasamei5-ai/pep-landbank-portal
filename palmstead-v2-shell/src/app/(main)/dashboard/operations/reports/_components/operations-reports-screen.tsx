@@ -66,6 +66,7 @@ import {
 	writeReportFilters,
 } from "./operations-report-model";
 import { OperationsScheduleReport } from "./operations-schedule-report";
+import { readOperationsReportBatches, readOperationsReportPages } from "./operations-report-pages";
 
 type RawIssue = {
 	id: string;
@@ -106,76 +107,44 @@ const exportSectionLabels: Record<ReportExportSection, string> = {
 };
 type ReportData = { issues: Issue[]; staff: { key: string; name: string }[] };
 
-async function fetchPages<T>(
-	fetchPage: (
-		from: number,
-		to: number,
-	) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-): Promise<T[]> {
-	const rows: T[] = [];
-	for (let from = 0; ; from += 1000) {
-		const { data, error } = await fetchPage(from, from + 999);
-		if (error) throw new Error(error.message);
-		const page = data ?? [];
-		rows.push(...page);
-		if (page.length < 1000) return rows;
-	}
-}
-
 async function loadReportData(
 	agentKey: string,
 	manager: boolean,
+	signal: AbortSignal,
 ): Promise<ReportData> {
 	const sb = requireSupabase();
-	const assignments = await fetchPages<{
-		issue_id: string;
-		assignee_key: string;
-	}>((from, to) => {
-		const query = sb.from("op_issue_assignees").select("issue_id,assignee_key");
-		return (manager ? query : query.eq("assignee_key", agentKey)).range(
-			from,
-			to,
-		);
-	});
-	const assignedIssueIds = [...new Set(assignments.map((row) => row.issue_id))];
+	const assignments = await readOperationsReportPages<{ issue_id: string; assignee_key: string }>((from, to) => {
+		const query = sb.from("op_issue_assignees").select("issue_id,assignee_key", { count: "exact" })
+			.order("issue_id").order("assignee_key");
+		return (manager ? query : query.eq("assignee_key", agentKey)).range(from, to).abortSignal(signal);
+	}, (row) => JSON.stringify([row.issue_id, row.assignee_key]), signal);
+	const issueQuery = () => sb.from("op_issues")
+		.select("id,name,sequence_id,priority,target_date,created_at,completed_at,project_id,state_id", { count: "exact" })
+		.is("archived_at", null).order("id");
 	const [issues, states, projects, profiles] = await Promise.all([
-		!manager && assignedIssueIds.length === 0
-			? Promise.resolve([] as RawIssue[])
-			: fetchPages<RawIssue>((from, to) => {
-					const query = sb
-						.from("op_issues")
-						.select(
-							"id,name,sequence_id,priority,target_date,created_at,completed_at,project_id,state_id",
-						)
-						.is("archived_at", null);
-					return (manager ? query : query.in("id", assignedIssueIds)).range(
-						from,
-						to,
-					);
-				}),
-		fetchPages<{ id: string; name: string; group: string }>((from, to) =>
-			sb.from("op_states").select("id,name,group").range(from, to),
-		),
-		fetchPages<{ id: string; name: string; identifier: string }>((from, to) =>
-			sb.from("op_projects").select("id,name,identifier").range(from, to),
-		),
 		manager
-			? fetchPages<{ agent_key: string; name: string }>((from, to) =>
-					sb
-						.from("profiles")
-						.select("agent_key,name")
-						.eq("active", true)
-						.neq("role", "manager")
-						.range(from, to),
-				)
+			? readOperationsReportPages<RawIssue>((from, to) => issueQuery().range(from, to).abortSignal(signal), (row) => row.id, signal)
+			: readOperationsReportBatches<RawIssue>(assignments.map((row) => row.issue_id), (ids, from, to) =>
+				issueQuery().in("id", ids).range(from, to).abortSignal(signal), signal),
+		readOperationsReportPages<{ id: string; name: string; group: string }>((from, to) =>
+			sb.from("op_states").select("id,name,group", { count: "exact" }).order("id").range(from, to).abortSignal(signal),
+			(row) => row.id, signal),
+		readOperationsReportPages<{ id: string; name: string; identifier: string }>((from, to) =>
+			sb.from("op_projects").select("id,name,identifier", { count: "exact" }).order("id").range(from, to).abortSignal(signal),
+			(row) => row.id, signal),
+		manager
+			? readOperationsReportPages<{ id: string; agent_key: string; name: string }>((from, to) =>
+				sb.from("profiles").select("id,agent_key,name", { count: "exact" })
+					.eq("active", true).neq("role", "manager").order("id").range(from, to).abortSignal(signal),
+				(row) => row.id, signal)
 			: Promise.resolve([] as { agent_key: string; name: string }[]),
 	]);
 	const assigneeMap = new Map<string, string[]>();
-	for (const row of assignments)
-		assigneeMap.set(row.issue_id, [
-			...(assigneeMap.get(row.issue_id) ?? []),
-			row.assignee_key,
-		]);
+	for (const row of assignments) {
+		const current = assigneeMap.get(row.issue_id);
+		if (current) current.push(row.assignee_key);
+		else assigneeMap.set(row.issue_id, [row.assignee_key]);
+	}
 	const stateMap = new Map(states.map((row) => [row.id, row]));
 	const projectMap = new Map(projects.map((row) => [row.id, row]));
 	const scoped = issues;
@@ -324,16 +293,16 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 		window.addEventListener("popstate", restoreFilters);
 		return () => window.removeEventListener("popstate", restoreFilters);
 	}, [manager]);
-	const profileKey = profile?.key;
+	const profileKey = profile?.active ? profile.key : undefined;
 	const query = useQuery({
 		queryKey: ["operationsReports", profileKey, manager],
-		queryFn: () => {
+		queryFn: ({ signal }) => {
 			if (!profileKey) throw new Error("Your profile has not loaded yet.");
-			return loadReportData(profileKey, manager);
+			return loadReportData(profileKey, manager, signal);
 		},
 		enabled: Boolean(profileKey),
 	});
-	const data = query.data;
+	const data = profileKey && query.isSuccess ? query.data : undefined;
 	let scopeLabel = "My assigned work";
 	if (manager && personKey === "all") scopeLabel = "Company-wide";
 	else if (manager) {
@@ -482,7 +451,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 		);
 	let error: string | null = null;
 	if (start > end) error = "Choose a start date that is on or before the end date.";
-	else if (query.error instanceof Error) error = query.error.message;
+	else if (query.isError) error = "The issue report could not be verified. Downloads are unavailable until it loads.";
 
 	function resetFilters() {
 		setProjectId("all");
@@ -509,6 +478,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 	}
 	function downloadCsv() {
+		if (!data || error) return;
 		const headings = [
 			"Issue",
 			"Title",
@@ -547,6 +517,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 		downloadCsvFile(filename, csv);
 	}
 	function downloadSummaryCsv() {
+		if (!data || error) return;
 		const headings = [
 			"Record Type", "Name", "Current Period Start", "Current Period End",
 			"Comparison Period Start", "Comparison Period End", "Current Value", "Previous Value", "Change", "Change %",
@@ -572,6 +543,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 		downloadCsvFile(`operations-summary-${start}-${end}.csv`, csv);
 	}
 	async function downloadPdf() {
+		if (!data || error || exporting) return;
 		setExporting(true);
 		try {
 			const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -1016,7 +988,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 				completed and due reports, and to the created/completed trend and comparison.
 				Company totals count each issue once; staff workload counts it for each assignee.
 			</p>
-			{!error && (
+			{data && !error && (
 				<nav aria-label="Report sections" className="flex gap-1 overflow-x-auto border-b pb-2">
 					<a className="shrink-0 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground" href="#overview">Overview</a>
 					<a className="shrink-0 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground" href="#trends">Trends</a>
@@ -1026,7 +998,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 					<a className="shrink-0 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground" href="#schedule-report">Schedule</a>
 				</nav>
 			)}
-			{!error && (
+			{data && !error && (
 				<div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]">
 					<Card id="trends" className="scroll-mt-6">
 						<CardHeader>
@@ -1070,7 +1042,12 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 			)}
 			{error && (
 				<Alert variant="destructive">
-					<AlertDescription>{error}</AlertDescription>
+					<AlertDescription className="flex flex-wrap items-center gap-2">
+						{error}
+						{query.isError && start <= end && (
+							<Button type="button" size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry issue report</Button>
+						)}
+					</AlertDescription>
 				</Alert>
 			)}
 			{query.isLoading ? (
@@ -1080,7 +1057,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 					))}
 				</div>
 			) : (
-				!error && (
+				data && !error && (
 					<>
 						<div id="overview" className="grid scroll-mt-6 gap-3 sm:grid-cols-2 xl:grid-cols-5">
 							{summaryCards.map((item) => (
@@ -1196,14 +1173,7 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 								</Table>
 							</CardContent>
 						</Card>
-						{profileKey && <OperationsScheduleReport
-							start={start}
-							end={end}
-							profileKey={profileKey}
-							manager={manager}
-							personKey={personKey}
-							personName={scopeLabel}
-						/>}
+
 						{!manager && (
 							<p className="text-muted-foreground text-xs">
 								This view contains only work assigned to your account.
@@ -1212,6 +1182,14 @@ export function OperationsReportsScreen({ initialSearchParams }: { initialSearch
 					</>
 				)
 			)}
+			{profileKey && start <= end && <OperationsScheduleReport
+				start={start}
+				end={end}
+				profileKey={profileKey}
+				manager={manager}
+				personKey={personKey}
+				personName={scopeLabel}
+			/>}
 		</div>
 	);
 }
