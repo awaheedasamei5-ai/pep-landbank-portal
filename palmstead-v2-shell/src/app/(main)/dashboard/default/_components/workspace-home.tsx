@@ -5,7 +5,8 @@ import { ArrowUpRight, CalendarDays, MapPin } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
-import { useMySchedule } from "../../operations/_components/use-my-schedule";
+import { requireSupabase } from "@/lib/supabase.client";
+import { homeOpenTaskCountKey, readHomeOpenTaskCount } from "./home-task-count";
 import { getSupabaseClient } from "@/webnext/data/client";
 import { homeUpcomingVisitCountKey, readHomeUpcomingVisitCount } from "./home-visit-count";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
@@ -26,7 +27,13 @@ export function WorkspaceHome() {
   const canViewSchedule=isManager||access.data?.["operations.todos.view"]===true||access.data?.["operations.meetings.view"]===true;
   const start=homeGhanaDay();
   const until=nextWeek(start);
-  const schedule=useMySchedule(canViewSchedule?profile?.key:undefined,start,until);
+  const taskScope={staffKey:canViewSchedule?profile?.key??"":"",start,until};
+  const schedule=useQuery({
+    queryKey:homeOpenTaskCountKey(taskScope),
+    enabled:!!taskScope.staffKey,
+    queryFn:({ signal })=>readHomeOpenTaskCount(requireSupabase(),taskScope,signal),
+    refetchInterval:15_000,
+  });
   const demo=useSessionStore(s=>s.demoMode);
   const visitScope={agentKey:profile?.key??"",allVisible:isManager,start,until};
   const visits=useQuery({
@@ -43,7 +50,7 @@ export function WorkspaceHome() {
       return readHomeUpcomingVisitCount(db,visitScope,signal);
     },
   });
-  const taskCount=schedule.isSuccess?(schedule.data??[]).filter(item=>item.status==="open").length:null;
+  const taskCount=schedule.isSuccess?schedule.data:null;
   const visitCount=visits.isSuccess?visits.data:null;
   const tiles=[
     { ready:canViewSchedule, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
