@@ -19,8 +19,7 @@ import { WorkspaceHome } from "../workspace-home";
 import { BannerOverview } from "../banner-overview";
 import { PageHeader } from "./page-header";
 import { StatCard, type HomeStat } from "./stat-card";
-import { RevenueAreaChart } from "./revenue-area-chart";
-import { TrafficDonutChart } from "./traffic-donut-chart";
+import { DeferredPipelineChart, DeferredRevenueChart } from "./deferred-charts";
 import styles from "./orbyn.module.css";
 
 const number = new Intl.NumberFormat("en-GH");
@@ -82,7 +81,7 @@ function RevenuePanel() {
           {changeLabel}
         </span>}
       </div>
-        <RevenueAreaChart points={points} showPrior={showPrior} />
+        <DeferredRevenueChart points={points} showPrior={showPrior} />
         {q.comparePeriod&&(change?<p className="pt-2 text-xs text-muted-foreground">{showPrior?"Previous period (green):":"Compared with:"} {rangeFormat.formatRange(date(q.comparePeriod.from),date(q.comparePeriod.to))}</p>
           :q.comparison.isError||q.comparison.isPaused?<p className="pt-2 text-xs text-muted-foreground">Previous period unavailable.</p>:null)}
         <details className="mt-2 text-sm"><summary className="min-h-10 cursor-pointer content-center">Collection amounts</summary>
@@ -109,7 +108,7 @@ function PipelinePanel({manager}:{manager:boolean}) {
       <CardDescription>{manager?"Value by agent":"My leads by stage"}</CardDescription>
     </CardHeader>
     <CardContent>
-      {ready&&active.length>0?<TrafficDonutChart items={active} center={center} caption={manager?"Pipeline value":"Leads"}/>:
+      {ready&&active.length>0?<DeferredPipelineChart items={active} center={center} caption={manager?"Pipeline value":"Leads"}/>:
         <p className="grid min-h-40 place-items-center text-sm text-muted-foreground" role="status">{q.isLoading?"Loading pipeline…":ready?"No pipeline data yet.":"Pipeline unavailable."}</p>}
     </CardContent>
     {ready&&active.length>0&&<CardFooter className="flex-col items-stretch gap-2">
