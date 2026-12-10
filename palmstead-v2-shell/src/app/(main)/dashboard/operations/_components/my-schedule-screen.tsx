@@ -91,11 +91,11 @@ import {
 // editable:true + eventDrop/eventResize for real drag-to-reschedule,
 // not a hand-rolled grid.
 const VIEWS = [
-  { key: "dayGridMonth", label: "Month" },
-  { key: "timeGridWeek", label: "Week" },
   { key: "timeGridDay", label: "Day" },
+  { key: "timeGridWeek", label: "Week" },
+  { key: "dayGridMonth", label: "Month" },
   { key: "listWeek", label: "Agenda" },
-];
+] as const;
 
 const STATUS_COLOR: Record<string, string> = {
   open: "var(--primary)",
@@ -104,7 +104,12 @@ const STATUS_COLOR: Record<string, string> = {
   rescheduled: "var(--muted-foreground)",
 };
 
-function toEventInput(todo: Todo): EventInput {
+function canMoveScheduleTodo(todo: Todo, canManage: boolean, staffKey?: string, isManager = false) {
+  return Boolean(canManage && staffKey && todo.status === "open" &&
+    (isManager || todo.ownerKey === staffKey || todo.assignedTo === staffKey));
+}
+
+function toEventInput(todo: Todo, canMove: boolean): EventInput {
   const start = todo.startTime ? `${todo.date}T${todo.startTime}:00` : todo.date;
   const end = todo.endTime ? `${todo.date}T${todo.endTime}:00` : undefined;
   return {
@@ -113,6 +118,8 @@ function toEventInput(todo: Todo): EventInput {
     start,
     end,
     allDay: !todo.startTime,
+    editable: canMove,
+    durationEditable: canMove && Boolean(todo.startTime && todo.endTime),
     color: STATUS_COLOR[todo.status],
     classNames: todo.status === "cancelled" || todo.status === "rescheduled" ? ["opacity-40", "line-through"] : [],
     extendedProps: { kind: "todo", todo },
@@ -359,11 +366,18 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{canManage ? "Edit task" : "Task details"}</DialogTitle>
+          <DialogDescription>Saved schedule in Ghana time. This task’s start and due times use the same task date.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
+          <dl aria-label="Saved task dates" className="grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+            <div><dt className="text-xs text-muted-foreground">Start date</dt>
+              <dd>{todo.startTime ? `${todo.date} · ${todo.startTime}` : "Not scheduled"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Due date</dt>
+              <dd>{todo.date}{todo.endTime ? ` · ${todo.endTime}` : ""}</dd></div>
+          </dl>
           <div className="grid gap-1.5 text-sm font-medium">
             <label htmlFor="todo-edit-title">Task title</label>
             <Input
@@ -377,7 +391,7 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="grid gap-1.5 text-sm font-medium">
-              <label htmlFor="todo-edit-date">Due date</label>
+              <label htmlFor="todo-edit-date">Task date</label>
               <Input
                 id="todo-edit-date"
                 type="date"
@@ -695,7 +709,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         )}
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="grid gap-1.5 text-sm font-medium">
-            <label htmlFor="todo-new-date">Due date</label>
+            <label htmlFor="todo-new-date">Task date</label>
             <Input id="todo-new-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
           <div className="grid gap-1.5 text-sm font-medium">
@@ -707,6 +721,12 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
             <Input id="todo-new-end" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
           </div>
         </div>
+        {date && <dl aria-label="Task dates before saving" className="grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+          <div><dt className="text-xs text-muted-foreground">Start date</dt>
+            <dd>{startTime ? `${date} · ${startTime}` : "Not scheduled"}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Due date</dt>
+            <dd>{date}{endTime ? ` · ${endTime}` : ""}</dd></div>
+        </dl>}
         <Alert>
           <BellRing />
           <AlertTitle>Automatic task reminders</AlertTitle>
@@ -842,13 +862,20 @@ export function MyScheduleScreen() {
   const canViewMeetings = !meetingAccess.isError && meetingAccess.data?.view === true;
   const canManageMeetings = canViewMeetings && meetingAccess.data?.manage === true;
   const controller = useCalendarController();
+  const explicitlyPickedView = useRef(false);
+  const [jumpDate, setJumpDate] = useState("");
+  const [jumpError, setJumpError] = useState("");
   useEffect(() => {
     const mobile = window.matchMedia("(max-width: 639px)");
-    const setResponsiveView = () => controller.changeView(mobile.matches ? "listWeek" : "dayGridMonth");
+    const setResponsiveView = () => {
+      if (!explicitlyPickedView.current) controller.changeView(mobile.matches ? "listWeek" : "timeGridWeek");
+    };
     setResponsiveView();
     mobile.addEventListener("change", setResponsiveView);
     return () => mobile.removeEventListener("change", setResponsiveView);
   }, [controller]);
+  const taskMoveInFlight = useRef(false);
+  const [taskMoveError, setTaskMoveError] = useState("");
   const reschedule = useRescheduleTodo(profile?.key, profile?.name);
   const updateMeeting = useUpdateScheduleMeeting();
   const staffQuery = useActiveMeetingStaff(profile?.key, profile?.role === "manager");
@@ -897,12 +924,13 @@ export function MyScheduleScreen() {
 
   const events = useMemo(
     () => [
-      ...(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).map(toEventInput),
+      ...(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).map((todo) =>
+        toEventInput(todo, canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"))),
       ...(canViewMeetings ? (meetings ?? []) : [])
         .filter((meeting) => isVisibleScheduleMeeting(meeting.status))
         .map((meeting) => toMeetingEvent(meeting, canManageMeetings && (profile?.role === "manager" || meeting.ownerKey === profile?.key))),
     ],
-    [canViewTodos, canViewMeetings, canManageMeetings, meetings, profile?.key, profile?.role, todos],
+    [canViewTodos, canManageTodos, canViewMeetings, canManageMeetings, meetings, profile?.key, profile?.role, todos],
   );
   const meetingViewer = canViewMeetings ? profile?.key : undefined;
   const selectedMeetingId = meetingViewer && selectedMeeting?.viewer === meetingViewer ? selectedMeeting.id : null;
@@ -916,12 +944,55 @@ export function MyScheduleScreen() {
       getScheduleUrgency(
         canViewTodos ? (triageTodos.data ?? []) : [],
         now,
-        new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000),
+        new Date(`${addScheduleDays(workspaceDateOnly(now), 3)}T23:59:59.999Z`),
       ),
     [canViewTodos, triageTodos.data, now],
   );
   const overdue = urgency.overdue;
+  const dueToday = urgency.dueToday;
   const dueSoon = urgency.dueSoon;
+
+  async function moveCalendarTask(todo: Todo, info: EventDropInfo | EventResizeDoneInfo) {
+    const reject = (message: string) => {
+      info.revert();
+      setTaskMoveError(message);
+    };
+    if (!canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"))
+      return reject("You cannot move this task.");
+    if (taskMoveInFlight.current) return reject("Wait for the previous task change to finish.");
+    const { start, end, allDay } = info.event;
+    if (!start) return reject("Choose a valid date for this task.");
+    const newDate = calendarDateOnly(start);
+    if (allDay !== !todo.startTime || Boolean(todo.startTime) !== Boolean(todo.endTime))
+      return reject("Open the task to add or remove its start and end times.");
+    const newStart = allDay ? null : calendarTime(start);
+    const newEnd = allDay || !end ? null : calendarTime(end);
+    if (allDay ? end && calendarDateOnly(end) !== addScheduleDays(newDate, 1) :
+      !end || calendarDateOnly(end) !== newDate || !newStart || !newEnd || newEnd <= newStart)
+      return reject("A task must start and finish on the same day. Choose a slot that ends after it starts.");
+    if (newDate === todo.date && newStart === todo.startTime && newEnd === todo.endTime) {
+      info.revert();
+      return;
+    }
+
+    setTaskMoveError("");
+    taskMoveInFlight.current = true;
+    try {
+      if (newStart !== null && newEnd !== null) {
+        if (!todo.assignedTo) return reject("This task has no assignee. Open it to review the assignment.");
+        const conflicts = await checkScheduleConflicts(todo.assignedTo, newDate, newStart, newEnd, todo.id)
+          .catch(() => null);
+        if (!conflicts) return reject("Could not check that time slot. The task was not moved.");
+        if (conflicts.length) return reject(`This time overlaps with “${conflicts[0].title}”. Choose another time.`);
+      }
+      await reschedule.mutateAsync({ todo, newDate, newStart, newEnd });
+      setTaskMoveError("");
+    } catch {
+      reject("Could not confirm the new time. Refresh My Schedule before trying again.");
+    } finally {
+      taskMoveInFlight.current = false;
+    }
+  }
 
   async function handleEventDrop(info: EventDropInfo) {
     const props = info.event.extendedProps as {
@@ -930,7 +1001,7 @@ export function MyScheduleScreen() {
       meeting?: ScheduleMeetingSummary;
     };
     const newStart = info.event.start;
-    if (!newStart) return;
+    if (!newStart) { info.revert(); return; }
     const newDate = calendarDateOnly(newStart);
     if (props.kind === "meeting" && props.meeting) {
       if (!canManageMeetings) { info.revert(); return; }
@@ -948,24 +1019,8 @@ export function MyScheduleScreen() {
       }
       return;
     }
-    const todo = props.todo;
-    if (!todo) return;
-    if (!canManageTodos) {
-      info.revert();
-      return;
-    }
-    const newStartTime = todo.startTime ? calendarTime(newStart) : null;
-    const newEndTime = info.event.end ? calendarTime(info.event.end) : todo.endTime;
-    try {
-      await reschedule.mutateAsync({
-        todo,
-        newDate,
-        newStart: newStartTime,
-        newEnd: newEndTime,
-      });
-    } catch {
-      info.revert();
-    }
+    if (props.todo) await moveCalendarTask(props.todo, info);
+    else info.revert();
   }
 
   async function handleEventResize(info: EventResizeDoneInfo) {
@@ -974,9 +1029,10 @@ export function MyScheduleScreen() {
       todo?: Todo;
       meeting?: ScheduleMeetingSummary;
     };
+    if (props.todo) return moveCalendarTask(props.todo, info);
     const newStart = info.event.start;
     const newEnd = info.event.end;
-    if (!newStart || !newEnd) return;
+    if (!newStart || !newEnd) { info.revert(); return; }
     try {
       if (props.kind === "meeting" && props.meeting) {
         if (!canManageMeetings) { info.revert(); return; }
@@ -988,18 +1044,7 @@ export function MyScheduleScreen() {
             endTime: calendarTime(newEnd),
           },
         });
-      } else if (props.todo) {
-        if (!canManageTodos) {
-          info.revert();
-          return;
-        }
-        await reschedule.mutateAsync({
-          todo: props.todo,
-          newDate: calendarDateOnly(newStart),
-          newStart: calendarTime(newStart),
-          newEnd: calendarTime(newEnd),
-        });
-      }
+      } else info.revert();
     } catch {
       info.revert();
     }
@@ -1118,31 +1163,27 @@ export function MyScheduleScreen() {
           </AlertDescription>
         </Alert>
       )}
-      {!triageTodos.isError && dueSoon.length > 0 && (
-        <Alert>
+      {!triageTodos.isError && ([
+        { title: "Due today", tasks: dueToday },
+        { title: "Upcoming · next 3 days", tasks: dueSoon },
+      ] as const).filter(({ tasks }) => tasks.length > 0).map(({ title, tasks }) => (
+        <Alert key={title} aria-label={title}>
           <CalendarDays />
-          <AlertTitle>Due in the next three days</AlertTitle>
+          <AlertTitle>{title}</AlertTitle>
           <AlertDescription className="flex flex-wrap gap-2">
-            {dueSoon.slice(0, 5).map((todo) => (
-              <Button
-                key={todo.id}
-                variant="outline"
-                size="sm"
-                className="max-w-full"
-                onClick={() => setSelected(todo)}
-                aria-label={`Open ${todo.title}, due ${todo.date}`}
-              >
+            {tasks.slice(0, 5).map((todo) => (
+              <Button key={todo.id} variant="outline" size="sm" className="max-w-full" onClick={() => setSelected(todo)}
+                aria-label={`Open ${todo.title}, due ${todo.date}`}>
                 <span className="min-w-0 flex-1 truncate">{todo.title}</span>
                 <span className="shrink-0 text-muted-foreground">
-                  {todo.date}
-                  {todo.endTime || todo.startTime ? ` · ${todo.endTime || todo.startTime}` : ""}
+                  {todo.date}{todo.endTime || todo.startTime ? ` · ${todo.endTime || todo.startTime}` : ""}
                 </span>
               </Button>
             ))}
-            {dueSoon.length > 5 && <span>+{dueSoon.length - 5} more coming up</span>}
+            {tasks.length > 5 && <span>+{tasks.length - 5} more</span>}
           </AlertDescription>
         </Alert>
-      )}
+      ))}
 
       <div className="flex flex-col overflow-hidden rounded-md border">
         <div className="flex flex-col gap-4 border-b bg-sidebar p-4 text-sidebar-foreground lg:flex-row lg:items-center lg:justify-between">
@@ -1161,7 +1202,7 @@ export function MyScheduleScreen() {
               {profile?.role === "manager" && canViewMeetings ? "; management can view all meetings" : ""} · Africa/Accra
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {profile?.role === "manager" && (
               <Select
                 value={teamScheduleKey || "__mine"}
@@ -1189,32 +1230,29 @@ export function MyScheduleScreen() {
               </Button>
             )}
             <ButtonGroup>
-              <Button size="icon" variant="outline" onClick={() => controller.prev()}>
+              <Button size="icon" variant="outline" aria-label="Previous period" onClick={() => controller.prev()}>
                 <ChevronLeft />
               </Button>
               <Button variant="outline" onClick={() => controller.today()}>
                 Today
               </Button>
-              <Button size="icon" variant="outline" onClick={() => controller.next()}>
+              <Button size="icon" variant="outline" aria-label="Next period" onClick={() => controller.next()}>
                 <ChevronRight />
               </Button>
             </ButtonGroup>
-            <Select value={controller.view?.type ?? VIEWS[0].key} onValueChange={(v) => controller.changeView(v)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                {VIEWS.map((v) => (
-                  <SelectItem key={v.key} value={v.key}>
-                    {v.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div role="group" aria-label="Calendar view" className="flex flex-wrap gap-1 rounded-lg border bg-background p-1">
+              {VIEWS.map(({ key, label }) => {
+                const selectedView = (controller.view?.type ?? "timeGridWeek") === key;
+                return <Button key={key} size="sm" type="button" variant={selectedView ? "secondary" : "ghost"}
+                  aria-pressed={selectedView} onClick={() => { explicitlyPickedView.current = true; controller.changeView(key); }}>
+                  {label}
+                </Button>;
+              })}
+            </div>
             {canManageTodos && (
               <Button
                 onClick={() => {
-                  setQuickAddDate(today);
+                  setQuickAddDate(calendarDateOnly(controller.getDate() ?? now));
                   setShowForm((v) => !v);
                 }}
               >
@@ -1234,6 +1272,27 @@ export function MyScheduleScreen() {
               Meeting
             </Button>}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b bg-background px-4 py-3">
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(jumpDate) || Number.isNaN(Date.parse(jumpDate + "T00:00:00Z"))) {
+              setJumpError("Choose a valid calendar date.");
+              return;
+            }
+            setJumpError("");
+            controller.gotoDate(jumpDate);
+          }}>
+            <label className="grid gap-1 text-xs font-medium">Go to date
+              <Input type="date" value={jumpDate} onChange={(event) => { setJumpDate(event.target.value); setJumpError(""); }} />
+            </label>
+            <Button type="submit" size="sm" variant="outline">Go</Button>
+            {jumpError && <p className="text-xs text-destructive" role="alert">{jumpError}</p>}
+          </form>
+          <p className="flex max-w-md items-start gap-2 text-xs text-muted-foreground">
+            <BellRing className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> Timed tasks use the configured reminders. Open a task to review its device alert.
+          </p>
         </div>
 
         {showForm && canManageTodos && (
@@ -1297,9 +1356,13 @@ export function MyScheduleScreen() {
           defaultStartTime={meetingDefaultStart}
         />}
 
+        {taskMoveError && (
+          <p role="alert" className="border-b px-4 py-2 text-sm text-destructive">{taskMoveError}</p>
+        )}
+
         <EventCalendarViews
           controller={controller}
-          initialView={VIEWS[0].key}
+          initialView="timeGridWeek"
           initialDate={today}
           timeZone="UTC"
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
