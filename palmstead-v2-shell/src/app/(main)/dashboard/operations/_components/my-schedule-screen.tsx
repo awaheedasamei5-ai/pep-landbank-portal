@@ -322,8 +322,8 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
     if (startTime && endTime && endTime <= startTime) return setFormError("The end time must be after the start time.");
     setIsSaving(true);
     try {
-      if (startTime && endTime && profile?.key) {
-        const conflicts = await checkScheduleConflicts(profile.key, date, startTime, endTime, todo.id);
+      if (startTime && endTime && todo.assignedTo) {
+        const conflicts = await checkScheduleConflicts(todo.assignedTo, date, startTime, endTime, todo.id);
         if (conflicts.length) {
           setFormError(
             `This overlaps with “${conflicts[0].title}” (${conflicts[0].startTime ?? "all day"}${conflicts[0].endTime ? `–${conflicts[0].endTime}` : ""}).`,
@@ -542,6 +542,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const [assignees, setAssignees] = useState<string[] | null>(null);
   const selectedAssignees = assignees ?? (profile?.key ? [profile.key] : []);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
   const [conflict, setConflict] = useState<{
     title: string;
     startTime: string | null;
@@ -552,17 +553,14 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const [conflictCheckError, setConflictCheckError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Real-time collision detection -- same real V1 logic
-  // (apiCheckScheduleConflicts/scheduleConflictReasonText) this app
-  // already uses for Operations Tracker issue escalation, applied here:
-  // queried live against the real op_todos table on every start/end
-  // time change, not computed off whatever's already loaded in the
-  // visible calendar range.
+  // Preview only. Clear old results as the slot changes; the save checks
+  // the exact submitted slot and assignees again before writing.
   useEffect(() => {
-    if (!profile?.key) {
-      setConflict(null);
+    setConflict(null);
+    setConflictCheckError(null);
+    setFormError(null);
+    if (!profile?.key || !date || !startTime || !endTime || startTime >= endTime) {
       setCheckingConflicts(false);
-      setConflictCheckError(null);
       return;
     }
     let cancelled = false;
@@ -601,9 +599,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     if (repeat && until && until < date)
       return setFormError("The repeat end date must be on or after the first task date.");
     if (!repeat && selectedAssignees.length === 0) return setFormError("Choose at least one colleague.");
-    if (checkingConflicts) return setFormError("Wait for the schedule conflict check to finish.");
-    if (conflictCheckError) return setFormError(conflictCheckError);
-    if (conflict) return setFormError(`This overlaps with “${conflict.title}”. Choose another time.`);
+    if (submitInFlight.current) return;
     if (!repeat && selectedAssignees.some((key) => !staffQuery.data?.some((person) => person.key === key)))
       return setFormError("Choose active colleagues for this task.");
     const input = {
@@ -614,16 +610,29 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
       startTime: startTime || null,
       endTime: endTime || null,
     };
+    submitInFlight.current = true;
     setIsSubmitting(true);
     try {
+      if (startTime && endTime) {
+        const keys = repeat && profile?.key ? [profile.key] : selectedAssignees;
+        const busy = await Promise.all(keys.map((key) => checkScheduleConflicts(key, date, startTime, endTime)))
+          .catch(() => { throw new Error("Could not check this time slot. Try adding the task again."); });
+        const overlap = busy.flat()[0];
+        if (overlap) {
+          setFormError(`This time overlaps with “${overlap.title}”. Choose another time.`);
+          return;
+        }
+      }
       if (repeat) await createRecurring.mutateAsync({ ...input, recur: { freq, interval: 1, until: until || null } });
       else if (selectedAssignees.length === 1 && selectedAssignees[0] === profile?.key)
         await createTodo.mutateAsync(input);
       else await createSharedTodo.mutateAsync({ ...input, assignees: selectedAssignees });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Could not create this task. Try again.");
-      setIsSubmitting(false);
       return;
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
     }
     setTitle("");
     setNotes("");
@@ -633,7 +642,6 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     setRepeat(false);
     setUntil("");
     setAssignees(null);
-    setIsSubmitting(false);
     onDone(profile?.key);
   }
 
@@ -730,7 +738,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         {conflict && (
           <p className="flex items-center gap-1.5 text-amber-600 text-xs dark:text-amber-400">
             <AlertTriangle className="size-3.5" />
-            This overlaps with your {conflict.kind}: &quot;
+            This time overlaps with an assigned {conflict.kind}: &quot;
             {conflict.title}&quot; ({conflict.startTime ?? "all day"}
             {conflict.endTime ? `–${conflict.endTime}` : ""}).
           </p>
@@ -777,7 +785,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         )}
         <SubmitButton
           type="button"
-          disabled={checkingConflicts || Boolean(conflictCheckError)}
+          disabled={checkingConflicts}
           loading={isSubmitting || createTodo.isPending || createSharedTodo.isPending || createRecurring.isPending}
           onClick={submit}
           className="ml-auto"

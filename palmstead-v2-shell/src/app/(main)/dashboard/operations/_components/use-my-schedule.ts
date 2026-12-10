@@ -315,10 +315,9 @@ export function useCancelFutureRecurrence() {
 }
 
 // Real time-range conflict detection, same generalization V1's
-// apiCheckScheduleConflicts makes of the Leave Schedules pattern (whole-
-// date -> [start,end) time-range overlap), queried live rather than off
-// whatever's already loaded in the current view window.
+// Check booked time slots for the assignee, not titles or untimed tasks.
 export async function checkScheduleConflicts(staffKey: string, date: string, start: string, end: string, excludeId?: string) {
+  if (!staffKey || !date || !start || !end || start >= end) return [];
   const sb = requireSupabase();
   const [todoResult, meetingResult] = await Promise.all([
     sb
