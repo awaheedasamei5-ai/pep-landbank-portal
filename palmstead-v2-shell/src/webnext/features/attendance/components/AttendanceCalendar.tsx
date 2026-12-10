@@ -27,11 +27,12 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
   if (!cells.length) return null;
 
   const events: EventInput[] = cells
-    .filter((cell) => !cell.isFuture || cell.isOnSiteVisitLeave)
+    .filter((cell) => !cell.isFuture || cell.isOnLeave)
     .map((cell) => {
       const status = classifyAttendanceDay({...cell,hasCheckIn:!!cell.record?.signInAt});
       return { start: cell.date, allDay: true, display: 'background', color: STATUS_COLOR[status] };
     });
+  const approvedOrdinary = cells.filter((cell) => cell.isOnLeave && !cell.isOnSiteVisitLeave).map((cell) => cell.dayOfMonth);
   const approvedDays = cells.filter((cell) => cell.isOnSiteVisitLeave).map((cell) => cell.dayOfMonth);
   const monthStart = cells[0].date;
   const monthEndExclusive = new Date(`${cells[cells.length - 1].date}T00:00:00`);
@@ -59,12 +60,13 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
           <i className="inline-block size-2 rounded-full bg-muted-foreground/50" /> Absent
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="inline-block size-2 rounded-full bg-primary" /> Leave
+          <i className="inline-block size-2 rounded-full bg-primary" /> Approved leave
         </span>
         {approvedDays.length > 0 && <span className="flex items-center gap-1.5">
           <i className="inline-block size-2 rounded-full bg-violet-500" /> {siteVisitLeaveLabel}
         </span>}
       </div>
+      {approvedOrdinary.length > 0 && <p className="mt-2 text-center text-xs text-muted-foreground">Approved leave {approvedOrdinary.length === 1 ? 'day' : 'days'}: {approvedOrdinary.join(', ')}</p>}
       {approvedDays.length > 0 && <p className="mt-2 text-center text-xs text-muted-foreground">{siteVisitLeaveLabel} {approvedDays.length === 1 ? 'day' : 'days'}: {approvedDays.join(', ')}</p>}
     </div>
   );

@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo } from 'react';
+import { requireSupabase } from '@/lib/supabase.client';
 import { useQuery } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadSiteVisitAttendanceLeave } from '../lib/loadSiteVisitAttendanceLeave';
 import { accraDay, classifyAttendanceDay } from '../lib/siteVisitAttendanceLeave';
 import { isConfiguredWorkday } from '../lib/attendanceGeo';
-import type { AttendancePolicy, AttendanceRecord, LeaveRequest } from '../../../types/domain';
+import type { AttendancePolicy, AttendanceRecord } from '../../../types/domain';
 
 function monthKeyOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -84,13 +85,37 @@ export function useAttendanceMonth(monthOffset = 0) {
     queryFn: () => getDataSource(demoMode).attendance.history(staffKey, daysBack),
   });
 
+  const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const regularLeave = useQuery({
-    queryKey: ['leaveRequestsMine', staffKey],
+    queryKey: ['leaveRequests', staffKey, 'attendance-approved-dates', monthKey, demoMode],
     enabled: !!staffKey,
-    queryFn: () => getDataSource(demoMode).leaveRequests.list(),
+    staleTime: 0,
+    retry: false,
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      const days = Array.from({ length: lastDay }, (_, index) =>
+        `${monthKey}-${String(index + 1).padStart(2, '0')}`);
+      const inMonth = new Set(days);
+      if (demoMode) {
+        const rows = await getDataSource(true).leaveRequests.list();
+        return rows.filter((r) => r.agentKey === staffKey && r.status === 'approved')
+          .flatMap((r) => r.dates.filter((day) => inMonth.has(day)));
+      }
+      const { data, count, error } = await requireSupabase().from('leave_requests')
+        .select('dates', { count: 'exact' }).eq('agent_key', staffKey)
+        .eq('status', 'approved').eq('year', Number(monthKey.slice(0, 4))).limit(500).abortSignal(signal);
+      if (error || !Array.isArray(data) || count !== data.length)
+        throw new Error('Approved leave could not be verified.');
+      const dates = new Set<string>();
+      for (const row of data) {
+        if (!Array.isArray(row.dates) || !row.dates.length || !row.dates.every((day) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)))
+          throw new Error('Approved leave dates could not be verified.');
+        for (const day of row.dates) if (inMonth.has(day)) dates.add(day);
+      }
+      return [...dates];
+    },
   });
 
-  const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const siteVisitLeave = useQuery({
     staleTime: 0,
     retry: false,
@@ -98,7 +123,7 @@ export function useAttendanceMonth(monthOffset = 0) {
     enabled: !!staffKey && !demoMode,
     queryFn: () => loadSiteVisitAttendanceLeave(`${monthKey}-01`, `${monthKey}-${lastDay}`, staffKey),
   });
-  const { data: leaveRequests } = regularLeave;
+  const { data: approvedDates } = regularLeave;
   const { data: records } = recordsRead;
   const { data: policy } = policyRead;
   const isMonthLoading = recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && (siteVisitLeave.isPending || siteVisitLeave.isFetching));
@@ -108,13 +133,7 @@ export function useAttendanceMonth(monthOffset = 0) {
   };
   const siteVisitLeaveDates = useMemo(() => new Set((!demoMode ? siteVisitLeave.data ?? [] : []).map((day) => day.leave_date)), [demoMode,siteVisitLeave.data]);
 
-  const leaveDates = useMemo(() => {
-    const set = new Set<string>();
-    (leaveRequests ?? [])
-      .filter((r: LeaveRequest) => r.agentKey === staffKey && (r.status === 'approved' || r.status === 'pending'))
-      .forEach((r: LeaveRequest) => r.dates.forEach((d) => set.add(d)));
-    return set;
-  }, [leaveRequests, staffKey]);
+  const leaveDates = useMemo(() => new Set(approvedDates ?? []), [approvedDates]);
 
   const monthRecords = useMemo(() => {
     const monthPrefix = monthKey;

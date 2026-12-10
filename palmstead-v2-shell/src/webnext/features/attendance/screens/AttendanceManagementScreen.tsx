@@ -10,7 +10,7 @@ import { StatCard } from '@/components/stat-card';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
 import { TeamTodayCard } from '../components/TeamTodayCard';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { loadSiteVisitAttendanceLeave } from '../lib/loadSiteVisitAttendanceLeave';
+import { loadAttendanceLeave } from '../lib/loadAttendanceLeave';
 import { detectAttendancePatterns } from '../lib/attendanceRosterLogic';
 import { accraDay, siteVisitLeaveKey } from '../lib/siteVisitAttendanceLeave';
 import { AttendanceSuggestions } from '../components/AttendanceSuggestions';
@@ -31,9 +31,10 @@ export function AttendanceManagementScreen() {
   const approvedLeave = useQuery({
     staleTime: 0,
     retry: false,
-    queryKey: ['attendanceSiteVisitLeave',profile?.key,'team',from,today],
+    queryKey: ['leaveRequests',profile?.key,'attendance-management',from,today],
     enabled: !!profile?.key && profile.role === 'manager' && !demoMode,
-    queryFn: () => loadSiteVisitAttendanceLeave(from,today,null),
+    refetchInterval: 30_000,
+    queryFn: ({ signal }) => loadAttendanceLeave(from,today,null,signal),
   });
   const validLeave = !demoMode && approvedLeave.isSuccess ? approvedLeave.data : [];
   const excused = new Set(validLeave.map((day) => siteVisitLeaveKey(day.staff_key, day.leave_date)));

@@ -20,7 +20,11 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { useDecideLeaveRequest, useLeaveRequests, useRescheduleLeaveRequest } from '../hooks/useLeaveRequests';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
-import { leaveUpcomingForAll } from '../lib/leaveLogic';
+import { companyClosuresForYear, leaveUpcomingForAll } from '../lib/leaveLogic';
+import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
+import { ghanaHolidayMapForYear, isWeekendIso } from '../../../shared/lib/ghanaHolidays';
+import { exactLeaveCalendarDays } from '../lib/leavePlanningDates';
 import { leaveErrorMessage } from '../lib/leaveErrors';
 import { fmtLongDate, today } from '../../../shared/lib/format';
 import type { LeaveRequest } from '../../../types/domain';
@@ -46,10 +50,12 @@ function useActiveAgentRoster() {
 // Shreyasmark1/leave-management-system's admin page.
 export function LeaveManagementScreen() {
   const { data: roster } = useActiveAgentRoster();
-  const { data: requests } = useLeaveRequests();
+  const requests = useLeaveRequests();
+  const requestReadFailed = requests.isError || requests.isPaused;
+  const requestsVerified = requests.isSuccess && !requestReadFailed;
 
   const year = new Date(today()).getFullYear();
-  const all = requests ?? [];
+  const all = requestsVerified ? requests.data : [];
   const visible = all.filter((r) => r.status !== 'planned');
   const pending = visible.filter((r) => r.status === 'pending').sort((a, b) => {
     if (a.isEmergency !== b.isEmergency) return a.isEmergency ? -1 : 1;
@@ -95,10 +101,19 @@ export function LeaveManagementScreen() {
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard label="Staff" value={roster?.length ?? 0} icon={Users} />
-        <StatCard label="Leave coming up" value={upcoming.length} icon={CalendarClock} />
-        <StatCard label="Emergency pending" value={pendingEmergencyCount} icon={AlertTriangle} />
+        <StatCard label="Leave coming up" value={requestsVerified ? upcoming.length : "—"} icon={CalendarClock} />
+        <StatCard label="Emergency pending" value={requestsVerified ? pendingEmergencyCount : "—"} icon={AlertTriangle} />
       </div>
 
+      {requestReadFailed && <Alert className="mb-6">
+        <AlertTriangle />
+        <AlertTitle>Leave requests could not be verified</AlertTitle>
+        <AlertDescription>
+          Pending decisions and request totals are unavailable. This does not mean there are no requests.
+          <Button className="mt-2 w-fit" size="sm" variant="outline" disabled={requests.isFetching || requests.isPaused} onClick={() => void requests.refetch()}>Retry leave requests</Button>
+        </AlertDescription>
+      </Alert>}
+      {!requestsVerified && !requestReadFailed && <p role="status" className="mb-6 text-sm text-muted-foreground">Loading leave requests…</p>}
       {pending.length > 0 && (
         <Card className="mb-6">
           <CardHeader>
@@ -167,6 +182,9 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
   const [deductQuota, setDeductQuota] = useState(request.deductQuota);
   const [rescheduleDates, setRescheduleDates] = useState<string[]>([]);
   const [newDateInput, setNewDateInput] = useState('');
+  const [rescheduleMode, setRescheduleMode] = useState<'staff' | 'manager' | null>(null);
+  const { data: config } = useConfig();
+  const closures = useLeaveHolidays();
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
   const busy = decide.isPending || reschedule.isPending;
   const quotaCheckboxId = useId();
@@ -179,29 +197,50 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
     setNote('');
     setRescheduleDates([]);
     setNewDateInput('');
+    setRescheduleMode(null);
     setRescheduleError(null);
   }
   function confirmDecline() {
     decide.mutate({ id: request.id, outcome: 'declined', agentKey: request.agentKey, agentName: request.agentName, daysCount: request.daysCount, year: request.year, note: note.trim() || undefined }, { onSuccess: cancelPending });
   }
+  function replacementDateError(date: string): string | null {
+    if (!exactLeaveCalendarDays([date]).length || date < today()) return 'Choose today or a future date.';
+    if (isWeekendIso(date)) return 'Choose a working day from Monday to Friday.';
+    if (rescheduleDates[0] && !date.startsWith(rescheduleDates[0].slice(0, 4) + '-'))
+      return 'Keep replacement dates in one calendar year.';
+    if (!config || !closures.isSuccess || closures.isPaused) return 'The holiday calendar is unavailable. Try again before approving new dates.';
+    const year = Number(date.slice(0, 4));
+    const holiday = ghanaHolidayMapForYear(year, config.eidWindows, companyClosuresForYear(closures.data, year)).get(date);
+    if (holiday && !request.isEmergency && !(holiday.isEid && config.eidObservingStaff.includes(request.agentKey)))
+      return `${holiday.name} is not an available leave date.`;
+    return null;
+  }
   function addRescheduleDate() {
-    if (!newDateInput || rescheduleDates.includes(newDateInput)) return;
+    if (!newDateInput) return;
+    const invalid = replacementDateError(newDateInput);
+    if (invalid) return setRescheduleError(invalid);
+    if (rescheduleDates.includes(newDateInput)) return setRescheduleError('This date is already selected.');
+    if (rescheduleDates.length >= request.daysCount) return setRescheduleError('Remove a selected date before adding another.');
+    setRescheduleError(null);
     setRescheduleDates((prev) => [...prev, newDateInput].sort());
     setNewDateInput('');
   }
   function confirmReschedule() {
-    if (!note.trim()) {
-      setRescheduleError('Please give a reason for the reschedule.');
-      return;
-    }
-    if (rescheduleDates.length > 0 && rescheduleDates.length !== request.daysCount) {
-      setRescheduleError(`Choose exactly ${request.daysCount} replacement working day(s) to retain the reserved allowance.`);
-      return;
+    setRescheduleError(null);
+    if (!rescheduleMode) return setRescheduleError('Choose who will select the replacement dates.');
+    if (!note.trim()) return setRescheduleError('Please give a reason for the reschedule.');
+    if (rescheduleMode === 'manager') {
+      if (newDateInput) return setRescheduleError('Add or clear the date you typed before confirming.');
+      if (rescheduleDates.length !== request.daysCount) {
+        return setRescheduleError(`Choose exactly ${request.daysCount} replacement working day(s) to retain the reserved allowance.`);
+      }
+      const invalid = rescheduleDates.map(replacementDateError).find(Boolean);
+      if (invalid) return setRescheduleError(invalid);
     }
     reschedule.mutate({
       id: request.id,
       note: note.trim(),
-      newDates: rescheduleDates.length ? rescheduleDates : null,
+      newDates: rescheduleMode === 'manager' ? rescheduleDates : null,
       deductQuota,
       agentKey: request.agentKey,
       agentName: request.agentName,
@@ -256,33 +295,44 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
         {pendingAction === 'reschedule' && (
           <div className="mt-3 grid max-w-md gap-2">
             <Textarea aria-label="Reason for reschedule" required placeholder="Reason for reschedule (required)" value={note} onChange={(e) => setNote(e.target.value)} />
-            <div className="flex gap-2">
-              <Input type="date" min={today()} aria-label="Replacement leave date" className="flex-1" value={newDateInput} onChange={(e) => setNewDateInput(e.target.value)} />
-              <Button variant="outline" size="sm" onClick={addRescheduleDate} disabled={!newDateInput}>
-                + Add date
-              </Button>
-            </div>
-            {rescheduleDates.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
+            <fieldset className="grid gap-2 text-sm">
+              <legend className="mb-2 font-medium">Who will choose the new dates?</legend>
+              <label className="flex items-center gap-2">
+                <input type="radio" name={`replacement-${request.id}`} checked={rescheduleMode === 'staff'}
+                  onChange={() => { setRescheduleMode('staff'); setRescheduleDates([]); setNewDateInput(''); setRescheduleError(null); }} />
+                Ask staff to choose
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name={`replacement-${request.id}`} checked={rescheduleMode === 'manager'}
+                  onChange={() => { setRescheduleMode('manager'); setRescheduleError(null); }} />
+                Set dates and approve
+              </label>
+            </fieldset>
+            {rescheduleMode === 'manager' && <>
+              <p className="text-xs text-muted-foreground">Select exactly {request.daysCount} working day{request.daysCount === 1 ? '' : 's'}. The original letter is retained.</p>
+              <div className="flex flex-wrap gap-2">
+                <Input type="date" min={today()} aria-label="Replacement leave date" className="min-w-36 flex-1"
+                  value={newDateInput} onChange={(e) => { setNewDateInput(e.target.value); setRescheduleError(null); }} />
+                <Button type="button" variant="outline" size="sm" onClick={addRescheduleDate} disabled={!newDateInput || busy}>Add date</Button>
+              </div>
+              {(closures.isError || closures.isPaused) && <p role="alert" className="text-sm text-destructive">
+                The holiday calendar could not be checked. <Button size="sm" type="button" variant="link" disabled={closures.isPaused} onClick={() => void closures.refetch()}>Retry calendar</Button>
+              </p>}
+              <div className="flex flex-wrap gap-1.5" aria-label="Selected replacement dates">
                 {rescheduleDates.map((d) => (
-                  <Badge key={d} variant="secondary" className="gap-1">
-                    {d}
-                    <button type="button" onClick={() => setRescheduleDates((prev) => prev.filter((x) => x !== d))} aria-label={`Remove ${d}`} className="hover:text-destructive">
-                      ×
-                    </button>
-                  </Badge>
+                  <Button key={d} type="button" size="sm" variant="outline"
+                    onClick={() => { setRescheduleDates((prev) => prev.filter((x) => x !== d)); setRescheduleError(null); }}
+                    aria-label={`Remove ${d}`}>{d} ×</Button>
                 ))}
               </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">No new dates entered yet — confirming without any just asks {request.agentName.split(' ')[0]} to pick fresh dates themselves.</p>
-            )}
-            {rescheduleError && <p className="text-xs text-destructive">{rescheduleError}</p>}
+            </>}
+            {rescheduleError && <p role="alert" className="text-xs text-destructive">{rescheduleError}</p>}
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={cancelPending}>
                 Cancel
               </Button>
-              <SubmitButton size="sm" type="button" loading={reschedule.isPending} onClick={confirmReschedule}>
-                {rescheduleDates.length ? 'Reschedule & approve' : 'Ask to reschedule'}
+              <SubmitButton size="sm" type="button" loading={reschedule.isPending} disabled={!rescheduleMode} onClick={confirmReschedule}>
+                {rescheduleMode === 'manager' ? 'Reschedule & approve' : rescheduleMode === 'staff' ? 'Ask to reschedule' : 'Confirm reschedule'}
               </SubmitButton>
             </div>
           </div>

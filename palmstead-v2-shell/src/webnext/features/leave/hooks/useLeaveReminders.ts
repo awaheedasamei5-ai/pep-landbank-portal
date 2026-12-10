@@ -10,6 +10,7 @@ export function useLeaveReminderHealth() {
     queryKey: ['leaveReminderHealth', profile?.key],
     queryFn: () => getDataSource().leaveRequests.reminderHealth(),
     enabled: profile?.role === 'manager',
+    retry: false,
     refetchInterval: 30_000,
   });
 }
@@ -18,6 +19,7 @@ export function useRetryFailedLeaveReminder() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => getDataSource().leaveRequests.retryFailedReminder(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['leaveReminderHealth'] }),
+    // The server may have saved the queue change even if its response was lost.
+    onSettled: () => client.invalidateQueries({ queryKey: ['leaveReminderHealth'] }),
   });
 }

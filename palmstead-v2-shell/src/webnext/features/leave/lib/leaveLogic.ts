@@ -121,7 +121,8 @@ export function leaveDatesConflictReason(
     if (isWeekendIso(d)) return `${d} is a weekend — leave can only be taken Monday to Friday.`;
     const h = holidays.get(d);
     if (h && !(h.isEid && observesEid)) return `${d} is a public holiday (${h.name}).`;
-    if (otherConflicts.has(d) || secureConflictDates.has(d)) return `${d} conflicts with a colleague's leave.`;
+    if (otherConflicts.has(d)) return `${d} conflicts with a colleague's leave.`;
+    if (secureConflictDates.has(d)) return `${d} is unavailable for team coverage.`;
   }
   return null;
 }

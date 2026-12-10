@@ -59,6 +59,7 @@ import {
 } from "./schedule-time.ts";
 import { getScheduleUrgency } from "./schedule-urgency";
 import { isVisibleScheduleMeeting, isVisibleScheduleTodo } from "./schedule-visibility";
+import { useScheduleLeave } from "./use-schedule-leave";
 import {
   checkScheduleConflicts,
   type RecurFreq,
@@ -924,6 +925,15 @@ export function MyScheduleScreen() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const scheduleStaffKey = profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key;
+  const leaveQuery = useScheduleLeave(
+    canViewTodos && profile?.active ? profile.key : undefined,
+    scheduleStaffKey,
+    range.from,
+    range.to,
+  );
+  const leaveDates = leaveQuery.isSuccess ? leaveQuery.data : undefined;
+
   // Keep the action queue anchored to today even when the calendar is
   // browsed to another month. This query is bounded to recent overdue work
   // and near-term tasks, independent of the visible calendar range.
@@ -932,14 +942,14 @@ export function MyScheduleScreen() {
     isLoading: todosLoading,
     isError: todosError,
   } = useMySchedule(
-    profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key,
+    scheduleStaffKey,
     range.from,
     range.to,
   );
   const today = workspaceDateOnly(now);
   const triageTodos = useUrgentScheduleTasks(
     canViewTodos ? profile?.key : undefined,
-    profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key,
+    scheduleStaffKey,
     addScheduleDays(today, -90),
     addScheduleDays(today, 3),
   );
@@ -971,11 +981,16 @@ export function MyScheduleScreen() {
     () => [
       ...(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).map((todo) =>
         toEventInput(todo, canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"))),
+      ...(leaveDates ?? []).map((date): EventInput => ({
+        id: `approved-leave:${date}`, title: "Approved leave", start: date, allDay: true,
+        color: "var(--muted-foreground)", editable: false, durationEditable: false,
+        extendedProps: { kind: "leave" },
+      })),
       ...(canViewMeetings ? (meetings ?? []) : [])
         .filter((meeting) => isVisibleScheduleMeeting(meeting.status))
         .map((meeting) => toMeetingEvent(meeting, canManageMeetings && (profile?.role === "manager" || meeting.ownerKey === profile?.key))),
     ],
-    [canViewTodos, canManageTodos, canViewMeetings, canManageMeetings, meetings, profile?.key, profile?.role, todos],
+    [canViewTodos, canManageTodos, canViewMeetings, canManageMeetings, leaveDates, meetings, profile?.key, profile?.role, todos],
   );
   const meetingViewer = canViewMeetings ? profile?.key : undefined;
   const selectedMeetingId = meetingViewer && selectedMeeting?.viewer === meetingViewer ? selectedMeeting.id : null;
@@ -1249,6 +1264,7 @@ export function MyScheduleScreen() {
               {(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).length +
                 (canViewMeetings ? (meetings ?? []) : []).filter((meeting) => isVisibleScheduleMeeting(meeting.status)).length}{" "}
               scheduled items
+              {!!leaveDates?.length && <span className="ml-2">· {leaveDates.length} approved leave {leaveDates.length === 1 ? "day" : "days"}</span>}
               {(todosLoading || meetingsQuery.isFetching) && <span className="ml-2">· syncing</span>}
             </p>
             <p className="text-xs text-muted-foreground">
@@ -1374,7 +1390,20 @@ export function MyScheduleScreen() {
             Your tasks could not be loaded. Check your connection and refresh to try again.
           </p>
         )}
+        {leaveQuery.isError && (
+          <Alert variant="destructive" className="m-4 w-auto">
+            <AlertTitle>Approved leave could not be loaded</AlertTitle>
+            <AlertDescription>
+              <p>Tasks and meetings are still available.</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void leaveQuery.refetch()}
+                disabled={leaveQuery.isFetching}>Retry approved leave</Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {!showForm &&
+          !leaveQuery.isError &&
+          !(leaveQuery.isEnabled && leaveQuery.isPending) &&
+          !leaveDates?.length &&
           !todosLoading &&
           !todosError &&
           !meetingsQuery.isLoading &&

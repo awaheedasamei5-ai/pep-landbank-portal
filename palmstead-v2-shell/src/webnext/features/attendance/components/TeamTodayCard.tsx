@@ -2,7 +2,7 @@
 
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { siteVisitLeaveKey, siteVisitLeaveLabel, type SiteVisitAttendanceLeave } from '../lib/siteVisitAttendanceLeave';
+import { siteVisitLeaveKey, attendanceLeaveLabel, type AttendanceLeave } from '../lib/siteVisitAttendanceLeave';
 import { Button } from '@/components/ui/button';
 import type { AttendanceRecord } from '../../../types/domain';
 
@@ -21,10 +21,10 @@ function timeStr(iso: string | null): string {
 // do I need to deal with") -- Attendance plan Part 4. Rebuilt on the
 // shell's real Card/Badge after the 2026-10-08/09 correction.
 export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading, leaveUnavailable, retryLeave }: {
-  records: AttendanceRecord[]; isLoading: boolean; approvedLeave: SiteVisitAttendanceLeave[];
+  records: AttendanceRecord[]; isLoading: boolean; approvedLeave: AttendanceLeave[];
   leaveLoading: boolean; leaveUnavailable: boolean; retryLeave: () => void;
 }) {
-  const asKeys = new Set(approvedLeave.map((row) => siteVisitLeaveKey(row.staff_key,row.leave_date)));
+  const byDay = new Map(approvedLeave.map((row) => [siteVisitLeaveKey(row.staff_key,row.leave_date), row]));
   const recordedKeys = new Set(records.map((row) => siteVisitLeaveKey(row.staffKey,row.workDate)));
   const leaveOnly = approvedLeave.filter((row) => !recordedKeys.has(siteVisitLeaveKey(row.staff_key,row.leave_date)));
   const signedIn = records.filter((r) => r.signInAt).length;
@@ -40,13 +40,13 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
             <Badge variant="outline">{signedIn} in</Badge>
             {lateCount > 0 && <Badge variant="destructive">{lateCount} late</Badge>}
             {offSiteCount > 0 && <Badge variant="secondary">{offSiteCount} off-site</Badge>}
-            {approvedLeave.length > 0 && <Badge variant="secondary">{approvedLeave.length} on Site Visit leave</Badge>}
+            {approvedLeave.length > 0 && <Badge variant="secondary">{approvedLeave.length} on approved leave</Badge>}
           </div>
         </div>
       </CardHeader>
       <CardContent>
-        {leaveUnavailable && <p role="alert" className="mb-3 text-sm text-muted-foreground">Could not verify today’s Site Visit leave. <Button variant="outline" size="sm" onClick={retryLeave}>Retry</Button></p>}
-        {leaveLoading && !isLoading && <p role="status" className="mb-3 text-sm text-muted-foreground">Checking today’s Site Visit leave…</p>}
+        {leaveUnavailable && <p role="alert" className="mb-3 text-sm text-muted-foreground">Could not verify today’s approved leave. <Button variant="outline" size="sm" onClick={retryLeave}>Retry</Button></p>}
+        {leaveLoading && !isLoading && <p role="status" className="mb-3 text-sm text-muted-foreground">Checking today’s approved leave…</p>}
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : !records.length && !leaveOnly.length ? (
@@ -55,13 +55,14 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {records.map((rec) => {
               const st = statusOf(rec);
+              const leave = byDay.get(siteVisitLeaveKey(rec.staffKey,rec.workDate));
               return (
                 <div key={rec.id} className="rounded-lg border p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium">{rec.staffName ?? rec.staffKey}</span>
                     <span className="flex flex-wrap justify-end gap-1">
-                      {asKeys.has(siteVisitLeaveKey(rec.staffKey,rec.workDate)) && <Badge variant="secondary">{siteVisitLeaveLabel}</Badge>}
-                      {(rec.signInAt || !asKeys.has(siteVisitLeaveKey(rec.staffKey,rec.workDate))) && <Badge variant={st.variant}>{st.label}</Badge>}
+                      {leave && <Badge variant="secondary">{attendanceLeaveLabel(leave)}</Badge>}
+                      {(rec.signInAt || !leave) && <Badge variant={st.variant}>{st.label}</Badge>}
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground">
@@ -74,9 +75,9 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
                 </div>
               );
             })}
-            {leaveOnly.map((row) => <div key={row.staff_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+            {leaveOnly.map((row) => <div key={siteVisitLeaveKey(row.staff_key,row.leave_date)} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
               <span className="text-sm font-medium">{row.staff_name}</span>
-              <Badge variant="secondary">{siteVisitLeaveLabel}</Badge>
+              <Badge variant="secondary">{attendanceLeaveLabel(row)}</Badge>
             </div>)}
           </div>
         )}

@@ -10,6 +10,7 @@ import { MiniEventCalendar } from '@/components/mini-event-calendar';
 import { PageHeader } from '@/components/page-header';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useApprovedSiteVisitCalendar } from '../hooks/useApprovedSiteVisitCalendar';
+import { exactLeaveCalendarDays } from "../lib/leavePlanningDates";
 import { useLeaveRequests } from '../hooks/useLeaveRequests';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
@@ -26,7 +27,9 @@ import type { LeaveRequest } from '../../../types/domain';
 // day-chip grid or per-day initials hack.
 export function LeaveManagementCalendarScreen() {
   const { data: config } = useConfig();
-  const { data: requests } = useLeaveRequests();
+  const requests = useLeaveRequests();
+  const regularUnavailable = requests.isError || requests.isPaused;
+  const regularVerified = requests.isSuccess && !regularUnavailable;
   const { data: companyClosures } = useLeaveHolidays();
   const now = new Date(today());
   const [year, setYear] = useState(now.getFullYear());
@@ -35,27 +38,22 @@ export function LeaveManagementCalendarScreen() {
 
   const siteVisitLeave = useApprovedSiteVisitCalendar(year, month, 'team');
   const approvedSiteVisits = siteVisitLeave.isSuccess ? siteVisitLeave.data : undefined;
-  const all = requests ?? [];
-  const relevant = useMemo(() => all.filter((r) => r.status === 'approved' || r.status === 'pending'), [all]);
+  const all = regularVerified ? requests.data : undefined;
+  const relevant = useMemo(() => (all ?? []).filter((r) => r.status === 'approved' || r.status === 'pending'), [all]);
   const holidays = config ? ghanaHolidayMapForYear(year, config.eidWindows, companyClosuresForYear(companyClosures ?? [], year)) : new Map();
 
   const events: EventInput[] = useMemo(() => {
     const out: EventInput[] = [];
     for (const [date, h] of holidays) out.push({ start: date, allDay: true, display: 'background', color: 'var(--color-amber-500)', title: h.name });
     for (const r of relevant) {
-      const dates = [...r.dates].sort();
-      const first = dates[0];
-      const last = dates[dates.length - 1];
-      if (!first) continue;
-      const endExclusive = new Date(`${last}T00:00:00`);
-      endExclusive.setDate(endExclusive.getDate() + 1);
-      out.push({
-        title: r.agentName + (r.isEmergency ? ' 🚨' : ''),
-        start: first,
-        end: endExclusive.toISOString().slice(0, 10),
-        allDay: true,
-        color: r.status === 'pending' ? 'var(--color-amber-500)' : 'var(--primary)',
-      });
+      for (const day of exactLeaveCalendarDays(r.dates)) {
+        out.push({
+          title: r.agentName + (r.isEmergency ? " 🚨" : ""),
+          start: day,
+          allDay: true,
+          color: r.status === "pending" ? "var(--color-amber-500)" : "var(--primary)",
+        });
+      }
     }
     for (const day of approvedSiteVisits ?? []) {
       out.push({ title: `${day.staff_name} · Site Visit leave`, start: day.leave_date, allDay: true, color: '#6d45ac' });
@@ -119,6 +117,11 @@ export function LeaveManagementCalendarScreen() {
             </span>
             <span className="flex items-center gap-1.5"><i className="inline-block size-2 rounded-full bg-[#6d45ac]" /> Approved Site Visit leave</span>
           </div>
+          {regularUnavailable && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <span>Regular leave could not be verified. Other calendar entries may still be visible.</span>
+            <Button type="button" size="sm" variant="outline" disabled={requests.isFetching || requests.isPaused} onClick={() => void requests.refetch()}>Retry regular leave</Button>
+          </div>}
+          {!regularVerified && !regularUnavailable && <p role="status" className="mt-2 text-sm">Checking regular leave…</p>}
           {siteVisitLeave.isLoading && <p role="status" className="mt-2 text-sm text-muted-foreground">Checking approved Site Visit leave…</p>}
           {siteVisitLeave.isError && <p role="alert" className="mt-2 text-sm">Could not load Site Visit leave. <button type="button" className="underline" onClick={() => void siteVisitLeave.refetch()}>Retry</button></p>}
         </CardContent>
@@ -129,7 +132,7 @@ export function LeaveManagementCalendarScreen() {
           <CardTitle>Regular leave this month</CardTitle>
         </CardHeader>
         <CardContent>
-          <LeaveRequestsDataTable requests={monthEntries} showAgent emptyMessage="No regular leave falls in this month." />
+          {regularVerified ? <LeaveRequestsDataTable requests={monthEntries} showAgent emptyMessage="No regular leave falls in this month." /> : <p className="text-sm text-muted-foreground">Verified regular-leave requests are not available yet.</p>}
         </CardContent>
       </Card>
       {!!approvedSiteVisits?.length && <Card className="mt-6">
