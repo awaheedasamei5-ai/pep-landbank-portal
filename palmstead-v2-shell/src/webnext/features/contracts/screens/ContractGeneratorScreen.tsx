@@ -606,7 +606,7 @@ function SelectedLeadPreview({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="__standard__">Standard quotation Royal Palm Enclave</SelectItem>
+            <SelectItem value="__standard__">Standard quotation {contractSite === "nova-royal" ? "Nova Royal Enclave" : "Royal Palm Enclave"}</SelectItem>
             {templateOptions.map((o) => (
               <SelectItem key={o.version.id} value={o.version.id}>
                 {o.templateName} · v{o.version.versionNumber}
