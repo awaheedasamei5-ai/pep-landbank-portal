@@ -55,17 +55,25 @@ export function SchedulePushSettings() {
   const inspectDevice = useCallback(async () => {
     const requestId = ++inspectionId.current;
     setDeviceState("checking");
+    setRegistration(null);
     setErrorMessage(null);
     if (!profile?.key) return;
-    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    if (!window.isSecureContext || typeof navigator.serviceWorker?.register !== "function" ||
+      typeof window.PushManager !== "function" || typeof window.Notification !== "function") {
       setDeviceState("unsupported");
       return;
     }
     try {
       const serviceWorker = await navigator.serviceWorker.register("/operations-push-sw.js", { scope: "/" });
+      if (requestId !== inspectionId.current) return;
+      if (!serviceWorker || !serviceWorker.pushManager ||
+          typeof serviceWorker.pushManager.getSubscription !== "function") {
+        setErrorMessage("This browser did not make device reminders available. Check your browser settings and try again.");
+        setDeviceState("error");
+        return;
+      }
       const subscription = await serviceWorker.pushManager.getSubscription();
       if (requestId !== inspectionId.current) return;
-      setRegistration(serviceWorker);
       if (subscription) {
         const { data, error } = await requireSupabase()
           .from("push_subscriptions")
@@ -86,11 +94,10 @@ export function SchedulePushSettings() {
         }
       } else if (Notification.permission === "denied") setDeviceState("denied");
       else setDeviceState("disabled");
-    } catch (error) {
+      setRegistration(serviceWorker);
+    } catch {
       if (requestId !== inspectionId.current) return;
-      setErrorMessage(
-        error instanceof Error ? error.message : "This browser could not prepare background notifications. Try again.",
-      );
+      setErrorMessage("Could not check device reminders. Check your browser settings or connection, then retry.");
       setDeviceState("error");
     }
   }, [profile?.key]);
@@ -190,9 +197,12 @@ export function SchedulePushSettings() {
   const enabled = deviceState === "enabled";
   const busy = deviceState === "checking" || deviceState === "busy";
   const supported = deviceState !== "unsupported";
+  const needsCheck = deviceState === "error" || deviceState === "denied";
   let buttonLabel = "Enable device reminders";
   if (busy) buttonLabel = "Checking…";
   else if (enabled) buttonLabel = "Turn off on this device";
+  else if (deviceState === "error") buttonLabel = "Retry checking this device";
+  else if (deviceState === "denied") buttonLabel = "Check browser permissions again";
 
   return (
     <Card>
@@ -214,7 +224,9 @@ export function SchedulePushSettings() {
             <CardDescription className="mt-1">
               {enabled
                 ? "Timed task and invited meeting alerts can reach this device while Palmstead is closed, if browser and operating-system notifications are allowed."
-                : "Opt in to receive timed task and invited meeting alerts on this device, even when the schedule page is closed."}
+                : supported
+                  ? "Opt in to receive timed task and invited meeting alerts on this device, even when the schedule page is closed."
+                  : "Background device reminders aren’t available in this browser."}
             </CardDescription>
           </div>
         </div>
@@ -224,7 +236,7 @@ export function SchedulePushSettings() {
               type="button"
               variant={enabled ? "outline" : "default"}
               disabled={busy || !profile?.key}
-              onClick={enabled ? disableDevice : enableDevice}
+              onClick={needsCheck ? inspectDevice : enabled ? disableDevice : enableDevice}
               className="w-full shrink-0 sm:w-auto"
             >
               {enabled ? <Smartphone data-icon="inline-start" /> : <BellRing data-icon="inline-start" />}
@@ -248,8 +260,7 @@ export function SchedulePushSettings() {
             )}
             {deviceState === "unsupported" && (
               <p className="text-muted-foreground text-sm">
-                This browser does not support background push. Scheduled task SMS is separate and follows the company’s
-                Operations reminder policy.
+                Scheduled task SMS is separate and follows the company’s Operations reminder policy.
               </p>
             )}
             {errorMessage && (

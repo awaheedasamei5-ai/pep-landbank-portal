@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, BellRing, RefreshCw } from "lucide-react";
@@ -33,11 +34,13 @@ type ReminderEvent = {
 type ReminderActivity = { device_count: number; events: ReminderEvent[] };
 
 function ghanaTime(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "Time unavailable";
   return new Intl.DateTimeFormat("en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone: "Africa/Accra",
-  }).format(new Date(value));
+  }).format(date);
 }
 
 function eventLabel(event: ReminderEvent) {
@@ -45,60 +48,76 @@ function eventLabel(event: ReminderEvent) {
   return event.event_kind === "missed" ? "Missed-task follow-up" : "Task reminder";
 }
 
-function deliveryState(event: ReminderEvent) {
+type DeliveryGroup = "pending" | "accepted" | "skipped" | "attention";
+type DeliveryState = { label: string; detail: string; group: DeliveryGroup };
+const GROUP_LABELS = {
+  all: "All statuses", pending: "Queued or sending", accepted: "Accepted by provider",
+  skipped: "Cancelled or no device", attention: "Needs attention",
+} as const;
+
+function deliveryState(event: ReminderEvent): DeliveryState {
   if (event.channel === "sms" && event.status === "accepted") {
     return {
       label: "SMS provider accepted",
-      detail: "The SMS provider accepted this text; handset delivery is not confirmed.",
-      attention: false,
+      detail: event.provider_accepted_at
+        ? `Accepted ${ghanaTime(event.provider_accepted_at)} (Ghana time). Handset delivery is not confirmed.`
+        : "The SMS provider accepted this text. Handset delivery is not confirmed.",
+      group: "accepted",
     };
   }
   if (event.channel === "device" && event.status === "sent") {
     const count = event.accepted_devices;
     return {
       label: "Push service accepted",
-      detail: `${count} device${count === 1 ? "" : "s"} accepted the alert. Display and sound depend on browser and device settings.`,
-      attention: false,
+      detail: count > 0
+        ? `The push service accepted this alert for ${count} device${count === 1 ? "" : "s"}. Display and sound are not confirmed.`
+        : "The push service marked this alert accepted without a device count. Display and sound are not confirmed.",
+      group: "accepted",
     };
   }
   if (event.status === "queued" || event.status === "retry" || event.status === "sending") {
     return {
-      label: event.status === "retry" ? "Retry queued" : "Queued",
-      detail: "The reminder is waiting for its scheduled time or the next delivery attempt.",
-      attention: false,
+      label: event.status === "sending" ? "Sending" : event.status === "retry" ? "Retry queued" : "Queued",
+      detail: event.status === "sending" ? "A delivery attempt is in progress." :
+        event.status === "retry" ? "The reminder is waiting for another delivery attempt." : "The reminder is waiting for its scheduled time.",
+      group: "pending",
     };
   }
   if (event.status === "unsubscribed") {
     return {
       label: "No device",
       detail: "No subscribed device was available for this alert. Enable device reminders in My Schedule.",
-      attention: true,
+      group: "skipped",
     };
   }
   if (event.status === "cancelled") {
     return {
       label: "Cancelled",
       detail: "The task, meeting or invitation changed before this reminder was sent.",
-      attention: false,
+      group: "skipped",
     };
   }
   if (event.status === "needs_review") {
     return {
       label: "Under review",
-      detail: "Management is checking an uncertain SMS provider result before any resend.",
-      attention: true,
+      detail: "The SMS provider result is uncertain. Management can review it before any resend.",
+      group: "attention",
     };
   }
-  return {
-    label: event.status === "blocked" ? "Blocked" : "Failed",
-    detail: "This reminder was not accepted. Management can review the delivery service and staff contact details.",
-    attention: true,
-  };
+  if (event.status === "blocked" || event.status === "failed") {
+    return {
+      label: event.status === "blocked" ? "Blocked" : "Failed",
+      detail: "This reminder was not accepted. Management can check the delivery service and staff contact details.",
+      group: "attention",
+    };
+  }
+  return { label: "Status unavailable", detail: "Palmstead cannot confirm the outcome of this reminder.", group: "attention" };
 }
 
 export function MyOperationsReminderActivity() {
   const profile = useAuthStore((state) => state.profile);
   const queryClient = useQueryClient();
+  const [group, setGroup] = useState<DeliveryGroup | "all">("all");
   const activity = useQuery({
     queryKey: ["myOperationsReminderActivity", profile?.key],
     enabled: Boolean(profile?.active && profile.key),
@@ -106,9 +125,14 @@ export function MyOperationsReminderActivity() {
     queryFn: async (): Promise<ReminderActivity> => {
       const { data, error } = await requireSupabase().rpc("get_my_operations_reminder_activity");
       if (error) throw error;
+      if (!data || !Array.isArray(data.events) || !Number.isInteger(data.device_count))
+        throw new Error("The reminder activity response was incomplete.");
       return data as ReminderActivity;
     },
   });
+
+  const records = activity.data?.events.map((event) => ({ event, state: deliveryState(event) })) ?? [];
+  const visible = group === "all" ? records : records.filter(({ state }) => state.group === group);
 
   if (profile && !profile.active) {
     return (
@@ -158,7 +182,10 @@ export function MyOperationsReminderActivity() {
       {activity.isError && (
         <Alert variant="destructive">
           <AlertTitle>Could not load reminder activity</AlertTitle>
-          <AlertDescription>Check your connection, then refresh this page.</AlertDescription>
+          <AlertDescription>
+            {activity.data ? "Showing the last successful check. Refresh for current status." :
+              "Check your connection, then use Refresh to try again."}
+          </AlertDescription>
         </Alert>
       )}
 
@@ -174,25 +201,39 @@ export function MyOperationsReminderActivity() {
             <CardTitle>Recent reminders</CardTitle>
             <CardDescription>
               {activity.data.device_count} opted-in device{activity.data.device_count === 1 ? "" : "s"} on your account
-              · latest {activity.data.events.length} record{activity.data.events.length === 1 ? "" : "s"}
+              · showing {visible.length} of {records.length} recent records
+              {activity.isError && " · Not current"}
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {activity.data.events.length === 0 ? (
+            {records.length > 0 && (
+              <label className="mb-2 flex flex-wrap items-center gap-2 text-sm font-medium">
+                Delivery status
+                <select
+                  className="rounded-md border bg-background px-3 py-2 text-sm"
+                  value={group}
+                  onChange={(event) => setGroup(event.target.value as keyof typeof GROUP_LABELS)}
+                >
+                  {Object.entries(GROUP_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+            )}
+            {records.length === 0 ? (
               <div className="grid justify-items-center gap-2 rounded-lg border border-dashed p-6 text-center">
                 <BellRing className="text-muted-foreground" />
-                <p className="font-medium">No reminders have been queued for you yet</p>
+                <p className="font-medium">No reminder records yet</p>
                 <p className="max-w-md text-muted-foreground text-sm">
-                  Timed tasks and invited meetings will appear here once their reminders are scheduled.
+                  Recorded task and meeting alerts will appear here. This list is not a complete record of all SMS messages.
                 </p>
                 <Button asChild variant="outline" size="sm" className="mt-2">
                   <Link href="/dashboard/operations?view=schedule">Open My Schedule</Link>
                 </Button>
               </div>
+            ) : visible.length === 0 ? (
+              <p className="py-4 text-sm text-muted-foreground">No recent reminders match this filter.</p>
             ) : (
               <ul className="divide-y">
-                {activity.data.events.map((event) => {
-                  const state = deliveryState(event);
+                {visible.map(({ event, state }) => {
                   return (
                     <li
                       key={`${event.channel}-${event.id}`}
@@ -207,7 +248,7 @@ export function MyOperationsReminderActivity() {
                         <p className="mt-1 text-muted-foreground text-xs">{state.detail}</p>
                       </div>
                       <Badge
-                        variant={state.attention ? "destructive" : "secondary"}
+                        variant={state.group === "attention" ? "destructive" : "secondary"}
                         className="self-start whitespace-normal text-left sm:shrink-0"
                       >
                         {state.label}

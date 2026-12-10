@@ -133,23 +133,31 @@ export function useUrgentScheduleTasks(viewer: string | undefined, assignee: str
   });
 }
 
-// A reminder names one task on one date and never follows reassignment or rescheduling.
+// Verify the original reminder and each replacement without leaving the signed-in assignee’s scope.
 export function useLinkedScheduleTask(staffKey: string | undefined, task: { id: string; date: string } | null) {
   return useQuery({
     queryKey: ["myTodos", "linked", staffKey, task?.id, task?.date],
     enabled: Boolean(staffKey && task),
     queryFn: async ({ signal }): Promise<Todo | null> => {
       if (!staffKey || !task) return null;
-      const { data, error } = await requireSupabase()
-        .from("op_todos")
-        .select(TODO_COLUMNS)
-        .eq("assigned_to", staffKey)
-        .eq("id", task.id)
-        .eq("item_date", task.date)
-        .abortSignal(signal)
-        .maybeSingle();
-      if (error) throw error;
-      return data ? mapTodo(data as Raw) : null;
+      const client = requireSupabase();
+      const visited = new Set<string>();
+      let id = task.id;
+      for (let hop = 0; hop < 8; hop++) {
+        if (visited.has(id) || signal.aborted) return null;
+        visited.add(id);
+        const rowQuery = client.from("op_todos").select(TODO_COLUMNS).eq("assigned_to", staffKey).eq("id", id);
+        if (hop === 0) rowQuery.eq("item_date", task.date);
+        const { data, error } = await rowQuery.abortSignal(signal).maybeSingle();
+        if (error) throw error;
+        const row = data as Raw | null;
+        if (!row || row.id !== id || row.assigned_to !== staffKey || row.status === "cancelled" ||
+            (hop === 0 && row.item_date !== task.date)) return null;
+        if (row.status === "open" || row.status === "done") return mapTodo(row);
+        if (row.status !== "rescheduled" || !row.rescheduled_to_id) return null;
+        id = row.rescheduled_to_id;
+      }
+      return null;
     },
   });
 }

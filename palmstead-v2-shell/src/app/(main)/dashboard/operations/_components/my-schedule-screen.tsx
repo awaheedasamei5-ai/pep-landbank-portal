@@ -17,7 +17,7 @@ import dayGridPlugin from "@fullcalendar/react/daygrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
 import listPlugin from "@fullcalendar/react/list";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   BellRing,
@@ -157,24 +157,39 @@ function reminderLeadLabel(minutes: number) {
   return DEVICE_REMINDER_OPTIONS.find((option) => Number(option.value) === minutes)?.label ?? "When this task starts";
 }
 
+function readTaskReminderSetting(data: unknown): TaskReminderSetting {
+  const value = data as Partial<TaskReminderSetting> | null;
+  const isAllowed = (minutes: unknown) => DEVICE_REMINDER_OPTIONS.some((option) => Number(option.value) === minutes);
+  if (!value || !isAllowed(value.defaultMinutes) ||
+      !(value.overrideMinutes === null || isAllowed(value.overrideMinutes)) ||
+      value.effectiveMinutes !== (value.overrideMinutes ?? value.defaultMinutes)) {
+    throw new Error("The task alert setting could not be verified.");
+  }
+  return value as TaskReminderSetting;
+}
+
 function TaskReminderOverride({ todo }: { todo: Todo }) {
   const profile = useAuthStore((state) => state.profile);
-  const taskStart = workspaceDeadline(todo.date, todo.startTime);
+  const queryClient = useQueryClient();
+  const taskStart = todo.startTime ? workspaceDeadline(todo.date, todo.startTime) : null;
   const canChoose =
-    profile?.key === todo.assignedTo && todo.status === "open" && taskStart !== null && taskStart > Date.now();
+    profile?.active && profile.key === todo.assignedTo && todo.status === "open" && taskStart !== null && taskStart > Date.now();
   const [draft, setDraft] = useState("default");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const queryKey = ["myOpTodoPushOverride", profile?.key, todo.id] as const;
   const setting = useQuery({
-    queryKey: ["myOpTodoPushOverride", profile?.key, todo.id],
+    queryKey,
+    retry: false,
     enabled: Boolean(profile?.active && canChoose),
     queryFn: async () => {
       const { data, error } = await requireSupabase().rpc("get_my_op_todo_push_override", {
         p_todo_id: todo.id,
       });
       if (error) throw error;
-      return data as TaskReminderSetting;
+      return readTaskReminderSetting(data);
     },
   });
 
@@ -183,25 +198,40 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
       setDraft(setting.data.overrideMinutes === null ? "default" : String(setting.data.overrideMinutes));
   }, [setting.data]);
 
+  async function checkSavedSetting() {
+    const result = await setting.refetch();
+    if (!result.isSuccess) return;
+    setDraft(result.data.overrideMinutes === null ? "default" : String(result.data.overrideMinutes));
+    setSaveError(null);
+    setSaved(false);
+  }
+
   async function save() {
-    if (saving || !setting.data) return;
+    if (savingRef.current || !setting.data || setting.isError || setting.isFetching || saveError || !canChoose) return;
+    if (taskStart === null || taskStart <= Date.now()) {
+      setSaveError("This task has already started. You can no longer change its alert.");
+      return;
+    }
+    const minutes = draft === "default" ? null : Number(draft);
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSaved(false);
     try {
-      const { error } = await requireSupabase().rpc("set_my_op_todo_push_override", {
+      const { data, error } = await requireSupabase().rpc("set_my_op_todo_push_override", {
         p_todo_id: todo.id,
-        p_minutes: draft === "default" ? null : Number(draft),
+        p_minutes: minutes,
       });
       if (error) throw error;
-      const refreshed = await setting.refetch();
-      if (refreshed.isError)
-        throw new Error("Saved, but could not refresh this reminder. Reopen the task to check it.");
+      const confirmed = readTaskReminderSetting(data);
+      if (confirmed.overrideMinutes !== minutes) throw new Error("Save returned an unexpected alert setting.");
+      queryClient.setQueryData(queryKey, confirmed);
       setSaved(true);
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Could not save this reminder. Try again.");
+    } catch {
+      setSaveError("Could not confirm whether the alert was saved. Check the saved alert before trying again.");
     } finally {
       setSaving(false);
+      savingRef.current = false;
     }
   }
 
@@ -213,17 +243,22 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
         <BellRing className="size-4" aria-hidden="true" /> Device alert for this task
       </div>
       <p className="text-xs text-muted-foreground">
-        Your default is {setting.data ? reminderLeadLabel(setting.data.defaultMinutes).toLowerCase() : "loading"}. This
-        changes only your device alert for this task; company SMS and missed-task reminders stay the same. Alerts
-        already sent cannot be recalled or repeated.
+        This changes only your device alert for this task. Company SMS and missed-task reminders stay the same.
+        Alerts already sent cannot be recalled or repeated.
       </p>
       {setting.isPending ? <p className="text-xs text-muted-foreground">Loading reminder choice…</p> : null}
-      {setting.isError ? (
-        <p role="alert" className="text-xs text-destructive">
-          Could not load this reminder choice. Reopen the task to retry.
-        </p>
+      {setting.isError || saveError ? (
+        <div className="grid gap-2">
+          <p role="alert" className="text-xs text-destructive">
+            {saveError ?? "Could not load the saved alert for this task."}
+          </p>
+          <Button type="button" size="sm" variant="outline" className="w-fit"
+            disabled={setting.isFetching} onClick={() => void checkSavedSetting()}>
+            {setting.isFetching ? "Checking…" : "Check saved alert"}
+          </Button>
+        </div>
       ) : null}
-      {setting.data ? (
+      {setting.data && !setting.isError && !saveError ? (
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
           <div className="grid min-w-0 flex-1 gap-1">
             <label htmlFor={`task-reminder-${todo.id}`} className="text-xs font-medium">
@@ -236,7 +271,7 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
                 setSaved(false);
                 setSaveError(null);
               }}
-              disabled={saving}
+              disabled={saving || setting.isFetching}
             >
               <SelectTrigger id={`task-reminder-${todo.id}`} className="w-full min-w-0">
                 <SelectValue placeholder="Choose an alert time" />
@@ -259,18 +294,13 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
             variant="outline"
             onClick={() => void save()}
             disabled={
-              saving ||
+              saving || setting.isFetching ||
               draft === (setting.data.overrideMinutes === null ? "default" : String(setting.data.overrideMinutes))
             }
           >
             {saving ? "Saving…" : "Save alert"}
           </Button>
         </div>
-      ) : null}
-      {saveError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {saveError}
-        </p>
       ) : null}
       {saved ? (
         <p role="status" className="text-xs text-muted-foreground">
@@ -821,6 +851,7 @@ export function MyScheduleScreen() {
   const profile = useAuthStore((s) => s.profile);
   const [linkedTodo, setLinkedTodo] = useState<{ id: string; date: string } | null>(null);
   const openedLinkedTodo = useRef<string | null>(null);
+  const [reminderDialog, setReminderDialog] = useState<{ id: string; staff: string } | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const id = params.get("todo");
@@ -913,12 +944,26 @@ export function MyScheduleScreen() {
     addScheduleDays(today, 3),
   );
   const linkedTodoQuery = useLinkedScheduleTask(canViewTodos ? profile?.key : undefined, linkedTodo);
+  const linkedResult = linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching ? linkedTodoQuery.data : null;
+  const verifiedReminder = linkedResult && reminderDialog?.id === linkedResult.id &&
+    reminderDialog.staff === profile?.key && canViewTodos ? linkedResult : null;
+  const activeTask = selected ?? verifiedReminder;
   useEffect(() => {
-    if (!linkedTodo || !canViewTodos || !linkedTodoQuery.isSuccess || linkedTodoQuery.isFetching ||
-        !linkedTodoQuery.data || openedLinkedTodo.current === linkedTodo.id) return;
+    if (!linkedTodo || !canViewTodos || !profile?.key || linkedResult?.id !== linkedTodo.id ||
+        openedLinkedTodo.current === linkedTodo.id) return;
     openedLinkedTodo.current = linkedTodo.id;
-    setSelected(linkedTodoQuery.data);
-  }, [linkedTodo, linkedTodoQuery.data, linkedTodoQuery.isSuccess, linkedTodoQuery.isFetching, canViewTodos]);
+    setReminderDialog({ id: linkedResult.id, staff: profile.key });
+  }, [linkedTodo, linkedResult, canViewTodos, profile?.key]);
+
+  async function openMovedReminderTask() {
+    const staff = profile?.key;
+    if (!staff || !canViewTodos) return;
+    const result = await linkedTodoQuery.refetch();
+    if (!result.isSuccess || !result.data || result.data.assignedTo !== staff ||
+        useAuthStore.getState().profile?.key !== staff) return;
+    setSelected(null);
+    setReminderDialog({ id: result.data.id, staff });
+  }
   const meetingsQuery = useScheduleMeetings(canViewMeetings ? profile?.key : undefined, range.from, range.to);
   const meetings = meetingsQuery.data;
 
@@ -1079,6 +1124,17 @@ export function MyScheduleScreen() {
     <div className="grid gap-4">
       {linkedTodo && canViewTodos && linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching && linkedTodoQuery.data === null && (
         <Alert><AlertTitle>Task unavailable</AlertTitle><AlertDescription>This task may have moved, been removed, or is not assigned to you. Your own schedule remains available below.</AlertDescription></Alert>
+      )}
+      {linkedTodo && canViewTodos && linkedResult && linkedResult.id !== linkedTodo.id && (
+        <Alert>
+          <AlertTitle>Task rescheduled</AlertTitle>
+          <AlertDescription>
+            <p>This reminder is for the old slot. The current task is on {linkedResult.date} (Ghana time).</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void openMovedReminderTask()}>
+              Open rescheduled task
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
       {linkedTodo && canViewTodos && linkedTodoQuery.isError && (
         <Alert variant="destructive">
@@ -1386,8 +1442,11 @@ export function MyScheduleScreen() {
         />
       </div>
 
-      {selected && canViewTodos && (
-        <TodoDetailDialog todo={selected} canManage={canManageTodos} onClose={() => setSelected(null)} />
+      {activeTask && canViewTodos && (
+        <TodoDetailDialog key={activeTask.id} todo={activeTask} canManage={canManageTodos} onClose={() => {
+          setSelected(null);
+          setReminderDialog(null);
+        }} />
       )}
       {selectedMeetingId && (verifiedMeeting ? (
         <ScheduleMeetingDetails
