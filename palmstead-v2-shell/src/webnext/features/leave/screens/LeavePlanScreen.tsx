@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useSessionStore } from "../../../auth/useSessionStore";
-import { today } from "../../../shared/lib/format";
+import { leavePlanningDay } from "../lib/leavePlanningDates";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { LeaveBalanceCard } from "../components/LeaveBalanceCard";
 import { PlannedLeaveRow } from "../components/LeaveRequestRow";
@@ -21,7 +21,7 @@ export function LeavePlanScreen() {
   const { data: config } = useConfig();
   const requests = useLeaveRequests();
   const key = profile?.key ?? "";
-  const now = today();
+  const now = leavePlanningDay();
   const currentYear = Number(now.slice(0, 4));
   const params = useSearchParams();
   const nextYear = params.get("year") === String(currentYear + 1);
@@ -78,7 +78,7 @@ export function LeavePlanScreen() {
         <Card>
           <CardHeader>
             <CardTitle>Planned blocks</CardTitle>
-            {verified && sent > 0 && <Link href={`/dashboard/leave/requests?year=${year}`} className="text-sm text-primary underline">{sent} awaiting Management</Link>}
+            {verified && sent > 0 && <Link href={`/dashboard/leave/requests?year=${year}&status=pending`} className="text-sm text-primary underline">{sent} awaiting Management</Link>}
           </CardHeader>
           <CardContent className="grid gap-3">
             {!verified && !unavailable && <p role="status" className="text-sm text-muted-foreground">Loading planned leave…</p>}

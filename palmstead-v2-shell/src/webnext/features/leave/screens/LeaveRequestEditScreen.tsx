@@ -30,7 +30,9 @@ export function LeaveRequestEditScreen() {
   const { data: config } = useConfig();
   const requestsQuery = useLeaveRequests();
   const requests = requestsQuery.data;
-  const { data: companyClosures } = useLeaveHolidays();
+  const holidayQuery = useLeaveHolidays();
+  const holidaysVerified = holidayQuery.isSuccess && !holidayQuery.isPaused;
+  const companyClosures = holidayQuery.data ?? [];
   const update = useUpdatePlannedLeave();
   const submitReschedule = useSubmitRescheduledLeave();
 
@@ -84,6 +86,14 @@ export function LeaveRequestEditScreen() {
 
   function save() {
     if (!config || !request) return;
+    if (!holidaysVerified) {
+      setError('The holiday calendar must be checked before saving dates.');
+      return;
+    }
+    if (request.isEmergency && companyClosures.some((holiday) => selectedDates.includes(holiday.holidayDate))) {
+      setError('Remove the company closure from your selected dates before saving.');
+      return;
+    }
     if (!selectedDates.length) {
       setError('Pick at least one date.');
       return;
@@ -166,7 +176,13 @@ export function LeaveRequestEditScreen() {
               isEmergency={request.isEmergency}
             />
           )}
-          {(conflictQuery.isPending || selectedAvailability.isPending) && <p className="mt-2 text-sm text-muted-foreground">Checking team availability…</p>}
+          {!holidaysVerified && (
+            <div role={holidayQuery.isError || holidayQuery.isPaused ? 'alert' : 'status'} className="mt-2 text-sm">
+              {holidayQuery.isError || holidayQuery.isPaused ? 'The holiday calendar could not be checked. Your dates are still here.' : 'Checking the holiday calendar…'}
+              {(holidayQuery.isError || holidayQuery.isPaused) && <Button type="button" size="sm" variant="outline" onClick={() => void holidayQuery.refetch()}>Retry holiday calendar</Button>}
+            </div>
+          )}
+          {!request.isEmergency && (conflictQuery.isPending || selectedAvailability.isPending) && <p className="mt-2 text-sm text-muted-foreground">Checking team availability…</p>}
           {!request.isEmergency && (conflictQuery.isError || selectedAvailability.isError) && (
             <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive">
               Team availability could not be checked.
@@ -178,7 +194,7 @@ export function LeaveRequestEditScreen() {
           )}
           {selectedAvailability.isPaused && !request.isEmergency && <p role="status" className="mt-2 text-sm text-muted-foreground">Reconnect to check your selected dates before sending.</p>}
           {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-          <SubmitButton type="button" className="mt-4" disabled={!request.isEmergency && (!selectedAvailability.isSuccess || selectedAvailability.isPaused)} loading={update.isPending || submitReschedule.isPending} onClick={save}>
+          <SubmitButton type="button" className="mt-4" disabled={!holidaysVerified || (!request.isEmergency && (!selectedAvailability.isSuccess || selectedAvailability.isPaused))} loading={update.isPending || submitReschedule.isPending} onClick={save}>
             {request.status === 'rescheduled' ? 'Send dates to Management' : 'Save changes'}
           </SubmitButton>
         </CardContent>

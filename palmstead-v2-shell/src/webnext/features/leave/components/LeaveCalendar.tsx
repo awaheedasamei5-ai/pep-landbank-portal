@@ -45,12 +45,14 @@ export function LeaveCalendar({
   const myTaken = new Set(requests.filter((r) => r.agentKey === agentKey && leaveIsBlocking(r.status)).flatMap((r) => r.dates || []));
   const otherConflicts = new Set([...leaveConflictDatesFromOthers(requests, agentKey), ...secureConflictDates]);
   const holidays = ghanaHolidayMapForYear(year, config.eidWindows, companyClosuresForYear(companyClosures, year));
+  const configuredClosures = new Map(companyClosures.map((holiday) => [holiday.holidayDate, holiday.name]));
   const observesEid = (config.eidObservingStaff || []).includes(agentKey);
   const t = today();
 
   function blockedReason(iso: string): string | null {
     if (iso < t) return 'Past date';
     if (isWeekendIso(iso)) return 'Weekend';
+    if (isEmergency && configuredClosures.has(iso)) return configuredClosures.get(iso) ?? "Company closure";
     const h = holidays.get(iso);
     if (h && !(h.isEid && observesEid) && !isEmergency) return h.name;
     if (myTaken.has(iso)) return 'Already requested';

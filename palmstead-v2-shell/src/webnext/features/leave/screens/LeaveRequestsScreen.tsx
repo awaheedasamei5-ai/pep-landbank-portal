@@ -28,16 +28,18 @@ const STATUS_FILTER_LABEL: Record<LeaveRequest['status'], string> = {
 export function LeaveRequestsScreen() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const statusFilter = (searchParams.get('status') as LeaveRequest['status'] | null) ?? 'all';
+  const requestedStatus = searchParams.get('status');
+  const statusFilter = ALL_STATUSES.find((status) => status === requestedStatus) ?? 'all';
   const yearFilter = searchParams.get('year') ?? 'all';
 
   const profile = useSessionStore((s) => s.profile);
   const myKey = profile?.key ?? '';
-  const { data: requests, isLoading } = useLeaveRequests();
-
-  const all = requests ?? [];
+  const requests = useLeaveRequests();
+  const unavailable = requests.isError || requests.isPaused;
+  const verified = requests.isSuccess && !unavailable;
+  const all = verified ? requests.data : [];
   const mine = all.filter((r) => r.agentKey === myKey);
-  const years = Array.from(new Set(mine.map((r) => String(r.year)))).sort().reverse();
+  const years = Array.from(new Set([...mine.map((r) => String(r.year)), ...(/^\d{4}$/.test(yearFilter) ? [yearFilter] : [])])).sort().reverse();
 
   let filtered = mine;
   if (statusFilter !== 'all') filtered = filtered.filter((r) => r.status === statusFilter);
@@ -59,7 +61,7 @@ export function LeaveRequestsScreen() {
           Dashboard
         </Link>
       </Button>
-      <PageHeader title="My requests" description={`${filtered.length} request${filtered.length === 1 ? '' : 's'}${statusFilter !== 'all' ? ` · ${STATUS_FILTER_LABEL[statusFilter]}` : ''}`} />
+      <PageHeader title="My requests" description={verified ? `${filtered.length} request${filtered.length === 1 ? '' : 's'}${statusFilter !== 'all' ? ` · ${STATUS_FILTER_LABEL[statusFilter]}` : ''}` : 'Track your planned and submitted leave.'} />
 
       <div className="mb-4 flex flex-wrap gap-2">
         <Select value={statusFilter} onValueChange={(v) => setParam('status', v)}>
@@ -92,7 +94,13 @@ export function LeaveRequestsScreen() {
 
       <Card>
         <CardContent>
-          {isLoading ? (
+          {unavailable ? (
+            <div role="alert" className="flex flex-wrap items-center gap-3 py-6 text-sm">
+              {requests.isPaused ? 'Reconnect to verify your leave requests.' : 'Your leave requests could not be verified.'}
+              <Button type="button" size="sm" variant="outline" disabled={requests.isFetching || requests.isPaused}
+                onClick={() => void requests.refetch()}>Retry requests</Button>
+            </div>
+          ) : !verified ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
           ) : (
             <LeaveRequestsDataTable requests={filtered} actionSlot={(r) => <PlannedRowActions request={r} />} emptyMessage="No matching requests." />

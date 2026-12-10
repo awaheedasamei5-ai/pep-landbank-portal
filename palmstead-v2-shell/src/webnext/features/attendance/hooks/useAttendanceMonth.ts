@@ -19,6 +19,7 @@ export type DayCell = {
   dayOfMonth: number;
   isFuture: boolean;
   isWorkday: boolean;
+  isCompanyClosure: boolean;
   isOnLeave: boolean;
   isOnSiteVisitLeave: boolean;
   record: AttendanceRecord | null;
@@ -30,7 +31,7 @@ export type DayCell = {
 // future, on-leave, has a record) is not. Reused by both the calendar
 // heatmap and the month KPI counts so the two never disagree with each
 // other about what counts as "absent".
-function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>): DayCell[] {
+function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>, closureDates: Set<string>): DayCell[] {
   const cells: DayCell[] = [];
   const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const byDate = new Map(records.map((r) => [r.workDate, r]));
@@ -42,7 +43,8 @@ function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy
       date: iso,
       dayOfMonth: d,
       isFuture,
-      isWorkday: isConfiguredWorkday(date, policy),
+      isWorkday: isConfiguredWorkday(date, policy) && !closureDates.has(iso),
+      isCompanyClosure: closureDates.has(iso),
       isOnLeave: leaveDates.has(iso) || siteVisitLeaveDates.has(iso),
       isOnSiteVisitLeave: siteVisitLeaveDates.has(iso),
       record: byDate.get(iso) ?? null,
@@ -86,6 +88,27 @@ export function useAttendanceMonth(monthOffset = 0) {
   });
 
   const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+  const closuresRead = useQuery({
+    queryKey: ['leaveHolidays', 'attendance', monthKey, demoMode],
+    enabled: !!staffKey,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const from = `${monthKey}-01`;
+      const to = `${monthKey}-${lastDay}`;
+      if (demoMode) {
+        const rows = await getDataSource(true).leaveHolidays.list();
+        return rows.map((row) => row.holidayDate).filter((date) => date >= from && date <= to);
+      }
+      const { data, count, error } = await requireSupabase().from('leave_holidays')
+        .select('holiday_date', { count: 'exact' }).gte('holiday_date', from)
+        .lte('holiday_date', to).limit(31).abortSignal(signal);
+      if (error || !Array.isArray(data) || count !== data.length ||
+        data.some((row) => !/^\d{4}-\d{2}-\d{2}$/.test(row.holiday_date) || row.holiday_date < from || row.holiday_date > to)) {
+        throw new Error('Company closures could not be verified.');
+      }
+      return data.map((row) => row.holiday_date);
+    },
+  });
   const regularLeave = useQuery({
     queryKey: ['leaveRequests', staffKey, 'attendance-approved-dates', monthKey, demoMode],
     enabled: !!staffKey,
@@ -126,10 +149,10 @@ export function useAttendanceMonth(monthOffset = 0) {
   const { data: approvedDates } = regularLeave;
   const { data: records } = recordsRead;
   const { data: policy } = policyRead;
-  const isMonthLoading = recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && (siteVisitLeave.isPending || siteVisitLeave.isFetching));
-  const monthHasError = recordsRead.isError || policyRead.isError || regularLeave.isError || (!demoMode && siteVisitLeave.isError);
+  const isMonthLoading = closuresRead.isPending || recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && (siteVisitLeave.isPending || siteVisitLeave.isFetching));
+  const monthHasError = closuresRead.isError || closuresRead.isPaused || recordsRead.isError || policyRead.isError || regularLeave.isError || (!demoMode && siteVisitLeave.isError);
   const retryMonth = () => {
-    void Promise.all([recordsRead.refetch(),policyRead.refetch(),regularLeave.refetch(),...(demoMode ? [] : [siteVisitLeave.refetch()])]);
+    void Promise.all([closuresRead.refetch(),recordsRead.refetch(),policyRead.refetch(),regularLeave.refetch(),...(demoMode ? [] : [siteVisitLeave.refetch()])]);
   };
   const siteVisitLeaveDates = useMemo(() => new Set((!demoMode ? siteVisitLeave.data ?? [] : []).map((day) => day.leave_date)), [demoMode,siteVisitLeave.data]);
 
@@ -140,7 +163,8 @@ export function useAttendanceMonth(monthOffset = 0) {
     return (records ?? []).filter((r) => r.workDate.startsWith(monthPrefix));
   }, [records, monthKey]);
 
-  const cells = useMemo(() => buildMonthCells(monthStart, today, policy ?? null, monthRecords, leaveDates, siteVisitLeaveDates), [monthStart, today, policy, monthRecords, leaveDates, siteVisitLeaveDates]);
+  const closureDates = useMemo(() => new Set(closuresRead.data ?? []), [closuresRead.data]);
+  const cells = useMemo(() => buildMonthCells(monthStart, today, policy ?? null, monthRecords, leaveDates, siteVisitLeaveDates, closureDates), [monthStart, today, policy, monthRecords, leaveDates, siteVisitLeaveDates, closureDates]);
 
   const stats = useMemo(() => {
     const past = cells.filter((c) => !c.isFuture);

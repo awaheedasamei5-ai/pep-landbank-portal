@@ -74,10 +74,11 @@ export function buildSiteVisitAwareRegister<Row extends {id: string; staff_key: 
 }
 
 export function classifyAttendanceDay(options: {
-  isFuture: boolean; isWorkday: boolean; hasCheckIn: boolean; isLate: boolean; isOnLeave: boolean; isOnSiteVisitLeave: boolean;
-}): 'future'|'weekend'|'onTime'|'late'|'absent'|'leave'|'siteVisitLeave' {
+  isFuture: boolean; isWorkday: boolean; isCompanyClosure?: boolean; hasCheckIn: boolean; isLate: boolean; isOnLeave: boolean; isOnSiteVisitLeave: boolean;
+}): 'future'|'weekend'|'closure'|'onTime'|'late'|'absent'|'leave'|'siteVisitLeave' {
   if (options.isOnSiteVisitLeave) return 'siteVisitLeave';
   if (options.isOnLeave) return 'leave';
+  if (options.isCompanyClosure) return options.hasCheckIn ? (options.isLate ? 'late' : 'onTime') : 'closure';
   if (options.isFuture) return 'future';
   if (!options.isWorkday) return 'weekend';
   if (!options.hasCheckIn) return 'absent';

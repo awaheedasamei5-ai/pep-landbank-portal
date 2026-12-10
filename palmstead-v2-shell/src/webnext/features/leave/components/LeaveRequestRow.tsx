@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { useSendPlannedLeave, useDeletePlannedLeave } from '../hooks/useLeaveRequests';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
-import { scheduledLeaveSubmission } from '../lib/leavePlanningDates';
-import { today } from '../../../shared/lib/format';
+import { leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
 import { leaveErrorMessage } from '../lib/leaveErrors';
 import type { LeaveRequest } from '../../../types/domain';
 import styles from '../screens/LeaveScreen.module.css';
@@ -34,7 +33,7 @@ export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
   const sendPlanned = useSendPlannedLeave();
   const remove = useDeletePlannedLeave();
   const downloadLetter = useDownloadLeaveLetterPdf();
-  const submission = scheduledLeaveSubmission(request.dates, today());
+  const submission = scheduledLeaveSubmission(request.dates, leavePlanningDay());
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">

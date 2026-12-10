@@ -10,13 +10,12 @@ import { MiniEventCalendar } from '@/components/mini-event-calendar';
 import { PageHeader } from '@/components/page-header';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useApprovedSiteVisitCalendar } from '../hooks/useApprovedSiteVisitCalendar';
-import { exactLeaveCalendarDays } from "../lib/leavePlanningDates";
+import { exactLeaveCalendarDays, leavePlanningDay } from "../lib/leavePlanningDates";
 import { useLeaveRequests } from '../hooks/useLeaveRequests';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
 import { companyClosuresForYear } from '../lib/leaveLogic';
 import { ghanaHolidayMapForYear } from '../../../shared/lib/ghanaHolidays';
-import { today } from '../../../shared/lib/format';
 import type { LeaveRequest } from '../../../types/domain';
 
 // Real "who's out when" company-wide calendar, rebuilt on the shell's
@@ -31,9 +30,9 @@ export function LeaveManagementCalendarScreen() {
   const regularUnavailable = requests.isError || requests.isPaused;
   const regularVerified = requests.isSuccess && !regularUnavailable;
   const { data: companyClosures } = useLeaveHolidays();
-  const now = new Date(today());
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth());
+  const ghanaToday = leavePlanningDay();
+  const [year, setYear] = useState(Number(ghanaToday.slice(0, 4)));
+  const [month, setMonth] = useState(Number(ghanaToday.slice(5, 7)) - 1);
   const [title, setTitle] = useState('');
 
   const siteVisitLeave = useApprovedSiteVisitCalendar(year, month, 'team');

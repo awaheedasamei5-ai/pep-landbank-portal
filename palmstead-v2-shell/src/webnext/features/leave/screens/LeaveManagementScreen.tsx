@@ -24,9 +24,9 @@ import { companyClosuresForYear, leaveUpcomingForAll } from '../lib/leaveLogic';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { ghanaHolidayMapForYear, isWeekendIso } from '../../../shared/lib/ghanaHolidays';
-import { exactLeaveCalendarDays } from '../lib/leavePlanningDates';
+import { exactLeaveCalendarDays, leavePlanningDay } from '../lib/leavePlanningDates';
 import { leaveErrorMessage } from '../lib/leaveErrors';
-import { fmtLongDate, today } from '../../../shared/lib/format';
+import { fmtLongDate } from '../../../shared/lib/format';
 import type { LeaveRequest } from '../../../types/domain';
 
 function dateRangeLabel(r: LeaveRequest): string {
@@ -54,7 +54,8 @@ export function LeaveManagementScreen() {
   const requestReadFailed = requests.isError || requests.isPaused;
   const requestsVerified = requests.isSuccess && !requestReadFailed;
 
-  const year = new Date(today()).getFullYear();
+  const ghanaToday = leavePlanningDay();
+  const year = Number(ghanaToday.slice(0, 4));
   const all = requestsVerified ? requests.data : [];
   const visible = all.filter((r) => r.status !== 'planned');
   const pending = visible.filter((r) => r.status === 'pending').sort((a, b) => {
@@ -63,7 +64,7 @@ export function LeaveManagementScreen() {
     return (a.dates[0] ?? '').localeCompare(b.dates[0] ?? '') || a.createdAt.localeCompare(b.createdAt);
   });
 
-  const upcoming = useMemo(() => leaveUpcomingForAll(visible, today(), 7), [visible]);
+  const upcoming = useMemo(() => leaveUpcomingForAll(visible, ghanaToday, 7), [visible, ghanaToday]);
   const emergencies = useMemo(
     () => [...visible.filter((r) => r.isEmergency)].sort((a, b) => (a.status === 'pending' ? -1 : b.status === 'pending' ? 1 : b.createdAt.localeCompare(a.createdAt))),
     [visible],
@@ -204,11 +205,13 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
     decide.mutate({ id: request.id, outcome: 'declined', agentKey: request.agentKey, agentName: request.agentName, daysCount: request.daysCount, year: request.year, note: note.trim() || undefined }, { onSuccess: cancelPending });
   }
   function replacementDateError(date: string): string | null {
-    if (!exactLeaveCalendarDays([date]).length || date < today()) return 'Choose today or a future date.';
+    if (!exactLeaveCalendarDays([date]).length || date < leavePlanningDay()) return 'Choose today or a future date.';
     if (isWeekendIso(date)) return 'Choose a working day from Monday to Friday.';
     if (rescheduleDates[0] && !date.startsWith(rescheduleDates[0].slice(0, 4) + '-'))
       return 'Keep replacement dates in one calendar year.';
     if (!config || !closures.isSuccess || closures.isPaused) return 'The holiday calendar is unavailable. Try again before approving new dates.';
+    const closure = closures.data.find((day) => day.holidayDate === date);
+    if (request.isEmergency && closure) return `${closure.name} is not an available leave date.`;
     const year = Number(date.slice(0, 4));
     const holiday = ghanaHolidayMapForYear(year, config.eidWindows, companyClosuresForYear(closures.data, year)).get(date);
     if (holiday && !request.isEmergency && !(holiday.isEid && config.eidObservingStaff.includes(request.agentKey)))
@@ -311,7 +314,7 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
             {rescheduleMode === 'manager' && <>
               <p className="text-xs text-muted-foreground">Select exactly {request.daysCount} working day{request.daysCount === 1 ? '' : 's'}. The original letter is retained.</p>
               <div className="flex flex-wrap gap-2">
-                <Input type="date" min={today()} aria-label="Replacement leave date" className="min-w-36 flex-1"
+                <Input type="date" min={leavePlanningDay()} aria-label="Replacement leave date" className="min-w-36 flex-1"
                   value={newDateInput} onChange={(e) => { setNewDateInput(e.target.value); setRescheduleError(null); }} />
                 <Button type="button" variant="outline" size="sm" onClick={addRescheduleDate} disabled={!newDateInput || busy}>Add date</Button>
               </div>
