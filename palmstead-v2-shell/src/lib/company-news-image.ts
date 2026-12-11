@@ -35,15 +35,25 @@ function dataUrl(blob: Blob) {
   });
 }
 
-async function jpeg(source: ImageBitmap | HTMLImageElement, maxSide: number, budget: number) {
+export type NewsFraming = { zoom:number; horizontal:number; vertical:number };
+export const FULL_NEWS_FRAMING:NewsFraming={zoom:1,horizontal:50,vertical:50};
+
+export function newsImageFrame(width:number,height:number,framing:NewsFraming){
+  const zoom=Math.max(1,Math.min(3,framing.zoom));
+  const w=width/zoom,h=height/zoom;
+  return {x:(width-w)*Math.max(0,Math.min(100,framing.horizontal))/100,y:(height-h)*Math.max(0,Math.min(100,framing.vertical))/100,w,h};
+}
+
+async function jpeg(source: ImageBitmap | HTMLImageElement, maxSide: number, budget: number, framing=FULL_NEWS_FRAMING) {
+  const {x,y,w,h}=newsImageFrame(source.width,source.height,framing);
   const canvas=document.createElement("canvas");
   for(const shrink of [1,.8,.65,.5]){
-    const scale=Math.min(1,maxSide*shrink/Math.max(source.width,source.height));
-    canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));
+    const scale=Math.min(1,maxSide*shrink/Math.max(w,h));
+    canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
     const c=canvas.getContext("2d");
     if(!c) throw new Error("Image preview is not available on this browser.");
     c.fillStyle="#fff";c.fillRect(0,0,canvas.width,canvas.height);
-    c.drawImage(source,0,0,canvas.width,canvas.height);
+    c.drawImage(source,x,y,w,h,0,0,canvas.width,canvas.height);
     for(const quality of [.88,.78,.66,.55]){
       const b=await new Promise<Blob|null>((resolve)=>canvas.toBlob(resolve,"image/jpeg",quality));
       if(b&&b.size<=budget&&b.type==="image/jpeg")return dataUrl(b);
@@ -72,4 +82,12 @@ export async function prepareNewsImage(file: File): Promise<DraftNewsImage> {
     const [full,thumbnail]=await Promise.all([jpeg(source,1800,500_000),jpeg(source,520,42_000)]);
     return {full,thumbnail};
   } finally {close();}
+}
+
+// The editor changes only the generated Home copy, never the reader artwork.
+export async function frameNewsThumbnail(full:string,framing:NewsFraming){
+  const img=new Image();
+  img.src=full;
+  await img.decode();
+  return jpeg(img,520,42_000,framing);
 }

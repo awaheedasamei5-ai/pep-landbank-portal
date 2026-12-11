@@ -1,5 +1,6 @@
 "use client";
 
+import { NEWS_PDF_BUCKET } from "@/lib/company-news-pdf";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { NEWS_VIDEO_BUCKET } from "@/lib/company-news-video";
@@ -40,6 +41,7 @@ export interface Announcement {
   imageB64: string | null;
   hasPrivateImage: boolean;
   hasVideo: boolean;
+  hasPdf: boolean;
   active: boolean;
   createdBy: string;
   createdAt: string;
@@ -53,7 +55,7 @@ export interface Announcement {
 async function fetchAnnouncements(staffKey: string | undefined): Promise<Announcement[]> {
   const sb = requireSupabase();
   const [annRes, readsRes] = await Promise.all([
-    sb.from("announcements").select("id,title,body,category,image_b64,company_news_image_attached,company_news_video_attached,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
+    sb.from("announcements").select("id,title,body,category,image_b64,company_news_image_attached,company_news_video_attached,company_news_pdf_attached,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
     sb.from("announcement_reads").select("announcement_id,staff_key"),
   ]);
   if (annRes.error) throw annRes.error;
@@ -75,6 +77,7 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
     image_b64: string | null;
     company_news_image_attached: boolean;
     company_news_video_attached: boolean;
+    company_news_pdf_attached: boolean;
     active: boolean;
     created_by: string;
     created_at: string;
@@ -90,6 +93,7 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
       imageB64: a.image_b64,
       hasPrivateImage: a.company_news_image_attached===true,
       hasVideo: a.company_news_video_attached===true,
+      hasPdf: a.company_news_pdf_attached===true,
       active: a.active,
       createdBy: a.created_by,
       createdAt: a.created_at,
@@ -121,36 +125,53 @@ export function useMarkAnnouncementRead(staffKey: string | undefined) {
 export function useCreateAnnouncement(staffKey: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { requestId: string; title: string; body: string; category: AnnouncementCategory; audience: AnnouncementAudience; publishAt: string; expiresAt: string | null; featureOnHome: boolean; homeSummary: string | null; artwork?: CompanyNewsImage; video?: {file: File; objectId: string; transcript: string} }) => {
+    mutationFn: async (data: { requestId: string; title: string; body: string; category: AnnouncementCategory; audience: AnnouncementAudience; publishAt: string; expiresAt: string | null; featureOnHome: boolean; homeSummary: string | null; artwork?: CompanyNewsImage; video?: {file: File; objectId: string; transcript: string}; pdf?: {file:File;name:string} }) => {
       const sb = requireSupabase();
-      if(data.video){
-        const profile=useAuthStore.getState().profile;
+      const profile=useAuthStore.getState().profile;
+      const sameManager=()=>{
+        const current=useAuthStore.getState().profile;
+        return current?.active&&current.role==="manager"&&current.key===staffKey&&profile?.key===staffKey;
+      };
+      if(!sameManager())throw Error("Sign-in changed");
+      let videoObject:string|null=null;
+      let pdfObject:string|null=null;
+      if(data.video||data.pdf){
         const {data:auth,error:authError}=await sb.auth.getUser();
-        if(authError||!profile?.active||profile.role!=="manager"||profile.key!==staffKey||useAuthStore.getState().profile?.key!==staffKey||!auth.user?.id)throw Error("Sign in again to publish video");
-        const object=auth.user.id+"/"+data.video.objectId+".mp4";
-        const upload=await sb.storage.from(NEWS_VIDEO_BUCKET).upload(object,data.video.file,{contentType:"video/mp4",upsert:false,cacheControl:"0"});
-        const code=upload.error && "statusCode" in upload.error ? String(upload.error.statusCode) : "";
-        if(upload.error&&code!=="409")throw upload.error;
-        if(useAuthStore.getState().profile?.key!==staffKey)throw Error("Sign-in changed");
-        const {error}=await sb.rpc("publish_company_news_video",{
-          p_title:data.title,p_body:data.body,p_category:data.category,p_audience:data.audience,
-          p_publish_at:data.publishAt,p_expires_at:data.expiresAt,p_feature:data.featureOnHome,
-          p_summary:data.homeSummary,p_object:object,p_transcript:data.video.transcript,
-          p_alt:data.artwork?.alt??null,p_full:data.artwork?.full??null,p_thumb:data.artwork?.thumbnail??null,
-        });
-        if(error)throw error;
-        return;
+        if(authError||!sameManager()||!auth.user?.id)throw Error("Sign in again to publish attachments");
+        async function upload(bucket:string,object:string,file:File,contentType:string){
+          if(!sameManager())throw Error("Sign-in changed");
+          const result=await sb.storage.from(bucket).upload(object,file,{contentType,upsert:false,cacheControl:"0"});
+          const code=result.error&&"statusCode" in result.error?String(result.error.statusCode):"";
+          if(result.error&&code!=="409")throw result.error;
+        }
+        if(data.pdf){
+          pdfObject=auth.user.id+"/"+data.requestId+".pdf";
+          await upload(NEWS_PDF_BUCKET,pdfObject,data.pdf.file,"application/pdf");
+        }
+        if(data.video){
+          videoObject=auth.user.id+"/"+data.video.objectId+".mp4";
+          await upload(NEWS_VIDEO_BUCKET,videoObject,data.video.file,"video/mp4");
+        }
       }
-      const profile = useAuthStore.getState().profile;
-      if (!profile?.active || profile.role !== "manager" || profile.key !== staffKey) throw Error("Sign-in changed");
-      const { error } = await sb.rpc("publish_company_news", {
-        p_request_id: data.requestId,
-        p_title: data.title, p_body: data.body, p_category: data.category, p_audience: data.audience,
-        p_publish_at: data.publishAt, p_expires_at: data.expiresAt, p_feature: data.featureOnHome,
-        p_summary: data.homeSummary, p_alt: data.artwork?.alt ?? null,
-        p_full: data.artwork?.full ?? null, p_thumb: data.artwork?.thumbnail ?? null,
-      });
-      if (error) throw error;
+      if(!sameManager())throw Error("Sign-in changed");
+      const fields={
+        p_title:data.title,p_body:data.body,p_category:data.category,p_audience:data.audience,
+        p_publish_at:data.publishAt,p_expires_at:data.expiresAt,p_feature:data.featureOnHome,p_summary:data.homeSummary,
+        p_alt:data.artwork?.alt??null,p_full:data.artwork?.full??null,p_thumb:data.artwork?.thumbnail??null,
+      };
+      if(data.pdf){
+        const {data:confirmed,error}=await sb.rpc("publish_company_news_with_pdf",{
+          ...fields,p_request_id:data.requestId,p_pdf_object:pdfObject,p_pdf_name:data.pdf.name,
+          p_video_object:videoObject,p_transcript:data.video?.transcript??null,
+        });
+        if(error||typeof confirmed!=="string")throw error??Error("PDF publication could not be confirmed");
+      }else if(data.video){
+        const {error}=await sb.rpc("publish_company_news_video",{...fields,p_object:videoObject,p_transcript:data.video.transcript});
+        if(error)throw error;
+      }else{
+        const {error}=await sb.rpc("publish_company_news",{...fields,p_request_id:data.requestId});
+        if(error)throw error;
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
   });

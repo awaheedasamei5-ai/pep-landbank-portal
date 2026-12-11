@@ -16,9 +16,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SubmitButton } from "@/components/submit-button";
 import { Textarea } from "@/components/ui/textarea";
 import { CompanyNewsDiscussion } from "@/components/company-news-discussion";
+import { CompanyNewsPdf } from "@/components/company-news-pdf";
+import { verifyNewsPdf } from "@/lib/company-news-pdf";
 import { CompanyNewsVideoPlayer } from "@/components/company-news-video-player";
 import { verifyNewsVideo } from "@/lib/company-news-video";
-import { prepareNewsImage, type DraftNewsImage } from "@/lib/company-news-image";
+import { prepareNewsImage, frameNewsThumbnail, FULL_NEWS_FRAMING, type DraftNewsImage } from "@/lib/company-news-image";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import {
   ANNOUNCEMENT_CATEGORIES,
@@ -107,6 +109,7 @@ function AnnouncementCard({ announcement, isManager }: { announcement: Announcem
           <Button type="button" size="sm" variant="outline" aria-expanded={showArtwork} onClick={()=>setShowArtwork(v=>!v)}>{showArtwork?"Hide artwork":"View artwork"}</Button>
           {showArtwork&&<ArchiveArtwork announcementId={announcement.id}/>}
         </div>}
+        {!scheduled&&!past&&announcement.hasPdf&&<div className="mt-3"><CompanyNewsPdf id={announcement.id}/></div>}
         {!scheduled&&!past&&announcement.hasVideo&&<div className="mt-3"><CompanyNewsVideoPlayer id={announcement.id}/></div>}
         {!scheduled && !past && showComments && <CompanyNewsDiscussion id={announcement.id} />}
       </CardContent>
@@ -130,11 +133,46 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
   const [imagePending,setImagePending] = useState(false);
   const [imageError,setImageError] = useState("");
   const imageSelection = useRef(0);
+  const [framing,setFraming]=useState(FULL_NEWS_FRAMING);
+  const [framed,setFramed]=useState<{framing:typeof FULL_NEWS_FRAMING;source:string;thumbnail?:string;error?:string}>();
+  const adjusted=artwork&&framed?.framing===framing&&framed.source===artwork.full?framed:undefined;
+  const cropPending=!!artwork&&framing.zoom>1&&!adjusted;
+  const cropError=framing.zoom>1?adjusted?.error:undefined;
+  const thumbnail=framing.zoom>1?adjusted?.thumbnail:artwork?.thumbnail;
+  useEffect(()=>{
+    if(!artwork||framing.zoom===1)return;
+    let current=true;
+    const source=artwork.full;
+    const timer=window.setTimeout(()=>{
+      void frameNewsThumbnail(source,framing).then(
+        thumbnail=>{if(current)setFramed({framing,source,thumbnail});},
+        ()=>{if(current)setFramed({framing,source,error:"Could not make that crop. Reset the frame and try again."});},
+      );
+    },100);
+    return()=>{current=false;window.clearTimeout(timer);};
+  },[artwork,framing]);
   const [video,setVideo]=useState<{file:File;objectId:string}|null>(null);
   const [videoPending,setVideoPending]=useState(false);
   const [videoError,setVideoError]=useState("");
   const [transcript,setTranscript]=useState("");
   const videoSelection=useRef(0);
+  const [pdf,setPdf]=useState<{file:File;name:string}|null>(null);
+  const [pdfPending,setPdfPending]=useState(false);
+  const [pdfError,setPdfError]=useState("");
+  const pdfSelection=useRef(0);
+  async function choosePdf(file:File|undefined){
+    const token=++pdfSelection.current;
+    setPdf(null);setPdfError("");setPdfPending(!!file);
+    if(!file)return;
+    try{
+      const name=await verifyNewsPdf(file);
+      if(pdfSelection.current===token)setPdf({file,name});
+    }catch(error){
+      if(pdfSelection.current===token)setPdfError(error instanceof Error?error.message:"Could not read this PDF.");
+    }finally{
+      if(pdfSelection.current===token)setPdfPending(false);
+    }
+  }
 
   async function chooseVideo(file:File|undefined){
     const token=++videoSelection.current;
@@ -151,7 +189,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
 
   async function chooseArtwork(file: File | undefined) {
     const token=++imageSelection.current;
-    setArtwork(null);setImageError("");setArtworkAlt("");
+    setArtwork(null);setImageError("");setArtworkAlt("");setFraming(FULL_NEWS_FRAMING);setFramed(undefined);
     if(!file){setImagePending(false);return;}
     setImagePending(true);
     try{
@@ -172,7 +210,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
   async function submit() {
     if (inFlight.current) return;
     if (!submission.current) {
-      if (imagePending || imageError || videoPending || videoError) return;
+      if (imagePending || imageError || cropPending || cropError || videoPending || videoError || pdfPending || pdfError) return;
       if (video && !transcript.trim()) { setError("Add a transcript before publishing the video."); return; }
       if (artwork && !artworkAlt.trim()) { setError("Describe the artwork before publishing."); return; }
       if (!title.trim() || !body.trim()) { setError("Enter a title and message."); return; }
@@ -184,8 +222,9 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
         requestId: crypto.randomUUID(), title: title.trim(), body: body.trim(), category, audience,
         publishAt: publishTime.toISOString(), expiresAt: expiryTime?.toISOString() ?? null,
         featureOnHome, homeSummary: featureOnHome ? homeSummary.trim() || null : null,
-        artwork: artwork ? { ...artwork, alt: artworkAlt.trim() } : undefined,
+        artwork: artwork ? { ...artwork, thumbnail:thumbnail??artwork.thumbnail, alt: artworkAlt.trim() } : undefined,
         video: video ? { ...video, transcript: transcript.trim() } : undefined,
+        pdf:pdf??undefined,
       };
     }
     setError("");
@@ -215,7 +254,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
     setExpiresAt("");
     setFeatureOnHome(false);
     setHomeSummary("");
-    setArtwork(null);setArtworkAlt("");setVideo(null);setTranscript("");
+    setArtwork(null);setArtworkAlt("");setVideo(null);setTranscript("");setPdf(null);
     onDone();
   }
 
@@ -264,7 +303,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
           <label htmlFor="ann-artwork" className="text-sm font-medium">Story image <span className="font-normal text-muted-foreground">(optional)</span></label>
           <Input id="ann-artwork" type="file" accept="image/jpeg,image/png" disabled={createAnnouncement.isPending}
             onChange={(event)=>void chooseArtwork(event.target.files?.[0])}/>
-          <p className="text-xs text-muted-foreground">JPEG or PNG up to 8 MB. The Home card loads a small copy; the reader shows the full composition.</p>
+          <p className="text-xs text-muted-foreground">JPEG or PNG up to 8 MB. Home shows the whole image unless you zoom in. The story always keeps the original framing.</p>
           {imagePending&&<p role="status" className="text-sm">Preparing image…</p>}
           {imageError&&<p role="alert" className="text-sm text-destructive">{imageError}</p>}
           {(artwork || imageError || imagePending)&&<Button className="w-fit" type="button" variant="ghost" size="sm" disabled={createAnnouncement.isPending} onClick={()=>{
@@ -273,8 +312,22 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
             if(input)input.value="";
           }}>Remove image</Button>}
           {artwork&&<div className="grid gap-2 sm:grid-cols-2">
-            <div><p className="mb-1 text-xs font-medium">Home crop</p><img src={artwork.thumbnail} alt="" className="aspect-[1.8] w-full rounded-lg object-cover"/></div>
-            <div><p className="mb-1 text-xs font-medium">Reader image</p><img src={artwork.full} alt="" className="aspect-[1.8] w-full rounded-lg bg-muted object-contain"/></div>
+            <div><p className="mb-1 text-xs font-medium">Home preview</p><img src={thumbnail??artwork.thumbnail} alt="" className="h-48 w-full rounded-lg bg-muted object-contain"/></div>
+            <div><p className="mb-1 text-xs font-medium">Story image</p><img src={artwork.full} alt="" className="h-48 w-full rounded-lg bg-muted object-contain"/></div>
+            <div className="grid gap-3 rounded-lg bg-muted/50 p-3 sm:col-span-2">
+              <label className="grid gap-1 text-sm font-medium">Zoom Home preview <span className="text-xs font-normal tabular-nums">{Math.round(framing.zoom*100)}%</span>
+                <input aria-label="Zoom Home preview" type="range" min={1} max={3} step={0.05} value={framing.zoom}
+                  onChange={e=>setFraming(f=>({...f,zoom:Number(e.target.value)}))} className="w-full accent-primary"/>
+              </label>
+              {framing.zoom>1&&<div className="grid gap-2 sm:grid-cols-2">{(["horizontal","vertical"] as const).map(axis=><label key={axis} className="grid gap-1 text-sm">
+                {axis==="horizontal"?"Move left or right":"Move up or down"}
+                <input type="range" min={0} max={100} value={framing[axis]} className="w-full accent-primary"
+                  onChange={e=>setFraming(f=>({...f,[axis]:Number(e.target.value)}))}/>
+              </label>)}</div>}
+              <Button size="sm" variant="outline" type="button" className="w-fit" disabled={framing.zoom===1} onClick={()=>setFraming(FULL_NEWS_FRAMING)}>Fit whole image</Button>
+              {cropPending&&<p role="status" className="text-xs">Updating preview…</p>}
+              {cropError&&<p role="alert" className="text-xs text-destructive">{cropError}</p>}
+            </div>
             <div className="grid gap-1 sm:col-span-2"><label htmlFor="ann-artwork-alt" className="text-sm font-medium">Image description</label>
               <Input id="ann-artwork-alt" maxLength={180} value={artworkAlt} onChange={(e)=>setArtworkAlt(e.target.value)} placeholder="Describe the image for someone who can’t see it."/>
             </div>
@@ -284,7 +337,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
           <label htmlFor="ann-video" className="text-sm font-medium">MP4 video <span className="font-normal text-muted-foreground">(optional)</span></label>
           <Input id="ann-video" type="file" accept="video/mp4,.mp4" disabled={createAnnouncement.isPending}
             onChange={(e)=>void chooseVideo(e.target.files?.[0])}/>
-          <p className="text-xs text-muted-foreground">Short MP4 up to 6 MB. It loads only when someone taps Play. An attached story image acts as its poster.</p>
+          <p className="text-xs text-muted-foreground">Short MP4 up to 6 MB. Featured stories can play a muted preview on Home. Open the story to play with sound.</p>
           {videoPending&&<p role="status" className="text-sm">Checking video…</p>}
           {videoError&&<p role="alert" className="text-sm text-destructive">{videoError}</p>}
           {(video||videoError||videoPending)&&<Button type="button" variant="ghost" size="sm" className="w-fit" disabled={createAnnouncement.isPending}
@@ -293,11 +346,22 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
             <Textarea id="ann-transcript" rows={3} maxLength={4000} value={transcript} onChange={(e)=>setTranscript(e.target.value)} placeholder="Write the spoken words and any important visual information."/>
           </div>}
         </div>
+        <div className="grid gap-2 rounded-lg border p-3">
+          <label htmlFor="ann-pdf" className="text-sm font-medium">PDF attachment <span className="font-normal text-muted-foreground">(optional)</span></label>
+          <Input id="ann-pdf" type="file" accept="application/pdf,.pdf" onChange={e=>void choosePdf(e.target.files?.[0])}/>
+          <p className="text-xs text-muted-foreground">One PDF up to 6 MB. Only the story’s audience can download it.</p>
+          {pdfPending&&<p role="status" className="text-sm">Checking PDF…</p>}
+          {pdfError&&<p role="alert" className="text-sm text-destructive">{pdfError}</p>}
+          {pdf&&<p className="break-words text-sm font-medium text-primary">{pdf.name}</p>}
+          {(pdf||pdfPending||pdfError)&&<Button type="button" variant="ghost" size="sm" className="w-fit" onClick={()=>{
+            void choosePdf(undefined);const input=document.getElementById("ann-pdf") as HTMLInputElement|null;if(input)input.value="";
+          }}>Remove PDF</Button>}
+        </div>
         </fieldset>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex justify-end gap-2">
           {!unconfirmed && <Button type="button" variant="ghost" disabled={createAnnouncement.isPending} onClick={onDone}>Cancel</Button>}
-          <SubmitButton type="button" disabled={imagePending||videoPending||Boolean(imageError)||Boolean(videoError)} loading={createAnnouncement.isPending} onClick={submit} className="ml-auto">
+          <SubmitButton type="button" disabled={imagePending||videoPending||cropPending||Boolean(cropError)||Boolean(imageError)||Boolean(videoError)||pdfPending||Boolean(pdfError)} loading={createAnnouncement.isPending} onClick={submit} className="ml-auto">
             {unconfirmed ? "Retry publication" : publishAt && new Date(publishAt).getTime() > Date.now() ? "Schedule update" : "Publish update"}
           </SubmitButton>
         </div>

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
+import { CompanyNewsPdf } from "@/components/company-news-pdf";
 import { CompanyNewsDiscussion } from "@/components/company-news-discussion";
 import { CompanyNewsVideoPlayer } from "@/components/company-news-video-player";
 import { CompanyNewsFeature, type FeaturedArticle } from "@/components/company-news-feature";
@@ -20,10 +21,10 @@ const briefSchema = z.object({
   items: z.array(z.object({
     id: z.string().uuid(), headline: z.string(), summary: z.string().max(240).nullable(),
     category: z.string(), published_at: timestamp, expires_at: timestamp.nullable(),
-    thumbnail:image(56_024).nullish(), has_video:z.boolean().optional(),
-  })).max(3),
+    thumbnail:image(56_024).nullable(), thumbnail_revision:z.string().regex(/^[a-f0-9]{32}-[a-f0-9]{32}$/).nullable(), has_video:z.boolean().optional(),
+  })).max(4),
 });
-const detailSchema = z.object({ body: z.string().max(10000), artwork:image(666_692).nullish(), has_video:z.boolean().optional(), legacy_artwork: z.string().max(1_500_000).regex(safeLegacy).nullable() }).nullable();
+const detailSchema = z.object({ body: z.string().max(10000), artwork:image(666_692).nullish(), has_video:z.boolean().optional(), has_pdf:z.boolean().optional(), legacy_artwork: z.string().max(1_500_000).regex(safeLegacy).nullable() }).nullable();
 const displayCategory: Record<string,string> = {urgent:"Urgent notice",general:"General update",policy:"Policy",event:"Team event",closure:"Office closure",celebrate:"Celebration",newjoiner:"New joiner",meeting:"Meeting",it:"Systems update",ooo:"Out of office"};
 
 function CompanyNewsReader({ id, profileKey }: {id: string; profileKey: string}) {
@@ -44,9 +45,10 @@ function CompanyNewsReader({ id, profileKey }: {id: string; profileKey: string})
   if(!q.data) return <p role="status">This story is no longer available.</p>;
   const artwork=q.data.artwork ?? (q.data.legacy_artwork?{src:q.data.legacy_artwork,alt:"Artwork accompanying this story"}:null);
   return <>
-    {artwork&&!imageFailed&&<img src={artwork.src} alt={artwork.alt} className="mx-auto max-h-[65dvh] w-full rounded-lg bg-muted object-contain" onError={()=>setImageFailed(true)} />}
+    {artwork&&!imageFailed&&<img src={artwork.src} alt={artwork.alt} className="mx-auto max-h-[74dvh] w-full rounded-lg bg-muted object-contain" onError={()=>setImageFailed(true)} />}
     {q.data.has_video&&<CompanyNewsVideoPlayer id={id} poster={artwork?.src}/>}
     <p className="max-w-[65ch] whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">{q.data.body}</p>
+    {q.data.has_pdf&&<CompanyNewsPdf id={id}/>}
     <CompanyNewsDiscussion id={id}/>
   </>;
 }
@@ -55,18 +57,34 @@ export function HomeCompanyNews(){
   const profile=useAuthStore(s=>s.profile);
   const access=useNavigationAccess(profile?.active ? profile.key : undefined,profile?.role==="manager");
   const permitted=profile?.active===true && (profile.role==="manager" || (access.isSuccess&&!access.isPaused&&access.data?.["announcements.view"]===true));
+  if(!permitted||!profile?.key)return null;
+  return <PermittedNews key={JSON.stringify([profile.key,profile.role])} profileKey={profile.key} role={profile.role}/>;
+}
+
+type NewsBrief=z.infer<typeof briefSchema>&{receivedAt:number};
+
+function PermittedNews({profileKey,role}:{profileKey:string;role:string}){
   const [revision,setRevision]=useState(0);
+  const client=useQueryClient();
+  const queryKey=["announcements","home","cached",profileKey,role] as const;
   const home=useQuery({
-    queryKey:["announcements","home",profile?.key,profile?.role],
-    enabled:permitted,
+    queryKey,
     queryFn:async ({signal})=>{
-      const {data,error}=await requireSupabase().rpc("get_company_news_home").abortSignal(signal);
+      const previous=client.getQueryData<NewsBrief>(queryKey);
+      const cached=new Map(previous?.items.filter(row=>row.thumbnail&&row.thumbnail_revision).map(row=>[row.id,row]));
+      const p_known=Object.fromEntries([...cached].map(([id,row])=>[id,row.thumbnail_revision]));
+      const {data,error}=await requireSupabase().rpc("get_company_news_home_cached",{p_known}).abortSignal(signal);
       if(error)throw error;
-      return { ...briefSchema.parse(data), receivedAt:Date.now() };
+      const next=briefSchema.parse(data);
+      const items=next.items.map(row=>{
+        const old=cached.get(row.id);
+        return {...row,thumbnail:row.thumbnail??(old&&old.thumbnail_revision===row.thumbnail_revision?old.thumbnail:null)};
+      });
+      return {...next,items,receivedAt:Date.now()};
     },
-    retry:false,staleTime:0,refetchInterval:25_000,refetchIntervalInBackground:false,refetchOnWindowFocus:"always",
+    retry:false,staleTime:0,gcTime:0,refetchInterval:25_000,refetchIntervalInBackground:false,refetchOnWindowFocus:"always",
   });
-  const brief=home.isSuccess&&!home.isPaused&&permitted?home.data:undefined;
+  const brief=home.isSuccess&&!home.isPaused?home.data:undefined;
   const serverNow=brief ? Date.parse(brief.server_now)+Math.max(0,Date.now()-brief.receivedAt) : 0;
   const expires=brief?.items.reduce((soonest,row)=>row.expires_at && Date.parse(row.expires_at)>serverNow ? Math.min(soonest,Date.parse(row.expires_at)) : soonest,Infinity);
   const refresh=home.refetch;
@@ -75,12 +93,11 @@ export function HomeCompanyNews(){
     const id=window.setTimeout(()=>{setRevision(n=>n+1);void refresh();},Math.min(2_147_483_647,Math.max(1,expires-serverNow+10)));
     return ()=>window.clearTimeout(id);
   },[expires,serverNow,refresh,revision]);
-  if(!brief||!profile?.key)return null;
+  if(!brief)return null;
   const posts:FeaturedArticle[]=brief.items.filter((row)=>!row.expires_at||Date.parse(row.expires_at)>serverNow).map((row)=>({
     id:row.id,headline:row.headline,summary:row.summary??"",category:displayCategory[row.category]??"Company update",
     publishedAt:row.published_at,urgent:row.category==="urgent",hasVideo:row.has_video,
     artwork:row.thumbnail?{thumbnail:row.thumbnail.src,alt:row.thumbnail.alt}:undefined,
   }));
-  const profileKey=profile.key;
   return <CompanyNewsFeature key={profileKey} posts={posts} renderReader={(post)=><CompanyNewsReader id={post.id} profileKey={profileKey}/>}/>;
 }
