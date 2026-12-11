@@ -131,13 +131,9 @@ export function buildEditorialFinanceReceipt(p: EditorialParams, fonts: { regula
     txt(doc, "Historical balances for this payment could not be verified.", left, 83, { quiet: true });
     txt(doc, "This receipt confirms the payment shown, not the current balance.", left, 91, { quiet: true });
   }
-  const rows = (p.paymentHistory ?? [])
-    .filter(row => row.status === "approved" && row.id !== payment.id
-      && row.leadId === payment.leadId && row.date && row.date < payment.date)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const rows = (p.paymentHistory ?? []).filter(row => row.id !== payment.id && row.leadId === payment.leadId);
   function historyHeader(y: number, continued = false) {
-    txt(doc, continued ? "Payments dated before this payment (continued)" : "Payments dated before this payment", left, y, { bold: true, size: 15 });
-    txt(doc, "Approved when this copy was downloaded. This is not the at-approval breakdown.", left, y + 5, { quiet: true, size: 8.5 });
+    txt(doc, continued ? "Earlier payments at approval (continued)" : "Earlier payments at approval", left, y, { bold: true, size: 15 });
     rule(doc, y + 9, true);
     label("PAYMENT DATE", left, y + 15);
     label("METHOD", 58, y + 15);
@@ -147,7 +143,7 @@ export function buildEditorialFinanceReceipt(p: EditorialParams, fonts: { regula
     return y + 19;
   }
   let y = historyHeader(111);
-  if (!rows.length) txt(doc, "No approved payments dated before this payment.", left, y + 7, { quiet: true });
+  if (!rows.length) txt(doc, p.paymentHistory ? "No earlier payments at approval." : "Payment history at approval is unavailable.", left, y + 7, { quiet: true });
   for (const row of rows) {
     if (y + 9 > bottom - 5) {
       doc.addPage();

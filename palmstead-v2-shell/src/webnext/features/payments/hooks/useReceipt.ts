@@ -7,23 +7,10 @@ import { getDataSource } from "../../../data/source";
 import { useLogDownload } from "../../../shared/hooks/useLogDownload";
 import type { Lead, Payment } from "../../../types/domain";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
+import { requireSupabase } from "@/lib/supabase.client";
+import { readReceiptApprovalHistory, receiptBalanceSnapshot } from "../lib/receiptApprovalSnapshot";
 import { buildReceiptPdf } from "../lib/receiptPdf";
 import { APP_ORIGIN } from "../../../shared/lib/appOrigin";
-
-function receiptBalanceSnapshot(payment: Payment) {
-  const exact =
-    payment.approvalSnapshotIsLegacy === false &&
-    payment.paidAfterApproval != null &&
-    payment.balanceAfterApproval != null &&
-    payment.contractTotalAtApproval != null;
-  return exact
-    ? {
-        paidAsOf: payment.paidAfterApproval,
-        balanceAsOf: payment.balanceAfterApproval,
-        contractTotalAsOf: payment.contractTotalAtApproval,
-      }
-    : { paidAsOf: null, balanceAsOf: null, contractTotalAsOf: null };
-}
 
 // Resolves a private receipt_proof_path into something an <img> can
 // render -- a signed URL live, the data URI itself in demo mode (see
@@ -53,7 +40,7 @@ export function useIssueReceiptLink() {
     mutationFn: async ({ payment, lead }: { payment: Payment; lead: Lead | null }) => {
       if (!config) throw new Error("Config not loaded yet");
       const receiptNumber = await getDataSource(demoMode).payments.ensureReceiptNumber(payment.id);
-      const paymentHistory = lead ? await getDataSource(demoMode).payments.listForLead(lead.id) : [];
+      const paymentHistory = demoMode ? null : await readReceiptApprovalHistory(requireSupabase(), payment, receiptNumber);
       const doc = buildReceiptPdf({
         clientName: payment.clientName ?? lead?.name ?? "Client",
         payment,
@@ -85,7 +72,7 @@ export function useDownloadReceipt() {
     mutationFn: async ({ payment, lead }: { payment: Payment; lead: Lead | null }) => {
       if (!config) throw new Error("Config not loaded yet");
       const receiptNumber = await getDataSource(demoMode).payments.ensureReceiptNumber(payment.id);
-      const paymentHistory = lead ? await getDataSource(demoMode).payments.listForLead(lead.id) : [];
+      const paymentHistory = demoMode ? null : await readReceiptApprovalHistory(requireSupabase(), payment, receiptNumber);
       const doc = buildReceiptPdf({
         clientName: payment.clientName ?? lead?.name ?? "Client",
         payment,

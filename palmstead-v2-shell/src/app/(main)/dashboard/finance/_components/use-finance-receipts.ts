@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
+import { readReceiptApprovalHistory, receiptBalanceSnapshot } from "@/webnext/features/payments/lib/receiptApprovalSnapshot";
 import { buildReceiptPdf } from "@/webnext/features/payments/lib/receiptPdf";
 import { useLogDownload } from "@/webnext/shared/hooks/useLogDownload";
 import { APP_ORIGIN } from "@/webnext/shared/lib/appOrigin";
@@ -89,46 +90,6 @@ export function useReceiptLeadInfo(leadId: string | null) {
   });
 }
 
-// Real itemized payment history for the receipt's "PAYMENT HISTORY" table
-// (Phase E, docs/plans/43 §4.3) -- approved payments only, same table
-// usePayments() reads from, just scoped to one lead and the few columns
-// the PDF actually renders.
-async function fetchApprovedPaymentHistory(leadId: string): Promise<WebnextPayment[]> {
-  const sb = requireSupabase();
-  const { data, error } = await sb
-    .from("payments")
-    .select("id,lead_id,amount,payment_method,reference_number,receipt_number,status,payment_date")
-    .eq("lead_id", leadId)
-    .eq("status", "approved")
-    .order("payment_date", { ascending: true });
-  if (error) throw error;
-  return (
-    data as {
-      id: string;
-      lead_id: string;
-      amount: number;
-      payment_method: string | null;
-      reference_number: string | null;
-      receipt_number: string | null;
-      status: string;
-      payment_date: string;
-    }[]
-  ).map(
-    (row) =>
-      ({
-        id: row.id,
-        leadId: row.lead_id,
-        agentKey: "",
-        amount: Number(row.amount),
-        date: row.payment_date,
-        paymentMethod: row.payment_method as WebnextPayment["paymentMethod"],
-        referenceNumber: row.reference_number ?? undefined,
-        receiptNumber: row.receipt_number,
-        status: row.status as WebnextPayment["status"],
-      }) as WebnextPayment,
-  );
-}
-
 function toWebnextPayment(p: Payment): WebnextPayment {
   return {
     id: p.id,
@@ -140,6 +101,10 @@ function toWebnextPayment(p: Payment): WebnextPayment {
     paymentMethod: p.paymentMethod as WebnextPayment["paymentMethod"],
     referenceNumber: p.referenceNumber,
     status: p.status as WebnextPayment["status"],
+    approvalSnapshotIsLegacy: p.approvalSnapshotIsLegacy,
+    paidAfterApproval: p.paidAfterApproval,
+    balanceAfterApproval: p.balanceAfterApproval,
+    contractTotalAtApproval: p.contractTotalAtApproval,
   } as unknown as WebnextPayment;
 }
 
@@ -191,16 +156,14 @@ export function useDownloadReceipt(
     mutationFn: async ({ payment, lead }: { payment: Payment; lead: ReceiptLeadInfo | null }) => {
       if (!config) throw new Error("Receipt config not loaded yet");
       const receiptNumber = await ensureReceiptNumber(payment.id);
-      const paymentHistory = lead ? await fetchApprovedPaymentHistory(lead.id) : [];
+      const paymentHistory = await readReceiptApprovalHistory(requireSupabase(), payment, receiptNumber);
       const doc = buildReceiptPdf({
         clientName: payment.clientName ?? payment.leadName,
         payment: toWebnextPayment(payment),
         lead: lead ? toWebnextLead(lead) : null,
         receiptNumber,
         config,
-        paidAsOf: payment.approvalSnapshotIsLegacy ? null : payment.paidAfterApproval,
-        balanceAsOf: payment.approvalSnapshotIsLegacy ? null : payment.balanceAfterApproval,
-        contractTotalAsOf: payment.approvalSnapshotIsLegacy ? null : payment.contractTotalAtApproval,
+        ...receiptBalanceSnapshot(payment),
         issuerSignature: issuerSignature ?? null,
         issuerName: issuerName ?? null,
         paymentHistory,
@@ -224,16 +187,14 @@ export function useIssueReceiptLink(
       if (!config) throw new Error("Receipt config not loaded yet");
       const sb = requireSupabase();
       const receiptNumber = await ensureReceiptNumber(payment.id);
-      const paymentHistory = lead ? await fetchApprovedPaymentHistory(lead.id) : [];
+      const paymentHistory = await readReceiptApprovalHistory(requireSupabase(), payment, receiptNumber);
       const doc = buildReceiptPdf({
         clientName: payment.clientName ?? payment.leadName,
         payment: toWebnextPayment(payment),
         lead: lead ? toWebnextLead(lead) : null,
         receiptNumber,
         config,
-        paidAsOf: payment.approvalSnapshotIsLegacy ? null : payment.paidAfterApproval,
-        balanceAsOf: payment.approvalSnapshotIsLegacy ? null : payment.balanceAfterApproval,
-        contractTotalAsOf: payment.approvalSnapshotIsLegacy ? null : payment.contractTotalAtApproval,
+        ...receiptBalanceSnapshot(payment),
         issuerSignature: issuerSignature ?? null,
         issuerName: issuerName ?? null,
         paymentHistory,
@@ -242,7 +203,7 @@ export function useIssueReceiptLink(
       const path = `${payment.id}/receipt-${Date.now()}.pdf`;
       const { error: uploadError } = await sb.storage
         .from("payment-receipts")
-        .upload(path, blob, { contentType: "application/pdf", upsert: true });
+        .upload(path, blob, { contentType: "application/pdf", upsert: false });
       if (uploadError) throw uploadError;
       const { data, error } = await sb
         .from("receipt_share_links")
@@ -279,30 +240,15 @@ export function useDownloadEditorialReceipt(config: Config | undefined) {
         .eq("id", row.lead_id).maybeSingle();
       if (leadError || !leadRow || leadRow.id !== row.lead_id) throw new Error("The linked client could not be verified.");
 
-      // Pull the bounded, explicitly dated earlier history. Take one extra page
-      // if necessary to distinguish true completeness from a capped response.
-      const batchSize = 250;
-      const history: WebnextPayment[] = [];
-      for (let offset = 0; ; offset += batchSize) {
-        if (offset >= 5000) throw new Error("The receipt history is too large to verify in one download.");
-        const { data: batch, error } = await sb.from("payments")
-          .select("id,lead_id,status,amount,payment_date,payment_method,receipt_number")
-          .eq("lead_id", row.lead_id).eq("status", "approved").lt("payment_date", row.payment_date)
-          .order("payment_date").order("id").range(offset, offset + batchSize - 1);
-        if (error || !batch || batch.some(item => item.amount == null || !Number.isFinite(Number(item.amount)))) {
-          throw new Error("Earlier payments could not be verified. Please try again.");
-        }
-        for (const item of batch) history.push({
-          id: item.id, leadId: item.lead_id, status: "approved", agentKey: "",
-          amount: Number(item.amount), date: item.payment_date,
-          paymentMethod: item.payment_method as WebnextPayment["paymentMethod"],
-          receiptNumber: item.receipt_number,
-        } as WebnextPayment);
-        if (batch.length < batchSize) break;
-      }
-      const snapshot = (value: unknown): number | null =>
-        row.approval_snapshot_is_legacy !== false || value == null || !Number.isFinite(Number(value))
-          ? null : Number(value);
+      const approval = {
+        id: row.id,
+        leadId: row.lead_id,
+        approvalSnapshotIsLegacy: row.approval_snapshot_is_legacy,
+        paidAfterApproval: row.paid_after_approval == null ? null : Number(row.paid_after_approval),
+        balanceAfterApproval: row.balance_after_approval == null ? null : Number(row.balance_after_approval),
+        contractTotalAtApproval: row.contract_total_at_approval == null ? null : Number(row.contract_total_at_approval),
+      };
+      const history = await readReceiptApprovalHistory(sb, approval, row.receipt_number);
       async function asset(path: string): Promise<string> {
         const res = await fetch(path, { credentials: "same-origin" });
         if (!res.ok) throw new Error("Receipt A design assets did not load. Please try again.");
@@ -342,9 +288,7 @@ export function useDownloadEditorialReceipt(config: Config | undefined) {
           id: leadRow.id, clientNo: leadRow.client_no, plotType: leadRow.plot_type,
           noPlots: leadRow.no_plots == null ? null : Number(leadRow.no_plots), paymentPlan: leadRow.payment_plan,
         } as unknown as Lead,
-        paidAsOf: snapshot(row.paid_after_approval),
-        balanceAsOf: snapshot(row.balance_after_approval),
-        contractTotalAsOf: snapshot(row.contract_total_at_approval),
+        ...receiptBalanceSnapshot(approval),
         paymentHistory: history,
       }, { regular, bold });
       const { data: finalRow, error: finalError } = await sb.from("payments")

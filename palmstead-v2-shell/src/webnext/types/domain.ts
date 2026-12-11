@@ -2129,7 +2129,7 @@ export interface AllocationRequest {
   percentPaid: number | null;
   grandTotal: number | null;
   amtPaid: number | null;
-  status: "Pending" | "Awaiting Authorization" | "Allocated";
+  status: "Pending" | "Awaiting Authorization" | "Allocated" | "Cancelled";
   plotNumber: string | null;
   suggestedPlots: string | null;
   note: string | null;

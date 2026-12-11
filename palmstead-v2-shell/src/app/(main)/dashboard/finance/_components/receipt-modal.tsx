@@ -43,9 +43,8 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
   const waMessage = `Hi ${payment.leadName}, thank you for your payment of ${money(payment.amount)} towards your plot at Royal Palm Enclave.${shareUrl ? ` Your receipt: ${shareUrl}` : " It's saved to your Palmstead payment history."}`;
   const waHref = lead?.contact ? `https://wa.me/${waNumberFromPhone(lead.contact)}?text=${encodeURIComponent(waMessage)}` : null;
 
-  async function handleGetLink() {
-    const url = await issueLink.mutateAsync({ payment: payment as Payment, lead: lead ?? null });
-    setShareUrl(url);
+  function handleGetLink() {
+    issueLink.mutate({ payment: payment as Payment, lead: lead ?? null }, { onSuccess: setShareUrl });
   }
 
   async function handleCopy() {
@@ -74,6 +73,9 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
             {download.isPending ? <Loader2 className="animate-spin" /> : <Download data-icon="inline-start" />}
             Download receipt PDF
           </Button>
+          {download.isError && <p role="alert" className="text-destructive text-sm">
+            The receipt could not be downloaded. Please try again.
+          </p>}
 
           {payment.status === "approved" && payment.receiptNumber && (
             <Button variant="outline" onClick={() => editorial.mutate(payment)}
@@ -82,6 +84,9 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
               Download Receipt A copy
             </Button>
           )}
+          {issueLink.isError && <p role="alert" className="text-destructive text-sm">
+            The receipt link could not be created. Please try again.
+          </p>}
           {editorial.error && <p role="alert" className="text-destructive text-sm">
             {editorial.error instanceof Error ? editorial.error.message : "Receipt A could not be downloaded."}
           </p>}

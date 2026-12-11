@@ -40,11 +40,11 @@ import {
   PaymentProofAttachmentError,
   PAYMENT_METHODS,
   type Payment,
-  useEditClientPayment,
-  useVoidClientPayment,
+  useAllocationCorrectionOptions,
   useApprovePayment,
   useAttachClientPaymentProof,
   useDeclinePayment,
+  useEditClientPayment,
   useFlagPaymentCorrection,
   useHasPaymentsManage,
   useHasPaymentsLog,
@@ -55,6 +55,7 @@ import {
   usePendingApprovalQueue,
   useResubmitPayment,
   useReviewClientPaymentProof,
+  useVoidClientPayment,
 } from "./use-finance-payments";
 
 const STATUS_VARIANT: Record<Payment["status"], "outline" | "default" | "destructive" | "secondary"> = {
@@ -79,6 +80,7 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
   const [reference, setReference] = useState(payment.referenceNumber ?? "");
   const [note, setNote] = useState(payment.note ?? "");
   const [reason, setReason] = useState("");
+  const [allocationCorrection, setAllocationCorrection] = useState(false);
   const [error, setError] = useState("");
   const edit = useEditClientPayment();
   const voidPayment = useVoidClientPayment();
@@ -90,7 +92,7 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
         await edit.mutateAsync({ id: payment.id, amount: Number(amount), paymentDate,
           method, reference, note, reason });
       } else {
-        await voidPayment.mutateAsync({ id: payment.id, reason });
+        await voidPayment.mutateAsync({ id: payment.id, reason, allocationCorrection });
       }
       onClose();
     } catch (failure) {
@@ -134,6 +136,13 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
             <Textarea id="payment-correction-reason" value={reason}
               onChange={(event) => setReason(event.target.value)} minLength={8} maxLength={500}
               placeholder="Explain the mistake for the audit trail" /></div>
+          {mode === "void" && payment.status === "approved" && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={allocationCorrection} disabled={pending}
+                onChange={(event) => setAllocationCorrection(event.target.checked)} />
+              <span>Cancel the unassigned pending allocation for a payment correction. A linked replacement can raise a fresh request if it restores eligibility.</span>
+            </label>
+          )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
@@ -793,6 +802,13 @@ export function PaymentsPanel() {
   }, [payments]);
 
   const pendingQueue = useMemo(() => queue.data?.pages.flatMap((page) => page.rows) ?? [], [queue.data]);
+  const correctionLeadIds = useMemo(
+    () => Array.from(new Set(pendingQueue.map((payment) => payment.leadId).filter(Boolean))).sort(),
+    [pendingQueue],
+  );
+  const allocationOptions = useAllocationCorrectionOptions(manager && canManage ? profile.key : undefined, correctionLeadIds);
+  const [replacementFor, setReplacementFor] = useState<Record<string, string>>({});
+  const [approvalError, setApprovalError] = useState("");
   const queueFailed = queue.isError || !uniquePendingApprovalRows(pendingQueue);
   const queueUsable = permission.isSuccess && !permission.isPaused && queue.isSuccess && !queueFailed && !queue.isPaused && !queueRestarting;
   const canActOnQueue = queueUsable && !queue.isFetching && !permission.isFetching;
@@ -934,47 +950,83 @@ export function PaymentsPanel() {
             )}
             {queueUsable && pendingQueue.length === 0 && <p role="status">No pending payments were returned.</p>}
             {queueUsable && pendingQueue.length > 0 && <p role="status">{pendingQueue.length} pending payment{pendingQueue.length === 1 ? "" : "s"} shown.</p>}
-            {queueUsable && pendingQueue.map((p) => (
-              <fieldset
-                key={p.id}
-                aria-labelledby={`pending-name-${p.id} pending-id-${p.id}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
-              >
-                <div className="min-w-0">
-                  <div id={`pending-name-${p.id}`} className="font-medium">{p.leadName}</div>
-                  <div className="text-muted-foreground text-xs">
-                    {money(p.amount)} · {p.paymentMethod ?? "—"} · paid {p.paymentDate} · logged for {p.agentKey}
+            {queueUsable && approvalError && <p role="alert" className="text-sm text-destructive">{approvalError}</p>}
+            {queueUsable && allocationOptions.isError && (
+              <p role="alert" className="text-sm text-destructive">Payment correction links could not be checked.</p>
+            )}
+            {queueUsable && pendingQueue.map((p) => {
+              const options = allocationOptions.data?.filter((option) => option.lead_id === p.leadId) ?? [];
+              const replacementId = replacementFor[p.id] ?? "";
+              return (
+                <fieldset
+                  key={p.id}
+                  aria-labelledby={`pending-name-${p.id} pending-id-${p.id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
+                >
+                  <div className="min-w-0">
+                    <div id={`pending-name-${p.id}`} className="font-medium">{p.leadName}</div>
+                    <div className="text-muted-foreground text-xs">
+                      {money(p.amount)} · {p.paymentMethod ?? "—"} · paid {p.paymentDate} · logged for {p.agentKey}
+                    </div>
+                    <div className="text-xs">{p.receiptProofPath ? `Proof: ${p.proofReviewStatus.replace("_", " ")}` : "Proof missing — approval blocked"}</div>
+                    <div id={`pending-id-${p.id}`} className="break-all text-muted-foreground text-xs">Payment ID: {p.id}{!p.createdAt && " · Entry time not recorded"}</div>
+                    {(options.length > 0 || replacementId) && (
+                      <label className="mt-2 grid gap-1 text-xs">
+                        Original payment for this correction
+                        <select className="rounded-md border bg-background p-1" value={replacementId}
+                          disabled={approve.isPending}
+                          onChange={(event) => setReplacementFor((current) => ({ ...current, [p.id]: event.target.value }))}>
+                          <option value="">No correction link</option>
+                          {replacementId && !options.some((option) => option.payment_id === replacementId) && (
+                            <option value={replacementId}>Previously selected payment is unavailable</option>
+                          )}
+                          {options.map((option) => (
+                            <option key={option.payment_id} value={option.payment_id}>
+                              {option.payment_date} · {money(Number(option.amount))} · {option.payment_id.slice(0, 8)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
-                  <div className="text-xs">{p.receiptProofPath ? `Proof: ${p.proofReviewStatus.replace("_", " ")}` : "Proof missing — approval blocked"}</div>
-                  <div id={`pending-id-${p.id}`} className="break-all text-muted-foreground text-xs">Payment ID: {p.id}{!p.createdAt && " · Entry time not recorded"}</div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setEvidencePayment(p)}>Inspect proof</Button>
-                  <Button
-                    size="sm"
-                    onClick={async (event) => {
-                      if (!canActOnQueue || approve.isPending) return;
-                      const trigger = event.currentTarget;
-                      const snapshot = await approve.mutateAsync(p.id);
-                      receiptTrigger.current = trigger;
-                      setReceiptPayment({ ...p, status: "approved", ...snapshot });
-                    }}
-                    disabled={approve.isPending || !canActOnQueue || p.proofReviewStatus !== "matched"}
-                  >
-                    {approve.isPending ? <Loader2 className="animate-spin" /> : <Check data-icon="inline-start" />}
-                    Approve
-                  </Button>
-                  <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!canActOnQueue} data-finance-review-trigger={`flag:${p.id}`} onClick={(event) => openReview("flag", p, event.currentTarget)}>
-                    <AlertTriangle data-icon="inline-start" />
-                    Needs correction
-                  </Button>
-                  <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!canActOnQueue} data-finance-review-trigger={`decline:${p.id}`} onClick={(event) => openReview("decline", p, event.currentTarget)}>
-                    <X data-icon="inline-start" />
-                    Decline
-                  </Button>
-                </div>
-              </fieldset>
-            ))}
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setEvidencePayment(p)}>Inspect proof</Button>
+                    <Button
+                      size="sm"
+                      onClick={async (event) => {
+                        if (!canActOnQueue || approve.isPending) return;
+                        const trigger = event.currentTarget;
+                        setApprovalError("");
+                        try {
+                          const snapshot = await approve.mutateAsync(replacementId
+                            ? { paymentId: p.id, voidedPaymentId: replacementId } : p.id);
+                          receiptTrigger.current = trigger;
+                          setReceiptPayment({ ...p, status: "approved", ...snapshot });
+                        } catch (failure) {
+                          setApprovalError(
+                            failure instanceof Error ? failure.message : "The payment could not be approved.",
+                          );
+                        }
+                      }}
+                      disabled={approve.isPending || !canActOnQueue || p.proofReviewStatus !== "matched"
+                        || Boolean(replacementId && (allocationOptions.isFetching || allocationOptions.isError
+                          || !options.some((option) => option.payment_id === replacementId)))}
+                    >
+                      {approve.isPending ? <Loader2 className="animate-spin" /> : <Check data-icon="inline-start" />}
+                      Approve
+                    </Button>
+                    <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!canActOnQueue} data-finance-review-trigger={`flag:${p.id}`} onClick={(event) => openReview("flag", p, event.currentTarget)}>
+                      <AlertTriangle data-icon="inline-start" />
+                      Needs correction
+                    </Button>
+                    <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!canActOnQueue} data-finance-review-trigger={`decline:${p.id}`} onClick={(event) => openReview("decline", p, event.currentTarget)}>
+                      <X data-icon="inline-start" />
+                      Decline
+                    </Button>
+                  </div>
+                </fieldset>
+              );
+            })}
             {queueUsable && queue.hasNextPage && (
               <Button
                 ref={queueMoreButton}

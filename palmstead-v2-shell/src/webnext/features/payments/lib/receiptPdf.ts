@@ -82,12 +82,8 @@ export interface BuildReceiptParams {
   contractTotalAsOf?: number | null;
   issuerSignature?: string | null;
   issuerName?: string | null;
-  // Real itemized payment history for this lead (ds.payments.listForLead),
-  // sorted oldest-first by the caller or here -- rendered as a new table
-  // below the balance summary so the client can see every previous
-  // payment with its own date, not just the current balance (Phase E,
-  // docs/plans/43 §4.3).
-  paymentHistory?: Payment[];
+  // Immutable history captured with the approval, or null if unavailable.
+  paymentHistory?: Payment[] | null;
 }
 
 export function buildReceiptPdf({
@@ -189,7 +185,7 @@ export function buildReceiptPdf({
   doc.text("TRANSACTION REF.", tblX[2] + 3, y + 5.3);
   doc.text("AMOUNT", tblX[3] + tblW[3] - 3, y + 5.3, { align: "right" });
   y += 8;
-  const grand = contractTotalAsOf === undefined ? (lead?.grandTotal ?? 0) : (contractTotalAsOf ?? 0);
+  const grand = contractTotalAsOf ?? 0;
   const desc = lead ? `Installment toward ${lead.plotType ?? "plot"} — ${siteName}` : "Payment received";
   const reference = payment.referenceNumber?.trim() || "Not provided";
   doc.setDrawColor(...LINE);
@@ -205,15 +201,15 @@ export function buildReceiptPdf({
   doc.text(ghs(payment.amount), tblX[3] + tblW[3] - 3, y + 6.8, { align: "right" });
   y += 11 + 4;
 
-  const hasBalanceSnapshot = Boolean(lead) && paidAsOf !== null && balanceAsOf !== null && contractTotalAsOf !== null;
-  const paid = paidAsOf === undefined ? (lead?.amtPaid ?? 0) : (paidAsOf ?? 0);
-  const bal = balanceAsOf === undefined ? Math.max(grand - paid, 0) : (balanceAsOf ?? 0);
-  if (lead && hasBalanceSnapshot) {
+  const hasBalanceSnapshot = paidAsOf != null && balanceAsOf != null && contractTotalAsOf != null;
+  const paid = paidAsOf ?? 0;
+  const bal = balanceAsOf ?? 0;
+  if (hasBalanceSnapshot) {
     const boxX = tblX[2];
     const totRows: [string, string, boolean][] = [
       ["Total contract price", ghs(grand), false],
-      ["Paid to date", ghs(paid), false],
-      [bal <= 0 ? "Status" : "Balance remaining", bal <= 0 ? "PAID IN FULL" : ghs(bal), true],
+      ["Paid at approval", ghs(paid), false],
+      [bal <= 0 ? "Status" : "Balance at approval", bal <= 0 ? "PAID IN FULL" : ghs(bal), true],
     ];
     totRows.forEach((row, i) => {
       const ry = y + i * 7.8;
@@ -233,7 +229,11 @@ export function buildReceiptPdf({
     });
     y += 3 * 7.8 + 8;
   } else {
-    y += 8;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...GRAY);
+    doc.text("Balances at approval could not be verified.", L, y);
+    y += 10;
   }
 
   doc.setFont("helvetica", "bold");
@@ -247,7 +247,7 @@ export function buildReceiptPdf({
   y += 8;
   const balNow = bal;
   let receiptStatus = "PAYMENT APPROVED";
-  if (lead && hasBalanceSnapshot) receiptStatus = balNow <= 0 ? "PAID IN FULL" : "PARTIAL PAYMENT";
+  if (hasBalanceSnapshot) receiptStatus = balNow <= 0 ? "PAID IN FULL" : "PARTIAL PAYMENT";
   const payRows: [string, string][] = [
     ["Payment Method", payment.paymentMethod ?? "—"],
     ["Transaction Ref.", reference],
@@ -281,60 +281,71 @@ export function buildReceiptPdf({
   });
   y = Math.max(y + 4 * rowH, ny) + 6;
 
-  const approvedHistory = (paymentHistory ?? []).filter((p) => p.status === "approved" || p.status === undefined);
-  if (approvedHistory.length > 0) {
-    const sorted = [...approvedHistory].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const history = paymentHistory ?? [];
+  const footerLimit = pageH - 30;
+  function startHistoryPage() {
+    doc.addPage();
+    doc.setFillColor(...PAPER);
+    doc.rect(0, 0, pageW, pageH, "F");
+    y = 20;
+  }
+  if (history.length) {
     const headerH = 7;
     const rowStep = 6.4;
-    const neededH = headerH + sorted.length * rowStep + 12;
-    if (y + neededH > pageH - 20) {
-      doc.addPage();
-      doc.setFillColor(...PAPER);
-      doc.rect(0, 0, pageW, pageH, "F");
-      doc.setTextColor(...DARK);
-      y = 20;
-    }
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(...INK);
-    doc.text("PAYMENT HISTORY", L, y);
-    doc.setDrawColor(...GOLD);
-    doc.line(L, y + 1.5, L + 16, y + 1.5);
-    y += 6;
     const hX = [L, L + 32, L + 112, L + 150];
-    const hW = [32, 80, 38, 28];
-    doc.setFillColor(...INK);
-    doc.rect(L, y, R - L, headerH, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(255, 255, 255);
-    doc.text("DATE", hX[0] + 3, y + 4.8);
-    doc.text("METHOD / REFERENCE", hX[1] + 3, y + 4.8);
-    doc.text("RECEIPT NO.", hX[2] + 3, y + 4.8);
-    doc.text("AMOUNT", hX[3] + hW[3] - 3, y + 4.8, { align: "right" });
-    y += headerH;
-    sorted.forEach((p, i) => {
-      const rowY = y + i * rowStep + 4.4;
+    function historyHeader(continued: boolean) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10);
+      doc.setTextColor(...INK);
+      doc.text(continued ? "PAYMENT HISTORY AT APPROVAL (CONTINUED)" : "PAYMENT HISTORY AT APPROVAL", L, y);
+      doc.setDrawColor(...GOLD);
+      doc.line(L, y + 1.5, L + 16, y + 1.5);
+      y += 6;
+      doc.setFillColor(...INK);
+      doc.rect(L, y, R - L, headerH, "F");
+      doc.setFontSize(7);
+      doc.setTextColor(255, 255, 255);
+      doc.text("DATE", hX[0] + 3, y + 4.8);
+      doc.text("METHOD / REFERENCE", hX[1] + 3, y + 4.8);
+      doc.text("RECEIPT NO.", hX[2] + 3, y + 4.8);
+      doc.text("AMOUNT", R - 3, y + 4.8, { align: "right" });
+      y += headerH;
+    }
+    if (y + 6 + headerH + rowStep > footerLimit) startHistoryPage();
+    historyHeader(false);
+    history.forEach((p, i) => {
+      if (y + rowStep > footerLimit) {
+        startHistoryPage();
+        historyHeader(true);
+      }
       if (i % 2 === 1) {
         doc.setFillColor(243, 245, 247);
-        doc.rect(L, y + i * rowStep, R - L, rowStep, "F");
+        doc.rect(L, y, R - L, rowStep, "F");
       }
+      const rowY = y + 4.4;
       const pDate = p.date ? new Date(`${p.date}T00:00:00`).toLocaleDateString("en-GB") : "—";
-      const isCurrent = p.id === payment.id;
-      doc.setFont("helvetica", isCurrent ? "bold" : "normal");
+      doc.setFont("helvetica", p.id === payment.id ? "bold" : "normal");
       doc.setFontSize(7.6);
       doc.setTextColor(...DARK);
       doc.text(pDate, hX[0] + 3, rowY);
       doc.text(
-        fitText(doc, `${p.paymentMethod ?? "—"}${p.referenceNumber ? ` · ${p.referenceNumber}` : ""}`, hW[1] - 6),
+        fitText(doc, `${p.paymentMethod ?? "—"}${p.referenceNumber ? ` · ${p.referenceNumber}` : ""}`, 74),
         hX[1] + 3,
         rowY,
       );
-      doc.text(fitText(doc, p.receiptNumber ?? "—", hW[2] - 6), hX[2] + 3, rowY);
+      doc.text(fitText(doc, p.receiptNumber ?? "—", 32), hX[2] + 3, rowY);
       doc.setFont("helvetica", "bold");
-      doc.text(ghs(p.amount), hX[3] + hW[3] - 3, rowY, { align: "right" });
+      doc.text(ghs(p.amount), R - 3, rowY, { align: "right" });
+      y += rowStep;
     });
-    y += sorted.length * rowStep + 6;
+    y += 6;
+  } else {
+    if (y + 7 > footerLimit) startHistoryPage();
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...GRAY);
+    doc.text("Payment history at approval is unavailable.", L, y);
+    y += 7;
   }
 
   if (issuerSignature) pdfStampSignature(doc, L, y - 2, 40, 14, issuerSignature);
