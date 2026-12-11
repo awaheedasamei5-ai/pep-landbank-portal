@@ -16,6 +16,7 @@ import { useReferenceCollections } from "../use-reference-collections";
 import { describeHomeCollectionChange } from "../reference-period";
 import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
+import { HomeCompanyNews } from "../home-company-news";
 import { BannerOverview } from "../banner-overview";
 import { PageHeader } from "./page-header";
 import { StatCard, type HomeStat } from "./stat-card";
@@ -135,6 +136,7 @@ export function OrbynHome() {
       <PageHeader title={`Welcome back, ${first} 👋`} description="Your pipeline, approved collections and upcoming work.">
         <ReferencePeriodPicker/>
       </PageHeader>
+      <HomeCompanyNews/>
       <OverviewStats manager={manager}/>
       <div className="grid gap-4 lg:grid-cols-3">
         <RevenuePanel/>

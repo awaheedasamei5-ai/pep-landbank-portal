@@ -15,7 +15,7 @@ export function AnnouncementsBell() {
   const unread=useAnnouncementBadge(canView ? profile?.key : undefined,profile?.role);
   if(!canView)return null;
   return <Button asChild variant="ghost" size="icon" className="relative">
-    <Link href="/dashboard/announcements" aria-label={unread ? `Announcements, ${unread} unread` : "Announcements"}>
+    <Link href="/dashboard/announcements" aria-label={unread ? `Company News, ${unread} unread` : "Company News"}>
       <Bell aria-hidden="true" />
       {unread!==undefined && unread>0 && <span aria-hidden="true" className="-top-0.5 -right-0.5 absolute flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] text-destructive-foreground">
         {unread>9 ? "9+" : unread}

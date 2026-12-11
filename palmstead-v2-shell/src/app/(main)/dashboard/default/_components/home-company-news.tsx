@@ -1,0 +1,86 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
+import { CompanyNewsDiscussion } from "@/components/company-news-discussion";
+import { CompanyNewsVideoPlayer } from "@/components/company-news-video-player";
+import { CompanyNewsFeature, type FeaturedArticle } from "@/components/company-news-feature";
+import { Button } from "@/components/ui/button";
+import { requireSupabase } from "@/lib/supabase.client";
+import { useAuthStore } from "@/stores/auth/auth-store";
+import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
+
+const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+const safeLegacy = /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/;
+const jpeg = /^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/;
+const image = (limit:number)=>z.object({src:z.string().max(limit).regex(jpeg),alt:z.string().min(1).max(180)});
+const briefSchema = z.object({
+  server_now: timestamp,
+  items: z.array(z.object({
+    id: z.string().uuid(), headline: z.string(), summary: z.string().max(240).nullable(),
+    category: z.string(), published_at: timestamp, expires_at: timestamp.nullable(),
+    thumbnail:image(56_024).nullish(), has_video:z.boolean().optional(),
+  })).max(3),
+});
+const detailSchema = z.object({ body: z.string().max(10000), artwork:image(666_692).nullish(), has_video:z.boolean().optional(), legacy_artwork: z.string().max(1_500_000).regex(safeLegacy).nullable() }).nullable();
+const displayCategory: Record<string,string> = {urgent:"Urgent notice",general:"General update",policy:"Policy",event:"Team event",closure:"Office closure",celebrate:"Celebration",newjoiner:"New joiner",meeting:"Meeting",it:"Systems update",ooo:"Out of office"};
+
+function CompanyNewsReader({ id, profileKey }: {id: string; profileKey: string}) {
+  const q = useQuery({
+    queryKey:["announcements","home-reader",profileKey,id],
+    queryFn:async ({signal}) => {
+      const { data,error } = await requireSupabase().rpc("get_company_news_story",{p_id:id}).abortSignal(signal);
+      if(error) throw error;
+      return detailSchema.parse(data);
+    },
+    retry:false, staleTime:0, gcTime:0, refetchOnMount:"always",
+  });
+  const [imageFailed,setImageFailed] = useState(false);
+  if(q.isPending || q.isFetching) return <p role="status">Loading story…</p>;
+  if(q.isError || q.isPaused) return <div className="grid gap-2" role="alert">
+    <p>Could not load this story.</p><Button className="w-fit" variant="outline" onClick={()=>void q.refetch()} disabled={q.isPaused}>Retry story</Button>
+  </div>;
+  if(!q.data) return <p role="status">This story is no longer available.</p>;
+  const artwork=q.data.artwork ?? (q.data.legacy_artwork?{src:q.data.legacy_artwork,alt:"Artwork accompanying this story"}:null);
+  return <>
+    {artwork&&!imageFailed&&<img src={artwork.src} alt={artwork.alt} className="mx-auto max-h-[65dvh] w-full rounded-lg bg-muted object-contain" onError={()=>setImageFailed(true)} />}
+    {q.data.has_video&&<CompanyNewsVideoPlayer id={id} poster={artwork?.src}/>}
+    <p className="max-w-[65ch] whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">{q.data.body}</p>
+    <CompanyNewsDiscussion id={id}/>
+  </>;
+}
+
+export function HomeCompanyNews(){
+  const profile=useAuthStore(s=>s.profile);
+  const access=useNavigationAccess(profile?.active ? profile.key : undefined,profile?.role==="manager");
+  const permitted=profile?.active===true && (profile.role==="manager" || (access.isSuccess&&!access.isPaused&&access.data?.["announcements.view"]===true));
+  const [revision,setRevision]=useState(0);
+  const home=useQuery({
+    queryKey:["announcements","home",profile?.key,profile?.role],
+    enabled:permitted,
+    queryFn:async ({signal})=>{
+      const {data,error}=await requireSupabase().rpc("get_company_news_home").abortSignal(signal);
+      if(error)throw error;
+      return { ...briefSchema.parse(data), receivedAt:Date.now() };
+    },
+    retry:false,staleTime:0,refetchInterval:25_000,refetchIntervalInBackground:false,refetchOnWindowFocus:"always",
+  });
+  const brief=home.isSuccess&&!home.isPaused&&permitted?home.data:undefined;
+  const serverNow=brief ? Date.parse(brief.server_now)+Math.max(0,Date.now()-brief.receivedAt) : 0;
+  const expires=brief?.items.reduce((soonest,row)=>row.expires_at && Date.parse(row.expires_at)>serverNow ? Math.min(soonest,Date.parse(row.expires_at)) : soonest,Infinity);
+  const refresh=home.refetch;
+  useEffect(()=>{
+    if(expires===undefined||!Number.isFinite(expires))return;
+    const id=window.setTimeout(()=>{setRevision(n=>n+1);void refresh();},Math.min(2_147_483_647,Math.max(1,expires-serverNow+10)));
+    return ()=>window.clearTimeout(id);
+  },[expires,serverNow,refresh,revision]);
+  if(!brief||!profile?.key)return null;
+  const posts:FeaturedArticle[]=brief.items.filter((row)=>!row.expires_at||Date.parse(row.expires_at)>serverNow).map((row)=>({
+    id:row.id,headline:row.headline,summary:row.summary??"",category:displayCategory[row.category]??"Company update",
+    publishedAt:row.published_at,urgent:row.category==="urgent",hasVideo:row.has_video,
+    artwork:row.thumbnail?{thumbnail:row.thumbnail.src,alt:row.thumbnail.alt}:undefined,
+  }));
+  const profileKey=profile.key;
+  return <CompanyNewsFeature key={profileKey} posts={posts} renderReader={(post)=><CompanyNewsReader id={post.id} profileKey={profileKey}/>}/>;
+}

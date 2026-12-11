@@ -101,7 +101,7 @@ const appNames: Record<string, string> = {
   notes: "Notes",
   banners: "Banner tracking",
   "site-visit-authorization": "Site visit authorization",
-  announcements: "Announcements",
+  announcements: "Company News",
   chat: "Chat",
 };
 const home = "/dashboard/default";

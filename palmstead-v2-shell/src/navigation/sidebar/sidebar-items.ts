@@ -245,7 +245,7 @@ export const sidebarItems: NavGroup[] = [
 		items: [
 			{
 				id: "announcements",
-				title: "Announcements",
+				title: "Company News",
 				url: "/dashboard/announcements",
 				icon: Megaphone,
 			},

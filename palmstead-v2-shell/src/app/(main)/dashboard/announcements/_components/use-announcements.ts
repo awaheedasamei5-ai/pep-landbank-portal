@@ -2,6 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { NEWS_VIDEO_BUCKET } from "@/lib/company-news-video";
+import { useAuthStore } from "@/stores/auth/auth-store";
+import type { CompanyNewsImage } from "@/lib/company-news-image";
 import { requireSupabase } from "@/lib/supabase.client";
 
 // Real Announcements (OSS item 2, B.2). V1 logic is the primary spec here
@@ -35,6 +38,8 @@ export interface Announcement {
   body: string;
   category: string;
   imageB64: string | null;
+  hasPrivateImage: boolean;
+  hasVideo: boolean;
   active: boolean;
   createdBy: string;
   createdAt: string;
@@ -43,38 +48,24 @@ export interface Announcement {
   expiresAt: string | null;
   isRead: boolean;
   readCount: number;
-  commentCount: number;
-}
-
-export interface AnnouncementComment {
-  id: string;
-  authorKey: string;
-  authorName: string;
-  body: string;
-  createdAt: string;
 }
 
 async function fetchAnnouncements(staffKey: string | undefined): Promise<Announcement[]> {
   const sb = requireSupabase();
-  const [annRes, readsRes, commentsRes] = await Promise.all([
-    sb.from("announcements").select("id,title,body,category,image_b64,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
+  const [annRes, readsRes] = await Promise.all([
+    sb.from("announcements").select("id,title,body,category,image_b64,company_news_image_attached,company_news_video_attached,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
     sb.from("announcement_reads").select("announcement_id,staff_key"),
-    sb.from("announcement_comments").select("announcement_id"),
   ]);
   if (annRes.error) throw annRes.error;
   if (readsRes.error) throw readsRes.error;
-  if (commentsRes.error) throw commentsRes.error;
 
   const reads = (readsRes.data ?? []) as { announcement_id: string; staff_key: string }[];
-  const comments = (commentsRes.data ?? []) as { announcement_id: string }[];
   const readCountByAnn = new Map<string, number>();
   const myReads = new Set<string>();
   for (const r of reads) {
     readCountByAnn.set(r.announcement_id, (readCountByAnn.get(r.announcement_id) ?? 0) + 1);
     if (r.staff_key === staffKey) myReads.add(r.announcement_id);
   }
-  const commentCountByAnn = new Map<string, number>();
-  for (const c of comments) commentCountByAnn.set(c.announcement_id, (commentCountByAnn.get(c.announcement_id) ?? 0) + 1);
 
   type Raw = {
     id: string;
@@ -82,6 +73,8 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
     body: string;
     category: string;
     image_b64: string | null;
+    company_news_image_attached: boolean;
+    company_news_video_attached: boolean;
     active: boolean;
     created_by: string;
     created_at: string;
@@ -95,6 +88,8 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
       body: a.body,
       category: a.category,
       imageB64: a.image_b64,
+      hasPrivateImage: a.company_news_image_attached===true,
+      hasVideo: a.company_news_video_attached===true,
       active: a.active,
       createdBy: a.created_by,
       createdAt: a.created_at,
@@ -103,7 +98,6 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
       expiresAt: a.expires_at,
       isRead: myReads.has(a.id),
       readCount: readCountByAnn.get(a.id) ?? 0,
-      commentCount: commentCountByAnn.get(a.id) ?? 0,
     }));
 }
 
@@ -127,17 +121,34 @@ export function useMarkAnnouncementRead(staffKey: string | undefined) {
 export function useCreateAnnouncement(staffKey: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { title: string; body: string; category: AnnouncementCategory; audience: AnnouncementAudience; publishAt: string; expiresAt: string | null }) => {
+    mutationFn: async (data: { requestId: string; title: string; body: string; category: AnnouncementCategory; audience: AnnouncementAudience; publishAt: string; expiresAt: string | null; featureOnHome: boolean; homeSummary: string | null; artwork?: CompanyNewsImage; video?: {file: File; objectId: string; transcript: string} }) => {
       const sb = requireSupabase();
-      const { error } = await sb.from("announcements").insert({
-        title: data.title,
-        body: data.body,
-        category: data.category,
-        audience: data.audience,
-        publish_at: data.publishAt,
-        expires_at: data.expiresAt,
-        active: true,
-        created_by: staffKey,
+      if(data.video){
+        const profile=useAuthStore.getState().profile;
+        const {data:auth,error:authError}=await sb.auth.getUser();
+        if(authError||!profile?.active||profile.role!=="manager"||profile.key!==staffKey||useAuthStore.getState().profile?.key!==staffKey||!auth.user?.id)throw Error("Sign in again to publish video");
+        const object=auth.user.id+"/"+data.video.objectId+".mp4";
+        const upload=await sb.storage.from(NEWS_VIDEO_BUCKET).upload(object,data.video.file,{contentType:"video/mp4",upsert:false,cacheControl:"0"});
+        const code=upload.error && "statusCode" in upload.error ? String(upload.error.statusCode) : "";
+        if(upload.error&&code!=="409")throw upload.error;
+        if(useAuthStore.getState().profile?.key!==staffKey)throw Error("Sign-in changed");
+        const {error}=await sb.rpc("publish_company_news_video",{
+          p_title:data.title,p_body:data.body,p_category:data.category,p_audience:data.audience,
+          p_publish_at:data.publishAt,p_expires_at:data.expiresAt,p_feature:data.featureOnHome,
+          p_summary:data.homeSummary,p_object:object,p_transcript:data.video.transcript,
+          p_alt:data.artwork?.alt??null,p_full:data.artwork?.full??null,p_thumb:data.artwork?.thumbnail??null,
+        });
+        if(error)throw error;
+        return;
+      }
+      const profile = useAuthStore.getState().profile;
+      if (!profile?.active || profile.role !== "manager" || profile.key !== staffKey) throw Error("Sign-in changed");
+      const { error } = await sb.rpc("publish_company_news", {
+        p_request_id: data.requestId,
+        p_title: data.title, p_body: data.body, p_category: data.category, p_audience: data.audience,
+        p_publish_at: data.publishAt, p_expires_at: data.expiresAt, p_feature: data.featureOnHome,
+        p_summary: data.homeSummary, p_alt: data.artwork?.alt ?? null,
+        p_full: data.artwork?.full ?? null, p_thumb: data.artwork?.thumbnail ?? null,
       });
       if (error) throw error;
     },
@@ -156,27 +167,3 @@ export function useRetractAnnouncement() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
   });
 }
-
-async function fetchComments(announcementId: string): Promise<AnnouncementComment[]> {
-  const sb = requireSupabase();
-  const { data, error } = await sb.from("announcement_comments").select("id,author_key,author_name,body,created_at").eq("announcement_id", announcementId).order("created_at");
-  if (error) throw error;
-  return (data ?? []).map((c) => ({ id: c.id, authorKey: c.author_key, authorName: c.author_name, body: c.body, createdAt: c.created_at }));
-}
-
-export function useAnnouncementComments(announcementId: string | null) {
-  return useQuery({ queryKey: ["announcementComments", announcementId], queryFn: () => fetchComments(announcementId as string), enabled: Boolean(announcementId) });
-}
-
-export function usePostComment(announcementId: string | null) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ body, authorKey, authorName }: { body: string; authorKey: string; authorName: string }) => {
-      const sb = requireSupabase();
-      const { error } = await sb.from("announcement_comments").insert({ announcement_id: announcementId, author_key: authorKey, author_name: authorName, body });
-      if (error) throw error;
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["announcementComments", announcementId] }),
-  });
-}
-
