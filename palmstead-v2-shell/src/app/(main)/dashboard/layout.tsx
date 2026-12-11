@@ -20,6 +20,7 @@ import { CallProvider } from "./_components/call-provider";
 import { MobileDock } from "./_components/mobile-dock";
 import mobileShell from "./_components/mobile-shell.module.css";
 import { NavigationProgress } from "./_components/navigation-progress";
+import { OperationsReminderCue } from "./_components/operations-reminder-cue";
 import { PageTransition } from "./_components/page-transition";
 import { PortalNavigationProvider } from "./_components/portal-navigation";
 import { RealtimeBridge } from "./_components/realtime-bridge";
@@ -85,6 +86,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
               </div>
             </div>
           </header>
+          <OperationsReminderCue />
           {/* Pages can set data-content-padding="false" to render full-bleed app layouts. */}
           <div
             className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-4 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0"
