@@ -38,18 +38,22 @@ function CompanyNewsReader({ id, profileKey }: {id: string; profileKey: string})
     retry:false, staleTime:0, gcTime:0, refetchOnMount:"always",
   });
   const [imageFailed,setImageFailed] = useState(false);
-  if(q.isPending || q.isFetching) return <p role="status">Loading story…</p>;
-  if(q.isError || q.isPaused) return <div className="grid gap-2" role="alert">
-    <p>Could not load this story.</p><Button className="w-fit" variant="outline" onClick={()=>void q.refetch()} disabled={q.isPaused}>Retry story</Button>
-  </div>;
-  if(!q.data) return <p role="status">This story is no longer available.</p>;
+  const unavailable=q.isError||q.isPaused;
+  const failure=unavailable?<div className="grid gap-2" role="alert">
+    <p>Could not load this story.</p><Button className="w-fit" variant="outline" onClick={()=>void q.refetch()} disabled={q.isPaused||q.isFetching}>Retry story</Button>
+  </div>:null;
+  if(q.data===undefined)return failure??<p role="status">Loading story…</p>;
+  if(q.data===null)return failure??<p role="status">This story is no longer available.</p>;
   const artwork=q.data.artwork ?? (q.data.legacy_artwork?{src:q.data.legacy_artwork,alt:"Artwork accompanying this story"}:null);
   return <>
-    {artwork&&!imageFailed&&<img src={artwork.src} alt={artwork.alt} className="mx-auto max-h-[74dvh] w-full rounded-lg bg-muted object-contain" onError={()=>setImageFailed(true)} />}
-    {q.data.has_video&&<CompanyNewsVideoPlayer id={id} poster={artwork?.src}/>}
-    <p className="max-w-[65ch] whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">{q.data.body}</p>
-    {q.data.has_pdf&&<CompanyNewsPdf id={id}/>}
-    <CompanyNewsDiscussion id={id}/>
+    {failure}
+    <div className="space-y-3" hidden={unavailable}>
+      {artwork&&!imageFailed&&<img src={artwork.src} alt={artwork.alt} className="mx-auto max-h-[74dvh] w-full rounded-lg bg-muted object-contain" onError={()=>setImageFailed(true)} />}
+      {q.data.has_video&&<CompanyNewsVideoPlayer id={id} poster={artwork?.src}/>}
+      <p className="max-w-[65ch] whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">{q.data.body}</p>
+      {q.data.has_pdf&&<CompanyNewsPdf id={id}/>}
+      <CompanyNewsDiscussion id={id}/>
+    </div>
   </>;
 }
 

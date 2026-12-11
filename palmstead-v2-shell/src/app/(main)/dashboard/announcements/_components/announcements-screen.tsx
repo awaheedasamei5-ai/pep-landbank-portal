@@ -520,23 +520,18 @@ export function AnnouncementsScreen() {
         </Card>
       )}
 
-      {unread.length > 0 && (
-        <div className="mb-6 grid gap-3">
-          <h2 className="font-semibold text-sm text-muted-foreground">Unread</h2>
-          {unread.map((a) => (
-            <AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now} />
-          ))}
+      {(unread.length>0||read.length>0)&&(
+        <div key={JSON.stringify([profile?.key,profile?.role,profile?.active])} className="grid gap-3">
+          {/* Keep each open story mounted when its read status moves it to Archive. */}
+          {[
+            ...(unread.length?[<h2 key="unread-heading" className="font-semibold text-sm text-muted-foreground">Unread</h2>]:[]),
+            ...unread.map(a=><AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now}/>),
+            ...(read.length?[<h2 key="archive-heading" className={`${unread.length?"mt-3 ":""}font-semibold text-sm text-muted-foreground`}>Archive</h2>]:[]),
+            ...read.map(a=><AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now}/>),
+          ]}
         </div>
       )}
 
-      {read.length > 0 && (
-        <div className="grid gap-3">
-          <h2 className="font-semibold text-sm text-muted-foreground">Archive</h2>
-          {read.map((a) => (
-            <AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now} />
-          ))}
-        </div>
-      )}
       {isManager && scheduled.length > 0 && (
         <div className="mt-6 grid gap-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground"><CalendarClock className="size-4" /> Scheduled</h2>
