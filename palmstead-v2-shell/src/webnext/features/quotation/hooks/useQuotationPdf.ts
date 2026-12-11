@@ -1,5 +1,6 @@
 "use client";
 
+import { assertNewQuotationReconciles } from "../lib/quotationExportCheck";
 import { useMutation } from '@tanstack/react-query';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
@@ -89,18 +90,20 @@ export function useDownloadQuotationPdf() {
   const logDownload = useLogDownload();
   return useMutation({
     mutationFn: async ({ totals, noPlots, plotType, plan, client, config }: { totals: QuotationTotals; noPlots: number; plotType: PlotType; plan: string; client: QuotationClientInfo; config: Config }) => {
+      assertNewQuotationReconciles(totals);
       // Real user ask: a Template Settings logo upload that "would
       // replace the current logo" -- config.quoteLogoImage is already a
       // full data URI once uploaded (see useUploadQuoteLogo), so it needs
       // no async load; only the real bundled default does.
-      const [{ buildQuotationPdf, quotationFilename }, logo] = await Promise.all([
+      const [{ buildStandardQuotationPricingPdf }, { quotationFilename }, logo] = await Promise.all([
+        import('../lib/standardQuotationPricingPdf'),
         import('../lib/quotationPdf'),
         config.quoteLogoImage || loadImageAsDataUri('/trulander-logo.png').catch(() => null),
       ]);
       // noPlots is a full-plot-equivalent count -- buildQuotationPdf needs
       // qty of the SELECTED type instead (see its own comment).
       const qtyOfType = (noPlots || 1) / pricingFor(config, plotType).eq;
-      const doc = buildQuotationPdf(totals, qtyOfType, client, config, logo, profile?.name ?? '', profile?.signatureData ?? null);
+      const doc = buildStandardQuotationPricingPdf(totals, qtyOfType, client, config, logo, profile?.name ?? '', profile?.signatureData ?? null, { plotType });
       const filename = quotationFilename(client.name);
       doc.save(filename);
       logDownload(filename, 'pdf', doc.output('datauristring'));

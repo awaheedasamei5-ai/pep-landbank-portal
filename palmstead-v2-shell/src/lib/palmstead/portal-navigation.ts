@@ -56,6 +56,7 @@ export const portalRoutePatterns = [
   "/dashboard/plots/[id]",
   "/dashboard/plots/reconciliation",
   "/dashboard/quotation",
+  "/dashboard/quotation/builder",
   "/dashboard/quotation/technical",
   "/dashboard/referrals",
   "/dashboard/referrals/new",

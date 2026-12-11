@@ -26,15 +26,14 @@ import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { previewGrandTotal } from '../../pipeline/lib/pipelineLogic';
+import { ESTATES, VISIT_DESTINATIONS } from '../../../shared/lib/estates';
 import type { SiteVisit, PlotType } from '../../../types/domain';
 import styles from './AddSiteVisitScreen.module.css';
 
 // Real v1 field set/options, ported verbatim (index.html:16213-16240,
 // formSiteVisit()) -- "Interested in buying"/Transport/Purpose are all
 // real fixed dropdowns in production, not free text the way this screen
-// had them before. "Site" stays a free (but defaulted) field rather than
-// v1's hardcoded 'Royal Palm Enclave, Tsopoli' string, since unlike v1
-// this app's own schema already supports more than one site.
+// The selected estate is stored in the existing site field.
 const PLOT_PRESETS = ['0.5 Plot (70x50)', '1 Plot (70x100)', '2 Plots (70x100)', '3 Plots (70x100)'] as const;
 const PLOT_MORE = 'More — enter number of plots';
 const TRANSPORT_OPTIONS = ['Personal Vehicle', 'Company Vehicle'] as const;
@@ -65,7 +64,7 @@ function inferPlotTypeAndCount(preset: string, custom: string): { plotType: Plot
 const schema = z.object({
   name: z.string().trim().min(1, 'Required'),
   contact: z.string().trim().min(1, 'Required'),
-  site: z.string().trim().min(1, 'Required'),
+  site: z.enum(VISIT_DESTINATIONS),
   visitDate: z.string().min(1, 'Required'),
   visitTime: z.string().optional(),
   people: z.string().optional(),
@@ -200,7 +199,7 @@ export function AddSiteVisitScreen() {
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      site: 'Royal Palm Enclave, Tsopoli',
+      site: ESTATES['royal-palm'].visitDestination,
       visitDate: upcomingDatesForDay(today.getDay(), 1)[0],
       visitTime: dayTimeLabel(today.getDay()),
       transport: TRANSPORT_OPTIONS[0],
@@ -470,7 +469,7 @@ export function AddSiteVisitScreen() {
           <div className={styles.actions}>
             <button type="button" className={styles.cancel} onClick={() => {
               reset({
-                site: 'Royal Palm Enclave, Tsopoli',
+                site: ESTATES['royal-palm'].visitDestination,
                 visitDate: upcomingDatesForDay(today.getDay(), 1)[0],
                 visitTime: dayTimeLabel(today.getDay()),
                 transport: TRANSPORT_OPTIONS[0],
@@ -654,8 +653,10 @@ export function AddSiteVisitScreen() {
               </div>
             </div>
             <div className={styles.field}>
-              <label className={styles.label} htmlFor="site-visit-site">Site</label>
-              <input id="site-visit-site" className={styles.input} {...register('site')} />
+              <label className={styles.label} htmlFor="site-visit-site">Visit destination</label>
+              <select id="site-visit-site" className={styles.select} {...register('site')}>
+                {VISIT_DESTINATIONS.map(destination => <option key={destination} value={destination}>{destination}</option>)}
+              </select>
               {errors.site && <div className={styles.err}>{errors.site.message}</div>}
             </div>
 
