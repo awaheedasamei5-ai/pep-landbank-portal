@@ -748,6 +748,7 @@ export function mapLeaveRequestRow(r: Record<string, unknown>): LeaveRequest {
 }
 
 export function mapAllocationRequestRow(r: Record<string, unknown>): AllocationRequest {
+  const lead = r.allocation_lead as { deleted_at: string | null } | null | undefined;
   return {
     id: r.id as string,
     leadId: r.lead_id as string,
@@ -758,6 +759,7 @@ export function mapAllocationRequestRow(r: Record<string, unknown>): AllocationR
     grandTotal: r.grand_total != null ? Number(r.grand_total) : null,
     amtPaid: r.amt_paid != null ? Number(r.amt_paid) : null,
     status: (r.status as AllocationRequest["status"]) ?? "Pending",
+    leadUnavailable: lead === null || (lead !== undefined && lead.deleted_at !== null),
     plotNumber: (r.plot_number as string) ?? null,
     suggestedPlots: (r.suggested_plots as string) ?? null,
     note: (r.note as string) ?? null,
