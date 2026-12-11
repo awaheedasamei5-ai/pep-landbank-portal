@@ -21,18 +21,16 @@ export function useFinanceRealtime() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    const invalidateVaultPosition = () => {
+      queryClient.invalidateQueries({ queryKey: ["finance-vault-register"] });
+      queryClient.invalidateQueries({ queryKey: ["finance-cash-position"] });
+    };
     const client = requireSupabase();
     const channel = client
       .channel("finance-vaults-budgets-vendors-payroll")
-      .on("postgres_changes", { event: "*", schema: "public", table: "finance_vaults" }, () =>
-        queryClient.invalidateQueries({ queryKey: ["finance-vault-register"] }),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "finance_vault_journals" }, () =>
-        queryClient.invalidateQueries({ queryKey: ["finance-vault-register"] }),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "finance_vault_lines" }, () =>
-        queryClient.invalidateQueries({ queryKey: ["finance-vault-register"] }),
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "finance_vaults" }, invalidateVaultPosition)
+      .on("postgres_changes", { event: "*", schema: "public", table: "finance_vault_journals" }, invalidateVaultPosition)
+      .on("postgres_changes", { event: "*", schema: "public", table: "finance_vault_lines" }, invalidateVaultPosition)
       .on("postgres_changes", { event: "*", schema: "public", table: "finance_budgets" }, () => {
         queryClient.invalidateQueries({ queryKey: ["finance-budgets"] });
         queryClient.invalidateQueries({ queryKey: ["finance-requests"] });
@@ -54,11 +52,11 @@ export function useFinanceRealtime() {
       .on("postgres_changes", { event: "*", schema: "public", table: "finance_vendor_payments" }, () => {
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-bills"] });
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-settlement"] });
-        queryClient.invalidateQueries({ queryKey: ["finance-vault-register"] });
+        invalidateVaultPosition();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "finance_vendor_payment_reversals" }, () => {
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-settlement"] });
-        queryClient.invalidateQueries({ queryKey: ["finance-vault-register"] });
+        invalidateVaultPosition();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "payroll_staff" }, () =>
         queryClient.invalidateQueries({ queryKey: ["payroll-staff"] }),

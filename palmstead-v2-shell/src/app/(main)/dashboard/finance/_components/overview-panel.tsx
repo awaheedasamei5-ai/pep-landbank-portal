@@ -3,11 +3,13 @@
 import Link from "next/link";
 
 import { Clock, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ghs } from "@/lib/palmstead/format";
+import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
 import { CashFlowChart } from "./cash-flow-chart";
@@ -79,6 +81,8 @@ export function OverviewPanel() {
         </div>
       )}
 
+      {isManager && <TreasuryPosition profileKey={profile?.key} />}
+
       {isManager && (
         <Alert>
           <AlertTitle>Payment balance review</AlertTitle>
@@ -100,5 +104,70 @@ export function OverviewPanel() {
         </div>
       )}
     </div>
+  );
+}
+
+
+type TreasuryVault = { id: string; kind: "bank" | "cash"; balance: number };
+
+function TreasuryPosition({ profileKey }: { profileKey: string | undefined }) {
+  const position = useQuery({
+    queryKey: ["finance-cash-position", profileKey],
+    enabled: Boolean(profileKey),
+    queryFn: async () => {
+      const sb = requireSupabase();
+      const auth = await sb.auth.getUser();
+      if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
+      const result = await sb.rpc("finance_list_vault_balances");
+      if (result.error) throw result.error;
+      if (!Array.isArray(result.data)) throw new Error("The vault register returned an incomplete response.");
+      const vaults = result.data as TreasuryVault[];
+      if (vaults.some((vault) => !["bank", "cash"].includes(vault.kind) || !Number.isFinite(Number(vault.balance)))) {
+        throw new Error("The vault register contains an invalid balance.");
+      }
+      return {
+        count: vaults.length,
+        bank: vaults.filter((vault) => vault.kind === "bank").reduce((sum, vault) => sum + Number(vault.balance), 0),
+        cash: vaults.filter((vault) => vault.kind === "cash").reduce((sum, vault) => sum + Number(vault.balance), 0),
+      };
+    },
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Bank & cash position</CardTitle>
+        <CardDescription>
+          Book balances from recorded vault movements. Bank statement reconciliation is a separate check.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {position.isPending ? (
+          <p className="text-sm text-muted-foreground">Loading vault balances…</p>
+        ) : position.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            Vault balances could not be verified. Open the vault register to review them.
+          </p>
+        ) : position.data.count === 0 ? (
+          <p className="text-sm text-muted-foreground">No bank or cash vaults have been set up yet.</p>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <p className="text-sm text-muted-foreground">Bank book balance</p>
+              <p className="text-2xl font-semibold tabular-nums">{ghs(position.data.bank)}</p>
+            </div>
+            <div className="flex flex-col gap-1">
+              <p className="text-sm text-muted-foreground">Cash book balance</p>
+              <p className="text-2xl font-semibold tabular-nums">{ghs(position.data.cash)}</p>
+            </div>
+          </div>
+        )}
+      </CardContent>
+      <CardFooter>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/dashboard/finance?tab=vaults">Open vault register</Link>
+        </Button>
+      </CardFooter>
+    </Card>
   );
 }
