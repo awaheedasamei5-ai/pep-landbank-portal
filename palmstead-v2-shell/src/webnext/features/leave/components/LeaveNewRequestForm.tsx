@@ -17,7 +17,8 @@ import { LeaveBalanceCard } from './LeaveBalanceCard';
 import { buildLeaveLetterText } from '../lib/leaveLetterPdf';
 import { leaveSelectionYear } from '../lib/leaveDates';
 import { companyClosuresForYear, leaveDatesConflictReason, leaveDaysConfirmedUsed, leaveDaysRemaining, leaveDaysReserved } from '../lib/leaveLogic';
-import { today } from '../../../shared/lib/format';
+import { fmtLongDate, today } from '../../../shared/lib/format';
+import { leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
 
 // Extracted from LeaveScreen.tsx's real NewLeaveForm -- same logic, now its
 // own route (/dashboard/leave/requests/new), rebuilt on the shell's real
@@ -77,6 +78,8 @@ export function LeaveNewRequestForm() {
   const reserved = config ? leaveDaysReserved(all, agentKey, selectionYear) : 0;
   const confirmedUsed = leaveDaysConfirmedUsed(all, agentKey, selectionYear, today());
   const sortedDates = selectedDates.slice().sort();
+  const planningToday = leavePlanningDay();
+  const submission = fromPlanner ? scheduledLeaveSubmission(sortedDates, planningToday) : null;
   const generatedLetter = profile && sortedDates.length
     ? buildLeaveLetterText(profile.name, sortedDates, selectionYear, config?.quoteCompanyName)
     : '';
@@ -155,9 +158,18 @@ export function LeaveNewRequestForm() {
             </div>
           )}
           {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-          {fromPlanner && <p className="mt-4 text-sm text-muted-foreground">
-            Save to the annual plan for scheduled submission. The letter stays with this request; leave is not granted until Management approves.
-          </p>}
+          {fromPlanner && <div className="mt-4 grid gap-1 text-sm">
+            <p className="text-muted-foreground">The letter stays with your plan. Leave is not granted until Management approves.</p>
+            <p role="status" aria-atomic="true" className={submission?.state === 'due' && submission.target < planningToday ? 'font-medium text-foreground' : 'text-muted-foreground'}>
+              {!submission ? 'Select your dates to see when the plan can go to Management.'
+                : submission.state === 'expired' ? 'The first date has passed. Choose new dates.'
+                : submission.target < planningToday
+                  ? `Less than seven days’ notice. To give Management a full week, save by ${fmtLongDate(submission.target)}. A plan saved now can be picked up on the next scheduled check.`
+                : submission.state === 'due'
+                  ? 'Today is the seven-day mark. A saved plan can be picked up on the next scheduled check.'
+                  : `Scheduled submission: ${fmtLongDate(submission.target)}. Management reviews your plan before leave starts.`}
+            </p>
+          </div>}
           <div className="mt-4 flex flex-wrap gap-2">
             <Button variant="outline" disabled={create.isPending || !config || !selectedAvailability.isSuccess} onClick={() => submit(true)}>
               {fromPlanner ? "Save to annual plan" : "Save as Draft"}

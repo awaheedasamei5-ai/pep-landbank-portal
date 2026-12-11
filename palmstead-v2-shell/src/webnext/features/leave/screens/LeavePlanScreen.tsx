@@ -54,7 +54,7 @@ export function LeavePlanScreen() {
         <Clock3 className="mt-0.5 size-4 shrink-0 text-blue-600" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <p className="font-medium">Management reviews your plan before leave starts</p>
-          <p className="mt-1 text-muted-foreground">The system is set up to send each saved block and its letter seven days before the first leave date. A planned or pending request is not approved leave.</p>
+          <p className="mt-1 text-muted-foreground">Save each block at least seven calendar days ahead so Palmstead can send it and its letter with a full week’s notice. You can plan early-January leave in December by choosing the next year. A planned or pending request is not approved leave.</p>
         </div>
       </div>
       {unavailable && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
