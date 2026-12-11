@@ -434,12 +434,12 @@ function LogPaymentDialog({
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="payment-note">Note (optional)</Label>
-            <Textarea id="payment-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+            <Textarea id="payment-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1500} rows={2} />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="payment-payer">Payer name, if someone else paid for this client</Label>
-            <Input id="payment-payer" value={payerName} onChange={(event) => setPayerName(event.target.value)}
+            <Input id="payment-payer" value={payerName} onChange={(event) => setPayerName(event.target.value)} maxLength={100}
               placeholder="Name shown on the bank or mobile-money proof" />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -457,7 +457,7 @@ function LogPaymentDialog({
           </div>}
           {canManage && proofFile && !scanning && !proofMatches && <div className="space-y-1.5">
             <Label htmlFor="payment-scan-exception">Management scan exception</Label>
-            <Textarea id="payment-scan-exception" value={manualReviewReason}
+            <Textarea id="payment-scan-exception" value={manualReviewReason} maxLength={300}
               onChange={(event) => setManualReviewReason(event.target.value)} rows={2}
               placeholder="Explain why this genuine proof could not be read or matched. You must still verify settlement before approval." />
           </div>}
