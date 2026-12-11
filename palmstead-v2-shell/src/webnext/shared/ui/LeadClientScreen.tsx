@@ -102,7 +102,7 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
   // Overview and Conversations need only the record snapshot/history. An
   // individual ledger is fetched when a section actually consumes it.
   const needsPayments = !sharedReadOnly && (
-    selectedSection === "payments" || selectedSection === "visits" || (selectedSection === "activity" && role === "manager")
+    selectedSection === "payments" || (selectedSection === "activity" && role === "manager")
   );
   const ledger = usePayments(needsPayments ? verifiedLead?.id ?? "" : "");
 
@@ -234,9 +234,7 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
 
         <TabsContent value="visits" className={styles.tabPanel}>
           <SiteVisitsSection lead={verifiedLead} />
-          {!sharedReadOnly && config && (ledger.isSuccess
-            ? <AllocationEligibilitySection lead={verifiedLead} config={config} payments={leadPayments} />
-            : ledgerStatus)}
+          {!sharedReadOnly && config && <AllocationEligibilitySection lead={verifiedLead} config={config} />}
         </TabsContent>
 
         <TabsContent value="contract" className={styles.tabPanel}>

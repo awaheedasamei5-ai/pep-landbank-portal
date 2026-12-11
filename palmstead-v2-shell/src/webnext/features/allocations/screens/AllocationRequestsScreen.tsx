@@ -11,9 +11,9 @@ import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useLeads } from '../../pipeline/hooks/useLeads';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
-import { usePayments } from '../../pipeline/hooks/usePayments';
 import { usePlots, useSplitPlot } from '../../plots/hooks/usePlots';
-import { allocationUnitsNeeded, computeDepositStatus } from '../../pipeline/lib/pipelineLogic';
+import { allocationUnitsNeeded, computeAllocationEligibility } from '../../pipeline/lib/pipelineLogic';
+import { formatPipelineAmount } from '../../pipeline/lib/pipelineOverviewPresentation';
 import { candidatesForUnit, nearbyCandidates, searchCandidates, suggestAlternatives, suggestSet } from '../lib/suggestionEngine';
 import { combosAreComplete, decodeSuggestionCombos, emptyCombos, encodeSuggestionCombos, lockedPlotNumbers } from '../lib/suggestionCombos';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
@@ -138,7 +138,7 @@ export function AllocationRequestsScreen() {
 // Master Spec 7.3's eligibility gate applies here too, not just on the
 // lead's own page (PipelineDetailScreen's AllocationEligibilitySection) --
 // otherwise the threshold is trivially bypassed by using this picker
-// instead. Same computeDepositStatus check, same config.allocationThresholdPct.
+// instead. It uses the same posted balance and threshold as the Pipeline.
 function NewRequestForm({ onDone }: { onDone: () => void }) {
   const { data: leads } = useLeads();
   const { data: config } = useConfig();
@@ -146,12 +146,11 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
   const create = useCreateAllocationRequest();
   const [query, setQuery] = useState('');
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
-  const { data: leadPayments } = usePayments(selectedLead?.id ?? '');
 
   const q = query.trim().toLowerCase();
   const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
 
-  const dep = selectedLead && config ? computeDepositStatus(config, selectedLead, leadPayments ?? []) : null;
+  const eligibility = selectedLead && config ? computeAllocationEligibility(config, selectedLead) : null;
   // Real bug this closes: a lead could end up with a stray open request
   // sitting alongside one that was already Allocated (found live --
   // Damaris Odai had a stale Pending row from before her plots were even
@@ -161,7 +160,7 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
   const alreadyAllocated = selectedLead ? (allRequests ?? []).some((r) => r.leadId === selectedLead.id && r.status === 'Allocated') : false;
 
   async function submit() {
-    if (!selectedLead || !dep?.complete || alreadyAllocated) return;
+    if (!selectedLead || !eligibility?.complete || alreadyAllocated) return;
     await create.mutateAsync({ leadId: selectedLead.id });
     onDone();
   }
@@ -193,13 +192,13 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
               Change
             </button>
           </div>
-          {dep && !dep.complete && (
+          {eligibility && !eligibility.complete && (
             <p className={styles.noMatch}>
-              {ghs(dep.paid)} of {ghs(dep.target)} ({config?.allocationThresholdPct}% target) paid — {ghs(dep.remaining)} more needed before this client is eligible for allocation.
+              GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)} ({config?.allocationThresholdPct}% target) paid — GHS {formatPipelineAmount(eligibility.remaining)} more needed before this client is eligible for allocation.
             </p>
           )}
           {alreadyAllocated && <p className={styles.noMatch}>{selectedLead.name} already has an allocated plot — check Already allocated below instead of sending a new request.</p>}
-          <button type="button" className={styles.submitBtn} disabled={!dep?.complete || alreadyAllocated || create.isPending} onClick={submit}>
+          <button type="button" className={styles.submitBtn} disabled={!eligibility?.complete || alreadyAllocated || create.isPending} onClick={submit}>
             {create.isPending ? 'Sending…' : 'Send request'}
           </button>
         </>
