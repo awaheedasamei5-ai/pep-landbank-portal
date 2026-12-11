@@ -120,19 +120,22 @@ export interface DepositStatus {
   clearedDate: string | null;
 }
 
-// Ported from index.html's computeDepositStatus() (index.html:2704-2725).
-// Default deposit target is allocationThresholdPct% of NET (list minus
-// discount, interest NOT included) -- confirmed by that function's own
-// original comment against a real test case with non-zero interest (GHS
-// 48,000 list, GHS 3,000 interest, deposit must read GHS 14,400 = 30% of
-// net, not 15,300 = 30% of grand). Only ever falls back to that default
-// when no explicit depositTarget is on file; a real, already-set target
-// is used exactly as stored. This is also Master Spec 7.3's own
-// allocation-eligibility threshold ("30% of grand total, subject to
-// management configuration") -- the same real business concept as the
-// deposit target already computed here, not a second parallel one, so
-// `complete` below doubles as "eligible to request allocation" (see
-// useCreateAllocationRequest's own gate).
+// Allocation uses the posted client balance and total contract value, the same
+// values checked by the request trigger. The installment deposit is separate.
+export function computeAllocationEligibility(config: Pick<Config, 'allocationThresholdPct'>, lead: Pick<Lead, 'grandTotal' | 'amtPaid'>) {
+  const total = Math.round(lead.grandTotal * 100);
+  const paid = Math.round(lead.amtPaid * 100);
+  // Drop floating-point noise before rounding up to the first eligible pesewa.
+  const target = Math.ceil(Number((total * config.allocationThresholdPct / 100).toFixed(8)));
+  return {
+    paid: paid / 100,
+    target: target / 100,
+    remaining: Math.max(0, target - paid) / 100,
+    complete: total > 0 && paid >= target,
+  };
+}
+
+// A contractual deposit can have a separate target based on the net price.
 export function computeDepositStatus(config: Config, lead: Lead, paymentsForLead: Payment[]): DepositStatus {
   const totals = computeLeadQuotationTotals(config, lead);
   const net = lead.netTotal != null ? lead.netTotal : totals.net;

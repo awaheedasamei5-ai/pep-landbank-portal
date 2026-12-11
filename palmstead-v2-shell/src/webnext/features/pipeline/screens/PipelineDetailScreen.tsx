@@ -15,7 +15,8 @@ import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/us
 import { usePlots, useUpdatePlot } from '../../plots/hooks/usePlots';
 import { useAllocationRequests, useCreateAllocationRequest } from '../../allocations/hooks/useAllocationRequests';
 import { isPaymentPlan, PAYMENT_PLANS, type Lead, type Payment } from '../../../types/domain';
-import { computeDepositStatus, computeMonthlySchedule, previewGrandTotal, qtyOfType } from '../lib/pipelineLogic';
+import { computeAllocationEligibility, computeDepositStatus, computeMonthlySchedule, previewGrandTotal, qtyOfType } from '../lib/pipelineLogic';
+import { formatPipelineAmount } from '../lib/pipelineOverviewPresentation';
 import { clientEditPatch, startClientEdit, type ClientEdit } from '../lib/clientEdit';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { StageBadge } from '../components/StageBadge';
@@ -158,7 +159,7 @@ export function PipelineDetailScreen() {
       <LeadDetailsSection lead={lead} />
       {config && <PlotPricingSection lead={lead} config={config} />}
       {config && <DepositScheduleSection lead={lead} config={config} payments={leadPayments} />}
-      {config && <AllocationEligibilitySection lead={lead} config={config} payments={leadPayments} />}
+      {config && <AllocationEligibilitySection lead={lead} config={config} />}
       <div id="lead-followup-section">
         <FollowUpSection lead={lead} />
       </div>
@@ -853,19 +854,13 @@ export function DepositScheduleSection({ lead, config, payments }: { lead: Lead;
   );
 }
 
-// Master Spec 7.3: "Staff clicks Request Allocation... If below threshold,
-// allocation button is disabled with plain-English explanation." The real
-// gate lives here, right on the lead a staff member is actually looking
-// at -- not just on the separate Allocations-tab picker, which now
-// enforces the exact same check (see NewRequestForm) so the threshold
-// can't be bypassed by using that entry point instead.
-export function AllocationEligibilitySection({ lead, config, payments }: { lead: Lead; config: NonNullable<ReturnType<typeof useConfig>['data']>; payments: Payment[] }) {
+export function AllocationEligibilitySection({ lead, config }: { lead: Lead; config: NonNullable<ReturnType<typeof useConfig>['data']> }) {
   const navigate = useNavigate();
   const { data: requests } = useAllocationRequests();
   const create = useCreateAllocationRequest();
   const [error, setError] = useState<string | null>(null);
 
-  const dep = computeDepositStatus(config, lead, payments);
+  const eligibility = computeAllocationEligibility(config, lead);
   const existing = (requests ?? []).find((r) => r.leadId === lead.id && r.status !== 'Cancelled');
   const cancelled = (requests ?? []).some((r) => r.leadId === lead.id && r.status === 'Cancelled');
 
@@ -894,10 +889,10 @@ export function AllocationEligibilitySection({ lead, config, payments }: { lead:
             View in Allocations <ArrowRight className="inline size-3" aria-hidden="true" />
           </button>
         </p>
-      ) : dep.complete ? (
+      ) : eligibility.complete ? (
         <>
           <p className={styles.helpText}>
-            {config.allocationThresholdPct}% deposit threshold met ({ghs(dep.paid)} of {ghs(dep.target)}) — eligible to request allocation.
+            {config.allocationThresholdPct}% payment threshold met (GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)}) — eligible to request allocation.
           </p>
           {error && <p className={styles.warnText}>{error}</p>}
           <button type="button" className={styles.btn} disabled={create.isPending} onClick={request}>
@@ -910,7 +905,7 @@ export function AllocationEligibilitySection({ lead, config, payments }: { lead:
             Request Allocation
           </button>
           <p className={styles.helpText}>
-            {ghs(dep.paid)} of {ghs(dep.target)} ({config.allocationThresholdPct}% target) paid — {ghs(dep.remaining)} more needed before this client is eligible for allocation.
+            GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)} ({config.allocationThresholdPct}% target) paid — GHS {formatPipelineAmount(eligibility.remaining)} more needed before this client is eligible for allocation.
           </p>
         </>
       )}
