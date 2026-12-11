@@ -2,6 +2,7 @@
 
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useEffect, useState } from "react";
+import { homeOpenTaskCountKey, readHomeOpenTaskCount } from "./home-task-count";
 import { homeGhanaDay } from "./reference-period";
 import { useQuery } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
@@ -51,6 +52,14 @@ export function HomeMissionsOperations({staffKey}:{staffKey:string}){
       return {total:data.length,done:data.filter(row=>row.status==="done").length};
     }
   });
+  const start=Date.parse(day+"T00:00:00Z");
+  const scope={staffKey,start:homeGhanaDay(new Date(start+86_400_000)),until:homeGhanaDay(new Date(start+6*86_400_000))};
+  const upcoming=useQuery({
+    queryKey:homeOpenTaskCountKey(scope),
+    queryFn:({signal})=>readHomeOpenTaskCount(requireSupabase(),scope,signal),
+    retry:false,
+    refetchInterval:15_000,
+  });
   const view=q.isSuccess&&!q.isPaused?q.data:undefined;
   const milestones:UserMilestone[]=view?[
     {id:"plan",name:"Today’s schedule",description:view.total?view.total+" scheduled today":"No tasks scheduled for today",achievedAt:view.total?day:null,trigger:"metric"},
@@ -65,6 +74,11 @@ export function HomeMissionsOperations({staffKey}:{staffKey:string}){
       {view?<MilestoneList milestones={milestones} badgeSize="sm"/>:q.isError||q.isPaused
         ?<p role="status" className="text-sm">Today’s tasks could not be verified. <button type="button" className="underline" onClick={()=>void q.refetch()}>Retry</button></p>
         :<p role="status" className="text-sm">Checking today’s tasks…</p>}
+      {upcoming.isError||upcoming.isPaused
+        ? <p role="status" className="text-sm text-muted-foreground">Upcoming tasks could not be verified. <button type="button" className="underline" onClick={()=>void upcoming.refetch()}>Retry upcoming</button></p>
+        : upcoming.isSuccess
+          ? <p className="text-sm text-muted-foreground">{upcoming.data===0?"No open tasks in the next 6 days":`${upcoming.data} open ${upcoming.data===1?"task":"tasks"} in the next 6 days`}</p>
+          : <p role="status" className="text-sm text-muted-foreground">Checking upcoming tasks…</p>}
       <Button asChild variant="outline" className="w-fit"><Link href="/dashboard/operations?view=schedule">{view?.total===0?"Plan today":"Open My Schedule"}</Link></Button>
     </CardContent>
   </Card>;
