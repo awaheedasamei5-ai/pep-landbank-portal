@@ -1,0 +1,70 @@
+# Accounting reconciliation — implementation plan
+
+## Current V2 boundary (11 December 2026)
+
+The live V2 vault ledger has `finance_vaults`, immutable `finance_vault_journals`, and balanced `finance_vault_lines`. The guarded `finance_list_vault_balances()` RPC reports book balances. There are currently **zero vaults, journals, lines, and active finance-role assignments**. No statement, imported bank transaction, bank matching, or period-close table exists. Client collections and legacy expenses have not been migrated into this ledger; neither may be assumed to be bank cash. V1 has no recoverable bank-reconciliation feature to port.
+
+## Research and reuse
+
+ERPNext and Odoo distinguish a bank statement line from a posted payment/journal and require a match before calling it reconciled. A statement import does not itself post a payment. The existing Palmstead vault ledger is the code foundation; the ERPNext and Odoo screens are workflow references, not sources to paste into this Next.js/Supabase app. UI uses the existing shadcn dashboard's register, detail, status and action patterns, with a separate Reconciliation layer in Company spending.
+
+Sources: [ERPNext bank reconciliation](https://docs.frappe.io/erpnext/bank-reconciliation), [ERPNext bank transactions](https://docs.frappe.io/erpnext/bank-transaction), [Odoo bank reconciliation](https://www.odoo.com/documentation/19.0/applications/finance/accounting/bank/reconciliation.html), [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
+
+## Truth model and invariants
+
+1. The book balance is derived only from posted vault lines. It is not the statement balance or a guarantee that the bank cleared a movement.
+2. A statement batch identifies exactly one bank vault, currency, account ending, source reference, covered period, opening balance, closing balance, import actor and immutable original-file path. Never infer these from a payment note.
+3. Each statement line has a date, signed amount, bank reference, description, stable row number, source-batch ID and fingerprint. A repeated batch or repeated line cannot be silently imported again. Suspected duplicates go to review, not auto-discard.
+4. A match links a statement line to a posted vault line for the **same vault**, sign and exact amount, with matching actor/time. Transfers need separate clearance on each bank side. A statement line is never matched to another staff/client's ledger row by a name guess.
+5. One-to-many bank aggregation and split settlements must be modeled as allocations whose exact sum is checked in a later phase. The first release offers one-to-one manual matches only and labels unmatched rows honestly.
+6. Import, candidate suggestion, matching and sign-off do not create a new payment or change a vault balance. Genuine missing entries require the existing guarded posting workflow with a separate approval and evidence.
+7. A reversal/correction preserves the old match and its event history. Closed statements cannot be edited; reopening requires a privileged reason and an audit event.
+8. Closing checks opening + signed statement lines = closing; no duplicate active matches; every statement line resolved by match or named exception; and journal-side uncleared entries are shown as timing differences. The screen never presents a zero discrepancy if it has no statement.
+
+## Database and API phases
+
+### Phase A — statement intake
+
+- `finance_bank_statements`: UUID, `vault_id`, source reference, period dates, opening/closing numeric(18,2), status (`draft`, `ready`, `reconciled`), source-file path, source checksum, imported/reviewed/closed actor and timestamps, revision.
+- `finance_bank_statement_lines`: UUID, statement ID, source row, posted date, reference, narrative, signed amount numeric(18,2), fingerprint, import timestamp. Unique within the batch on row number/fingerprint. Imported lines are immutable; corrections create a superseding batch and leave the prior one audit-visible.
+- Private Storage bucket for PDF/CSV source statements. Upload path is bound to statement/vault and access is limited to active Management and assigned Finance readers. File type and size are checked both before upload and at the server boundary. No public receipt link or embedded bank account numbers.
+- RPC performs atomic batch/line creation after validating current auth identity, active vault of kind `bank`, currency `GHS`, dates, sum, duplicate source reference/checksum and each row. It does not post a vault journal. Idempotency prevents double import.
+
+### Phase B — matching
+
+- `finance_bank_matches`: active and voided match rows, statement line ID, vault line ID, actor/time, note, void actor/time/reason. Unique partial indexes prevent two active matches on either side. A guarded transaction locks both source rows in stable order, checks account, direction, amount, status, duplicate/reversed state and expected revision, then appends the match.
+- Candidate query filters same bank vault, exact signed amount, date window and reference. It scores suggestions but never auto-confirms. A candidate's client/vendor/request association is displayed from the posted journal, not inferred from bank text.
+- Unmatch is a recorded correction with reason, never a delete. One-to-many allocations require a separate reviewed extension; the one-to-one screen must say when a combined bank line cannot be matched yet.
+
+### Phase C — close and reporting
+
+- Statement close checks opening/closing arithmetic and every unresolved line/exception. A second authorized reviewer signs off when staffing permits; any Management override requires a reason and is explicit in the report.
+- Cash and reconciliation reports separate book balance, statement closing, outstanding deposits/withdrawals, unmatched statement lines, and exceptions. Date basis and filters appear in the PDF, with statement source, match references, actors and timestamps. General staff cannot read bank statements or these PDFs.
+- A later CSV import mapper can support different bank headings, but the normalized preview must show every row and reject ambiguous debit/credit columns before save.
+
+## Roles, security and failure behavior
+
+- Management and scoped Finance head/operator may import or match as assigned; an auditor may read without changing. Staff and anonymous access are denied in RLS and RPCs, including direct table calls and Storage paths. Creator cannot approve their own reconciliation without an explicit, audited Management exception.
+- Privileged RPCs use `auth.uid()` against active `profiles` and effective `finance_role_assignments`, fixed `search_path`, exact grants and narrow operations. Exposed tables have RLS; direct financial writes are revoked. Browser buttons mirror server permissions but are not the authority.
+- Reads and exports fail visibly when any source is missing or capped. No UI silently substitutes zero. Network or timeout errors leave an import in an inspectable state; retries use the same idempotency key and never duplicate statement lines.
+- Logs store IDs and outcomes, not raw statement bytes, full account numbers or private customer details.
+
+## Page architecture
+
+- **Management Accounting overview:** separate book-cash and reconciliation-status strip. Empty vault state links to vault setup. Unreconciled never looks like reconciled cash.
+- **Bank & cash vaults:** account list, book balance, source movements, and an entry to `Reconciliation` for bank accounts. Cash vaults will later use count sheets, not bank statements.
+- **Reconciliation register:** filter by account, period, state and discrepancy; show import status, unresolved count and last review. No giant form on the dashboard.
+- **Statement detail:** bank lines beside same-account posted vault-line candidates; match/unmatch action, source document, audit trail, discrepancy and sign-off. Mobile stacks the line list and candidate detail, with a stable Back link.
+- **Staff Accounting:** this bank layer is absent unless a scoped Finance role is assigned; personal requests and expenses remain accessible. No company balance leaks through previews, charts, exports or URL changes.
+
+## Acceptance gates
+
+1. Migration validation on an isolated transaction: empty state, exact-match, wrong vault/sign/amount denial, duplicate import and retry, concurrent duplicate match, reversed journal, role denial, immutable original, correction audit, missing source proof.
+2. UI: Management can inspect and import a synthetic statement on a preview; Staff and anonymous cannot see or call it. Mobile light/dark has no page overflow. The synthetic batch and objects are cleaned up and counts checked.
+3. Financial: statement sum matches closing; one internal transfer requires separate bank-side clearances; no action changes book balance or fabricates a client payment.
+4. Release only after exact preview build, role checks, V2 database read-back and production alias verification. V1 `main` and its Supabase project remain untouched.
+
+## Delivery sequence
+
+Phase A intake and private evidence → Phase B guarded one-to-one matching → Phase C reconciliation close and PDF → multi-allocation, statement-CSV mapping, cash-count sheets and bank-feed automation. Do not label the programme complete after Phase A.
+
