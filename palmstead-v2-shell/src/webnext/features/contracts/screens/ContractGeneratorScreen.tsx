@@ -24,7 +24,7 @@ import { ContractClauseEditor } from "../components/ContractClauseEditor";
 import { resolveContractFields, CONTRACT_FIELD_LABELS } from "../lib/contractFieldResolver";
 import { useConsistencyScanSummary, useMissingDataChecklistDraft, type ContractFieldChange } from "../hooks/useContractAi";
 import { useContractDrafts, useDeleteContractDraft, useUpdateContractDraft } from "../hooks/useContractDrafts";
-import { contractFilename, prepareStandardContractPdf } from "../lib/contractPdf";
+import { contractFilename, prepareStandardContractPdf, type ContractSite } from "../lib/contractPdf";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import type { Lead, PlotType, PaymentPlan } from "../../../types/domain";
 
@@ -365,11 +365,13 @@ function SelectedLeadPreview({
   const hasKyc = !!effectiveKyc && Object.values(effectiveKyc).some((v) => v);
 
   const [templateVersionId, setTemplateVersionId] = useState("__standard__");
+  const [contractSite, setContractSite] = useState<ContractSite>(copyFields?.contractSite === "nova-royal" ? "nova-royal" : "royal-palm");
   const templateOptions = (publishedVersions ?? []).map((v) => ({
     version: v,
     templateName: templates?.find((t) => t.id === v.templateId)?.name ?? "Untitled template",
   }));
   const selected = templateOptions.find((o) => o.version.id === templateVersionId) ?? null;
+  const siteLayoutValid = contractSite === "royal-palm" || !selected;
 
   // Real gap fixed here: useUpdateContractDraft existed but was never
   // called anywhere, so resuming a draft and picking a template here
@@ -448,7 +450,7 @@ function SelectedLeadPreview({
   }
 
   function generateNow() {
-    if ((isWalkIn && !walkInAmountValid) || !transactionValid) return;
+    if ((isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
     if (selected) {
       generate.mutate(
         {
@@ -462,11 +464,12 @@ function SelectedLeadPreview({
           },
           isWalkIn,
           amountPaidOverride,
+          contractSite,
         },
         { onSuccess: onGenerateSuccess },
       );
     } else {
-      generate.mutate({ lead: { ...contractLead, kyc: effectiveKyc }, isWalkIn, amountPaidOverride, acresOverride, legalOverride: temporaryLegalOpen ? { contractPreamble: temporaryPreamble, contractDefinitions: temporaryDefinitions, contractTerms: temporaryTerms } : undefined }, { onSuccess: onGenerateSuccess });
+      generate.mutate({ lead: { ...contractLead, kyc: effectiveKyc }, isWalkIn, amountPaidOverride, acresOverride, contractSite, legalOverride: temporaryLegalOpen ? { contractPreamble: temporaryPreamble, contractDefinitions: temporaryDefinitions, contractTerms: temporaryTerms } : undefined }, { onSuccess: onGenerateSuccess });
     }
   }
 
@@ -479,8 +482,8 @@ function SelectedLeadPreview({
       const previewConfig = temporaryLegalOpen
         ? { ...config, contractPreamble: temporaryPreamble, contractDefinitions: temporaryDefinitions, contractTerms: temporaryTerms }
         : config;
-      const doc = await prepareStandardContractPdf(previewLead, previewConfig, acresOverride);
-      doc.save(`Preview-${contractFilename(lead.name)}`);
+      const doc = await prepareStandardContractPdf(previewLead, previewConfig, acresOverride, contractSite);
+      doc.save(`Preview-${contractFilename(lead.name, contractSite)}`);
     } catch (error) {
       setPreviewError(friendlyError(error, "The preview could not be prepared."));
     } finally {
@@ -585,13 +588,25 @@ function SelectedLeadPreview({
       )}
 
       <div className="space-y-1.5">
+        <Label>Enclave for this contract</Label>
+        <Select value={contractSite} onValueChange={(value) => setContractSite(value as ContractSite)}>
+          <SelectTrigger className="w-full sm:w-80"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="royal-palm">Royal Palm Enclave</SelectItem>
+            <SelectItem value="nova-royal">Nova Royal Enclave</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">The selected enclave sets the cover and site name in the standard contract.</p>
+      </div>
+
+      <div className="space-y-1.5">
         <Label>Document layout</Label>
         <Select value={templateVersionId} onValueChange={setTemplateVersionId}>
           <SelectTrigger className="w-full sm:w-80">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="__standard__">Standard quotation Royal Palm Enclave</SelectItem>
+            <SelectItem value="__standard__">Standard quotation {contractSite === "nova-royal" ? "Nova Royal Enclave" : "Royal Palm Enclave"}</SelectItem>
             {templateOptions.map((o) => (
               <SelectItem key={o.version.id} value={o.version.id}>
                 {o.templateName} · v{o.version.versionNumber}
@@ -600,6 +615,7 @@ function SelectedLeadPreview({
           </SelectContent>
         </Select>
         {selected && <p className="text-xs text-muted-foreground">Published templates use their own page layout. Check the preview before issuing.</p>}
+        {!siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
       </div>
 
       {!selected && canEditLegalText && (
@@ -621,12 +637,12 @@ function SelectedLeadPreview({
 
       <div className="flex flex-wrap gap-2">
         {!selected && (
-          <Button type="button" variant="outline" disabled={previewPending || generate.isPending || !config || !transactionValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
+          <Button type="button" variant="outline" disabled={previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
             <FileDown />
             {previewPending ? "Preparing preview…" : "Preview PDF"}
           </Button>
         )}
-        <Button type="button" disabled={previewPending || generate.isPending || !config || !transactionValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
+        <Button type="button" disabled={previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
           <FileDown />
           {generate.isPending ? "Generating…" : "Generate & download PDF"}
         </Button>
