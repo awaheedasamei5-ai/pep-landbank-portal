@@ -1,7 +1,8 @@
 export type QuoteLineInput = { label: string; quantity: string; unitPrice: string; discountPerPlot: string };
+export type PercentDeposit = { percent: string; includeInterest: boolean };
 export type ScheduleInput =
   | { mode: 'cash' }
-  | { mode: 'equal' | 'manual'; months: number; deposit: string; financeCharge: string; amounts: string[] };
+  | { mode: 'equal' | 'manual'; months: number; deposit: string; percentDeposit?: PercentDeposit; financeCharge: string; amounts: string[] };
 export type QuoteClientInput = { name: string; contact: string; email: string; address: string };
 
 export function pesewas(value: string, field: string, optional = false, maxWholeDigits = 12): bigint {
@@ -49,7 +50,12 @@ export function reconcileMixedQuote(inputs: readonly QuoteLineInput[], payment: 
   if (!Number.isSafeInteger(months) || months < 1 || months > 36) throw new Error('Enter a term from 1 to 36 months.');
   const financeCharge = pesewas(payment.financeCharge, 'Agreed installment charge', true);
   const grandTotal = net + financeCharge;
-  const deposit = pesewas(payment.deposit, 'Deposit', true);
+  let deposit: bigint;
+  if (payment.percentDeposit) {
+    const percent=pesewas(payment.percentDeposit.percent,'Deposit percent',false,3);
+    if(percent>BigInt(10000))throw new Error('Deposit percent must be between 0 and 100.');
+    deposit=((payment.percentDeposit.includeInterest?grandTotal:net)*percent+BigInt(5000))/BigInt(10000);
+  } else deposit=pesewas(payment.deposit, 'Deposit', true);
   if (deposit > grandTotal) throw new Error('The deposit cannot exceed the quotation total.');
   const remainder = grandTotal - deposit;
   if (remainder === BigInt(0)) throw new Error('No balance remains for installments. Choose cash payment.');

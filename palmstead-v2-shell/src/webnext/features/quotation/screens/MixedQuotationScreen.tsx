@@ -10,6 +10,7 @@ import { mixedQuoteRelease } from '../lib/mixedQuoteRelease';
 import { attachMixedQuoteProposal } from '../lib/mixedQuotePipeline';
 import { makeMixedSnapshot, type MixedQuoteSnapshot } from '../lib/mixedQuoteSnapshot';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { canUseCompanyInterest, resolveMixedInterest } from '../lib/mixedQuotationInterest';
 import { CASH_PLOT_SIZES } from '../lib/plotCatalog';
 import { cedis, quoteClientRows, reconcileMixedQuote, type MixedQuote, type QuoteClientInput, type QuoteLineInput, type ScheduleInput } from '../lib/mixedQuotation';
@@ -46,6 +47,12 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
   const [mode,setMode]=useState<ScheduleInput['mode']>('cash');
   const [months,setMonths]=useState(6);
   const [deposit,setDeposit]=useState('');
+  const [depositMode,setDepositMode]=useState<'standard'|'percent'|'amount'>('standard');
+  const [depositPercent,setDepositPercent]=useState('');
+  const [depositIncludesInterest,setDepositIncludesInterest]=useState(false);
+  const ratePercent=depositMode==='standard'?String(config?.defaultDepositPct??30):depositPercent;
+  const percentDeposit=depositMode==='amount'?undefined:{percent:ratePercent,includeInterest:depositIncludesInterest};
+  const depositBasis=depositMode==='amount'?'Fixed agreed amount':ratePercent+'% of '+(depositIncludesInterest?'net + interest':'net price');
   const [financeCharge,setFinanceCharge]=useState('');
   const [overrideCompanyInterest,setOverrideCompanyInterest]=useState(false);
   const canUseSettings=canUseCompanyInterest(lines,months);
@@ -58,14 +65,20 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
   let error='';
   try {
     appliedInterest=resolveMixedInterest({lines,months,cash:mode==='cash',useAgreed,agreed:financeCharge,config});
-    quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode,months,deposit,financeCharge:appliedInterest,amounts});
+    quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode,months,deposit,percentDeposit,financeCharge:appliedInterest,amounts});
   } catch (e) { error=e instanceof Error?e.message:'Could not calculate this quotation.'; }
   const clientRows=quoteClientRows(boundClient);
   async function getReviewedBytes(review: MixedQuote, person: QuoteClientInput, template: EstateKey, snapshot: MixedQuoteSnapshot) {
-    const key=scope+'|'+JSON.stringify(snapshot);
+    if(!config)throw new Error('Quotation Template Settings are not ready.');
+    const settingsKey=[config.quoteCompanyName,config.quoteSiteName,config.quoteDocTypeText,config.quoteFooterAddress,config.quoteNotesText,config.quoteLandNoteText,config.quoteAccentColor,config.quoteLogoImage,profile?.name,profile?.signatureData];
+    const key=scope+'|'+JSON.stringify([snapshot,settingsKey,depositBasis]);
     if(originalRef.current?.key===key)return originalRef.current.bytes;
-    const {buildMixedQuotationPdf}=await import('../lib/mixedQuotationPdf');
-    const bytes=buildMixedQuotationPdf(review,person,template).output('arraybuffer');
+    const [{buildMixedQuotationPdf},logo]=await Promise.all([
+      import('../lib/mixedQuotationPdf'),
+      config.quoteLogoImage || loadImageAsDataUri('/trulander-logo.png'),
+    ]);
+    if(!logo)throw new Error('The quotation logo could not load.');
+    const bytes=buildMixedQuotationPdf(review,person,template,{config,logo,preparedBy:profile?.name??'',signature:profile?.signatureData??null,depositBasis}).output('arraybuffer');
     if(attachScope.current===scope)originalRef.current={key,bytes};
     return bytes;
   }
@@ -175,7 +188,11 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
         </select></label>
         {mode!=='cash'&&<>
           <label className="text-sm">Payment term<select className={fieldClass} value={months} onChange={e=>changeTerm(Number(e.target.value))}>{Array.from({length:36},(_,i)=><option key={i} value={i+1}>{i+1} {i===0?'month':'months'}</option>)}</select></label>
-          <label className="text-sm">Initial deposit (GHS)<input className={fieldClass} inputMode="decimal" value={deposit} onChange={e=>setDeposit(e.target.value)} placeholder="0.00"/></label>
+          <label className="text-sm">Deposit method<select className={fieldClass} value={depositMode} onChange={e=>setDepositMode(e.target.value as typeof depositMode)}><option value="standard">Standard deposit ({config?.defaultDepositPct??30}%)</option><option value="percent">Agreed percentage</option><option value="amount">Agreed amount</option></select></label>
+          {depositMode==='amount'?<label className="text-sm">Initial deposit (GHS)<input className={fieldClass} inputMode="decimal" value={deposit} onChange={e=>setDeposit(e.target.value)} placeholder="0.00"/></label>:<>
+            {depositMode==='percent'&&<label className="text-sm">Deposit percent (%)<input className={fieldClass} inputMode="decimal" value={depositPercent} onChange={e=>setDepositPercent(e.target.value)}/></label>}
+            <label className="text-sm">Calculate deposit on<select className={fieldClass} value={depositIncludesInterest?'with':'without'} onChange={e=>setDepositIncludesInterest(e.target.value==='with')}><option value="without">Net price before interest</option><option value="with">Net price plus interest</option></select></label>
+          </>}
           {canUseSettings&&<label className="text-sm">Interest source<select className={fieldClass} value={useAgreed?'agreed':'settings'} onChange={e=>setOverrideCompanyInterest(e.target.value==='agreed')}><option value="settings">Quotation Settings (standard full plots)</option><option value="agreed">Agreed total interest</option></select></label>}
           {!useAgreed?<p className="self-end text-sm">Interest from settings: <strong>{appliedInterest?'GHS '+appliedInterest:'Unavailable'}</strong></p>:<label className="text-sm">Agreed total interest (GHS)<input className={fieldClass} inputMode="decimal" value={financeCharge} onChange={e=>setFinanceCharge(e.target.value)} placeholder="Enter amount or 0" aria-required="true"/></label>}
           {!canUseSettings&&<p className="text-sm text-muted-foreground sm:col-span-2">For these plot sizes or this term, enter the total interest agreed with the client. No rate is applied automatically.</p>}
@@ -205,8 +222,8 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
         {quote.months>0&&<table className="my-4 w-full text-left text-sm"><thead><tr className="border-b"><th>Month</th><th>Payment</th><th>Balance</th></tr></thead><tbody>{quote.installments.map(row=><tr key={row.month} className="border-b"><td className="py-1.5">{row.month}</td><td>{cedis(row.amount)}</td><td>{cedis(row.remaining)}</td></tr>)}</tbody></table>}
       </>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={primaryClass} disabled={!quote||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
-        {canAttach&&<button type="button" className={actionClass} disabled={(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
+        <button type="button" className={primaryClass} disabled={!config||!quote||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
+        {canAttach&&<button type="button" className={actionClass} disabled={!config||(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
           {attachStatus==='saving'?'Saving proposal…':attachStatus==='failed'?'Retry saving this proposal':attachStatus==='saved'?'Proposal saved':'Save as Pipeline proposal'}
         </button>}
         {target&&<Link className={actionClass} href={'/dashboard/'+(workspace==='company'?'company-leads':'pipeline')+'/'+target.id+'?tab=contract'}>Back to client</Link>}
