@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { defaultFilter } from "cmdk";
 import { useRouter } from "next/navigation";
 
 import { Search } from "lucide-react";
@@ -23,6 +24,7 @@ import { filterNavigation, useNavigationAccess } from "@/lib/permissions/use-nav
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useLeads } from "@/webnext/features/pipeline/hooks/useLeads";
 import { useAllLeads } from "@/webnext/features/payments/hooks/useLogPayment";
+import { matchClients } from "@/lib/palmstead/client-search";
 import { announceDashboardNavigation } from "@/lib/palmstead/route-feedback";
 
 type SearchItem = {
@@ -105,11 +107,7 @@ export function SearchDialog() {
   const clientSearch = isManager ? master : mine;
   const leads = clientSearch.data;
 
-  const matchedLeads = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (q.length < 2) return [];
-    return (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.toLowerCase().includes(q)).slice(0, 8);
-  }, [leads, query]);
+  const matchedLeads = React.useMemo(() => matchClients(leads ?? [], query), [leads, query]);
 
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -181,7 +179,9 @@ export function SearchDialog() {
         </kbd>
       </Button>
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
-        <Command>
+        <Command filter={(value, search, keywords) =>
+          value.startsWith("client-") ? 1 : defaultFilter(value, search, keywords)
+        }>
           <CommandInput placeholder="Search dashboards, clients, and more…" value={query} onValueChange={setQuery} />
           <CommandList>
             <CommandEmpty>{lookingForClient && clientSearch.isFetching
@@ -195,7 +195,7 @@ export function SearchDialog() {
                   {matchedLeads.map((lead) => (
                     <CommandItem
                       key={lead.id}
-                      value={`client-${lead.id} ${lead.name} ${lead.contact}`}
+                      value={`client-${lead.id}`}
                       onSelect={() => {
                         handleOpenChange(false);
                         const href = `/dashboard/pipeline/${lead.id}`;
