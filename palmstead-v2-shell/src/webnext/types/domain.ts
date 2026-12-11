@@ -2130,6 +2130,8 @@ export interface AllocationRequest {
   grandTotal: number | null;
   amtPaid: number | null;
   status: "Pending" | "Awaiting Authorization" | "Allocated" | "Cancelled";
+  /** The queue lookup found an archived lead or could not read the linked lead. */
+  leadUnavailable?: boolean;
   plotNumber: string | null;
   suggestedPlots: string | null;
   note: string | null;

@@ -81,10 +81,10 @@ export function AllocationRequestsScreen() {
   // because the history period filter below is narrowed to this month.
   const allocatedLeadIds = new Set(allAllocated.map((r) => r.leadId));
   const pending = (requests ?? [])
-    .filter((r) => r.status === 'Pending' && !allocatedLeadIds.has(r.leadId))
+    .filter((r) => r.status === 'Pending' && !r.leadUnavailable && !allocatedLeadIds.has(r.leadId))
     .sort((a, b) => (b.percentPaid ?? 0) - (a.percentPaid ?? 0));
   const awaiting = (requests ?? [])
-    .filter((r) => r.status === 'Awaiting Authorization' && !allocatedLeadIds.has(r.leadId))
+    .filter((r) => r.status === 'Awaiting Authorization' && !r.leadUnavailable && !allocatedLeadIds.has(r.leadId))
     .sort((a, b) => (b.percentPaid ?? 0) - (a.percentPaid ?? 0));
 
   return (

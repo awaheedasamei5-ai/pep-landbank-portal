@@ -4577,7 +4577,7 @@ function createLiveDataSource(): DataSource {
         // so the interface matches demo mode's explicit scoping.
         const { data, error } = await requireClient()
           .from("allocation_requests")
-          .select("*")
+          .select("*,allocation_lead:leads!allocation_requests_lead_id_fkey(deleted_at)")
           .order("created_at", { ascending: false });
         if (error) throw error;
         return (data ?? []).map(mapAllocationRequestRow);
