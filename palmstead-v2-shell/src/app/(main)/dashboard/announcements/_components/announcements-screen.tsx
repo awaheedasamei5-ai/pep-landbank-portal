@@ -473,6 +473,7 @@ export function AnnouncementsScreen() {
   const scheduled = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() > now && (!a.expiresAt || new Date(a.expiresAt).getTime() > now));
   const published = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() <= now && (!a.expiresAt || new Date(a.expiresAt).getTime() > now));
   const homeCandidates=published.filter(a=>a.featureOnHome);
+  const visibleCount=isManager ? (data?.length ?? 0) : published.length;
   const unread = published.filter((a) => !a.isRead);
   const read = published.filter((a) => a.isRead);
 
@@ -496,7 +497,7 @@ export function AnnouncementsScreen() {
         <p className="mt-1 text-xs text-muted-foreground">Home shows up to four posts for each audience, with urgent posts first. Expired and retracted posts don’t appear there.</p>
       </div>}
       {(isError || isPaused) && <div className="mb-4 rounded-lg border px-4 py-3 text-sm" role="alert">
-        {isPaused?"Company News is offline.":"Couldn’t refresh Company News."} {data?"Showing the last loaded posts.":""}{" "}
+        {isPaused?"Company News is offline.":"Couldn’t refresh Company News."} {visibleCount>0?"Showing the last loaded posts.":""}{" "}
         <button type="button" className="underline" disabled={isPaused} onClick={()=>void refetch()}>Retry</button>
       </div>}
 
@@ -510,11 +511,11 @@ export function AnnouncementsScreen() {
         </div>
       )}
 
-      {!isLoading && !isError && !isPaused && data?.length === 0 && (
+      {!isLoading && !isError && !isPaused && data!==undefined && visibleCount===0 && (
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-10 text-center text-muted-foreground">
             <Megaphone className="size-8" />
-            <p>No announcements yet.</p>
+            <p>No company news right now.</p>
           </CardContent>
         </Card>
       )}
