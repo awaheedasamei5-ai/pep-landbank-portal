@@ -1,3 +1,5 @@
+import { mixedQuoteRelease } from '../../quotation/lib/mixedQuoteRelease';
+import { verifyMixedQuoteOriginal } from '../../quotation/lib/mixedQuoteOriginal';
 import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readDossierArchives, type ArchiveCandidate, type ArchiveResult, type DossierOriginal } from './clientDossierArchive';
@@ -7,7 +9,7 @@ export const DOSSIER_SECTIONS = [
   { id: 'identity', label: 'Identity and address', help: 'Client name, contact and recorded address' },
   { id: 'kyc', label: 'KYC details (sensitive)', help: 'Recorded due-diligence fields. Government ID number is masked.' },
   { id: 'plots', label: 'Plots and allocations', help: 'Plot requirements and records linked to this lead' },
-  { id: 'quotations', label: 'Quotations', help: 'Exact archived quotation PDFs accessible to Management' },
+  { id: 'quotations', label: 'Quotations', help: 'Exact archived quotation and Mixed proposal PDFs accessible to Management' },
   { id: 'contracts', label: 'Contracts of sale', help: 'Generation history and accessible saved contract PDFs from this record' },
   { id: 'conversations', label: 'Conversations and service dates', help: 'Shared discussion text, contact activity and visit dates; no personal notes' },
   { id: 'schedule', label: 'Follow-ups and scheduled visits', help: 'Recorded follow-up and visit dates; no payment forecasts' },
@@ -44,6 +46,7 @@ const ALLOCATIONS: TableSpec = { table: 'allocation_requests', fields: 'status,p
 const CONTRACTS: TableSpec = { table: 'contracts', fields: 'created_at,created_by_name,voided_at', detail: 'Contract issue records' };
 const GENERATIONS: TableSpec = { table: 'contract_generations', fields: 'generated_at,generated_by_name,template_version_id,version_number_snapshot,voided_at,pdf_storage_path', detail: 'Contract generation records' };
 const QUOTATIONS: TableSpec = { table: 'quotation_share_links', fields: 'created_at,storage_path', detail: 'Archived quotation records' };
+const MIXED_QUOTES: TableSpec = { table: 'pipeline_quotation_proposals', fields: 'created_at,original_sha256', detail: 'Mixed quotation archive' };
 const CONVERSATIONS: TableSpec = { table: 'lead_conversations', fields: 'created_at,channel,body,next_action,next_action_date', detail: 'Shared conversations' };
 const ACTIVITIES: TableSpec = { table: 'activity_log', fields: 'created_at,action,method,outcome,follow,call_started_at,call_ended_at', detail: 'Contact activities' };
 const VISITS: TableSpec = { table: 'site_visits', fields: 'visit_date,visit_time,site,plot,status,attended,deleted_at', detail: 'Site visits' };
@@ -269,6 +272,8 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   requireLeadScope(lead, staff);
 
   const mayReadQuotations = sections.has('quotations') && staff.role === 'manager';
+  const readMixedInventory = () => mayReadQuotations && mixedQuoteRelease.visible
+    ? readLinked(db, leadId, MIXED_QUOTES, signal) : Promise.resolve([]);
   const usePrivateQuotations = mayReadQuotations && privateQuotationArchiveEnabled
     && await canUsePrivateQuotationPilot(db, leadId, signal).catch(() => {
       signal.throwIfAborted();
@@ -278,7 +283,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     signal.throwIfAborted();
     throw new DossierReadError('The quotation archive could not be verified. No PDF was saved. Retry or deselect Quotations.');
   });
-  const [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes, privateQuotes] = await Promise.all([
+  const [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes, privateQuotes, mixedQuotes] = await Promise.all([
     sections.has('plots') ? readLinked(db, leadId, PLOTS, signal) : [],
     sections.has('plots') ? readLinked(db, leadId, ALLOCATIONS, signal) : [],
     sections.has('contracts') ? readLinked(db, leadId, CONTRACTS, signal) : [],
@@ -289,9 +294,10 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     sections.has('payments') ? readLinked(db, leadId, PAYMENTS, signal) : [],
     mayReadQuotations && !usePrivateQuotations ? readLinked(db, leadId, QUOTATIONS, signal) : [],
     usePrivateQuotations ? readPrivateQuoteInventory() : [],
+    readMixedInventory(),
   ]);
   const numberedPayments = staff.role === 'manager' ? ascending(payments.filter(approvedReceipt), 'payment_date') : [];
-  const rowCount = [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes, privateQuotes]
+  const rowCount = [plots, allocations, contracts, generations, conversations, activity, visits, payments, archivedQuotes, privateQuotes, mixedQuotes]
     .reduce((total, rows) => total + rows.length, 0);
   if (rowCount > MAX_ROWS) throw new DossierReadError('The selected record exceeds the export limit. Choose fewer sections.');
   // Receipt queries are authorized only for Management in this export. No
@@ -345,7 +351,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
   }
   const archive = await readDossierArchives(db, candidates, signal);
   const originals = archive.results.flatMap((item) => item.kind === 'included' ? [item.file] : []);
-  if (originals.length + privateQuotes.length > 40
+  if (originals.length + privateQuotes.length + mixedQuotes.length > 40
     || originals.reduce((sum, file) => sum + file.bytes.byteLength, 0)
       + privateQuotes.reduce((sum, entry) => sum + entry.byteLength, 0) > 24 * 1024 * 1024) {
     throw new DossierReadError('The selected original documents exceed the export limit. Choose fewer sections.');
@@ -360,6 +366,26 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
     originals.push({ kind: 'quotation', identifier: String(entry.version), filename: original.filename,
       mediaType: 'application/pdf', bytes: original.bytes, recordedAt: date(entry.archivedAt) });
     privateQuoteBlocks.push({ title: `Saved quotation · version ${entry.version}`, documents: [original.filename] });
+  }
+  const mixedQuoteBlocks: DossierBlock[] = [];
+  let originalBytes=originals.reduce((sum,file)=>sum+file.bytes.byteLength,0);
+  for (const row of ascending(mixedQuotes,'created_at')) {
+    signal.throwIfAborted();
+    const id=String(row.id);
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ||
+        typeof row.original_sha256!=='string' || !/^[0-9a-f]{64}$/.test(row.original_sha256)) throw unavailable(MIXED_QUOTES.detail);
+    const {data,error}=await db.from(MIXED_QUOTES.table).select('id,lead_id,original_pdf,original_sha256')
+      .eq('id',id).eq('lead_id',leadId).abortSignal(signal).maybeSingle();
+    if(error||data?.id!==id||data.lead_id!==leadId||data.original_sha256!==row.original_sha256) throw unavailable(MIXED_QUOTES.detail);
+    const bytes=new Uint8Array(await verifyMixedQuoteOriginal(data.original_pdf,row.original_sha256).catch(()=>{
+      signal.throwIfAborted();
+      throw unavailable(MIXED_QUOTES.detail);
+    }));
+    originalBytes+=bytes.byteLength;
+    if(originalBytes>24*1024*1024)throw new DossierReadError('The selected original documents exceed the export limit. Choose fewer sections.');
+    const filename='Mixed-Quotation-'+id+'.pdf';
+    originals.push({kind:'quotation',identifier:id,filename,mediaType:'application/pdf',bytes,recordedAt:date(row.created_at)});
+    mixedQuoteBlocks.push({title:'Saved Mixed quotation proposal',detail:'Proposal only; does not change the deal balance.',documents:[filename]});
   }
   const at = (indexes: Map<string, number>, id: unknown) => {
     const index = indexes.get(String(id));
@@ -406,11 +432,14 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
         ...(!plots.length ? [noRows('linked plots')] : []),
       ];
     },
-    quotations: () => staff.role !== 'manager'
-      ? [{ title: 'Access unavailable', detail: 'Only Management can retrieve archived quotation PDFs in this export.' }]
-      : privateQuoteBlocks.length ? privateQuoteBlocks : archivedQuotes.length ? ascending(archivedQuotes, 'created_at').map((row) => ({
-        title: 'Quotation original', ...archived(at(quoteIndexes, row.id)),
-      })) : [{ title: 'No exact quotation archive found', detail: 'No original quotation is linked to this client record.' }],
+    quotations: () => {
+      if(staff.role!=='manager')return [{ title:'Access unavailable', detail:'Only Management can retrieve archived quotation PDFs in this export.' }];
+      const issued=privateQuoteBlocks.length?privateQuoteBlocks:ascending(archivedQuotes,'created_at').map(row=>({
+        title:'Quotation original',...archived(at(quoteIndexes,row.id)),
+      }));
+      const quoted=[...issued,...mixedQuoteBlocks];
+      return quoted.length?quoted:[{title:'No exact quotation archive found',detail:'No original quotation is linked to this client record.'}];
+    },
     contracts: () => {
       const visible = ascending(generations, 'generated_at').filter((row) => !row.voided_at);
       return visible.length ? visible.map((row) => {
@@ -497,6 +526,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
         }
       }
       const currentPayments = sections.has('payments') ? await readLinked(db, leadId, PAYMENTS, signal) : [];
+      const currentMixedQuotes=await readMixedInventory();
       const currentAllocations = sections.has('plots') ? await readLinked(db, leadId, ALLOCATIONS, signal) : [];
       const currentPlots = sections.has('plots') ? await readLinked(db, leadId, PLOTS, signal) : [];
       const latestLinks = new Map<string, DataRow[]>();
@@ -504,6 +534,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
         oldRows.length === newRows.length && oldRows.every((row, i) => keys.every((key) => row[key] === newRows[i][key]));
       if (!same(generations, currentGenerations, ['id', 'voided_at', 'pdf_storage_path', 'template_version_id', 'version_number_snapshot'])
         || !same(archivedQuotes, currentQuotes, ['id', 'created_at', 'storage_path'])
+        || !same(mixedQuotes,currentMixedQuotes,['id','lead_id','created_at','original_sha256'])
         || !same(payments, currentPayments, ['id', 'payment_date', 'amount', 'status', 'payment_method', 'receipt_number', 'receipt_proof_path'])
         || !same(allocations, currentAllocations, ['id', 'status', 'plot_number', 'created_at', 'resolved_at', 'allocated_by', 'auth_doc_photo_path', 'auth_doc_uploaded_by', 'auth_doc_uploaded_at'])
         || !same(plots, currentPlots, ['id', 'site', 'plot_number', 'plot_type', 'status'])) {
