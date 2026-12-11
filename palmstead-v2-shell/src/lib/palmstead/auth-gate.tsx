@@ -2,6 +2,7 @@
 
 import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { safeOperationsReminderFragment } from "@/app/(main)/dashboard/_components/operations-reminder-cue-model";
 import { supabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { rememberDailyReportReturn } from "./auth-return";
@@ -62,7 +63,9 @@ function AuthGateInner({ children }: { children: ReactNode }) {
     function goToLogin(withReturn: boolean) {
       const current = location.current;
       rememberDailyReportReturn(current.pathname);
-      router.replace(withReturn ? loginWithRedirect(current.pathname, current.search) : "/auth/v1/login");
+      const target = current.search ? `${current.pathname}?${current.search}` : current.pathname;
+      const fragment = withReturn ? safeOperationsReminderFragment(target, window.location.hash) : "";
+      router.replace(withReturn ? loginWithRedirect(current.pathname, current.search) + fragment : "/auth/v1/login");
     }
 
     async function verify(run: number) {

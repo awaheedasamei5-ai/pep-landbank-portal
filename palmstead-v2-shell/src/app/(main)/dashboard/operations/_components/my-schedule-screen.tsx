@@ -1,5 +1,7 @@
 "use client";
 
+import { readTaskReminderRef, TASK_REMINDER_FRAGMENT } from "@/app/(main)/dashboard/_components/operations-reminder-cue-model";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
@@ -850,15 +852,19 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
 
 export function MyScheduleScreen() {
   const profile = useAuthStore((s) => s.profile);
-  const [linkedTodo, setLinkedTodo] = useState<{ id: string; date: string } | null>(null);
+  const [deviceReminderRef, setDeviceReminderRef] = useState<string | null>(null);
+  const [legacyTodo, setLegacyTodo] = useState<{ id: string; date: string } | null>(null);
   const openedLinkedTodo = useRef<string | null>(null);
   const [reminderDialog, setReminderDialog] = useState<{ id: string; staff: string } | null>(null);
   useEffect(() => {
+    if (window.location.hash.startsWith(TASK_REMINDER_FRAGMENT)) {
+      setDeviceReminderRef(readTaskReminderRef(window.location.hash.slice(TASK_REMINDER_FRAGMENT.length)));
+    }
     const params = new URLSearchParams(window.location.search);
     const id = params.get("todo");
     const date = params.get("date");
     if (id && date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T12:00:00Z`))) {
-      setLinkedTodo({ id, date });
+      setLegacyTodo({ id, date });
     }
   }, []);
   const todoAccess = useQuery({
@@ -953,6 +959,25 @@ export function MyScheduleScreen() {
     addScheduleDays(today, -90),
     addScheduleDays(today, 3),
   );
+  const reminderTarget = useQuery({
+    queryKey: ["operationsDeviceReminderTarget", profile?.key, deviceReminderRef],
+    enabled: Boolean(profile?.active && canViewTodos && deviceReminderRef),
+    retry: false,
+    queryFn: async ({ signal }): Promise<{ id: string; date: string } | null> => {
+      if (!deviceReminderRef) return null;
+      const { data, error } = await requireSupabase()
+        .rpc("resolve_device_task_reminder", { p_event_id: deviceReminderRef }).abortSignal(signal);
+      if (error) throw error;
+      if (data === null) return null;
+      const id = readTaskReminderRef(data?.id);
+      if (!id || typeof data?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(data.date)) {
+        throw new Error("The task reminder response could not be verified.");
+      }
+      return { id, date: data.date };
+    },
+  });
+  const deviceTarget = reminderTarget.isSuccess && !reminderTarget.isFetching ? reminderTarget.data : null;
+  const linkedTodo = deviceReminderRef ? deviceTarget : legacyTodo;
   const linkedTodoQuery = useLinkedScheduleTask(canViewTodos ? profile?.key : undefined, linkedTodo);
   const linkedResult = linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching ? linkedTodoQuery.data : null;
   const verifiedReminder = linkedResult && reminderDialog?.id === linkedResult.id &&
@@ -1137,6 +1162,16 @@ export function MyScheduleScreen() {
 
   return (
     <div className="grid gap-4">
+      {deviceReminderRef && canViewTodos && reminderTarget.isError && (
+        <Alert><AlertTitle>Could not open the reminder</AlertTitle>
+          <AlertDescription>Check your connection and try again.
+            <Button type="button" variant="outline" size="sm" onClick={() => void reminderTarget.refetch()}>Retry reminder</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {deviceReminderRef && canViewTodos && reminderTarget.isSuccess && !reminderTarget.isFetching && deviceTarget === null && (
+        <Alert><AlertTitle>Task unavailable</AlertTitle><AlertDescription>Your own schedule remains available below.</AlertDescription></Alert>
+      )}
       {linkedTodo && canViewTodos && linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching && linkedTodoQuery.data === null && (
         <Alert><AlertTitle>Task unavailable</AlertTitle><AlertDescription>This task may have moved, been removed, or is not assigned to you. Your own schedule remains available below.</AlertDescription></Alert>
       )}

@@ -10,6 +10,7 @@ import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
+import { safeOperationsReminderFragment } from "@/app/(main)/dashboard/_components/operations-reminder-cue-model";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -68,6 +69,14 @@ export function LoginForm() {
       profile.role !== "manager" && redirectTo.startsWith("/dashboard/pipeline/daily-reports")
         ? "/dashboard/default"
         : redirectTo;
+    // A browser navigation preserves this validated fragment exactly once;
+    // Next's client router can carry the current hash across the login return.
+    const bareTarget = target.split("#", 1)[0];
+    const fragment = safeOperationsReminderFragment(bareTarget, window.location.hash);
+    if (fragment) {
+      window.location.replace(bareTarget + fragment);
+      return;
+    }
     router.replace(dailyReportReturn ?? target);
   }
 

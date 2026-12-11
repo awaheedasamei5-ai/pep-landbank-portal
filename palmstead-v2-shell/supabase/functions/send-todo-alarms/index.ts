@@ -183,7 +183,7 @@ async function deliverOutbox(
       icon: "/icon-512.png",
       badge: "/favicon-32.png",
       tag: `operations-task-${event.id}`,
-      url: "/dashboard/operations",
+      url: `/dashboard/operations?view=schedule#task-reminder=${event.id}`,
     });
     const staleIds: string[] = [];
     let acceptedDevices = 0;

@@ -22,7 +22,7 @@ self.addEventListener("push", (event) => {
   );
 });
 
-function deliverReminderCue(client, view) {
+function deliverReminderCue(client, view, taskReminderRef) {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     let timeout;
@@ -36,7 +36,7 @@ function deliverReminderCue(client, view) {
     };
     timeout = setTimeout(() => finish(false), 1200);
     try {
-      client.postMessage({ type: "palmstead:operations-reminder-open", view }, [channel.port2]);
+      client.postMessage({ type: "palmstead:operations-reminder-open", view, taskReminderRef }, [channel.port2]);
     } catch {
       channel.port2.close();
       finish(false);
@@ -49,11 +49,17 @@ self.addEventListener("notificationclick", (event) => {
   const origin = self.location.origin;
   const base = new URL("/dashboard/operations", origin);
   let dest = base.href;
+  let taskReminderRef = null;
   try {
     const candidate = new URL(event.notification.data?.url ?? base.href, origin);
     if (candidate.origin === origin && candidate.pathname === base.pathname &&
         candidate.searchParams.get("view") === "schedule") {
       base.searchParams.set("view", "schedule");
+      const ref = /^#task-reminder=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(candidate.hash)?.[1];
+      if (ref) {
+        taskReminderRef = ref.toLowerCase();
+        base.hash = "task-reminder=" + taskReminderRef;
+      }
       dest = base.href;
     }
   } catch {}
@@ -65,7 +71,7 @@ self.addEventListener("notificationclick", (event) => {
     if (appWindows.length) {
       for (const client of appWindows) {
         try { await client.focus(); } catch { continue; }
-        if (await deliverReminderCue(client, base.searchParams.has("view") ? "schedule" : "overview")) return;
+        if (await deliverReminderCue(client, base.searchParams.has("view") ? "schedule" : "overview", taskReminderRef)) return;
         break; // Leave the user on the tab we already focused.
       }
       // An older open shell cannot answer the cue. Give guidance without
