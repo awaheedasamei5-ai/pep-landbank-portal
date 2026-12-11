@@ -12,7 +12,8 @@ import { useAuthStore } from "@/stores/auth/auth-store";
 type Vault = { id: string; name: string; code: string; kind: string; active: boolean };
 type Statement = {
   id: string; vault_id: string; period_start: string; period_end: string;
-  opening_balance: number; closing_balance: number; source_name: string; imported_at: string;
+  opening_balance: number; closing_balance: number; source_name: string;
+  source_object_path: string | null; imported_at: string;
 };
 type BankLine = {
   id: string; statement_id: string; row_number: number; transaction_date: string;
@@ -76,6 +77,7 @@ export function BankReconciliationPanel() {
   const [error, setError] = useState("");
   const [candidate, setCandidate] = useState<Record<string, string>>({});
   const [activeLineId, setActiveLineId] = useState("");
+  const [downloadingSource, setDownloadingSource] = useState(false);
   const access = useQuery({
     queryKey: ["finance-reconcile-access", profile?.key], enabled: Boolean(profile),
     queryFn: async () => {
@@ -96,7 +98,7 @@ export function BankReconciliationPanel() {
       const sb = requireSupabase();
       const [vaults, statements, status] = await Promise.all([
         sb.from("finance_vaults").select("id,name,code,kind,active").eq("kind", "bank").eq("active", true).order("name"),
-        sb.from("finance_bank_statements").select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,imported_at").order("imported_at", { ascending: false }).limit(100),
+        sb.from("finance_bank_statements").select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,source_object_path,imported_at").order("imported_at", { ascending: false }).limit(100),
         sb.rpc("finance_bank_statement_status"),
       ]);
       for (const result of [vaults, statements, status]) if (result.error) throw result.error;
@@ -138,12 +140,24 @@ export function BankReconciliationPanel() {
         throw new Error("Opening balance plus CSV transactions must equal closing balance.");
       const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
       const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-      const result = await requireSupabase().rpc("finance_import_bank_statement", {
+      const sb = requireSupabase();
+      const user = await sb.auth.getUser();
+      if (user.error || !user.data.user) throw new Error("Please sign in again.");
+      const path = `${user.data.user.id}/${crypto.randomUUID()}.csv`;
+      const upload = await sb.storage.from("finance-bank-statements").upload(path, file, {
+        contentType: "text/csv", upsert: false,
+      });
+      if (upload.error) throw upload.error;
+      const result = await sb.rpc("finance_import_bank_statement", {
         p_vault_id: vaultId, p_period_start: start, p_period_end: end,
         p_opening_balance: opening, p_closing_balance: closing,
-        p_source_name: file.name, p_source_sha256: hash, p_lines: preview,
+        p_source_name: file.name, p_source_sha256: hash, p_source_object_path: path, p_lines: preview,
       });
-      if (result.error) throw result.error;
+      if (result.error) {
+        const cleanup = await sb.storage.from("finance-bank-statements").remove([path]);
+        if (cleanup.error) throw new Error(`${result.error.message} The private upload also needs cleanup: ${cleanup.error.message}`);
+        throw result.error;
+      }
       return result.data as string;
     },
     onSuccess: async (id) => {
@@ -166,6 +180,24 @@ export function BankReconciliationPanel() {
       qc.invalidateQueries({ queryKey: ["finance-bank-lines"] })]); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "The match failed."),
   });
+  async function downloadSource(statement: Statement) {
+    if (!statement.source_object_path) return;
+    setDownloadingSource(true); setError("");
+    try {
+      const result = await requireSupabase().storage.from("finance-bank-statements").download(statement.source_object_path);
+      if (result.error || !result.data) throw result.error ?? new Error("Source file is unavailable.");
+      const url = URL.createObjectURL(result.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = statement.source_name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not download the private source CSV.");
+    } finally { setDownloadingSource(false); }
+  }
   if (access.isLoading || register.isLoading) return <p className="text-sm text-muted-foreground">Loading bank reconciliation…</p>;
   if (access.isError || register.isError || statementLines.isError) return <p role="alert" className="text-sm text-destructive">{access.error?.message ?? register.error?.message ?? statementLines.error?.message}</p>;
   if (!access.data?.allowed) return <p className="text-sm text-muted-foreground">Bank reconciliation is for Management and assigned Finance readers.</p>;
@@ -183,7 +215,7 @@ export function BankReconciliationPanel() {
             <span className="block truncate text-xs text-muted-foreground">{item.source_name}</span>
           </button>;
         })}{!register.data?.statements.length && <p className="text-sm text-muted-foreground">No bank statements imported yet.</p>}</CardContent></Card>
-      <Card><CardHeader><CardTitle className="text-base">Import CSV statement</CardTitle><CardDescription>Date,Description,Reference,Amount. Use negative amounts for withdrawals and two decimal places. Keep the original bank file outside this import for audit.</CardDescription></CardHeader>
+      <Card><CardHeader><CardTitle className="text-base">Import CSV statement</CardTitle><CardDescription>Date,Description,Reference,Amount. Use negative amounts for withdrawals and two decimal places. The source CSV is kept in private storage for later review.</CardDescription></CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
           {!register.data?.vaults.length && <p className="rounded-md border bg-muted/40 p-3 text-sm sm:col-span-2">No bank vault is configured yet. Management can <a className="font-medium underline" href="/dashboard/finance?tab=vaults">set up a bank vault</a> before importing its statement.</p>}
           <div className="space-y-1 sm:col-span-2"><Label htmlFor="statement-vault">Bank vault</Label><select id="statement-vault" value={vaultId} onChange={(event) => setVaultId(event.target.value)} className="h-9 w-full rounded-md border bg-background px-3 text-sm"><option value="">Choose bank vault</option>{register.data?.vaults.map((vault) => <option key={vault.id} value={vault.id}>{vault.name} · {vault.code}</option>)}</select></div>
@@ -205,6 +237,7 @@ export function BankReconciliationPanel() {
     </div>
     {selected && <Card><CardHeader><CardTitle className="text-base">{selected.period_start} to {selected.period_end} · {unresolved} unresolved</CardTitle>
       <CardDescription>Statement closing {money(Number(selected.closing_balance))}. Matching requires the same bank vault and signed amount within 31 days of the recorded movement.</CardDescription></CardHeader>
+      {selected.source_object_path ? <div className="px-6 pb-3"><Button size="sm" variant="outline" disabled={downloadingSource} onClick={() => downloadSource(selected)}>Download source CSV</Button></div> : <p className="px-6 pb-3 text-xs text-muted-foreground">This earlier import has no archived source file. Retrieve it from the bank before sign-off.</p>}
       <CardContent className="space-y-2">{statementLines.isLoading && <p className="text-sm text-muted-foreground">Loading statement rows…</p>}{lines.map((line) => {
         return <div key={line.id} className="grid gap-2 rounded-md border p-3 text-sm md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0"><p className="font-medium">{line.transaction_date} · {money(Number(line.amount))}</p><p className="break-words text-muted-foreground">{line.description} {line.reference && `· ${line.reference}`}</p></div>
@@ -213,4 +246,5 @@ export function BankReconciliationPanel() {
       })}</CardContent></Card>}
   </div>;
 }
+
 
