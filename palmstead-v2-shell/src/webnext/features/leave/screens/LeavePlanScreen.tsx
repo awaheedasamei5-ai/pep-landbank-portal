@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { leavePlanningDay } from "../lib/leavePlanningDates";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
+import { LeavePlanExport } from "../components/LeavePlanExport";
 import { LeaveBalanceCard } from "../components/LeaveBalanceCard";
 import { PlannedLeaveRow } from "../components/LeaveRequestRow";
 import { useLeaveRequests } from "../hooks/useLeaveRequests";
@@ -41,7 +42,7 @@ export function LeavePlanScreen() {
       <Button asChild variant="ghost" size="sm"><Link href="/dashboard/leave"><ArrowLeft />Leave dashboard</Link></Button>
       <PageHeader title={`${year} annual leave plan`}
         description="Reserve the working days you expect to take off. Add separate blocks for trips or breaks that need different review dates."
-        action={<Button asChild><Link href={formLink(month)}><CalendarPlus />Add planned leave</Link></Button>} />
+        action={<div className="flex flex-wrap gap-2"><LeavePlanExport year={year} /><Button asChild><Link href={formLink(month)}><CalendarPlus />Add planned leave</Link></Button></div>} />
       <div className="flex flex-wrap items-center gap-2" aria-label="Planning year">
         {[currentYear, currentYear + 1].map((y) => (
           <Button variant={year === y ? "default" : "outline"} asChild key={y}>

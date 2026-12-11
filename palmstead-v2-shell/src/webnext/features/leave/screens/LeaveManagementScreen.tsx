@@ -19,6 +19,7 @@ import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useDecideLeaveRequest, useLeaveRequests, useRescheduleLeaveRequest } from '../hooks/useLeaveRequests';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
+import { LeavePlanExport } from '../components/LeavePlanExport';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
 import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
 import { companyClosuresForYear, leaveUpcomingForAll } from '../lib/leaveLogic';
@@ -86,6 +87,7 @@ export function LeaveManagementScreen() {
         description={`Every staff member's ${year} leave plan, at a glance`}
         action={
           <div className="flex flex-wrap gap-2">
+            <LeavePlanExport year={year} team />
             <Button asChild variant="outline">
               <Link href="/dashboard/leave/management/reports">Reports</Link>
             </Button>
