@@ -12,6 +12,7 @@ import { homeUpcomingVisitCountKey, readHomeUpcomingVisitCount } from "./home-vi
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
 import { homeGhanaDay } from "./reference-period";
+import { HomeMissionsOperations } from "./home-missions-operations";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
 function nextWeek(start:string) {
@@ -27,14 +28,15 @@ export function WorkspaceHome() {
   const canViewSchedule=isManager||access.data?.["operations.todos.view"]===true||access.data?.["operations.meetings.view"]===true;
   const start=homeGhanaDay();
   const until=nextWeek(start);
+  const demo=useSessionStore(s=>s.demoMode);
+  const showMissions=!demo && profile?.active===true && !isManager && access.isSuccess && !access.isPaused && access.data?.["operations.todos.view"]===true;
   const taskScope={staffKey:canViewSchedule?profile?.key??"":"",start,until};
   const schedule=useQuery({
     queryKey:homeOpenTaskCountKey(taskScope),
-    enabled:!!taskScope.staffKey,
+    enabled:!!taskScope.staffKey&&!showMissions,
     queryFn:({ signal })=>readHomeOpenTaskCount(requireSupabase(),taskScope,signal),
     refetchInterval:15_000,
   });
-  const demo=useSessionStore(s=>s.demoMode);
   const visitScope={agentKey:profile?.key??"",allVisible:isManager,start,until};
   const visits=useQuery({
     queryKey:homeUpcomingVisitCountKey(visitScope,demo),
@@ -53,10 +55,10 @@ export function WorkspaceHome() {
   const taskCount=schedule.isSuccess?schedule.data:null;
   const visitCount=visits.isSuccess?visits.data:null;
   const tiles=[
-    { ready:canViewSchedule, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
+    { ready:canViewSchedule&&!showMissions, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
     { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
   ];
-  return <>{tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
+  return <>{showMissions&&profile?.key&&<HomeMissionsOperations staffKey={profile.key}/>} {tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
     <Card key={id} aria-labelledby={`home-service-${id}`} className="min-w-0 gap-0 border pt-0 shadow-none">
       <CardHeader className="border-b border-blue-100/80 bg-linear-to-r from-blue-50 to-blue-50/30 px-4 pt-2.5 [.border-b]:pb-2.5 dark:border-blue-400/15 dark:from-blue-500/15 dark:to-blue-500/5">
         <CardTitle id={`home-service-${id}`} className="flex items-center gap-2 text-sm font-medium">

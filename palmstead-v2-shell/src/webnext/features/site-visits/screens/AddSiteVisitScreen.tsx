@@ -26,7 +26,7 @@ import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { previewGrandTotal } from '../../pipeline/lib/pipelineLogic';
-import { ESTATES, VISIT_DESTINATIONS } from '../../../shared/lib/estates';
+import { VISIT_DESTINATIONS } from '../../../shared/lib/estates';
 import type { SiteVisit, PlotType } from '../../../types/domain';
 import styles from './AddSiteVisitScreen.module.css';
 
@@ -64,7 +64,7 @@ function inferPlotTypeAndCount(preset: string, custom: string): { plotType: Plot
 const schema = z.object({
   name: z.string().trim().min(1, 'Required'),
   contact: z.string().trim().min(1, 'Required'),
-  site: z.enum(VISIT_DESTINATIONS),
+  site: z.enum(['', ...VISIT_DESTINATIONS]).refine(site => site !== '', 'Choose a visit destination.'),
   visitDate: z.string().min(1, 'Required'),
   visitTime: z.string().optional(),
   people: z.string().optional(),
@@ -196,10 +196,10 @@ export function AddSiteVisitScreen() {
     setValue,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<FormValues>({
+  } = useForm<z.input<typeof schema>, unknown, FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      site: ESTATES['royal-palm'].visitDestination,
+      site: '',
       visitDate: upcomingDatesForDay(today.getDay(), 1)[0],
       visitTime: dayTimeLabel(today.getDay()),
       transport: TRANSPORT_OPTIONS[0],
@@ -306,6 +306,10 @@ export function AddSiteVisitScreen() {
     setOverriddenVisitId(null);
     setSaveError(null);
   }
+  useEffect(() => {
+    setValue('site', '');
+  }, [rawLeadId, setValue]);
+
   function clearRecognizedClient() {
     setValue('name', '', { shouldDirty: true });
     setValue('contact', '', { shouldDirty: true });
@@ -469,7 +473,7 @@ export function AddSiteVisitScreen() {
           <div className={styles.actions}>
             <button type="button" className={styles.cancel} onClick={() => {
               reset({
-                site: ESTATES['royal-palm'].visitDestination,
+                site: '',
                 visitDate: upcomingDatesForDay(today.getDay(), 1)[0],
                 visitTime: dayTimeLabel(today.getDay()),
                 transport: TRANSPORT_OPTIONS[0],
@@ -654,10 +658,11 @@ export function AddSiteVisitScreen() {
             </div>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="site-visit-site">Visit destination</label>
-              <select id="site-visit-site" className={styles.select} {...register('site')}>
+              <select id="site-visit-site" className={styles.select} aria-required="true" aria-invalid={Boolean(errors.site)} aria-describedby={errors.site ? 'site-visit-site-error' : undefined} {...register('site')}>
+                <option value="" disabled>Choose a visit destination</option>
                 {VISIT_DESTINATIONS.map(destination => <option key={destination} value={destination}>{destination}</option>)}
               </select>
-              {errors.site && <div className={styles.err}>{errors.site.message}</div>}
+              {errors.site && <div id="site-visit-site-error" role="alert" className={styles.err}>{errors.site.message}</div>}
             </div>
 
             <div className={styles.field}>

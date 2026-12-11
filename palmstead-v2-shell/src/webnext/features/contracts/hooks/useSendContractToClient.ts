@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
-import { contractFilename, prepareStandardContractPdf } from '../lib/contractPdf';
+import { contractFilename, prepareStandardContractPdf, type ContractSite } from '../lib/contractPdf';
+import { resolveContractFields } from '../lib/contractFieldResolver';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import type { Lead } from '../../../types/domain';
 
@@ -23,20 +24,34 @@ export function useSendContractToClient() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ lead, contractRequestId }: { lead: Lead; contractRequestId: string | null }) => {
+    mutationFn: async ({ lead, contractSite, contractRequestId }: { lead: Lead; contractSite: ContractSite; contractRequestId: string | null }) => {
+      if (contractSite !== 'royal-palm' && contractSite !== 'nova-royal') throw new Error('Choose the contract estate before sending.');
       if (!config) throw new Error('Config not loaded yet');
       if (!profile) throw new Error('Not signed in');
 
-      const doc = await prepareStandardContractPdf(lead, config);
+      const doc = await prepareStandardContractPdf(lead, config, undefined, contractSite);
       const pdfBlob = doc.output('blob') as Blob;
 
       const ds = getDataSource(demoMode);
-      const storagePath = `${lead.id}/${contractFilename(lead.name)}-${Date.now()}.pdf`;
+      const storagePath = `${lead.id}/${contractFilename(lead.name, contractSite).replace(/\.pdf$/i, '')}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
       const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
+      const generation = await ds.contractGenerations.create({
+        contractRequestId,
+        leadId: lead.id,
+        clientName: lead.name,
+        templateId: null,
+        templateVersionId: null,
+        versionNumberSnapshot: null,
+        contentSnapshot: [],
+        fieldValuesSnapshot: { ...resolveContractFields(lead, config), contractSite },
+        pdfStoragePath: uploadedPath,
+        generatedBy: profile.key,
+        generatedByName: profile.name,
+      });
       const token = await ds.contractShareLinks.create({
-        contractGenerationId: null,
-        contractId: contract.id,
+        contractGenerationId: generation.id,
+        contractId: null,
         leadId: lead.id,
         storagePath: uploadedPath,
         createdBy: profile.key,
@@ -44,7 +59,7 @@ export function useSendContractToClient() {
       const link = `${APP_ORIGIN}/contract/${token}`;
 
       if (contractRequestId) {
-        await ds.contractRequests.markGenerated(contractRequestId, null);
+        await ds.contractRequests.markGenerated(contractRequestId, generation.id);
       }
 
       const smsOk = await ds.sms.send(
@@ -76,9 +91,10 @@ export function useSendContractToClient() {
 
       return { token, link, smsOk };
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['contracts'] });
       queryClient.invalidateQueries({ queryKey: ['contractRequests'] });
+      queryClient.invalidateQueries({ queryKey: ['contractGenerations'] });
     },
   });
 }

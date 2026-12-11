@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { CheckCircle2, CircleDashed, FileText, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +13,7 @@ import { useSendContractToClient } from "../../features/contracts/hooks/useSendC
 import { LeadKycDialog } from "../../features/contracts/components/LeadKycDialog";
 import { friendlyError } from "../lib/friendlyError";
 import { fmtLongDate } from "../lib/format";
+import { ESTATES, ESTATE_KEYS, type EstateKey } from "../lib/estates";
 import type { Lead } from "../../types/domain";
 
 // docs/plans/29-company-leads-full-system-blueprint.md Section 7.6,
@@ -21,24 +23,28 @@ import type { Lead } from "../../types/domain";
 // (Phase F). Fully lead-generic, no Company-Leads-specific logic.
 export function ContractStatusSection({ lead }: { lead: Lead }) {
   const [kycOpen, setKycOpen] = useState(false);
+  const [estateChoice, setEstateChoice] = useState<{ leadId: string; site: EstateKey } | null>(null);
+  const contractSite = estateChoice?.leadId === lead.id ? estateChoice.site : "";
   const [sendError, setSendError] = useState<string | null>(null);
   const [sentInfo, setSentInfo] = useState<string | null>(null);
-  const { data: contracts } = useContracts();
+  const contractsQuery = useContracts();
+  const { data: contracts } = contractsQuery;
   const { data: requests } = useContractRequests();
   const createRequest = useCreateContractRequest();
   const canFulfil = useCanFulfilContracts();
   const sendContract = useSendContractToClient();
   const { data: completenessNote } = useKycCompletenessSummary(lead);
 
-  const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id);
+  const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id && !c.voidedAt);
   const existingRequest = (requests ?? []).find((r) => r.leadId === lead.id);
   const kycComplete = !!(lead.kyc?.idType && lead.kyc?.idNumber && lead.kyc?.contactName);
 
   async function generateAndSend() {
+    if (!contractSite || !contractsQuery.isSuccess || existingContract) return;
     setSendError(null);
     setSentInfo(null);
     try {
-      const result = await sendContract.mutateAsync({ lead, contractRequestId: existingRequest?.id ?? null });
+      const result = await sendContract.mutateAsync({ lead, contractSite, contractRequestId: existingRequest?.id ?? null });
       setSentInfo(result.smsOk ? "Contract sent — the client was texted a download link." : "Contract generated, but the SMS could not be sent. Share the link directly.");
     } catch (e) {
       setSendError(friendlyError(e, "Could not generate and send the contract"));
@@ -61,16 +67,11 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             On file
           </Badge>
           <p className="text-sm text-muted-foreground">
-            Open the Contracts app to download this client&apos;s contract, or resend the download link below.
+            Open the Contract Vault to retrieve the issued PDF. If an earlier issue has no stored PDF in the Vault, use the original rather than generating a replacement.
           </p>
-          {canFulfil && (
-            <Button type="button" variant="outline" disabled={sendContract.isPending} onClick={generateAndSend}>
-              <Send className="size-4" aria-hidden="true" />
-              {sendContract.isPending ? "Sending…" : "Resend to client (new link)"}
-            </Button>
-          )}
+          <Button asChild type="button" variant="outline"><Link href="/dashboard/contract-of-sale/vault">Open Contract Vault</Link></Button>
           {sentInfo && <p className="text-sm text-muted-foreground">{sentInfo}</p>}
-          {sendError && <p className="text-sm text-destructive">{sendError}</p>}
+          {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
         </CardContent>
       </Card>
     );
@@ -104,6 +105,22 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           </Badge>
         )}
 
+        {canFulfil && contractsQuery.isError && <p role="alert" className="text-sm">Could not check issued contracts. <button type="button" className="underline" onClick={() => void contractsQuery.refetch()}>Retry</button></p>}
+        {canFulfil && <div className="grid max-w-sm gap-2">
+          <label className="text-sm font-medium" htmlFor="pipeline-contract-estate">Enclave for this contract</label>
+          <select id="pipeline-contract-estate" value={contractSite} disabled={sendContract.isPending} aria-required="true"
+            aria-describedby="pipeline-contract-estate-help" className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            onChange={(event) => {
+              const site = ESTATE_KEYS.find(key => key === event.target.value);
+              setEstateChoice(site ? { leadId: lead.id, site } : null);
+              setSendError(null);
+            }}>
+            <option value="">Choose the contract estate</option>
+            {ESTATE_KEYS.map(site => <option key={site} value={site}>{ESTATES[site].name}</option>)}
+          </select>
+          <p id="pipeline-contract-estate-help" className="text-xs text-muted-foreground">Use the estate and terms agreed for the sale. This shortcut uses the client’s current Pipeline deal, not a Mixed quotation proposal.</p>
+        </div>}
+
         <div className="flex flex-wrap gap-2">
           {!existingRequest && (
             <Button
@@ -120,7 +137,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           {canFulfil && (
             <Button
               type="button"
-              disabled={!kycComplete || sendContract.isPending}
+              disabled={!kycComplete || !contractSite || !contractsQuery.isSuccess || sendContract.isPending}
               title={kycComplete ? undefined : "Fill in the client's KYC details first"}
               onClick={generateAndSend}
             >

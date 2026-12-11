@@ -21,6 +21,7 @@ import { CompanyNewsDiscussion } from "@/components/company-news-discussion";
 import { CompanyNewsPdf } from "@/components/company-news-pdf";
 import { verifyNewsPdf } from "@/lib/company-news-pdf";
 import { CompanyNewsVideoPlayer } from "@/components/company-news-video-player";
+import { CompanyNewsInlinePreview } from "@/components/company-news-inline-preview";
 import { verifyNewsVideo } from "@/lib/company-news-video";
 import { prepareNewsImage, frameNewsThumbnail, FULL_NEWS_FRAMING, type DraftNewsImage } from "@/lib/company-news-image";
 import { useAuthStore } from "@/stores/auth/auth-store";
@@ -69,7 +70,9 @@ function ArchiveArtwork({ announcementId }: {announcementId:string}) {
   return <img src={q.data.src} alt={q.data.alt} className="mt-3 max-h-[55dvh] w-full rounded-lg bg-muted object-contain"/>;
 }
 
-function AnnouncementCard({ announcement, isManager, now }: { announcement: Announcement; isManager: boolean; now: number }) {
+function AnnouncementCard({ announcement, isManager, now, autoVideo, onManualVideo }: {
+  announcement: Announcement; isManager: boolean; now: number; autoVideo?: boolean; onManualVideo?: () => void;
+}) {
   const markRead = useMarkAnnouncementRead(useAuthStore((s) => s.profile?.key));
   const retract = useRetractAnnouncement();
   const [showRetract,setShowRetract]=useState(false);
@@ -85,11 +88,12 @@ function AnnouncementCard({ announcement, isManager, now }: { announcement: Anno
   }
   const [showComments, setShowComments] = useState(false);
   const [showArtwork,setShowArtwork]=useState(false);
+  const [playedPreview,setPlayedPreview]=useState(false);
   const scheduled = announcement.active && new Date(announcement.publishAt).getTime() > now;
   const past = !announcement.active || (!!announcement.expiresAt && new Date(announcement.expiresAt).getTime() <= now);
 
   return (
-    <Card id={`announcement-${announcement.id}`} className={!announcement.isRead ? "border-primary/40 target:ring-2 target:ring-primary/50" : "target:ring-2 target:ring-primary/50"}>
+    <Card id={`announcement-${announcement.id}`} className={`target:ring-2 target:ring-primary/50 ${past ? "bg-card" : !announcement.isRead ? "border-primary/30 bg-gradient-to-br from-primary/10 via-card to-card" : "border-border/75 bg-gradient-to-br from-muted/60 via-card to-card"}`}>
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -163,7 +167,14 @@ function AnnouncementCard({ announcement, isManager, now }: { announcement: Anno
           {showArtwork&&<ArchiveArtwork announcementId={announcement.id}/>}
         </div>}
         {!scheduled&&!past&&announcement.hasPdf&&<div className="mt-3"><CompanyNewsPdf id={announcement.id}/></div>}
-        {!scheduled&&!past&&announcement.hasVideo&&<div className="mt-3"><CompanyNewsVideoPlayer id={announcement.id}/></div>}
+        {!scheduled&&!past&&announcement.hasVideo&&<div className="mt-3 max-w-xl">
+          {!playedPreview&&<div data-news-preview-id={announcement.id}
+            className="relative mb-2 grid aspect-video place-items-center overflow-hidden rounded-lg bg-gradient-to-br from-primary/30 via-primary/10 to-muted">
+            <span className="rounded-full bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground">Video · open for sound</span>
+            {autoVideo&&<CompanyNewsInlinePreview id={announcement.id} onPlayed={()=>{}} />}
+          </div>}
+          <CompanyNewsVideoPlayer id={announcement.id} onPlayRequested={()=>{setPlayedPreview(true);onManualVideo?.();}}/>
+        </div>}
         {!scheduled && !past && showComments && <CompanyNewsDiscussion id={announcement.id} />}
       </CardContent>
     </Card>
@@ -378,7 +389,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
             if(input)input.value="";
           }}>Remove image</Button>}
           {artwork&&<div className="grid gap-2 sm:grid-cols-2">
-            <div><p className="mb-1 text-xs font-medium">Home preview</p><img src={thumbnail??artwork.thumbnail} alt="" className="h-48 w-full rounded-lg bg-muted object-contain"/></div>
+            <div><p className="mb-1 text-xs font-medium">Home preview</p><img src={thumbnail??artwork.thumbnail} alt="" className="aspect-video w-full rounded-lg bg-muted object-cover object-center"/></div>
             <div><p className="mb-1 text-xs font-medium">Story image</p><img src={artwork.full} alt="" className="h-48 w-full rounded-lg bg-muted object-contain"/></div>
             <div className="grid gap-3 rounded-lg bg-muted/50 p-3 sm:col-span-2">
               <label className="grid gap-1 text-sm font-medium">Zoom Home preview <span className="text-xs font-normal tabular-nums">{Math.round(framing.zoom*100)}%</span>
@@ -403,7 +414,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
           <label htmlFor="ann-video" className="text-sm font-medium">MP4 video <span className="font-normal text-muted-foreground">(optional)</span></label>
           <Input id="ann-video" type="file" accept="video/mp4,.mp4" disabled={createAnnouncement.isPending}
             onChange={(e)=>void chooseVideo(e.target.files?.[0])}/>
-          <p className="text-xs text-muted-foreground">Short MP4 up to 6 MB. Featured stories can play a muted preview on Home. Open the story to play with sound.</p>
+          <p className="text-xs text-muted-foreground">Recommended: 1920 × 1080 px and 10–15 seconds. MP4 up to 6 MB. Featured stories can play a muted preview on Home. Open the story to play with sound.</p>
           {videoPending&&<p role="status" className="text-sm">Checking video…</p>}
           {videoError&&<p role="alert" className="text-sm text-destructive">{videoError}</p>}
           {(video||videoError||videoPending)&&<Button type="button" variant="ghost" size="sm" className="w-fit" disabled={createAnnouncement.isPending}
@@ -473,6 +484,34 @@ export function AnnouncementsScreen() {
   const scheduled = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() > now && (!a.expiresAt || new Date(a.expiresAt).getTime() > now));
   const published = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() <= now && (!a.expiresAt || new Date(a.expiresAt).getTime() > now));
   const homeCandidates=published.filter(a=>a.featureOnHome);
+  const previewFeed=useRef<HTMLDivElement>(null);
+  const [visiblePreview,setVisiblePreview]=useState<string>();
+  const [previewsPaused,setPreviewsPaused]=useState(false);
+  const previewIds=JSON.stringify(published.filter(post=>post.hasVideo).map(post=>post.id));
+  useEffect(()=>{
+    setVisiblePreview(undefined);
+    const root=previewFeed.current;
+    if(!root||previewsPaused||typeof IntersectionObserver==="undefined")return;
+    const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
+    const network=(navigator as Navigator&{connection?:EventTarget&{saveData?:boolean;effectiveType?:string}}).connection;
+    const visibility=new Map<Element,number>();
+    const update=()=>{
+      if(motion.matches||document.visibilityState!=="visible"||network?.saveData||["slow-2g","2g"].includes(network?.effectiveType??"")){
+        setVisiblePreview(undefined);return;
+      }
+      const active=[...visibility].filter(([,ratio])=>ratio>=.6).sort(([,a],[,b])=>b-a)[0]?.[0];
+      setVisiblePreview(active?.getAttribute("data-news-preview-id")??undefined);
+    };
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries)visibility.set(entry.target,entry.isIntersecting?entry.intersectionRatio:0);
+      update();
+    },{threshold:[0,.6,1]});
+    root.querySelectorAll("[data-news-preview-id]").forEach(target=>observer.observe(target));
+    motion.addEventListener("change",update);
+    network?.addEventListener("change",update);
+    document.addEventListener("visibilitychange",update);
+    return()=>{observer.disconnect();motion.removeEventListener("change",update);network?.removeEventListener("change",update);document.removeEventListener("visibilitychange",update);};
+  },[previewIds,previewsPaused,profile?.key]);
   const visibleCount=isManager ? (data?.length ?? 0) : published.length;
   const unread = published.filter((a) => !a.isRead);
   const read = published.filter((a) => a.isRead);
@@ -520,14 +559,18 @@ export function AnnouncementsScreen() {
         </Card>
       )}
 
+      {previewIds!=="[]"&&<button type="button" className="mb-3 text-xs font-semibold text-primary underline underline-offset-2"
+        aria-pressed={previewsPaused} onClick={()=>setPreviewsPaused(value=>!value)}>
+        {previewsPaused?"Resume video previews":"Pause video previews"}
+      </button>}
       {(unread.length>0||read.length>0)&&(
-        <div key={JSON.stringify([profile?.key,profile?.role,profile?.active])} className="grid gap-3">
+        <div ref={previewFeed} key={JSON.stringify([profile?.key,profile?.role,profile?.active])} className="grid gap-3">
           {/* Keep each open story mounted when its read status moves it to Archive. */}
           {[
             ...(unread.length?[<h2 key="unread-heading" className="font-semibold text-sm text-muted-foreground">Unread</h2>]:[]),
-            ...unread.map(a=><AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now}/>),
+            ...unread.map(a=><AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now} autoVideo={!previewsPaused&&visiblePreview===a.id} onManualVideo={()=>setPreviewsPaused(true)}/>),
             ...(read.length?[<h2 key="archive-heading" className={`${unread.length?"mt-3 ":""}font-semibold text-sm text-muted-foreground`}>Archive</h2>]:[]),
-            ...read.map(a=><AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now}/>),
+            ...read.map(a=><AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now} autoVideo={!previewsPaused&&visiblePreview===a.id} onManualVideo={()=>setPreviewsPaused(true)}/>),
           ]}
         </div>
       )}

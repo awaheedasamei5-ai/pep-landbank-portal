@@ -365,7 +365,9 @@ function SelectedLeadPreview({
   const hasKyc = !!effectiveKyc && Object.values(effectiveKyc).some((v) => v);
 
   const [templateVersionId, setTemplateVersionId] = useState("__standard__");
-  const [contractSite, setContractSite] = useState<ContractSite>(copyFields?.contractSite === "nova-royal" ? "nova-royal" : "royal-palm");
+  const [contractSite, setContractSite] = useState<ContractSite | "">(
+    copyFields?.contractSite === "nova-royal" || copyFields?.contractSite === "royal-palm" ? copyFields.contractSite : "",
+  );
   const templateOptions = (publishedVersions ?? []).map((v) => ({
     version: v,
     templateName: templates?.find((t) => t.id === v.templateId)?.name ?? "Untitled template",
@@ -450,7 +452,7 @@ function SelectedLeadPreview({
   }
 
   function generateNow() {
-    if ((isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
+    if (!contractSite || (isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
     if (selected) {
       generate.mutate(
         {
@@ -474,7 +476,7 @@ function SelectedLeadPreview({
   }
 
   async function previewStandardPdf() {
-    if (!config || selected || !transactionValid || (isWalkIn && !walkInAmountValid)) return;
+    if (!contractSite || !config || selected || !transactionValid || (isWalkIn && !walkInAmountValid)) return;
     setPreviewError(null);
     setPreviewPending(true);
     try {
@@ -588,15 +590,15 @@ function SelectedLeadPreview({
       )}
 
       <div className="space-y-1.5">
-        <Label>Enclave for this contract</Label>
+        <Label htmlFor="contract-estate">Enclave for this contract</Label>
         <Select value={contractSite} onValueChange={(value) => setContractSite(value as ContractSite)}>
-          <SelectTrigger className="w-full sm:w-80"><SelectValue /></SelectTrigger>
+          <SelectTrigger id="contract-estate" aria-required="true" aria-describedby="contract-estate-help" className="w-full sm:w-80"><SelectValue placeholder="Choose the contract estate" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="royal-palm">Royal Palm Enclave</SelectItem>
             <SelectItem value="nova-royal">Nova Royal Enclave</SelectItem>
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">The selected enclave sets the cover and site name in the standard contract.</p>
+        <p id="contract-estate-help" className="text-xs text-muted-foreground">Choose the estate on the agreed sale. A site visit or quotation proposal does not determine the contract estate.</p>
       </div>
 
       <div className="space-y-1.5">
@@ -606,7 +608,7 @@ function SelectedLeadPreview({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="__standard__">Standard quotation {contractSite === "nova-royal" ? "Nova Royal Enclave" : "Royal Palm Enclave"}</SelectItem>
+            <SelectItem value="__standard__">Standard contract{contractSite === "nova-royal" ? " · Nova Royal Enclave" : contractSite === "royal-palm" ? " · Royal Palm Enclave" : ""}</SelectItem>
             {templateOptions.map((o) => (
               <SelectItem key={o.version.id} value={o.version.id}>
                 {o.templateName} · v{o.version.versionNumber}
@@ -615,7 +617,7 @@ function SelectedLeadPreview({
           </SelectContent>
         </Select>
         {selected && <p className="text-xs text-muted-foreground">Published templates use their own page layout. Check the preview before issuing.</p>}
-        {!siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
+        {contractSite && !siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
       </div>
 
       {!selected && canEditLegalText && (
@@ -637,12 +639,12 @@ function SelectedLeadPreview({
 
       <div className="flex flex-wrap gap-2">
         {!selected && (
-          <Button type="button" variant="outline" disabled={previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
+          <Button type="button" variant="outline" disabled={!contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
             <FileDown />
             {previewPending ? "Preparing preview…" : "Preview PDF"}
           </Button>
         )}
-        <Button type="button" disabled={previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
+        <Button type="button" disabled={!contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
           <FileDown />
           {generate.isPending ? "Generating…" : "Generate & download PDF"}
         </Button>
