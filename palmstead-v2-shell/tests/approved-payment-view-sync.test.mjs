@@ -56,7 +56,7 @@ const keys = {
   inactive: ['salesReportData', 'mine', 'another-fixture', 'agent'],
 };
 
-function environment(t, { fail = false, role = 'manager', unpostedRpc } = {}) {
+function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPaymentId } = {}) {
   const cache = new QueryClient({ defaultOptions: { queries: { staleTime: 60000, retry: false } } });
   const cancel = [], cleanups = [], subscriptions = [], needed = [], mutations = [];
   let afterPaid = 0, subscribed, onReportDone;
@@ -90,8 +90,11 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc } = {}) {
         if (fail) return { error: new Error('not posted in fixture') };
         return { error: null };
       }
-      assert.equal(name, 'approve_payment');
-      assert.deepEqual(body, { p_payment_id: 'fictional-payment' });
+      assert.equal(name, voidedPaymentId ? 'finance_approve_corrected_client_payment' : 'approve_payment');
+      assert.deepEqual(body, {
+        p_payment_id: 'fictional-payment',
+        ...(voidedPaymentId ? { p_voided_payment_id: voidedPaymentId } : {}),
+      });
       mutations.push(name);
       if (fail) return { error: new Error('not posted in fixture'), data: null };
       afterPaid = 700;
@@ -141,6 +144,21 @@ test('failed approval does not invalidate or update any view', async t => {
   await assert.rejects(useApprovePayment().mutate('fictional-payment'), /not posted/);
   assert.deepEqual(e.needed, []);
   assert.equal(e.cache.getQueryData(keys.master), 0);
+});
+
+test('corrected approval sends the original payment and refreshes the allocation and correction lists', async t => {
+  const voidedPaymentId = 'fictional-void';
+  const e = environment(t, { voidedPaymentId });
+  const allocationKey = ['allocationRequests', 'fixture-manager'];
+  const correctionsKey = ['finance-allocation-corrections', 'fixture-manager', ['fictional']];
+  e.cache.setQueryData(allocationKey, null);
+  e.cache.setQueryData(correctionsKey, []);
+
+  await useApprovePayment().mutate({ paymentId: 'fictional-payment', voidedPaymentId });
+  assert.deepEqual(e.mutations, ['finance_approve_corrected_client_payment']);
+  assert.equal(e.cache.getQueryState(allocationKey).isInvalidated, true);
+  assert.equal(e.cache.getQueryState(correctionsKey).isInvalidated, true);
+  await assertFresh(e);
 });
 
 test('an event in a second Management session rereads scoped evidence and reports', async t => {

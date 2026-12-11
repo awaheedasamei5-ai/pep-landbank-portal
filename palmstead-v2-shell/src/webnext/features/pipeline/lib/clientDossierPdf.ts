@@ -293,7 +293,7 @@ export async function renderPipelineClientDossier(dossier: ClientDossier, font: 
       const file = originals.get(item.name)!;
       doc.setFillColor(navy).rect(0, 0, 210, mm(86), 'F');
       print(`PALMSTEAD  /  ${item.section.number}  ${item.section.title.toUpperCase()}`, 10, 9.5, 7.8, gold);
-      const title = file.kind === 'receipt' ? item.block.title : file.kind === 'allocationProof' ? 'Saved authorization scan' : ARCHIVE_LABEL[file.kind];
+      const title = file.kind === 'quotation' && item.block.title === 'Saved Mixed quotation proposal' ? 'Mixed quotation proposal' : file.kind === 'receipt' ? item.block.title : file.kind === 'allocationProof' ? 'Saved authorization scan' : ARCHIVE_LABEL[file.kind];
       print(title, 10, 19.5, 16.5, '#FFFFFF');
       const payment = item.block.fields?.filter(({ label, value }) =>
         ['Payment date', 'Amount', 'Method'].includes(label) && value !== 'Not recorded').map(({ value }) => value);

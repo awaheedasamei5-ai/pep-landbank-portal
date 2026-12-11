@@ -433,22 +433,56 @@ export function useEditClientPayment() {
 export function useVoidClientPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { id: string; reason: string }) => {
-      const { error } = await requireSupabase().rpc("finance_void_client_payment", {
+    mutationFn: async (input: { id: string; reason: string; allocationCorrection?: boolean }) => {
+      const procedure = input.allocationCorrection
+        ? "finance_void_payment_for_allocation_correction" : "finance_void_client_payment";
+      const { error } = await requireSupabase().rpc(procedure, {
         p_payment_id: input.id, p_reason: input.reason,
       });
       if (error) throw error;
     },
-    onSuccess: () => { void invalidateClientPaymentEffects(qc); },
+    onSuccess: (_, input) => {
+      void invalidateClientPaymentEffects(qc);
+      if (input.allocationCorrection) {
+        void qc.invalidateQueries({ queryKey: ["allocationRequests"] });
+        void qc.invalidateQueries({ queryKey: ["finance-allocation-corrections"] });
+      }
+    },
+  });
+}
+
+type AllocationCorrectionOption = { payment_id: string; lead_id: string; payment_date: string; amount: number };
+
+export function useAllocationCorrectionOptions(viewerKey: string | undefined, leadIds: string[]) {
+  return useQuery({
+    queryKey: ["finance-allocation-corrections", viewerKey, leadIds],
+    enabled: Boolean(viewerKey && leadIds.length),
+    queryFn: async () => {
+      const sb = requireSupabase();
+      const options: AllocationCorrectionOption[] = [];
+      for (let i = 0; i < leadIds.length; i += 100) {
+        const { data, error } = await sb.rpc("finance_allocation_correction_options", {
+          p_lead_ids: leadIds.slice(i, i + 100),
+        });
+        if (error) throw error;
+        options.push(...((data ?? []) as AllocationCorrectionOption[]));
+      }
+      return options;
+    },
   });
 }
 
 export function useApprovePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (paymentId: string) => {
+    mutationFn: async (input: string | { paymentId: string; voidedPaymentId: string }) => {
       const sb = requireSupabase();
-      const { data, error } = await sb.rpc("approve_payment", { p_payment_id: paymentId });
+      const paymentId = typeof input === "string" ? input : input.paymentId;
+      const { data, error } = typeof input === "string"
+        ? await sb.rpc("approve_payment", { p_payment_id: paymentId })
+        : await sb.rpc("finance_approve_corrected_client_payment", {
+            p_payment_id: paymentId, p_voided_payment_id: input.voidedPaymentId,
+          });
       if (error) throw error;
       const result = data as { new_amt_paid?: number; new_balance?: number; contract_total?: number } | null;
       const { data: storedSnapshot } = await sb
@@ -476,10 +510,14 @@ export function useApprovePayment() {
         approvalSnapshotIsLegacy,
       };
     },
-    onSuccess: () => {
+    onSuccess: (_, input) => {
       // Preserve the approval queue's existing await; slower report reads must
       // not hold up the confirmed receipt UI.
       void invalidatePostedPaymentViews(qc);
+      if (typeof input !== "string") {
+        void qc.invalidateQueries({ queryKey: ["allocationRequests"] });
+        void qc.invalidateQueries({ queryKey: ["finance-allocation-corrections"] });
+      }
       return qc.invalidateQueries({ queryKey: ["finance-payments"] });
     },
   });

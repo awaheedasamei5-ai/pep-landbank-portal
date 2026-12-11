@@ -2,6 +2,9 @@
 
 import { assertNewQuotationReconciles } from "../lib/quotationExportCheck";
 import { useMutation } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { friendlyError } from '../../../shared/lib/friendlyError';
+import { assertPipelineQuoteExportSafe } from '../lib/pipelineQuoteExportCheck';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
@@ -121,6 +124,7 @@ export function useDownloadQuotationPdf() {
 // second PDF template.
 async function renderLeadQuotation(lead: Lead, config: Config, profile: Profile | null, options?: { compress: boolean }) {
   const totals = computeLeadQuotationTotals(config, lead);
+  assertPipelineQuoteExportSafe(lead, totals);
   const client: QuotationClientInfo = { name: lead.name, contact: lead.contact };
   const [{ buildQuotationPdf, quotationFilename }, logo] = await Promise.all([
     import('../lib/quotationPdf'),
@@ -142,6 +146,7 @@ export function useDownloadLeadQuotationPdf() {
       doc.save(filename);
       logDownload(filename, 'pdf', doc.output('datauristring'));
     },
+    onError: (error) => { toast.error(friendlyError(error, 'Could not download the quotation.')); },
   });
 }
 

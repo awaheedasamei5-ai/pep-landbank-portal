@@ -2210,7 +2210,7 @@ function createLiveDataSource(): DataSource {
         const path = `${paymentId}/receipt-${Date.now()}.pdf`;
         const { error: uploadError } = await client.storage
           .from("payment-receipts")
-          .upload(path, pdfBlob, { contentType: "application/pdf", upsert: true });
+          .upload(path, pdfBlob, { contentType: "application/pdf", upsert: false });
         if (uploadError) throw uploadError;
         const { data, error } = await client
           .from("receipt_share_links")

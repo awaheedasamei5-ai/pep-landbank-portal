@@ -19,6 +19,7 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { useClients } from '../hooks/useClients';
 import { useClientRelatedData } from '../hooks/useClientRelatedData';
 import { clientKey } from '../lib/groupClients';
+import { readReceiptApprovalHistory } from '../../payments/lib/receiptApprovalSnapshot';
 import { buildClientDossierPdf, type DossierConversation } from '../lib/clientDossierPdf';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { downloadBlob } from '../../../shared/lib/download';
@@ -280,6 +281,7 @@ export function ClientDetailScreen() {
       const exactComplaints = complaints.filter((item) => item.leadId && leadIdSet.has(item.leadId));
       const bytes = await buildClientDossierPdf({
         client, leads: clientLeads, payments, visits: exactVisits,
+        loadReceiptHistory: (payment, receiptNumber) => readReceiptApprovalHistory(db, payment, receiptNumber),
         unlinkedVisitCount: siteVisits.length - exactVisits.length,
         unlinkedCaseCount: complaints.length - exactComplaints.length,
         allocations, contractRequests, contractGenerations, complaints: exactComplaints,

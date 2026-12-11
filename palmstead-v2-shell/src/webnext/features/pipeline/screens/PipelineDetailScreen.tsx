@@ -866,7 +866,8 @@ export function AllocationEligibilitySection({ lead, config, payments }: { lead:
   const [error, setError] = useState<string | null>(null);
 
   const dep = computeDepositStatus(config, lead, payments);
-  const existing = (requests ?? []).find((r) => r.leadId === lead.id);
+  const existing = (requests ?? []).find((r) => r.leadId === lead.id && r.status !== 'Cancelled');
+  const cancelled = (requests ?? []).some((r) => r.leadId === lead.id && r.status === 'Cancelled');
 
   async function request() {
     setError(null);
@@ -881,6 +882,7 @@ export function AllocationEligibilitySection({ lead, config, payments }: { lead:
   return (
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>Allocation</h2>
+      {!existing && cancelled && <p className={styles.helpText}>A previous allocation request was cancelled.</p>}
       {existing ? (
         <p className={styles.helpText}>
           {existing.status === 'Allocated'

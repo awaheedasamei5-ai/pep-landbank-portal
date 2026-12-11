@@ -6,6 +6,8 @@ import { ESTATES, ESTATE_KEYS, type EstateKey } from '../../../shared/lib/estate
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useLead } from '../../pipeline/hooks/useLead';
 import { prepareMixedQuoteOriginal, saveOriginalQuoteDownload, type MixedQuoteOriginal } from '../lib/mixedQuoteOriginal';
+import { requireSupabase } from '@/lib/supabase.client';
+import { checkMixedQuotation, mixedReviewMaterial, MIXED_REVIEW_WARNINGS, type ReviewWarning } from '../lib/mixedQuoteReview';
 import { mixedQuoteRelease } from '../lib/mixedQuoteRelease';
 import { attachMixedQuoteProposal } from '../lib/mixedQuotePipeline';
 import { makeMixedSnapshot, type MixedQuoteSnapshot } from '../lib/mixedQuoteSnapshot';
@@ -61,12 +63,41 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
   const [amounts,setAmounts]=useState<string[]>(Array.from({length:6},()=> ''));
   const [downloadError,setDownloadError]=useState('');
   const [downloading,setDownloading]=useState(false);
+  const [aiReview,setAiReview]=useState<{key:string;order:ReviewWarning[];usedModel:boolean}|null>(null);
+  const [aiPending,setAiPending]=useState(false);
+  const reviewGuard=useRef(false);
+  const revision=useRef('');
+  let figures:ReturnType<typeof mixedReviewMaterial>|undefined;
   let quote: MixedQuote|undefined;
+  let warnings: ReviewWarning[]=[];
   let error='';
   try {
     appliedInterest=resolveMixedInterest({lines,months,cash:mode==='cash',useAgreed,agreed:financeCharge,config});
     quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode,months,deposit,percentDeposit,financeCharge:appliedInterest,amounts});
-  } catch (e) { error=e instanceof Error?e.message:'Could not calculate this quotation.'; }
+    figures=mixedReviewMaterial(quote);
+    warnings=checkMixedQuotation(figures).warnings;
+  } catch (e) { quote=undefined; error=e instanceof Error?e.message:'Could not calculate this quotation.'; }
+  const reviewKey=quote&&figures?scope+'|'+JSON.stringify(figures):'';
+  revision.current=reviewKey;
+  const visibleReview=aiReview?.key===reviewKey?aiReview:null;
+  const listedWarnings=visibleReview?.order??warnings;
+  async function requestAiReview(){
+    if(!reviewKey||!figures||!warnings.length||!profile?.active||demo||reviewGuard.current||visibleReview?.usedModel)return;
+    const key=reviewKey;
+    const valid=[...warnings];
+    reviewGuard.current=true;setAiPending(true);
+    try{
+      const {data,error}=await requireSupabase().functions.invoke('mixed-quote-review',{body:figures});
+      if(error)throw error;
+      const requested:ReviewWarning[]=(Array.isArray(data?.warnings)?data.warnings:[]).filter((code:unknown):code is ReviewWarning=>valid.includes(code as ReviewWarning));
+      const order=[...new Set([...requested,...valid])];
+      if(revision.current===key)setAiReview({key,order,usedModel:data?.usedModel===true&&requested.length>0});
+    }catch{
+      if(revision.current===key)setAiReview({key,order:valid,usedModel:false});
+    }finally{
+      reviewGuard.current=false;setAiPending(false);
+    }
+  }
   const clientRows=quoteClientRows(boundClient);
   async function getReviewedBytes(review: MixedQuote, person: QuoteClientInput, template: EstateKey, snapshot: MixedQuoteSnapshot) {
     if(!config)throw new Error('Quotation Template Settings are not ready.');
@@ -221,6 +252,15 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
         </div>
         {quote.months>0&&<table className="my-4 w-full text-left text-sm"><thead><tr className="border-b"><th>Month</th><th>Payment</th><th>Balance</th></tr></thead><tbody>{quote.installments.map(row=><tr key={row.month} className="border-b"><td className="py-1.5">{row.month}</td><td>{cedis(row.amount)}</td><td>{cedis(row.remaining)}</td></tr>)}</tbody></table>}
       </>}
+      {quote&&<aside aria-label="Quotation checks" className="rounded-md border p-3 text-sm">
+        <p className="font-semibold">Totals and payments reconcile to the pesewa</p>
+        {warnings.length>0&&<><p className="mt-1 text-muted-foreground">Confirm these terms before issuing:</p><ul className="mt-1 list-disc space-y-1 pl-5">{listedWarnings.map(code=><li key={code}>{MIXED_REVIEW_WARNINGS[code]}</li>)}</ul></>}
+        {process.env.NEXT_PUBLIC_MIXED_QUOTE_GROQ==='enabled'&&!demo&&profile?.active&&warnings.length>0&&
+          <div className="mt-3">
+            <button type="button" className={actionClass} disabled={aiPending||visibleReview?.usedModel===true} onClick={()=>void requestAiReview()}>{aiPending?'Reviewing…':'Prioritize warnings with Groq'}</button>
+            {visibleReview&&<p role="status" className="mt-1 text-muted-foreground">{visibleReview.usedModel?'Groq ranked the existing warnings. Amounts and warnings are unchanged.':'Groq did not rank these warnings. The local checks still apply.'}</p>}
+          </div>}
+      </aside>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={primaryClass} disabled={!config||!quote||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
         {canAttach&&<button type="button" className={actionClass} disabled={!config||(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>

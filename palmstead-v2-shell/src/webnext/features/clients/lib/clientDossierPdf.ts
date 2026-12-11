@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import type { PDFDocument } from 'pdf-lib';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { sanitizePdfText } from '../../../shared/lib/pdfText';
+import { receiptBalanceSnapshot } from "../../payments/lib/receiptApprovalSnapshot";
 import { buildReceiptPdf } from '../../payments/lib/receiptPdf';
 import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import { buildSiteVisitFormPdf } from '../../site-visits/lib/siteVisitFormPdf';
@@ -26,6 +27,7 @@ export type ClientDossierInput = {
   client: Client;
   leads: Lead[];
   payments: Payment[];
+  loadReceiptHistory?: (payment: Payment, receiptNumber: string) => Promise<Payment[] | null>;
   visits: SiteVisit[];
   unlinkedVisitCount: number;
   unlinkedCaseCount: number;
@@ -132,16 +134,14 @@ export async function buildClientDossierPdf(input: ClientDossierInput): Promise<
       omitted.push(`Payment ${payment.id}: approved receipt number or linked lead unavailable`);
       continue;
     }
-    const exactSnapshot = payment.approvalSnapshotIsLegacy === false && payment.paidAfterApproval != null && payment.balanceAfterApproval != null && payment.contractTotalAtApproval != null;
+    const history = await input.loadReceiptHistory?.(payment, payment.receiptNumber).catch(() => null);
     const receipt = buildReceiptPdf({
       clientName: payment.clientName ?? lead.name,
       payment, lead, receiptNumber: payment.receiptNumber, config: input.config,
-      paidAsOf: exactSnapshot ? payment.paidAfterApproval : null,
-      balanceAsOf: exactSnapshot ? payment.balanceAfterApproval : null,
-      contractTotalAsOf: exactSnapshot ? payment.contractTotalAtApproval : null,
+      ...receiptBalanceSnapshot(payment),
       issuerName: payment.decidedByName ?? null,
       issuerSignature: null,
-      paymentHistory: payments.filter((item) => item.leadId === lead.id),
+      paymentHistory: history ?? null,
     });
     appendices.push({ title: `Receipt ${payment.receiptNumber}`, bytes: receipt.output('arraybuffer') });
   }
