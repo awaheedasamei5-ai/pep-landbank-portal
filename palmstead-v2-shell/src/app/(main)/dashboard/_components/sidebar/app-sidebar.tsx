@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 
 import { useShallow } from "zustand/react/shallow";
 
@@ -21,6 +20,7 @@ import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
+import { SidebarRouteLink } from "./sidebar-route-link";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
@@ -55,11 +55,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
-              <Link href="/dashboard/default">
+              <SidebarRouteLink href="/dashboard/default">
                 {/* eslint-disable-next-line @next/next/no-img-element -- small fixed-size sidebar mark, next/image's optimizer is overkill here */}
                 <img src="/trulander-logo.png" alt="" width={20} height={20} className="rounded-sm object-contain" />
                 <span className="font-semibold text-base">{APP_CONFIG.name}</span>
-              </Link>
+              </SidebarRouteLink>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

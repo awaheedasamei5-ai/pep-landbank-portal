@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useRouter } from "next/navigation";
 
 import { EllipsisVertical, LogOut, Settings } from "lucide-react";
@@ -17,6 +16,8 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { getInitials } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth/auth-store";
+
+import { SidebarRouteLink } from "./sidebar-route-link";
 
 // Was a fake hardcoded "Arham Khan / hello@arhamkhnz.com" card (the
 // template author's own dev identity) shown to every real Palmstead
@@ -75,10 +76,10 @@ export function NavUser() {
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
-              <Link href="/dashboard/settings">
+              <SidebarRouteLink href="/dashboard/settings">
                 <Settings />
                 My settings
-              </Link>
+              </SidebarRouteLink>
             </DropdownMenuItem>
             <DropdownMenuItem onClick={handleLogout}>
               <LogOut />

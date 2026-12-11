@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { shellPrefetch } from "@/lib/palmstead/route-feedback";
 import { usePathname } from "next/navigation";
 
@@ -35,6 +34,8 @@ import type {
   NavMainLinkItem,
   NavMainParentItem,
 } from "@/navigation/sidebar/sidebar-items";
+
+import { SidebarRouteLink } from "./sidebar-route-link";
 
 interface NavMainProps {
   readonly items: readonly NavGroup[];
@@ -155,7 +156,7 @@ function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild aria-disabled={item.disabled} tooltip={item.title} isActive={isActive}>
-        <Link
+        <SidebarRouteLink
           prefetch={shellPrefetch(item.url, !item.newTab && !item.disabled)}
           href={item.url}
           target={item.newTab ? "_blank" : undefined}
@@ -163,7 +164,7 @@ function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
         >
           <NavLinkIcon item={item} showFallback={showIconFallback} />
           <span>{item.title}</span>
-        </Link>
+        </SidebarRouteLink>
       </SidebarMenuButton>
       <NavItemBadge badge={item.badge} />
     </SidebarMenuItem>
@@ -204,7 +205,7 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
 
               return (
                 <DropdownMenuItem key={subItem.id} asChild disabled={subItem.disabled}>
-                  <Link
+                  <SidebarRouteLink
                     prefetch={shellPrefetch(subItem.url, !subItem.newTab && !subItem.disabled)}
                     href={subItem.url}
                     target={subItem.newTab ? "_blank" : undefined}
@@ -214,7 +215,7 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
                   >
                     {SubIcon && <SubIcon />}
                     <span>{subItem.title}</span>
-                  </Link>
+                  </SidebarRouteLink>
                 </DropdownMenuItem>
               );
             })}
@@ -252,7 +253,7 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
                     aria-disabled={subItem.disabled}
                     isActive={isSubItemActive(subItem.url)}
                   >
-                    <Link
+                    <SidebarRouteLink
                       prefetch={shellPrefetch(subItem.url, !subItem.newTab && !subItem.disabled)}
                       href={subItem.url}
                       target={subItem.newTab ? "_blank" : undefined}
@@ -260,7 +261,7 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
                     >
                       {SubIcon && <SubIcon />}
                       <span>{subItem.title}</span>
-                    </Link>
+                    </SidebarRouteLink>
                   </SidebarMenuSubButton>
                 </SidebarMenuSubItem>
               );
