@@ -1,5 +1,8 @@
 "use client";
 
+import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
+import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
+
 import Link from 'next/link';
 import { AlertTriangle, ArrowRight, FileText, Send, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -34,6 +37,8 @@ export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
   const remove = useDeletePlannedLeave();
   const downloadLetter = useDownloadLeaveLetterPdf();
   const submission = scheduledLeaveSubmission(request.dates, leavePlanningDay());
+  const closures = useLeaveHolidays();
+  const heldDates = existingLeaveClosureDates(request, closures.isSuccess ? closures.data : undefined);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
@@ -41,7 +46,9 @@ export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
         <div className="text-sm font-medium">
           {request.daysCount} day{request.daysCount === 1 ? '' : 's'} · {request.dates.toSorted().join(', ')}
         </div>
-        {submission && <p className="mt-1 text-xs text-muted-foreground">
+        {heldDates.length > 0 ? <p role="status" className="mt-1 text-xs font-medium text-destructive">
+          Dates need review: {heldDates.join(', ')}. Edit your dates before sending. Your plan and letter are still saved.
+        </p> : submission && <p className="mt-1 text-xs text-muted-foreground">
           {submission.state === "expired" ? "Start date passed. Review or change these dates before sending." :
            submission.state === "due" ? "Due for submission. Not yet sent to Management." :
            `Scheduled to send ${submission.target}, seven days before the first leave date.`}
@@ -60,7 +67,7 @@ export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
         </div>
       </div>
       <div className="flex gap-1">
-        <Button variant="ghost" size="icon-sm" aria-label="Send to Management now" disabled={sendPlanned.isPending || submission?.state === "expired"} onClick={() => sendPlanned.mutate(request.id)}>
+        <Button variant="ghost" size="icon-sm" aria-label="Send to Management now" disabled={sendPlanned.isPending || heldDates.length > 0 || submission?.state === "expired"} onClick={() => sendPlanned.mutate(request.id)}>
           <Send />
         </Button>
         <ConfirmDialog

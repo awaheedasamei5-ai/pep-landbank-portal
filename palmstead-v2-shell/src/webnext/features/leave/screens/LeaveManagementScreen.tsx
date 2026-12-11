@@ -20,6 +20,7 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { useDecideLeaveRequest, useLeaveRequests, useRescheduleLeaveRequest } from '../hooks/useLeaveRequests';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
+import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
 import { companyClosuresForYear, leaveUpcomingForAll } from '../lib/leaveLogic';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
@@ -51,6 +52,7 @@ function useActiveAgentRoster() {
 export function LeaveManagementScreen() {
   const { data: roster } = useActiveAgentRoster();
   const requests = useLeaveRequests();
+  const closures = useLeaveHolidays();
   const requestReadFailed = requests.isError || requests.isPaused;
   const requestsVerified = requests.isSuccess && !requestReadFailed;
 
@@ -58,13 +60,19 @@ export function LeaveManagementScreen() {
   const year = Number(ghanaToday.slice(0, 4));
   const all = requestsVerified ? requests.data : [];
   const visible = all.filter((r) => r.status !== 'planned');
+  const reviewClosures = closures.isSuccess ? closures.data : undefined;
+  const heldPlans = all.filter((r) => r.status === 'planned').map((request) => ({
+    request, dates: existingLeaveClosureDates(request, reviewClosures),
+  })).filter(({ dates }) => dates.length > 0);
   const pending = visible.filter((r) => r.status === 'pending').sort((a, b) => {
     if (a.isEmergency !== b.isEmergency) return a.isEmergency ? -1 : 1;
     if (Boolean(a.autoSubmittedAt) !== Boolean(b.autoSubmittedAt)) return a.autoSubmittedAt ? -1 : 1;
     return (a.dates[0] ?? '').localeCompare(b.dates[0] ?? '') || a.createdAt.localeCompare(b.createdAt);
   });
 
-  const upcoming = useMemo(() => leaveUpcomingForAll(visible, ghanaToday, 7), [visible, ghanaToday]);
+  const upcoming = useMemo(() => leaveUpcomingForAll(
+    visible.filter((request) => existingLeaveClosureDates(request, reviewClosures).length === 0), ghanaToday, 7,
+  ), [visible, ghanaToday, reviewClosures]);
   const emergencies = useMemo(
     () => [...visible.filter((r) => r.isEmergency)].sort((a, b) => (a.status === 'pending' ? -1 : b.status === 'pending' ? 1 : b.createdAt.localeCompare(a.createdAt))),
     [visible],
@@ -115,6 +123,24 @@ export function LeaveManagementScreen() {
         </AlertDescription>
       </Alert>}
       {!requestsVerified && !requestReadFailed && <p role="status" className="mb-6 text-sm text-muted-foreground">Loading leave requests…</p>}
+      {heldPlans.length > 0 && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle role="heading" aria-level={2}>Planned leave needs new dates</CardTitle>
+            <CardDescription>These plans are still saved and will not be sent for approval while they include a closure.</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-2">
+            {heldPlans.map(({ request, dates }) => (
+              <div key={request.id} className="rounded-lg border p-3 text-sm">
+                <Link href={`/dashboard/leave/requests/${request.id}`} className="font-medium text-primary underline">
+                  {request.agentName}
+                </Link>
+                <p className="mt-1 text-muted-foreground">Closure: {dates.map(fmtLongDate).join(', ')}</p>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
       {pending.length > 0 && (
         <Card className="mb-6">
           <CardHeader>
@@ -189,6 +215,7 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
   const busy = decide.isPending || reschedule.isPending;
   const quotaCheckboxId = useId();
+  const heldDates = existingLeaveClosureDates(request, closures.isSuccess ? closures.data : undefined);
 
   function approve() {
     decide.mutate({ id: request.id, outcome: 'approved', agentKey: request.agentKey, agentName: request.agentName, daysCount: request.daysCount, year: request.year, deductQuota });
@@ -269,6 +296,11 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
             {downloadLetter.isPending ? 'Preparing…' : 'Leave request letter'}
           </Button>
         )}
+        {heldDates.length > 0 && (
+          <p role="status" className="mt-2 text-sm font-medium text-destructive">
+            Dates need review: {heldDates.map(fmtLongDate).join(', ')}. Reschedule before approving.
+          </p>
+        )}
         {(decide.isError || reschedule.isError) && (
           <Alert variant="destructive" className="mt-3">
             <AlertTriangle />
@@ -343,7 +375,7 @@ function PendingRequestRow({ request }: { request: LeaveRequest }) {
       </div>
       {!pendingAction && (
         <div className="flex flex-col gap-2">
-          <SubmitButton size="sm" type="button" loading={busy} onClick={approve}>
+          <SubmitButton size="sm" type="button" loading={busy} disabled={heldDates.length > 0} onClick={approve}>
             Approve
           </SubmitButton>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => setPendingAction('decline')}>

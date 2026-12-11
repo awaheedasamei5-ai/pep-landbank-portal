@@ -7,12 +7,14 @@ import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, CalendarClock, FileText, Pencil, Send, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PageHeader } from '@/components/page-header';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useDeletePlannedLeave, useLeaveRequest, useLeaveRequestLogs, useSendPlannedLeave } from '../hooks/useLeaveRequests';
+import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
+import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
 import { leavePlanningDay } from '../lib/leavePlanningDates';
 import { fmtLongDate } from '../../../shared/lib/format';
@@ -33,6 +35,8 @@ export function LeaveRequestDetailScreen() {
   const profile = useSessionStore((s) => s.profile);
   const requestQuery = useLeaveRequest(requestId);
   const request = requestQuery.isSuccess && !requestQuery.isPaused ? requestQuery.data : null;
+  const closures = useLeaveHolidays();
+  const heldDates = request ? existingLeaveClosureDates(request, closures.isSuccess ? closures.data : undefined) : [];
   const historyQuery = useLeaveRequestLogs(request?.id ?? null);
   const logs = historyQuery.isSuccess && !historyQuery.isPaused ? historyQuery.data : [];
   const downloadLetter = useDownloadLeaveLetterPdf();
@@ -90,6 +94,17 @@ export function LeaveRequestDetailScreen() {
 
       <div className="grid gap-6 xl:grid-cols-12">
         <div className="grid gap-4 self-start xl:col-span-7">
+          {heldDates.length > 0 && (
+            <Alert variant="destructive">
+              <AlertTitle>Leave dates need review</AlertTitle>
+              <AlertDescription>
+                <p>Company closure: {heldDates.map(fmtLongDate).join(', ')}.</p>
+                <p>{isMine && request.status === 'planned'
+                  ? 'Edit your dates before sending. Your plan and letter are still saved.'
+                  : 'This request needs new dates before approval. The original letter is still available.'}</p>
+              </AlertDescription>
+            </Alert>
+          )}
           {request.autoSubmittedAt && (
             <Alert>
               <AlertDescription>
@@ -125,9 +140,16 @@ export function LeaveRequestDetailScreen() {
                         Edit dates
                       </Link>
                     </Button>
-                    <Button disabled={actionPending} onClick={() => {
+                    <Button disabled={actionPending || heldDates.length > 0} onClick={() => {
                       setActionError(null);
-                      sendPlanned.mutate(request.id, { onError: () => setActionError('Sending was not confirmed. Check the current status before trying again.') });
+                      sendPlanned.mutate(request.id, { onError: (error) => {
+                        if (error && typeof error === 'object' && 'code' in error && error.code === 'PLV01') {
+                          setActionError('A closure was added to these dates. Edit the dates before sending.');
+                          void closures.refetch();
+                        } else {
+                          setActionError('Sending was not confirmed. Check the current status before trying again.');
+                        }
+                      } });
                     }}>
                       <Send />
                       {sendPlanned.isPending ? 'Sending…' : 'Send to Management now'}
