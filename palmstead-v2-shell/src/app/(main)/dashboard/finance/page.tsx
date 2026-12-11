@@ -3,6 +3,7 @@ import { TabsContent } from "@/components/ui/tabs";
 
 import { PortalBackLink } from "../_components/portal-navigation";
 import { AccountingTabs } from "./_components/accounting-tabs";
+import { BankReconciliationPanel } from "./_components/bank-reconciliation-panel";
 import { BudgetsPanel } from "./_components/budgets-panel";
 import { CommissionPanel } from "./_components/commission-panel";
 import { ExpensesPanel } from "./_components/expenses-panel";
@@ -64,6 +65,10 @@ export default function Page() {
 
         <TabsContent value="vaults">
           <VaultsPanel />
+        </TabsContent>
+
+        <TabsContent value="reconciliation">
+          <BankReconciliationPanel />
         </TabsContent>
 
         <TabsContent value="budgets">
