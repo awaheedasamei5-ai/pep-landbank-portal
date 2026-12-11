@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
-import { readTeamInviteWorkspace, readTeamWorkReviews } from "../src/app/(main)/dashboard/settings/team/_components/team-settings-reads.ts";
+import {
+  readTeamInvitations,
+  readTeamRoster,
+  readTeamWorkReviews,
+  verifyTeamManager,
+} from "../src/app/(main)/dashboard/settings/team/_components/team-settings-reads.ts";
 
 function fixture({ role = "manager", active = true, failPending = false } = {}) {
   const reads = [];
@@ -27,27 +32,29 @@ function fixture({ role = "manager", active = true, failPending = false } = {}) 
 
 test("verified manager can load invitation workspace even while work-role review is unavailable", async () => {
   const f = fixture();
-  const team = await readTeamInviteWorkspace(f.client);
-  assert.equal(team.managerKey,"test");
-  assert.equal(team.staff.length,1);
-  assert.deepEqual(f.reads,["identity","profiles","allowed_emails"]);
+  const manager = await verifyTeamManager(f.client);
   const pending = assert.rejects(readTeamWorkReviews(f.client), /Work-role reviews could not be loaded/);
+  const [staff, invites] = await Promise.all([readTeamRoster(f.client), readTeamInvitations(f.client)]);
+  assert.equal(manager.managerKey, "test");
+  assert.equal(staff.length, 1);
+  assert.deepEqual(invites, []);
+  assert.equal(f.reads[0], "identity");
+  assert.deepEqual(f.reads.slice(1).sort(), ["allowed_emails", "profiles", "staff_work_profiles"]);
   f.finishWork(Response.json({message:"Unavailable"},{status:400}));
   await pending;
-  assert.equal(team.managerKey,"test");
-  assert.equal(f.reads.at(-1),"staff_work_profiles");
 });
 
 test("staff and inactive Management cannot start the invitation reads", async () => {
   for (const options of [{role:"agent"},{active:false}]) {
     const f=fixture(options);
-    await assert.rejects(readTeamInviteWorkspace(f.client), /Only active Management/);
+    await assert.rejects(verifyTeamManager(f.client), /Only active Management/);
     assert.deepEqual(f.reads,["identity"]);
   }
 });
 
-test("a failed pending-invites read still blocks the invitation workspace", async () => {
+test("a failed pending-invites read reports an error without discarding the roster", async () => {
   const f=fixture({failPending:true});
-  await assert.rejects(readTeamInviteWorkspace(f.client), /roster could not be loaded/);
-  assert.deepEqual(f.reads,["identity","profiles","allowed_emails"]);
+  await verifyTeamManager(f.client);
+  await assert.rejects(readTeamInvitations(f.client), /Pending invitations could not be loaded/);
+  assert.equal((await readTeamRoster(f.client)).length, 1);
 });

@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test:unit": "node --experimental-transform-types --test tests/*.test.mjs tests/*.test.cjs",
     "lint": "biome lint",
     "format": "biome format --write",
     "check": "biome check",

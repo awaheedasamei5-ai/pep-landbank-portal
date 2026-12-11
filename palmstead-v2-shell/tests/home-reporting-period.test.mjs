@@ -36,6 +36,9 @@ const resolvers=registerHooks({resolve(name, ctx, next){
     if(name==="@/lib/supabase.client") return moduleFor(`export const requireSupabase=()=>${binding}.sb;`);
     if(name==="@/stores/auth/auth-store") return moduleFor(`export const useAuthStore=select=>select({profile:${binding}.actor});`);
   }
+  if (name.startsWith("@/")) {
+    return next(new URL(`../src/${name.slice(2)}.ts`, import.meta.url).href, ctx);
+  }
   try{return next(name,ctx);}catch(e){
     if(e.code==="ERR_MODULE_NOT_FOUND"&&name.startsWith(".")&&ctx.parentURL?.endsWith(".ts"))return next(name+".ts",ctx);
     throw e;
@@ -64,8 +67,9 @@ test("a capped provider response withholds figures rather than summing a believa
 test("a verified empty company scope returns zero as zero, not unavailable",async t=>{
   const called=fixture(t,0,"manager");
   const result=useOverviewCollections();
-  const rows=await result.queryFn({signal:new AbortController().signal});
-  assert.deepEqual(rows.at(-1),{month:"2026-12",collected:0});
+  const { current, trend } = await result.queryFn({signal:new AbortController().signal});
+  assert.equal(current, 0);
+  assert.deepEqual(trend.at(-1), {month:"2026-12",collected:0});
   assert.ok(!called.some(x=>x[0]==="agent_key"));
 });
 test("confirmed payment refreshes the current Home cash and pipeline reads but not complaints",async t=>{
