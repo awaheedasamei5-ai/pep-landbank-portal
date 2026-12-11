@@ -16,6 +16,7 @@ import { usePayments } from "../../features/pipeline/hooks/usePayments";
 import { ClientDossierDialog } from "../../features/pipeline/components/ClientDossierDialog";
 import { useSessionStore } from "../../auth/useSessionStore";
 import { privateQuotationArchiveEnabled, canUsePrivateQuotationPilot } from "../../features/quotation/lib/privateQuotationArchive";
+import { MixedQuoteProposals } from "../../features/quotation/screens/MixedQuoteProposals";
 import { SaveLeadQuotationOriginal } from "../../features/quotation/screens/SaveLeadQuotationOriginal";
 import { StageBadge } from "../../features/pipeline/components/StageBadge";
 import { LeadConversationTimeline } from "../../features/pipeline/components/LeadConversationTimeline";
@@ -239,6 +240,7 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
         </TabsContent>
 
         <TabsContent value="contract" className={styles.tabPanel}>
+          <MixedQuoteProposals leadId={verifiedLead.id} owner={verifiedLead.agent} />
           {sharedReadOnly ? (
             <div className={pipelineStyles.section}><h2 className={pipelineStyles.sectionTitle}>Contract of Sale</h2><p className={pipelineStyles.emptyMsg}>Management handles contract changes for shared company leads.</p></div>
           ) : (

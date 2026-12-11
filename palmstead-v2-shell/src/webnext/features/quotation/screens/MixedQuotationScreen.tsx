@@ -1,8 +1,14 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ESTATES, ESTATE_KEYS, type EstateKey } from '../../../shared/lib/estates';
+import { useSessionStore } from '../../../auth/useSessionStore';
+import { useLead } from '../../pipeline/hooks/useLead';
+import { prepareMixedQuoteOriginal, saveOriginalQuoteDownload, type MixedQuoteOriginal } from '../lib/mixedQuoteOriginal';
+import { mixedQuoteRelease } from '../lib/mixedQuoteRelease';
+import { attachMixedQuoteProposal } from '../lib/mixedQuotePipeline';
+import { makeMixedSnapshot, type MixedQuoteSnapshot } from '../lib/mixedQuoteSnapshot';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { canUseCompanyInterest, resolveMixedInterest } from '../lib/mixedQuotationInterest';
 import { CASH_PLOT_SIZES } from '../lib/plotCatalog';
@@ -14,12 +20,29 @@ const sectionClass='rounded-xl border bg-card p-4 sm:p-6';
 const actionClass='rounded-md border px-3 py-2 text-sm font-semibold disabled:opacity-50';
 const primaryClass='rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50';
 
-export function MixedQuotationScreen() {
+export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:string;workspace?:'pipeline'|'company'}={}) {
+  const profile=useSessionStore(s=>s.profile);
+  const demo=useSessionStore(s=>s.demoMode);
+  const leadQuery=useLead(leadId??'',workspace);
+  const target=leadQuery.isFetchedAfterMount&&!leadQuery.isError?leadQuery.data:null;
+  const canAttach=Boolean(mixedQuoteRelease.canAttach&&!demo&&target&&!target.deletedAt&&profile?.active&&(profile.role==='manager'||profile.key===target.agent));
+  const [pendingAttach,setPendingAttach]=useState<{id:string;leadId:string;scope:string;snapshot:MixedQuoteSnapshot;original:MixedQuoteOriginal}|null>(null);
+  const [attachStatus,setAttachStatus]=useState<'idle'|'saving'|'failed'|'saved'>('idle');
+  const saveGuard=useRef(false);
+  const originalRef=useRef<{key:string;bytes:ArrayBuffer}|null>(null);
+  const scope=JSON.stringify([profile?.key,profile?.role,profile?.active,leadId,workspace]);
+  const attachScope=useRef(scope);
+  attachScope.current=scope;
   const {data:config}=useConfig();
   const [estate,setEstate]=useState<EstateKey>('royal-palm');
   const [sequence,setSequence]=useState(2);
   const [lines,setLines]=useState([newLine(1)]);
   const [client,setClient]=useState<QuoteClientInput>({name:'',contact:'',email:'',address:''});
+  useEffect(()=>{
+    originalRef.current=null;setPendingAttach(null);setAttachStatus('idle');
+    setClient({name:'',contact:'',email:'',address:''});
+  },[scope]);
+  const boundClient=target?{...client,name:target.name}:client;
   const [mode,setMode]=useState<ScheduleInput['mode']>('cash');
   const [months,setMonths]=useState(6);
   const [deposit,setDeposit]=useState('');
@@ -37,7 +60,37 @@ export function MixedQuotationScreen() {
     appliedInterest=resolveMixedInterest({lines,months,cash:mode==='cash',useAgreed,agreed:financeCharge,config});
     quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode,months,deposit,financeCharge:appliedInterest,amounts});
   } catch (e) { error=e instanceof Error?e.message:'Could not calculate this quotation.'; }
-  const clientRows=quoteClientRows(client);
+  const clientRows=quoteClientRows(boundClient);
+  async function getReviewedBytes(review: MixedQuote, person: QuoteClientInput, template: EstateKey, snapshot: MixedQuoteSnapshot) {
+    const key=scope+'|'+JSON.stringify(snapshot);
+    if(originalRef.current?.key===key)return originalRef.current.bytes;
+    const {buildMixedQuotationPdf}=await import('../lib/mixedQuotationPdf');
+    const bytes=buildMixedQuotationPdf(review,person,template).output('arraybuffer');
+    if(attachScope.current===scope)originalRef.current={key,bytes};
+    return bytes;
+  }
+  async function saveProposal(){
+    if(!canAttach||!target||downloading||saveGuard.current||attachStatus==='saved')return;
+    if(pendingAttach && (pendingAttach.scope!==scope||pendingAttach.leadId!==target.id))return;
+    if(!pendingAttach&&!quote)return;
+    saveGuard.current=true;
+    try{
+      setAttachStatus('saving');
+      let active=pendingAttach;
+      if(!active&&quote){
+        const snapshot=makeMixedSnapshot(quote,boundClient,estate);
+        const original=await prepareMixedQuoteOriginal(await getReviewedBytes(quote,boundClient,estate,snapshot));
+        if(attachScope.current!==scope)return;
+        active={id:crypto.randomUUID(),leadId:target.id,scope,snapshot,original};
+        setPendingAttach(active);
+      }
+      if(!active)return;
+      await attachMixedQuoteProposal(active.id,active.leadId,active.snapshot,active.original);
+      if(attachScope.current===active.scope){setAttachStatus('saved');setPendingAttach(null);}
+    }catch{
+      if(attachScope.current===scope)setAttachStatus('failed');
+    }finally{saveGuard.current=false;}
+  }
   function patch(id:number, changes:Partial<QuoteLineInput> & {preset?:string}){
     setLines(items=>items.map(item=>item.id===id?{...item,...changes}:item));
     setDownloadError('');
@@ -57,12 +110,14 @@ export function MixedQuotationScreen() {
     setAmounts(previous=>Array.from({length:term},(_,i)=>previous[i]??''));
   }
   async function download(){
-    if(!quote||!client.name.trim()||downloading)return;
+    if(!quote||!boundClient.name.trim()||downloading||(leadId&&!target))return;
     setDownloading(true);setDownloadError('');
     try{
-      const {buildMixedQuotationPdf}=await import('../lib/mixedQuotationPdf');
-      const file=client.name.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70)||'Client';
-      buildMixedQuotationPdf(quote,client,estate).save('Quotation-'+estate+'-'+file+'.pdf');
+      const snapshot=makeMixedSnapshot(quote,boundClient,estate);
+      const bytes=await getReviewedBytes(quote,boundClient,estate,snapshot);
+      if(attachScope.current!==scope)return;
+      const file=boundClient.name.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70)||'Client';
+      saveOriginalQuoteDownload(bytes,'Quotation-'+estate+'-'+file+'.pdf');
     }catch{setDownloadError('Could not prepare the PDF. Try again.');}
     finally{setDownloading(false);}
   }
@@ -74,12 +129,16 @@ export function MixedQuotationScreen() {
       <p className="mt-1 text-sm text-muted-foreground">Combine plot sizes and set a schedule that matches the client’s agreement.</p>
     </header>
 
-    <fieldset className="grid min-w-0 gap-5 border-0 p-0">
+    {leadId&&<div className={sectionClass}>
+      {target?<p className="text-sm">Client record: <strong>{target.name}</strong> · {target.agent==='company'?'Company Leads':'Pipeline'}</p>:<p role="status" className="text-sm">{leadQuery.isError||leadQuery.isFetchedAfterMount?'Could not verify this client record. Open the quotation from its Pipeline page.':'Verifying the client record…'}</p>}
+      {target&&!canAttach&&<p className="text-sm text-muted-foreground">You can draft a quotation, but you can’t attach it to this client record.</p>}
+    </div>}
+    <fieldset disabled={downloading||attachStatus==='saving'||attachStatus==='saved'||(!!pendingAttach&&pendingAttach.scope===scope)} className="grid min-w-0 gap-5 border-0 p-0">
     <section className={sectionClass} aria-labelledby="quote-client">
       <h2 id="quote-client" className="mb-3 font-semibold">Estate and client</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Estate template<select className={fieldClass} value={estate} onChange={e=>setEstate(e.target.value as EstateKey)}>{ESTATE_KEYS.map(key=><option key={key} value={key}>{ESTATES[key].name}</option>)}</select></label>
-        <label className="text-sm">Client name<input className={fieldClass} maxLength={120} value={client.name} onChange={e=>setClient({...client,name:e.target.value})}/></label>
+        <label className="text-sm">Client name<input className={fieldClass} maxLength={120} value={boundClient.name} readOnly={Boolean(leadId)} onChange={e=>setClient({...client,name:e.target.value})}/></label>
         <label className="text-sm">Phone (optional)<input type="tel" className={fieldClass} maxLength={40} value={client.contact} onChange={e=>setClient({...client,contact:e.target.value})}/></label>
         <label className="text-sm">Email (optional)<input type="email" className={fieldClass} maxLength={160} value={client.email} onChange={e=>setClient({...client,email:e.target.value})}/></label>
         <label className="text-sm sm:col-span-2">Address (optional)<input className={fieldClass} maxLength={220} value={client.address} onChange={e=>setClient({...client,address:e.target.value})}/></label>
@@ -146,8 +205,14 @@ export function MixedQuotationScreen() {
         {quote.months>0&&<table className="my-4 w-full text-left text-sm"><thead><tr className="border-b"><th>Month</th><th>Payment</th><th>Balance</th></tr></thead><tbody>{quote.installments.map(row=><tr key={row.month} className="border-b"><td className="py-1.5">{row.month}</td><td>{cedis(row.amount)}</td><td>{cedis(row.remaining)}</td></tr>)}</tbody></table>}
       </>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={primaryClass} disabled={!quote||!client.name.trim()||downloading} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
+        <button type="button" className={primaryClass} disabled={!quote||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
+        {canAttach&&<button type="button" className={actionClass} disabled={(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
+          {attachStatus==='saving'?'Saving proposal…':attachStatus==='failed'?'Retry saving this proposal':attachStatus==='saved'?'Proposal saved':'Save as Pipeline proposal'}
+        </button>}
+        {target&&<Link className={actionClass} href={'/dashboard/'+(workspace==='company'?'company-leads':'pipeline')+'/'+target.id+'?tab=contract'}>Back to client</Link>}
       </div>
+      {attachStatus==='failed'&&<p role="alert" className="mt-2 text-sm text-destructive">Couldn’t confirm the save. Retry uses the same proposal and won’t create a second copy.</p>}
+      {attachStatus==='saved'&&<p role="status" className="mt-2 text-sm">Saved to the client record. The deal balance is unchanged.</p>}
       {downloadError&&<p role="alert" className="mt-2 text-sm text-destructive">{downloadError}</p>}
     </section>
   </main>;
