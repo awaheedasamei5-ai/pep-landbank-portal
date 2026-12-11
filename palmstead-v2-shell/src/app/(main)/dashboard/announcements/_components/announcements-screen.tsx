@@ -6,6 +6,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { formatDistanceToNow } from "date-fns";
 import { CalendarClock, Megaphone, MessageCircle, Plus, Users, X } from "lucide-react";
 
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -54,25 +55,39 @@ function ArchiveArtwork({ announcementId }: {announcementId:string}) {
   return <img src={q.data.src} alt={q.data.alt} className="mt-3 max-h-[55dvh] w-full rounded-lg bg-muted object-contain"/>;
 }
 
-function AnnouncementCard({ announcement, isManager }: { announcement: Announcement; isManager: boolean }) {
+function AnnouncementCard({ announcement, isManager, now }: { announcement: Announcement; isManager: boolean; now: number }) {
   const markRead = useMarkAnnouncementRead(useAuthStore((s) => s.profile?.key));
   const retract = useRetractAnnouncement();
+  const [showRetract,setShowRetract]=useState(false);
+  const retracting=useRef(false);
+  async function confirmRetraction(){
+    if(retracting.current)return;
+    retracting.current=true;
+    try{
+      await retract.mutateAsync(announcement.id);
+      setShowRetract(false);
+    }catch{/* Keep the confirmation open with the failure message. */}
+    finally{retracting.current=false;}
+  }
   const [showComments, setShowComments] = useState(false);
   const [showArtwork,setShowArtwork]=useState(false);
-  const scheduled = announcement.active && new Date(announcement.publishAt).getTime() > Date.now();
-  const past = !announcement.active || (!!announcement.expiresAt && new Date(announcement.expiresAt).getTime() <= Date.now());
+  const scheduled = announcement.active && new Date(announcement.publishAt).getTime() > now;
+  const past = !announcement.active || (!!announcement.expiresAt && new Date(announcement.expiresAt).getTime() <= now);
 
   return (
     <Card id={`announcement-${announcement.id}`} className={!announcement.isRead ? "border-primary/40 target:ring-2 target:ring-primary/50" : "target:ring-2 target:ring-primary/50"}>
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!announcement.isRead && <span className="size-2 rounded-full bg-primary" />}
               <CardTitle className="min-w-0 text-base break-words">{announcement.title}</CardTitle>
               <Badge variant="outline">{CATEGORY_LABEL[announcement.category] ?? announcement.category}</Badge>
               {scheduled && <Badge variant="secondary">Scheduled</Badge>}
               {past && <Badge variant="outline">{announcement.active ? "Expired" : "Retracted"}</Badge>}
+              {isManager && <Badge variant={announcement.featureOnHome && !past && !scheduled ? "secondary" : "outline"}>
+                {!announcement.featureOnHome ? "News page only" : past ? "Off Home" : scheduled ? "Scheduled for Home" : "Eligible for Home"}
+              </Badge>}
             </div>
             <CardDescription>
               {scheduled ? "Publishes " : "Published "}{formatDistanceToNow(new Date(announcement.publishAt), { addSuffix: true })}
@@ -80,9 +95,28 @@ function AnnouncementCard({ announcement, isManager }: { announcement: Announcem
             </CardDescription>
           </div>
           {isManager && announcement.active && (
-            <Button variant="ghost" size="icon-sm" onClick={() => retract.mutate(announcement.id)} title="Retract">
-              <X className="size-4" />
-            </Button>
+            <AlertDialog open={showRetract} onOpenChange={open=>{if(retracting.current)return;retract.reset();setShowRetract(open);}}>
+              <AlertDialogTrigger asChild>
+                <Button variant="ghost" size="sm" type="button" aria-label={`Retract ${announcement.title}`}>
+                  <X className="size-4" aria-hidden="true" /> Retract
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent className="max-h-[92dvh] overflow-y-auto">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Retract this post?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    <strong className="break-words text-foreground">{announcement.title}</strong> will no longer appear on Home or the staff News page. Management can still find it in Past updates.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                {retract.isError && <p role="alert" className="text-sm text-destructive">Couldn’t confirm the retraction. Try again or close this and refresh Company News.</p>}
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={retract.isPending}>Keep post</AlertDialogCancel>
+                  <Button type="button" variant="destructive" disabled={retract.isPending} onClick={()=>void confirmRetraction()}>
+                    {retract.isPending?"Retracting…":"Retract post"}
+                  </Button>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           )}
         </div>
       </CardHeader>
@@ -373,7 +407,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
 export function AnnouncementsScreen() {
   const profile = useAuthStore((s) => s.profile);
   const isManager = profile?.role === "manager";
-  const { data, isLoading } = useAnnouncements(profile?.key);
+  const { data, dataUpdatedAt, isLoading, isError, isPaused, refetch } = useAnnouncements(profile?.key);
   const openedHash = useRef<string | null>(null);
   useEffect(() => {
     if (!data?.length) return;
@@ -386,9 +420,27 @@ export function AnnouncementsScreen() {
   }, [data]);
   const [showCompose, setShowCompose] = useState(false);
 
-  const scheduled = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() > Date.now());
-  const past = (data ?? []).filter((a) => !a.active || (!!a.expiresAt && new Date(a.expiresAt).getTime() <= Date.now()));
-  const published = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() <= Date.now() && (!a.expiresAt || new Date(a.expiresAt).getTime() > Date.now()));
+  const [checkedAt,setCheckedAt]=useState(()=>Date.now());
+  const now=Math.max(checkedAt,dataUpdatedAt);
+  useEffect(()=>{
+    const next=(data??[]).reduce((soonest,a)=>{
+      if(!a.active)return soonest;
+      for(const value of [a.publishAt,a.expiresAt]){
+        const at=value?Date.parse(value):0;
+        if(at>now&&at<soonest)soonest=at;
+      }
+      return soonest;
+    },Infinity);
+    const timer=Number.isFinite(next)?window.setTimeout(()=>setCheckedAt(Date.now()),Math.min(Math.max(0,next-Date.now())+20,2_147_000_000)):undefined;
+    const sync=()=>setCheckedAt(Date.now());
+    document.addEventListener("visibilitychange",sync);
+    return()=>{if(timer!==undefined)window.clearTimeout(timer);document.removeEventListener("visibilitychange",sync);};
+  },[data,now]);
+
+  const past = (data ?? []).filter((a) => !a.active || (!!a.expiresAt && new Date(a.expiresAt).getTime() <= now));
+  const scheduled = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() > now && (!a.expiresAt || new Date(a.expiresAt).getTime() > now));
+  const published = (data ?? []).filter((a) => a.active && new Date(a.publishAt).getTime() <= now && (!a.expiresAt || new Date(a.expiresAt).getTime() > now));
+  const homeCandidates=published.filter(a=>a.featureOnHome);
   const unread = published.filter((a) => !a.isRead);
   const read = published.filter((a) => a.isRead);
 
@@ -407,6 +459,15 @@ export function AnnouncementsScreen() {
         }
       />
 
+      {isManager && !!data && !isError && !isPaused && <div className="mb-4 rounded-lg border bg-muted/35 px-4 py-3">
+        <p className="text-sm font-semibold">{homeCandidates.length===0?"No active posts are eligible for Home":`${homeCandidates.length} active ${homeCandidates.length===1?"post is":"posts are"} eligible for Home`}</p>
+        <p className="mt-1 text-xs text-muted-foreground">Home shows up to four posts for each audience, with urgent posts first. Expired and retracted posts don’t appear there.</p>
+      </div>}
+      {(isError || isPaused) && <div className="mb-4 rounded-lg border px-4 py-3 text-sm" role="alert">
+        {isPaused?"Company News is offline.":"Couldn’t refresh Company News."} {data?"Showing the last loaded posts.":""}{" "}
+        <button type="button" className="underline" disabled={isPaused} onClick={()=>void refetch()}>Retry</button>
+      </div>}
+
       {isManager && showCompose && <ComposeForm key={profile.key} onDone={() => setShowCompose(false)} />}
 
       {isLoading && (
@@ -417,7 +478,7 @@ export function AnnouncementsScreen() {
         </div>
       )}
 
-      {!isLoading && (data?.length ?? 0) === 0 && (
+      {!isLoading && !isError && !isPaused && data?.length === 0 && (
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-10 text-center text-muted-foreground">
             <Megaphone className="size-8" />
@@ -430,7 +491,7 @@ export function AnnouncementsScreen() {
         <div className="mb-6 grid gap-3">
           <h2 className="font-semibold text-sm text-muted-foreground">Unread</h2>
           {unread.map((a) => (
-            <AnnouncementCard key={a.id} announcement={a} isManager={isManager} />
+            <AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now} />
           ))}
         </div>
       )}
@@ -439,20 +500,20 @@ export function AnnouncementsScreen() {
         <div className="grid gap-3">
           <h2 className="font-semibold text-sm text-muted-foreground">Archive</h2>
           {read.map((a) => (
-            <AnnouncementCard key={a.id} announcement={a} isManager={isManager} />
+            <AnnouncementCard key={a.id} announcement={a} isManager={isManager} now={now} />
           ))}
         </div>
       )}
       {isManager && scheduled.length > 0 && (
         <div className="mt-6 grid gap-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground"><CalendarClock className="size-4" /> Scheduled</h2>
-          {scheduled.map((a) => <AnnouncementCard key={a.id} announcement={a} isManager />)}
+          {scheduled.map((a) => <AnnouncementCard key={a.id} announcement={a} isManager now={now} />)}
         </div>
       )}
       {isManager && past.length > 0 && (
         <div className="mt-6 grid gap-3">
           <h2 className="text-sm font-semibold text-muted-foreground">Past updates</h2>
-          {past.map((a) => <AnnouncementCard key={a.id} announcement={a} isManager />)}
+          {past.map((a) => <AnnouncementCard key={a.id} announcement={a} isManager now={now} />)}
         </div>
       )}
     </div>

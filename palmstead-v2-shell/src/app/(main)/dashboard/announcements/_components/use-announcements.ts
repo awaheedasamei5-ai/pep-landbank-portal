@@ -43,6 +43,7 @@ export interface Announcement {
   hasVideo: boolean;
   hasPdf: boolean;
   active: boolean;
+  featureOnHome: boolean;
   createdBy: string;
   createdAt: string;
   publishAt: string;
@@ -55,7 +56,7 @@ export interface Announcement {
 async function fetchAnnouncements(staffKey: string | undefined): Promise<Announcement[]> {
   const sb = requireSupabase();
   const [annRes, readsRes] = await Promise.all([
-    sb.from("announcements").select("id,title,body,category,image_b64,company_news_image_attached,company_news_video_attached,company_news_pdf_attached,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
+    sb.from("announcements").select("id,title,body,category,image_b64,company_news_image_attached,company_news_video_attached,company_news_pdf_attached,feature_on_home,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
     sb.from("announcement_reads").select("announcement_id,staff_key"),
   ]);
   if (annRes.error) throw annRes.error;
@@ -79,6 +80,7 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
     company_news_video_attached: boolean;
     company_news_pdf_attached: boolean;
     active: boolean;
+    feature_on_home: boolean;
     created_by: string;
     created_at: string;
     publish_at: string;
@@ -95,6 +97,7 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
       hasVideo: a.company_news_video_attached===true,
       hasPdf: a.company_news_pdf_attached===true,
       active: a.active,
+      featureOnHome: a.feature_on_home === true,
       createdBy: a.created_by,
       createdAt: a.created_at,
       publishAt: a.publish_at,
@@ -106,7 +109,7 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
 }
 
 export function useAnnouncements(staffKey: string | undefined) {
-  return useQuery({ queryKey: ["announcements", staffKey], queryFn: () => fetchAnnouncements(staffKey), enabled: Boolean(staffKey) });
+  return useQuery({ queryKey: ["announcements", staffKey], queryFn: () => fetchAnnouncements(staffKey), enabled: Boolean(staffKey), retry: false });
 }
 
 export function useMarkAnnouncementRead(staffKey: string | undefined) {
@@ -182,8 +185,8 @@ export function useRetractAnnouncement() {
   return useMutation({
     mutationFn: async (id: string) => {
       const sb = requireSupabase();
-      const { error } = await sb.from("announcements").update({ active: false }).eq("id", id);
-      if (error) throw error;
+      const { data, error } = await sb.from("announcements").update({ active: false }).eq("id", id).select("id,active").maybeSingle();
+      if (error || data?.id !== id || data.active !== false) throw error ?? Error("Retraction was not confirmed");
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
   });
