@@ -37,7 +37,8 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
   const attachScope=useRef(scope);
   attachScope.current=scope;
   const {data:config}=useConfig();
-  const [estate,setEstate]=useState<EstateKey>('royal-palm');
+  const [estateChoice,setEstateChoice]=useState<{scope:string;estate:EstateKey}|null>(null);
+  const estate=estateChoice?.scope===scope?estateChoice.estate:leadId?'':'royal-palm';
   const [sequence,setSequence]=useState(2);
   const [lines,setLines]=useState([newLine(1)]);
   const [client,setClient]=useState<QuoteClientInput>({name:'',contact:'',email:'',address:''});
@@ -114,7 +115,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
     return bytes;
   }
   async function saveProposal(){
-    if(!canAttach||!target||downloading||saveGuard.current||attachStatus==='saved')return;
+    if(!canAttach||!target||!estate||downloading||saveGuard.current||attachStatus==='saved')return;
     if(pendingAttach && (pendingAttach.scope!==scope||pendingAttach.leadId!==target.id))return;
     if(!pendingAttach&&!quote)return;
     saveGuard.current=true;
@@ -154,7 +155,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
     setAmounts(previous=>Array.from({length:term},(_,i)=>previous[i]??''));
   }
   async function download(){
-    if(!quote||!boundClient.name.trim()||downloading||(leadId&&!target))return;
+    if(!quote||!estate||!boundClient.name.trim()||downloading||(leadId&&!target))return;
     setDownloading(true);setDownloadError('');
     try{
       const snapshot=makeMixedSnapshot(quote,boundClient,estate);
@@ -181,7 +182,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
     <section className={sectionClass} aria-labelledby="quote-client">
       <h2 id="quote-client" className="mb-3 font-semibold">Estate and client</h2>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Estate template<select className={fieldClass} value={estate} onChange={e=>setEstate(e.target.value as EstateKey)}>{ESTATE_KEYS.map(key=><option key={key} value={key}>{ESTATES[key].name}</option>)}</select></label>
+        <label className="text-sm">Estate template<select className={fieldClass} value={estate} aria-required="true" onChange={e=>setEstateChoice({scope,estate:e.target.value as EstateKey})}>{leadId&&<option value="" disabled>Choose the quotation estate</option>}{ESTATE_KEYS.map(key=><option key={key} value={key}>{ESTATES[key].name}</option>)}</select></label>
         <label className="text-sm">Client name<input className={fieldClass} maxLength={120} value={boundClient.name} readOnly={Boolean(leadId)} onChange={e=>setClient({...client,name:e.target.value})}/></label>
         <label className="text-sm">Phone (optional)<input type="tel" className={fieldClass} maxLength={40} value={client.contact} onChange={e=>setClient({...client,contact:e.target.value})}/></label>
         <label className="text-sm">Email (optional)<input type="email" className={fieldClass} maxLength={160} value={client.email} onChange={e=>setClient({...client,email:e.target.value})}/></label>
@@ -261,9 +262,10 @@ export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:stri
             {visibleReview&&<p role="status" className="mt-1 text-muted-foreground">{visibleReview.usedModel?'Groq ranked the existing warnings. Amounts and warnings are unchanged.':'Groq did not rank these warnings. The local checks still apply.'}</p>}
           </div>}
       </aside>}
+      {!estate&&<p className="mb-2 text-sm text-muted-foreground">Choose the estate before downloading or saving this proposal.</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={primaryClass} disabled={!config||!quote||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
-        {canAttach&&<button type="button" className={actionClass} disabled={!config||(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
+        <button type="button" className={primaryClass} disabled={!config||!quote||!estate||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
+        {canAttach&&<button type="button" className={actionClass} disabled={!config||!estate||(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
           {attachStatus==='saving'?'Saving proposal…':attachStatus==='failed'?'Retry saving this proposal':attachStatus==='saved'?'Proposal saved':'Save as Pipeline proposal'}
         </button>}
         {target&&<Link className={actionClass} href={'/dashboard/'+(workspace==='company'?'company-leads':'pipeline')+'/'+target.id+'?tab=contract'}>Back to client</Link>}
