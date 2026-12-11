@@ -116,9 +116,10 @@ export function useMarkAnnouncementRead(staffKey: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (announcementId: string) => {
-      if (!staffKey) return;
+      const profile=useAuthStore.getState().profile;
+      if (!staffKey || profile?.active!==true || profile.key!==staffKey) throw Error("Staff session changed");
       const sb = requireSupabase();
-      const { error } = await sb.from("announcement_reads").upsert({ announcement_id: announcementId, staff_key: staffKey }, { onConflict: "announcement_id,staff_key" });
+      const { error } = await sb.from("announcement_reads").upsert({ announcement_id: announcementId, staff_key: staffKey }, { onConflict: "announcement_id,staff_key", ignoreDuplicates:true });
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements", staffKey] }),

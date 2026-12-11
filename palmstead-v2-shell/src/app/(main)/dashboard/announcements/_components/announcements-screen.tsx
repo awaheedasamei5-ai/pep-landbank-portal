@@ -148,11 +148,16 @@ function AnnouncementCard({ announcement, isManager, now }: { announcement: Anno
             Discussion
           </button>}
           {!scheduled && !past && !announcement.isRead && (
-            <Button size="sm" variant="outline" className="ml-auto h-6 text-xs" onClick={() => markRead.mutate(announcement.id)}>
-              Mark as read
+            <Button size="sm" variant="outline" className="ml-auto min-h-6 text-xs" disabled={markRead.isPending} onClick={() => {
+              if (!markRead.isPending) markRead.mutate(announcement.id);
+            }}>
+              {markRead.isPaused ? "Waiting for connection…" : markRead.isPending ? "Marking as read…" : markRead.isError ? "Retry mark as read" : "Mark as read"}
             </Button>
           )}
         </div>
+        {!scheduled&&!past&&!announcement.isRead&&markRead.isError&&(
+          <p role="alert" className="mt-2 text-xs text-destructive">Couldn’t confirm this was marked as read. Please try again.</p>
+        )}
         {!scheduled&&!past&&announcement.hasPrivateImage&&<div className="mt-3">
           <Button type="button" size="sm" variant="outline" aria-expanded={showArtwork} onClick={()=>setShowArtwork(v=>!v)}>{showArtwork?"Hide artwork":"View artwork"}</Button>
           {showArtwork&&<ArchiveArtwork announcementId={announcement.id}/>}
