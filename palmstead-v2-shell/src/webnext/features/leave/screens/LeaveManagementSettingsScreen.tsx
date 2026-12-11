@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
+import { HolidaySyncStatusCard } from "../components/HolidaySyncStatusCard";
+
 import type { EidWindow } from "../../../types/domain";
 import { useConfig, useUpdateConfig } from "../../manager/hooks/useConfigSettings";
 import { useCreateLeaveHoliday, useLeaveHolidays, useRemoveLeaveHoliday } from "../hooks/useLeaveHolidays";
@@ -83,6 +85,8 @@ export function LeaveManagementSettingsScreen() {
         title="Leave settings"
         description="Quota, Eid windows, and company closures — in-app, for Leave only"
       />
+
+      <HolidaySyncStatusCard />
 
       <Card className="mb-6">
         <CardHeader>
