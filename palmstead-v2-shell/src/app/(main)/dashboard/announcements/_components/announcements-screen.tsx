@@ -434,7 +434,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
 export function AnnouncementsScreen() {
   const profile = useAuthStore((s) => s.profile);
   const isManager = profile?.role === "manager";
-  const { data, dataUpdatedAt, isLoading, isError, isPaused, refetch } = useAnnouncements(profile?.key);
+  const { data, dataUpdatedAt, isLoading, isError, isPaused, refetch } = useAnnouncements(profile?.key, !isManager);
   const openedHash = useRef<string | null>(null);
   useEffect(() => {
     if (!data?.length) return;

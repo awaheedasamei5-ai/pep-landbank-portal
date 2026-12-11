@@ -108,8 +108,17 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
     }));
 }
 
-export function useAnnouncements(staffKey: string | undefined) {
-  return useQuery({ queryKey: ["announcements", staffKey], queryFn: () => fetchAnnouncements(staffKey), enabled: Boolean(staffKey), retry: false });
+export function useAnnouncements(staffKey: string | undefined, refreshWhileOpen: boolean) {
+  return useQuery({
+    queryKey: ["announcements", staffKey],
+    queryFn: () => fetchAnnouncements(staffKey),
+    enabled: Boolean(staffKey),
+    retry: false,
+    // Staff cannot read future posts, so the displayed rows cannot schedule their own refresh.
+    refetchInterval: refreshWhileOpen ? 30_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: refreshWhileOpen ? "always" : undefined,
+  });
 }
 
 export function useMarkAnnouncementRead(staffKey: string | undefined) {
