@@ -51,8 +51,10 @@ function parseStatement(source: string): ImportLine[] {
   if (!rows.length || rows.length > 500) throw new Error("A statement needs 1–500 transaction rows.");
   return rows.map((row, index) => {
     const [date, description, reference, amount] = row.map((value) => value.trim());
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
     if (row.length !== 4 || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-      || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || description.length < 2
+      || !parsedDate || Number.isNaN(parsedDate.getTime())
+      || parsedDate.toISOString().slice(0, 10) !== date || description.length < 2
       || description.length > 500 || reference.length > 200
       || !/^-?\d{1,15}\.\d{2}$/.test(amount) || Number(amount) === 0)
       throw new Error(`Check CSV row ${index + 2}. Dates must be YYYY-MM-DD; signed amounts need two decimals.`);
