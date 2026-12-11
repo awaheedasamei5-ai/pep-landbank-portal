@@ -535,7 +535,7 @@ export async function prepareClientDossier(db: SupabaseClient, leadId: string, s
       if (!same(generations, currentGenerations, ['id', 'voided_at', 'pdf_storage_path', 'template_version_id', 'version_number_snapshot'])
         || !same(archivedQuotes, currentQuotes, ['id', 'created_at', 'storage_path'])
         || !same(mixedQuotes,currentMixedQuotes,['id','lead_id','created_at','original_sha256'])
-        || !same(payments, currentPayments, ['id', 'payment_date', 'amount', 'status', 'payment_method', 'receipt_number', 'receipt_proof_path'])
+        || !same(payments, currentPayments, ['id', ...PAYMENTS.fields.split(',')])
         || !same(allocations, currentAllocations, ['id', 'status', 'plot_number', 'created_at', 'resolved_at', 'allocated_by', 'auth_doc_photo_path', 'auth_doc_uploaded_by', 'auth_doc_uploaded_at'])
         || !same(plots, currentPlots, ['id', 'site', 'plot_number', 'plot_type', 'status'])) {
         throw new DossierReadError('The document or payment records changed while preparing the PDF. Please try again.');
