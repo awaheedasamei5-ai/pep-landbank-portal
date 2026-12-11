@@ -160,7 +160,9 @@ function mapInvitee(row: InviteeRow): MeetingInvitee {
   };
 }
 
-function mapMeeting(row: MeetingRow, invitees: MeetingInvitee[] = []): ScheduleMeeting {
+export type ScheduleMeetingSummary = Omit<ScheduleMeeting, "invitees">;
+
+function mapMeetingSummary(row: MeetingRow): ScheduleMeetingSummary {
   return {
     id: row.id,
     ownerKey: row.owner_key,
@@ -172,11 +174,10 @@ function mapMeeting(row: MeetingRow, invitees: MeetingInvitee[] = []): ScheduleM
     endTime: row.end_time?.slice(0, 5) ?? null,
     location: row.meeting_location,
     status: row.status,
-    invitees,
   };
 }
 
-async function fetchMeetings(fromDate: string, toDate: string): Promise<ScheduleMeeting[]> {
+async function fetchMeetings(fromDate: string, toDate: string, signal: AbortSignal): Promise<ScheduleMeetingSummary[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from("schedule_items")
@@ -185,28 +186,37 @@ async function fetchMeetings(fromDate: string, toDate: string): Promise<Schedule
     .gte("item_date", fromDate)
     .lte("item_date", toDate)
     .order("item_date")
-    .order("start_time");
+    .order("start_time")
+    .abortSignal(signal);
   if (error) throw error;
+  signal.throwIfAborted();
 
-  const rows = (data ?? []) as MeetingRow[];
-  if (!rows.length) return [];
+  return ((data ?? []) as MeetingRow[]).map(mapMeetingSummary);
+}
 
-  const { data: inviteeData, error: inviteeError } = await client
+async function fetchMeetingDetails(id: string, signal: AbortSignal): Promise<ScheduleMeeting | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from("schedule_items")
+    .select(MEETING_COLUMNS)
+    .eq("kind", "meeting")
+    .eq("id", id)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error) throw error;
+  signal.throwIfAborted();
+  if (!data) return null;
+
+  const { data: invitees, error: inviteeError } = await client
     .from("schedule_item_invitees")
     .select("id,schedule_item_id,staff_key,staff_name,status,responded_at")
-    .in(
-      "schedule_item_id",
-      rows.map((row) => row.id),
-    );
+    .eq("schedule_item_id", id)
+    .abortSignal(signal);
   if (inviteeError) throw inviteeError;
-
-  const inviteesByMeeting = new Map<string, MeetingInvitee[]>();
-  ((inviteeData ?? []) as InviteeRow[]).forEach((row) => {
-    const current = inviteesByMeeting.get(row.schedule_item_id) ?? [];
-    current.push(mapInvitee(row));
-    inviteesByMeeting.set(row.schedule_item_id, current);
-  });
-  return rows.map((row) => mapMeeting(row, inviteesByMeeting.get(row.id)));
+  return {
+    ...mapMeetingSummary(data as MeetingRow),
+    invitees: ((invitees ?? []) as InviteeRow[]).map(mapInvitee),
+  };
 }
 
 const MEETINGS_KEY = ["operationsMeetings"] as const;
@@ -215,7 +225,7 @@ export function useScheduleMeetings(agentKey: string | undefined, fromDate: stri
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: [...MEETINGS_KEY, agentKey, fromDate, toDate],
-    queryFn: () => fetchMeetings(fromDate, toDate),
+    queryFn: ({ signal }) => fetchMeetings(fromDate, toDate, signal),
     enabled: Boolean(agentKey),
   });
 
@@ -244,15 +254,26 @@ export function useScheduleMeetings(agentKey: string | undefined, fromDate: stri
   return query;
 }
 
-export function useActiveMeetingStaff() {
+// Use the same invalidation prefix for calendar rows and per-meeting details.
+export function useScheduleMeetingDetails(agentKey: string | undefined, id: string | null) {
   return useQuery({
-    queryKey: ["operationsMeetingStaff"],
-    queryFn: async (): Promise<ActiveStaffOption[]> => {
+    queryKey: [...MEETINGS_KEY, "details", agentKey, id],
+    queryFn: ({ signal }) => id ? fetchMeetingDetails(id, signal) : Promise.resolve(null),
+    enabled: Boolean(agentKey && id),
+  });
+}
+
+export function useActiveMeetingStaff(profileKey: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ["operationsMeetingStaff", profileKey],
+    enabled: Boolean(profileKey) && enabled,
+    queryFn: async ({ signal }): Promise<ActiveStaffOption[]> => {
+      if (!profileKey || !enabled) throw new Error("The staff picker is not open.");
       const { data, error } = await requireSupabase()
         .from("profiles")
         .select("agent_key,name,department")
         .eq("active", true)
-        .order("name");
+        .order("name").abortSignal(signal);
       if (error) throw error;
       return (data ?? []).flatMap((row: { agent_key: string | null; name: string; department: string | null }) =>
         row.agent_key

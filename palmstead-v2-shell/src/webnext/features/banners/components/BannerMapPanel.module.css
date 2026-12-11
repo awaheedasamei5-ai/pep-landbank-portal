@@ -77,3 +77,117 @@
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
 .legendItem { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-muted); }
 .legendDot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+.atlas { min-inline-size:0; overflow:hidden; background:var(--c-card); border:1px solid var(--c-line); border-radius:16px; margin-bottom:14px; }
+.atlasHeader { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem 1rem; padding:.9rem 1rem .55rem; }
+.atlasHeader p { margin:0; color:var(--c-muted); font-size:.7rem; font-weight:660; letter-spacing:.03em; }
+.atlasHeader h2 { margin:0; font-size:clamp(1.27rem,3.8vw,1.9rem); font-weight:710; line-height:1.16; letter-spacing:-.035em; }
+.atlasCount { padding:.45rem .65rem; color:var(--c-text); background:var(--c-paper); border:1px solid var(--c-line); border-radius:.5rem; font-size:.77rem; font-weight:700; }
+.atlasCount span { color:var(--c-muted); font-weight:500; }
+.mapFilters { padding:.35rem 1rem .15rem; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.35rem .7rem; }
+.mapFilters .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.35rem; }
+.mapFilters .field { min-inline-size:0; margin-bottom:.35rem; }
+.mapFilters select,.pinPicker select { min-block-size:44px; }
+.mapFrame { position:relative; isolation:isolate; margin:.3rem .6rem 0; border:1px solid var(--c-line); border-radius:.7rem; background:#d7e6ed; overflow:hidden; }
+.mapFrame[data-appearance=atlas] .mapContainer :global(.leaflet-tile-pane) { filter:saturate(.55) contrast(.93) hue-rotate(9deg); }
+.mapFrame .mapContainer { height:clamp(18rem,55vh,35rem); min-height:0; margin:0; border:0; border-radius:0; }
+.mapNotice,.mapEmpty { position:absolute; z-index:501; inset:1rem auto auto 1rem; margin:0; max-inline-size:calc(100% - 6rem); color:var(--c-text); background:var(--c-card); border:1px solid var(--c-line); border-radius:.45rem; padding:.45rem .6rem; font-size:.79rem; }
+.mapNotice button { display:block; min-block-size:44px; text-decoration:underline; }
+.atlasFooter { display:flex; flex-wrap:wrap; gap:.25rem .7rem; align-items:end; padding:.65rem 1rem .8rem; }
+.pinPicker { flex:1 1 13rem; min-inline-size:0; font-size:.76rem; color:var(--c-muted); }
+.atlasFooter .hint { flex-basis:100%; }
+.atlasFooter .routeLink { min-block-size:44px; display:inline-flex; align-items:center; }
+.atlas :is(a,button,select):focus-visible { outline:2px solid var(--c-accent,#1559c4); outline-offset:2px; }
+@media (width < 55rem) { .mapFilters { grid-template-columns:minmax(0,1fr); } }
+
+.atlas,.card { background:var(--card); border:1px solid var(--border); border-radius:.85rem; box-shadow:none; }
+.atlasHeader { padding:1rem 1rem .65rem; }
+.mapFrame { margin:.35rem .65rem 0; }
+.mapFrame .mapContainer { height:clamp(18rem,57svh,38rem); }
+.atlas .input,.card .input,.card button,.atlasFooter a { min-block-size:44px; }
+@media (max-width:480px) { .mapFrame { margin-inline:.38rem; } .atlasHeader { padding-inline:.75rem; } }
+
+
+/* Keep the primary route controls above the map, with a bounded checklist. */
+.atlas .mapFilters { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.stopChooser {
+  margin:.35rem .65rem .7rem;
+  padding:.7rem;
+  min-inline-size:0;
+  border:1px solid color-mix(in srgb,#4285f5 24%,var(--border));
+  border-radius:.75rem;
+  background:color-mix(in srgb,#4285f5 5%,var(--card));
+}
+.chooserHeader,.chooserControls,.chooserActions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.45rem;
+}
+.chooserHeader { justify-content:space-between; gap:.5rem .85rem; margin-block-end:.5rem; }
+.chooserHeader h3 { display:flex; align-items:center; gap:.45rem; margin:0; font-size:.86rem; font-weight:700; }
+.chooserHeader h3 svg { flex:none; color:var(--c-accent,#2563eb); }
+.chooserHeader p,.otherSelections,.noMatches { margin:.22rem 0 0; color:var(--muted-foreground); font-size:.76rem; }
+.selectionCount {
+  padding:.25rem .55rem;
+  border-radius:999px;
+  background:color-mix(in srgb,#4285f5 17%,var(--card));
+  color:var(--foreground);
+  font-size:.77rem;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.chooserControls,.chooserActions { min-inline-size:0; }
+.chooserControls .routeLink,.chooserActions .routeLink { min-block-size:2.75rem; display:inline-flex; align-items:center; }
+.stopSearch { position:relative; flex:1 1 13rem; min-inline-size:0; }
+.stopSearch svg { position:absolute; inset-inline-start:.75rem; top:50%; transform:translateY(-50%); color:var(--muted-foreground); pointer-events:none; }
+.stopSearch .input { padding-inline-start:2.15rem; }
+.stopChecklist {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:.35rem;
+  max-block-size:9.25rem;
+  margin:.55rem 0 0;
+  padding:.1rem .3rem .1rem .1rem;
+  overflow:auto;
+  list-style:none;
+}
+.stopChoice {
+  display:flex;
+  align-items:center;
+  gap:.58rem;
+  min-block-size:2.75rem;
+  padding:.36rem .55rem;
+  border:1px solid var(--border);
+  border-radius:.55rem;
+  background:var(--card);
+  cursor:pointer;
+}
+.stopChoice[data-selected=true] {
+  border-color:color-mix(in srgb,#4285f5 42%,var(--border));
+  background:color-mix(in srgb,#4285f5 11%,var(--card));
+}
+.stopChoice:focus-within { outline:2px solid var(--c-accent,#2563eb); outline-offset:-2px; }
+.stopChoice input { inline-size:1rem; block-size:1rem; accent-color:#2563eb; flex:none; cursor:pointer; }
+.stopChoiceText { display:grid; margin-inline-end:auto; min-inline-size:0; overflow-wrap:anywhere; gap:.08rem; font-size:.78rem; }
+.stopChoiceText strong { font-weight:650; color:var(--foreground); }
+.stopChoiceText span { color:var(--muted-foreground); font-size:.7rem; }
+.stopChoiceOrder { flex:none; color:var(--foreground); white-space:nowrap; font-size:.69rem; font-weight:650; font-variant-numeric:tabular-nums; }
+.otherSelections { margin-block-start:.45rem; }
+.noMatches { padding:.3rem 0; }
+.atlas .stopSearch input:focus-visible { outline:2px solid var(--c-accent,#2563eb); outline-offset:2px; }
+.visitOrder { scroll-margin-block-start:5rem; }
+.visitOrder .stopNumber { background:color-mix(in srgb,#4285f5 17%,var(--card)); color:var(--foreground); }
+@media (max-width:640px) {
+  .atlas .mapFilters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stopChecklist { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:480px) {
+  .atlas .mapFilters { padding-inline:.75rem; }
+  .stopChooser { margin-inline:.38rem; }
+}
+
+.nearbyControls .label { margin:0 0 .3rem; }
+.nearbyControls .nearbyScope { max-inline-size:100%; }
+.nearbyControls .nearbyScope .input { width:auto; max-inline-size:100%; }

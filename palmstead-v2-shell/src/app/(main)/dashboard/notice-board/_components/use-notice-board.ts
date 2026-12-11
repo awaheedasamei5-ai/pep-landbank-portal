@@ -23,23 +23,16 @@ export interface NoticePost {
   createdBy: string;
   createdAt: string;
   expiresAt: string | null;
-  reportCount: number;
 }
 
 async function fetchPosts(): Promise<NoticePost[]> {
   const sb = requireSupabase();
   const todayIso = isoDateOnly(new Date());
-  const [postsRes, reportsRes] = await Promise.all([
-    sb.from("notice_board_posts").select("id,content,link_url,link_label,colour,created_by,created_at,expires_at").order("created_at", { ascending: false }),
-    sb.from("notice_board_reports").select("post_id"),
-  ]);
+  const postsRes = await sb.from("notice_board_posts")
+    .select("id,content,link_url,link_label,colour,created_by,created_at,expires_at")
+    .order("created_at", { ascending: false });
   if (postsRes.error) throw postsRes.error;
-  if (reportsRes.error) throw reportsRes.error;
-
-  const reportCountByPost = new Map<string, number>();
-  for (const r of (reportsRes.data ?? []) as { post_id: string }[]) {
-    reportCountByPost.set(r.post_id, (reportCountByPost.get(r.post_id) ?? 0) + 1);
-  }
+  if (!Array.isArray(postsRes.data)) throw new Error("Could not verify the news feed.");
 
   type Raw = { id: string; content: string; link_url: string | null; link_label: string | null; colour: string; created_by: string; created_at: string; expires_at: string | null };
   return ((postsRes.data ?? []) as Raw[])
@@ -53,12 +46,39 @@ async function fetchPosts(): Promise<NoticePost[]> {
       createdBy: p.created_by,
       createdAt: p.created_at,
       expiresAt: p.expires_at,
-      reportCount: reportCountByPost.get(p.id) ?? 0,
     }));
 }
 
 export function useNoticeBoard() {
   return useQuery({ queryKey: ["noticeBoard"], queryFn: fetchPosts });
+}
+
+export function useNoticeModeration(managerKey: string | undefined) {
+  return useQuery({
+    queryKey: ["noticeBoardModeration", managerKey],
+    enabled: !!managerKey,
+    queryFn: async () => {
+      if (!managerKey) throw new Error("Management access required.");
+      const sb = requireSupabase();
+      const { data: identity, error: identityError } = await sb.auth.getUser();
+      if (identityError || !identity.user) throw new Error("Management access required.");
+      const { data: staff, error: staffError } = await sb.from("profiles").select("agent_key,role,active")
+        .eq("id", identity.user.id).maybeSingle();
+      if (staffError || staff?.active !== true || staff.role !== "manager" || staff.agent_key !== managerKey) {
+        throw new Error("Management access required.");
+      }
+      const result = await sb.from("notice_board_reports").select("post_id", { count: "exact" });
+      if (result.error) throw result.error;
+      if (!Array.isArray(result.data) || result.count !== result.data.length) throw new Error("Incomplete moderation summary.");
+
+      const counts = new Map<string, number>();
+      for (const row of result.data) {
+        if (typeof row.post_id !== "string" || !row.post_id) throw new Error("Invalid moderation summary.");
+        counts.set(row.post_id, (counts.get(row.post_id) ?? 0) + 1);
+      }
+      return counts;
+    },
+  });
 }
 
 export function useCreateNoticePost(createdBy: string | undefined) {
@@ -87,7 +107,10 @@ export function useDeleteNoticePost() {
       const { error } = await sb.from("notice_board_posts").delete().eq("id", id);
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["noticeBoard"] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["noticeBoard"] }),
+      qc.invalidateQueries({ queryKey: ["noticeBoardModeration"] }),
+    ]),
   });
 }
 
@@ -99,6 +122,6 @@ export function useReportNoticePost(reportedBy: string | undefined) {
       const { error } = await sb.from("notice_board_reports").insert({ post_id: postId, reported_by: reportedBy, reason: reason || null });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["noticeBoard"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["noticeBoardModeration"] }),
   });
 }

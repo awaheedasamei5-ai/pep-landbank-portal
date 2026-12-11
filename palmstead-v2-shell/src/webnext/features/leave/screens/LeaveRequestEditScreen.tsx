@@ -28,8 +28,11 @@ export function LeaveRequestEditScreen() {
   const { id: requestId } = useParams<{ id: string }>();
   const profile = useSessionStore((s) => s.profile);
   const { data: config } = useConfig();
-  const { data: requests } = useLeaveRequests();
-  const { data: companyClosures } = useLeaveHolidays();
+  const requestsQuery = useLeaveRequests();
+  const requests = requestsQuery.data;
+  const holidayQuery = useLeaveHolidays();
+  const holidaysVerified = holidayQuery.isSuccess && !holidayQuery.isPaused;
+  const companyClosures = holidayQuery.data ?? [];
   const update = useUpdatePlannedLeave();
   const submitReschedule = useSubmitRescheduledLeave();
 
@@ -51,8 +54,8 @@ export function LeaveRequestEditScreen() {
       setSelectedDates(request.status === 'rescheduled' ? [] : request.dates);
       const first = request.status === 'rescheduled' ? undefined : request.dates[0];
       if (first) {
-        setYear(new Date(first).getFullYear());
-        setMonth(new Date(first).getMonth());
+        setYear(Number(first.slice(0, 4)));
+        setMonth(Number(first.slice(5, 7)) - 1);
       }
       setInitialized(true);
     }
@@ -83,6 +86,14 @@ export function LeaveRequestEditScreen() {
 
   function save() {
     if (!config || !request) return;
+    if (!holidaysVerified) {
+      setError('The holiday calendar must be checked before saving dates.');
+      return;
+    }
+    if (request.isEmergency && companyClosures.some((holiday) => selectedDates.includes(holiday.holidayDate))) {
+      setError('Remove the company closure from your selected dates before saving.');
+      return;
+    }
     if (!selectedDates.length) {
       setError('Pick at least one date.');
       return;
@@ -91,8 +102,8 @@ export function LeaveRequestEditScreen() {
       setError('Each request must contain valid dates from one calendar year.');
       return;
     }
-    if (!request.isEmergency && !selectedAvailability.isSuccess) {
-      setError('Team availability could not be checked. Reload Leave and try again before sending these dates.');
+    if (!request.isEmergency && (!selectedAvailability.isSuccess || selectedAvailability.isPaused)) {
+      setError('Team availability could not be checked. Reconnect or retry availability before sending these dates.');
       return;
     }
     if (request.status === 'rescheduled' && selectedDates.length !== request.daysCount) {
@@ -115,13 +126,15 @@ export function LeaveRequestEditScreen() {
     }
   }
 
-  if (!request) {
-    return (
-      <div>
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      </div>
-    );
+  if (!request || requestsQuery.isError || requestsQuery.isPaused) {
+    if (requestsQuery.isPending && !requestsQuery.isPaused) return <p role="status">Loading this request…</p>;
+    return <div className="space-y-2">
+      <p role="alert">{requestsQuery.isError || requestsQuery.isPaused ? 'This request could not be verified.' : 'This request is not available.'}</p>
+      {requestsQuery.isError && <Button variant="outline" onClick={() => void requestsQuery.refetch()}>Retry request</Button>}
+      <Button asChild variant="ghost"><Link href="/dashboard/leave/requests">Back to My requests</Link></Button>
+    </div>;
   }
+  if (request.agentKey !== agentKey) return <p role="alert">Only the requester can edit these dates.</p>;
   if (request.status !== 'planned' && request.status !== 'rescheduled') {
     return (
       <div>
@@ -163,10 +176,25 @@ export function LeaveRequestEditScreen() {
               isEmergency={request.isEmergency}
             />
           )}
-          {conflictQuery.isPending && <p className="mt-2 text-sm text-muted-foreground">Checking team availability…</p>}
-          {conflictQuery.isError && <p role="alert" className="mt-2 text-sm text-destructive">Team availability could not be checked. Reload Leave before sending replacement dates.</p>}
+          {!holidaysVerified && (
+            <div role={holidayQuery.isError || holidayQuery.isPaused ? 'alert' : 'status'} className="mt-2 text-sm">
+              {holidayQuery.isError || holidayQuery.isPaused ? 'The holiday calendar could not be checked. Your dates are still here.' : 'Checking the holiday calendar…'}
+              {(holidayQuery.isError || holidayQuery.isPaused) && <Button type="button" size="sm" variant="outline" onClick={() => void holidayQuery.refetch()}>Retry holiday calendar</Button>}
+            </div>
+          )}
+          {!request.isEmergency && (conflictQuery.isPending || selectedAvailability.isPending) && <p className="mt-2 text-sm text-muted-foreground">Checking team availability…</p>}
+          {!request.isEmergency && (conflictQuery.isError || selectedAvailability.isError) && (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive">
+              Team availability could not be checked.
+              <Button type="button" size="sm" variant="outline" onClick={() => {
+                if (conflictQuery.isError) void conflictQuery.refetch();
+                if (selectedAvailability.isError && selectionYear !== year) void selectedAvailability.refetch();
+              }}>Retry availability</Button>
+            </div>
+          )}
+          {selectedAvailability.isPaused && !request.isEmergency && <p role="status" className="mt-2 text-sm text-muted-foreground">Reconnect to check your selected dates before sending.</p>}
           {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-          <SubmitButton type="button" className="mt-4" disabled={!request.isEmergency && !selectedAvailability.isSuccess} loading={update.isPending || submitReschedule.isPending} onClick={save}>
+          <SubmitButton type="button" className="mt-4" disabled={!holidaysVerified || (!request.isEmergency && (!selectedAvailability.isSuccess || selectedAvailability.isPaused))} loading={update.isPending || submitReschedule.isPending} onClick={save}>
             {request.status === 'rescheduled' ? 'Send dates to Management' : 'Save changes'}
           </SubmitButton>
         </CardContent>

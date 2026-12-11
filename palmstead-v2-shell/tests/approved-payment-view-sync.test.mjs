@@ -33,7 +33,7 @@ const resolution = registerHooks({
     }
   },
 });
-const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useLogPayment, PaymentApprovalUnconfirmed } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
+const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useLogPayment, PaymentProofAttachmentError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
 const keys = {
@@ -45,6 +45,12 @@ const keys = {
   own: ['leads', 'fixture-agent', 'agent', 'projected-pipeline-register', 'staff'],
   detail: ['lead', 'fixture-manager', 'manager', 'company', 'fictional'],
   payments: ['payments', 'scoped-v2', 'company', 'fixture-manager', 'manager', ['fictional']],
+  history: ['payments', 'fictional', 'fixture-manager', 'manager', false],
+  client360: ['payments', 'client360', 'fixture-manager', 'manager', false, ['fictional', 'other-deal']],
+  foreignHistory: ['payments', 'unrelated-record', 'fixture-manager', 'manager', false],
+  foreign360: ['payments', 'client360', 'fixture-manager', 'manager', false, ['unrelated-record']],
+  clientRelated: ['clientRelatedData', 'fixture-manager', 'manager', ['fictional'], false],
+
   sales: ['salesReportData', 'master', 'fixture-manager', 'manager'],
   unrelated: ['profiles'],
   inactive: ['salesReportData', 'mine', 'another-fixture', 'agent'],
@@ -168,57 +174,85 @@ for (const [rpc, make, input] of [
   ['decline_payment', useDeclinePayment, {reason: 'Fixture'}],
   ['flag_payment_needs_correction', useFlagPaymentCorrection, {reason: 'Fixture'}],
   ['resubmit_payment', useResubmitPayment, {amount: 100, paymentMethod: 'cash', note: 'Fixture'}],
-]) test(rpc + ' refreshes Finance status without touching Sales or Pipeline', async t => {
+]) test(rpc + ' refreshes just Finance and matching client histories', async t => {
   const env = environment(t, {unpostedRpc: rpc});
-  await make().mutate({...input,paymentId:'fictional-payment'});
-  assert.deepEqual(env.needed.sort(), ['finance','financeReport','queue']);
+  await make().mutate({...input,paymentId:'fictional-payment',leadId:'fictional'});
+  assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
 });
 test('a failed payment status change never clears or refreshes Finance views', async t => {
   const env = environment(t, {unpostedRpc:'decline_payment',fail:true});
-  await assert.rejects(useDeclinePayment().mutate({paymentId:'fictional-payment',reason:'Fixture'}),/not posted in fixture/);
+  await assert.rejects(useDeclinePayment().mutate({paymentId:'fictional-payment',leadId:'fictional',reason:'Fixture'}),/not posted in fixture/);
   assert.deepEqual(env.needed,[]);
 });
 
-test('a new staff payment refreshes the unposted report and count without touching Sales or Pipeline', async t => {
-  const env = environment(t, {role:'agent'});
-  const sb = globalThis[namespace].client;
-  sb.auth = {getUser: async () => ({data:{user:{id:'fixture-account'}}})};
-  sb.from = table => {
-    assert.equal(table,'payments');
-    return {
-      insert(row) {assert.equal(row.status,'pending'); assert.equal(row.agent_key,'fixture-agent'); return this;},
-      select(column) {assert.equal(column,'id'); return this;},
-      async single() {return {data:{id:'fictional-payment'},error:null};}
-    };
+function proofFixture(sb, commands, failStage) {
+  sb.auth = { getUser: async () => ({ data: { user: { id: 'fixture-account' } } }) };
+  sb.rpc = async (name, params = {}) => {
+    commands.push(name);
+    if (name === 'finance_log_client_payment') {
+      assert.equal(params.p_lead_id, 'fictional');
+      return { data: 'fictional-saved-payment', error: null };
+    }
+    if (name === 'my_key') return { data: 'fixture-agent', error: null };
+    assert.equal(name, 'finance_attach_client_payment_proof');
+    assert.equal(params.p_payment_id, 'fictional-saved-payment');
+    assert.match(params.p_object_path, /^fixture-agent\/fictional-saved-payment\/.+\.pdf$/);
+    if (failStage === 'attach') throw Error('Fictional attachment interrupted');
+    return { error: null };
   };
-  const saved = await useLogPayment('agent').mutate({lead:{id:'fixture-lead',name:'Fixture',agentKey:'fixture-agent'},amount:100,
-    paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:''});
-  assert.equal(saved.status,'pending');
-  assert.deepEqual(env.needed.sort(),['finance','financeReport','queue']);
+  sb.storage = { from(bucket) {
+    assert.equal(bucket, 'payment-proofs');
+    return { async upload(path, file, opts) {
+      commands.push('upload-original-proof');
+      assert.match(path, /^fixture-agent\/fictional-saved-payment\/.+\.pdf$/);
+      assert.equal(file.name, 'proof.pdf');
+      assert.equal(opts.upsert, false);
+      return { error: failStage === 'upload' ? Error('Fictional upload refused') : null };
+    } };
+  } };
+  return {lead:{id:'fictional',name:'Fixture',agentKey:'fixture-agent'},amount:100,
+    paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:'',
+    proofFile:new File(['fictional proof'],'proof.pdf',{type:'application/pdf'})};
+}
+
+for (const role of ['agent', 'manager']) test(`a new ${role} payment saves pending with proof and refreshes only unposted views`, async t => {
+  const env = environment(t, { role });
+  const commands = [];
+  const input = proofFixture(globalThis[namespace].client, commands);
+  const saved = await useLogPayment(role).mutate(input);
+  assert.equal(saved.status, 'pending');
+  assert.deepEqual(commands, ['finance_log_client_payment','my_key','upload-original-proof','finance_attach_client_payment_proof']);
+  assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
 });
 
-for (const failure of ['server rejection', 'transport interruption']) test('a saved entry with unconfirmed approval never looks retryable: ' + failure, async t => {
+for (const failure of ['upload', 'attach']) test(`a saved entry with failed proof retains its ID: ${failure}`, async t => {
   const env = environment(t);
-  const sb = globalThis[namespace].client;
   const commands = [];
-  sb.from = table => {
-    assert.equal(table,'payments');
-    return {
-      insert(row) {commands.push(['insert', row.status]); return this;},
-      select(column) {assert.equal(column,'id'); return this;},
-      async single() {return {data:{id:'fictional-saved-payment'},error:null};}
-    };
-  };
-  sb.rpc = async (name, params) => {
-    commands.push([name,params.p_payment_id]);
-    if (failure === 'transport interruption') throw new Error('Synthetic connection loss');
-    return {error:new Error('Synthetic approval refused')};
-  };
-  await assert.rejects(useLogPayment('manager').mutate({lead:{id:'fixture-lead',name:'Fixture',agentKey:'fixture-agent'},amount:100,
-    paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:''}), error =>
-    error instanceof PaymentApprovalUnconfirmed && error.paymentId==='fictional-saved-payment');
-  assert.deepEqual(commands,[['insert','pending'],['approve_payment','fictional-saved-payment']]);
-  assert.ok(env.needed.includes('queue'));
-  assert.ok(env.needed.includes('finance'));
-  assert.ok(env.needed.includes('financeReport'));
+  const input = proofFixture(globalThis[namespace].client, commands, failure);
+  await assert.rejects(useLogPayment('manager').mutate(input), error =>
+    error instanceof PaymentProofAttachmentError && error.paymentId === 'fictional-saved-payment');
+  assert.deepEqual(commands, ['finance_log_client_payment','my_key','upload-original-proof',
+    ...(failure === 'attach' ? ['finance_attach_client_payment_proof'] : [])]);
+  assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
+});
+
+test('proved unposted event refreshes the matching client only, not unrelated records or cash aggregates', async t => {
+  const e = environment(t);
+  useDashboardRealtime();
+  const payment = e.subscriptions.find(x => x.filter.table === 'payments');
+  payment.callback({
+    eventType: 'UPDATE',
+    old: { lead_id: 'fictional', status: 'needs_correction' },
+    new: { lead_id: 'fictional', status: 'pending' },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(e.needed.sort(), ['client360','finance','financeReport','history','queue']);
+});
+test('an incomplete or potentially posted payment event still refreshes financial projections', async t => {
+  const e = environment(t);
+  useDashboardRealtime();
+  e.setAfter();
+  const payment = e.subscriptions.find(x => x.filter.table === 'payments');
+  payment.callback({ eventType: 'UPDATE', old: { id: 'known' }, new: { lead_id: 'fictional', status: 'pending' } });
+  await assertFresh(e);
 });

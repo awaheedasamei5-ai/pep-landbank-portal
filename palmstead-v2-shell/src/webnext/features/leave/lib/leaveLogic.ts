@@ -1,5 +1,6 @@
 import { ghanaHolidayMapForYear, isWeekendIso, type GhanaHoliday } from '../../../shared/lib/ghanaHolidays';
 import type { Config, EidWindow, LeaveHoliday, LeaveRequest } from '../../../types/domain';
+import { exactLeaveCalendarDays, shiftLeaveCalendarDay } from './leavePlanningDates';
 
 // Converts the real `leave_holidays` rows (Management's ad-hoc company
 // closures) into the shape ghanaHolidayMapForYear merges in, scoped to one
@@ -28,10 +29,13 @@ export function leaveIsBlocking(status: LeaveRequest['status']): boolean {
 // A planned-but-not-sent request starting within `withinDays` surfaces a
 // nudge to actually send it before it's too late for Management to act.
 export function leavePlannedDueSoon(requests: LeaveRequest[], agentKey: string, todayIso: string, withinDays = 7): LeaveRequest[] {
-  const cutoff = new Date(`${todayIso}T00:00:00`);
-  cutoff.setDate(cutoff.getDate() + withinDays);
-  const cutoffIso = cutoff.toISOString().slice(0, 10);
-  return requests.filter((r) => r.agentKey === agentKey && r.status === 'planned' && r.dates.some((d) => d >= todayIso && d <= cutoffIso));
+  const cutoffIso = shiftLeaveCalendarDay(todayIso, withinDays);
+  if (cutoffIso === null) return [];
+  return requests.filter((r) => {
+    if (r.agentKey !== agentKey || r.status !== 'planned') return false;
+    const start = exactLeaveCalendarDays(r.dates)[0];
+    return start !== undefined && start >= todayIso && start <= cutoffIso;
+  });
 }
 
 // V1's real rule: leave must not read as "used" the moment it's approved
@@ -91,9 +95,8 @@ export interface UpcomingLeaveEntry {
 }
 
 export function leaveUpcomingForAll(requests: LeaveRequest[], todayIso: string, withinDays = 7): UpcomingLeaveEntry[] {
-  const cutoff = new Date(`${todayIso}T00:00:00`);
-  cutoff.setDate(cutoff.getDate() + withinDays);
-  const cutoffIso = cutoff.toISOString().slice(0, 10);
+  const cutoffIso = shiftLeaveCalendarDay(todayIso, withinDays);
+  if (cutoffIso === null) return [];
   return requests
     .filter((r) => (r.status === 'approved' || r.status === 'pending') && r.dates.some((d) => d >= todayIso && d <= cutoffIso))
     .map((r) => ({ request: r, startDate: [...r.dates].sort().find((d) => d >= todayIso) ?? (r.dates[0] ?? '') }))
@@ -121,7 +124,8 @@ export function leaveDatesConflictReason(
     if (isWeekendIso(d)) return `${d} is a weekend — leave can only be taken Monday to Friday.`;
     const h = holidays.get(d);
     if (h && !(h.isEid && observesEid)) return `${d} is a public holiday (${h.name}).`;
-    if (otherConflicts.has(d) || secureConflictDates.has(d)) return `${d} conflicts with a colleague's leave.`;
+    if (otherConflicts.has(d)) return `${d} conflicts with a colleague's leave.`;
+    if (secureConflictDates.has(d)) return `${d} is unavailable for team coverage.`;
   }
   return null;
 }

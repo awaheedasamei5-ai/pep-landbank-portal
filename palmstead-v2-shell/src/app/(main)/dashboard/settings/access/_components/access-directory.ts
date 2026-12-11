@@ -25,7 +25,7 @@ const paired = (summary: string, capabilities: Capability[]): AppDetails => ({ c
 const details: Record<string, AppDetails> = {
   home: standard("Staff landing page. The records and shortcuts shown here follow their own access rules."),
   "master-pipeline": profile("Master and My Pipeline follow existing roles and record ownership. Cross-staff viewing, archives and daily management reports are separately scoped."),
-  "client-database": profile("Uses inherited lead and client record scope. No app-wide override here."),
+  "client-database": profile("Management only. Staff use their own records in My Pipeline."),
   "plot-inventory": profile("Inventory, reconciliation and record changes keep their current rules."),
   allocations: partial("This controls the allocation management capability, not app visibility, approval, or SMS.", [
     { key: "allocations.manage", label: "Manage allocations" },
@@ -38,7 +38,8 @@ const details: Record<string, AppDetails> = {
   complaints: profile("Complaint cases and escalations keep their existing record and role boundaries."),
   "company-leads": partial("These controls cover viewing the shared queue and creating leads. They don’t grant reassignment, editing, archiving or external contact.", pair("company_leads", "View Company Leads", "Create Company Leads", "create")),
   directory: profile("Staff directory and sensitive roster details have separate rules."),
-  "staff-hub": profile("The hub’s embedded announcements and polls have their own controls below."),
+  "staff-hub": profile("Management only. Staff and application access are administered here."),
+  "staff-workspace": profile("Notice board, polls, complaints and feedback retain their existing app and record rules."),
   "operations-tracker": profile("To-dos, Projects and Meetings have separate controls. Reports, reminder administration and data reset do not inherit them."),
   memorandum: paired("Applies to the memorandum workspace within the staff member’s existing audience. Some read acknowledgements use their existing rules.", pair("memorandum", "View memoranda", "Manage memoranda")),
   attendance: profile("Personal attendance, corrections and Management reviews retain separate role rules."),
@@ -66,7 +67,6 @@ const details: Record<string, AppDetails> = {
   "my-portfolio": profile("Portfolio remains governed by its existing staff scope."),
   analytics: profile("Reports and totals retain existing role and record scopes."),
   leaderboard: profile("Visibility and leaderboard administration are separate under existing rules."),
-  "team-roster": profile("Management controls team records; this directory does not grant roster or identity administration."),
   "system-health": placeholder("The standalone System Health page is not available."),
   settings: profile("Personal settings are self-service. Staff access and team settings remain Management-only."),
 };

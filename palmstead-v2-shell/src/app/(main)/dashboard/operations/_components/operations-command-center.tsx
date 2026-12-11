@@ -9,8 +9,6 @@ import {
 	FolderPlus,
 	ListChecks,
 	Settings2,
-	TrendingDown,
-	TrendingUp,
 	Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -62,10 +60,11 @@ import {
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 
 import {
-	type Delta,
 	type OpsIssueRow,
 	useOperationsOverview,
+	useOperationsRecentActivity,
 } from "./use-operations-overview";
+import { filterWorkQueue, paginateWorkQueue } from "./work-queue-data";
 
 // Operations Tracker Command Center -- the real home page the raw
 // project-list screen (operations-tracker-screen.tsx, still reachable at
@@ -110,20 +109,6 @@ const statusChartConfig = {
 const priorityChartConfig = {
 	count: { label: "Issues", color: "var(--chart-1)" },
 } satisfies ChartConfig;
-
-function DeltaBadge({ delta }: { delta: Delta }) {
-	if (delta.direction === "flat" || delta.value === 0) return null;
-	const Icon = delta.direction === "up" ? TrendingUp : TrendingDown;
-	const positive = delta.direction === "up";
-	return (
-		<span
-			className={`inline-flex items-center gap-0.5 text-xs font-medium ${positive ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}
-		>
-			<Icon className="size-3" />
-			{delta.value}%
-		</span>
-	);
-}
 
 function IssueRowLink({ issue }: { issue: OpsIssueRow }) {
 	return (
@@ -173,60 +158,50 @@ export function OperationsCommandCenter({
 }) {
 	const { data, isLoading, error, isFetching, refetch } =
 		useOperationsOverview();
+	const activity = useOperationsRecentActivity(data?.activityLabels);
 	const isManager = useSessionStore((s) => s.profile?.role === "manager");
 	const [trendWindow, setTrendWindow] =
 		useState<(typeof TREND_WINDOWS)[number]["value"]>("14");
 	const [search, setSearch] = useState("");
 	const [statusFilter, setStatusFilter] = useState("all");
 	const [priorityFilter, setPriorityFilter] = useState("all");
+	const [queuePage, setQueuePage] = useState(0);
 
 	const trendData = useMemo(() => {
 		const all = data?.createdTrend ?? [];
 		return all.slice(all.length - Number(trendWindow));
 	}, [data?.createdTrend, trendWindow]);
 
-	const filteredQueue = useMemo(() => {
-		const all = data?.allOpenIssues ?? [];
-		return all.filter((issue) => {
-			if (statusFilter !== "all" && issue.stateGroup !== statusFilter)
-				return false;
-			if (priorityFilter !== "all" && issue.priority !== priorityFilter)
-				return false;
-			if (search.trim()) {
-				const q = search.trim().toLowerCase();
-				const haystack =
-					`${issue.projectIdentifier}-${issue.sequence_id} ${issue.name} ${issue.assignees.join(" ")}`.toLowerCase();
-				if (!haystack.includes(q)) return false;
-			}
-			return true;
-		});
-	}, [data?.allOpenIssues, search, statusFilter, priorityFilter]);
+	const filteredQueue = useMemo(
+		() => filterWorkQueue(data?.allOpenIssues ?? [], {
+			query: search, project: "all", status: statusFilter, priority: priorityFilter,
+		}),
+		[data?.allOpenIssues, search, statusFilter, priorityFilter],
+	);
+	const visibleQueue = useMemo(() => paginateWorkQueue(filteredQueue, queuePage), [filteredQueue, queuePage]);
 
 	const statCards = [
 		{
 			icon: ListChecks,
 			label: "Open issues",
 			value: data?.totalOpen,
-			delta: data?.openDelta,
 		},
 		{
 			icon: AlertTriangle,
 			label: "High priority",
 			value: data?.highPriorityOpen,
-			delta: data?.highPriorityDelta,
 		},
 		{ icon: CalendarClock, label: "Due today", value: data?.dueTodayCount },
 		{ icon: Clock, label: "Overdue", value: data?.overdueCount },
 		{
 			icon: CheckCircle2,
-			label: "Completed",
+			label: "Marked completed",
 			value: data?.completedCount,
-			delta: data?.completedDelta,
 		},
 	];
 
 	const nonZeroStatus = data?.statusBreakdown.filter((s) => s.count > 0) ?? [];
-	if (error && !data) {
+	if (error) {
 		return (
 			<Card role="alert" className="border-destructive/40">
 				<CardContent className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
@@ -253,24 +228,6 @@ export function OperationsCommandCenter({
 
 	return (
 		<div className="grid gap-4">
-			{error && data && (
-				<div
-					role="status"
-					className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-				>
-					<span>
-						Showing the last loaded dashboard data. The latest refresh failed.
-					</span>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => void refetch()}
-						disabled={isFetching}
-					>
-						{isFetching ? "Retrying…" : "Retry refresh"}
-					</Button>
-				</div>
-			)}
 			<div className="grid grid-cols-2 gap-3 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs xl:grid-cols-5 dark:*:data-[slot=card]:bg-card">
 				{statCards.map((c) => (
 					<Card key={c.label}>
@@ -279,7 +236,6 @@ export function OperationsCommandCenter({
 								<div className="flex size-7 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
 									<c.icon className="size-4" />
 								</div>
-								{!isLoading && c.delta && <DeltaBadge delta={c.delta} />}
 							</div>
 							<CardDescription>{c.label}</CardDescription>
 						</CardHeader>
@@ -291,6 +247,12 @@ export function OperationsCommandCenter({
 					</Card>
 				))}
 			</div>
+
+			{!isLoading && data && (
+				<p className="text-xs text-muted-foreground">
+					These totals reflect current issue status. Past open and priority totals are not available.
+				</p>
+			)}
 
 			{!isLoading && data && data.attention.length > 0 && (
 				<Card className="border-destructive/40 bg-destructive/5">
@@ -596,18 +558,18 @@ export function OperationsCommandCenter({
 					<div>
 						<CardTitle className="leading-none">Work queue</CardTitle>
 						<CardDescription>
-							{filteredQueue.length} open issue
-							{filteredQueue.length === 1 ? "" : "s"}, every project.
+							{isLoading ? "Loading open issues…" : `${filteredQueue.length} open issue${filteredQueue.length === 1 ? "" : "s"}, every project.`}
 						</CardDescription>
 					</div>
 					<div className="flex flex-wrap items-center gap-2">
 						<Input
 							placeholder="Search issues, assignees..."
 							value={search}
-							onChange={(e) => setSearch(e.target.value)}
+							aria-label="Search open issues and assignees"
+							onChange={(e) => { setSearch(e.target.value); setQueuePage(0); }}
 							className="h-8 w-48"
 						/>
-						<Select value={statusFilter} onValueChange={setStatusFilter}>
+						<Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value); setQueuePage(0); }}>
 							<SelectTrigger className="w-32" size="sm">
 								<SelectValue placeholder="Status" />
 							</SelectTrigger>
@@ -618,7 +580,7 @@ export function OperationsCommandCenter({
 								<SelectItem value="started">In progress</SelectItem>
 							</SelectContent>
 						</Select>
-						<Select value={priorityFilter} onValueChange={setPriorityFilter}>
+						<Select value={priorityFilter} onValueChange={(value) => { setPriorityFilter(value); setQueuePage(0); }}>
 							<SelectTrigger className="w-32" size="sm">
 								<SelectValue placeholder="Priority" />
 							</SelectTrigger>
@@ -652,8 +614,19 @@ export function OperationsCommandCenter({
 							No issues match the current filters.
 						</p>
 					)}
-					{!isLoading && filteredQueue.length > 0 && (
-						<div className="max-h-[420px] overflow-y-auto">
+					{!isLoading && visibleQueue.pageCount > 1 && (
+						<nav aria-label="Overview issue pages" className="mb-3 flex flex-wrap items-center justify-between gap-2">
+							<p aria-live="polite" className="text-xs text-muted-foreground">
+								Showing {visibleQueue.start}–{visibleQueue.end} of {filteredQueue.length}
+							</p>
+							<div className="flex items-center gap-2">
+								<Button type="button" size="sm" variant="outline" disabled={visibleQueue.page === 0} onClick={() => setQueuePage(visibleQueue.page - 1)}>Previous</Button>
+								<Button type="button" size="sm" variant="outline" disabled={visibleQueue.page + 1 >= visibleQueue.pageCount} onClick={() => setQueuePage(visibleQueue.page + 1)}>Next</Button>
+							</div>
+						</nav>
+					)}
+					{!isLoading && visibleQueue.rows.length > 0 && (
+						<div key={visibleQueue.page} className="max-h-[420px] overflow-y-auto">
 							<Table>
 								<TableHeader>
 									<TableRow>
@@ -665,7 +638,7 @@ export function OperationsCommandCenter({
 									</TableRow>
 								</TableHeader>
 								<TableBody>
-									{filteredQueue.map((issue) => (
+									{visibleQueue.rows.map((issue) => (
 										<TableRow key={issue.id} className="cursor-pointer">
 											<TableCell>
 												<Link
@@ -750,45 +723,46 @@ export function OperationsCommandCenter({
 				<CardHeader>
 					<CardTitle className="leading-none">Recent activity</CardTitle>
 					<CardDescription>
-						Real op_issue_activity rows, across every project.
+						Latest recorded changes across the projects you can view.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="grid gap-3">
-					{isLoading && <Skeleton className="h-24 w-full" />}
-					{!isLoading && data?.recentActivity.length === 0 && (
+					{activity.isError ? (
+						<div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+							Recent activity could not load.
+							<Button type="button" size="sm" variant="outline" disabled={activity.isFetching} onClick={() => void activity.refetch()}>
+								{activity.isFetching ? "Retrying…" : "Retry activity"}
+							</Button>
+						</div>
+					) : !activity.rows ? (
+						<Skeleton className="h-24 w-full" />
+					) : activity.rows.length === 0 ? (
 						<p className="text-sm text-muted-foreground">No activity yet.</p>
-					)}
-					{data?.recentActivity.map((a) => (
-						<Link
-							key={a.id}
-							href={`/dashboard/operations/${a.projectId}/issues/${a.issueId}`}
-							className="flex items-start justify-between gap-3 border-b pb-2 text-sm last:border-0 hover:bg-muted/50"
-						>
-							<p className="min-w-0">
-								<span className="font-medium">{a.actorName}</span>{" "}
-								{a.verb === "escalated" ? (
-									<>escalated</>
-								) : a.field === "state" ? (
-									<>changed status to {a.newValue}</>
-								) : a.field ? (
-									<>
-										changed {a.field} to {a.newValue}
-									</>
-								) : (
-									<>commented on</>
-								)}{" "}
-								<span className="font-mono text-xs text-muted-foreground">
-									{a.projectIdentifier}-{a.issueSequence}
-								</span>{" "}
-								<span className="text-muted-foreground">{a.issueName}</span>
-							</p>
-							<span className="shrink-0 text-xs text-muted-foreground">
-								{formatDistanceToNow(new Date(a.createdAt), {
-									addSuffix: true,
-								})}
-							</span>
-						</Link>
-					))}
+					) : activity.rows.map((a) => {
+						const content = (
+							<>
+								<p className="min-w-0">
+									<span className="font-medium">{a.actorName}</span>{" "}
+									{a.verb === "escalated" ? <>escalated</> :
+										a.field === "state" ? <>changed status to {a.newValue}</> :
+										a.field ? <>changed {a.field} to {a.newValue}</> : <>commented on</>}{" "}
+									{a.issueSequence !== null && <span className="font-mono text-xs text-muted-foreground">
+										{a.projectIdentifier}-{a.issueSequence}
+									</span>}{" "}
+									<span className="text-muted-foreground">{a.issueName}</span>
+								</p>
+								<span className="shrink-0 text-xs text-muted-foreground">
+									{formatDistanceToNow(new Date(a.createdAt), { addSuffix: true })}
+								</span>
+							</>
+						);
+						const rowClass = "flex items-start justify-between gap-3 border-b pb-2 text-sm last:border-0";
+						return a.projectId ? (
+							<Link key={a.id} href={`/dashboard/operations/${a.projectId}/issues/${a.issueId}`} className={`${rowClass} hover:bg-muted/50`}>
+								{content}
+							</Link>
+						) : <div key={a.id} className={rowClass}>{content}</div>;
+					})}
 				</CardContent>
 			</Card>
 		</div>

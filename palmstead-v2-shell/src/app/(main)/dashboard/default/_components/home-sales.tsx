@@ -5,21 +5,17 @@ import { PerformanceOverview } from "./performance-overview";
 import { SubscriberOverview } from "./subscriber-overview";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import styles from "./home-workspace.module.css";
+import reference from "./reference-home.module.css";
 
 export function HomeSales() {
   const isManager = useAuthStore((store) => store.profile?.role === "manager");
   return (
-    <section className={styles.sales} aria-labelledby="home-sales-title">
+    <section className={`${styles.sales} ${reference.workspace}`} aria-labelledby="home-sales-title">
       <header className={styles.salesHeader}>
-        <p className={styles.eyebrow}>{isManager ? "Management · Company view" : "Staff · Personal view"}</p>
-        <h2 id="home-sales-title">{isManager ? "Company sales" : "My sales"}</h2>
-        <p>Track approved payments and the value of leads separately.</p>
+        <h2 id="home-sales-title" className={reference.greeting}>{isManager ? "Company Sales Overview" : "My Sales Overview"}</h2>
       </header>
-      <MetricCards />
-      <div className={styles.salesGrid}>
-        <div className={styles.moneyPanel}><PerformanceOverview /></div>
-        <SubscriberOverview />
-      </div>
+      <div className={reference.featureGrid}><MetricCards /><PerformanceOverview /></div>
+      <SubscriberOverview />
     </section>
   );
 }

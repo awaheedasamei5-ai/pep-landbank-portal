@@ -17,7 +17,8 @@ import { LeaveBalanceCard } from './LeaveBalanceCard';
 import { buildLeaveLetterText } from '../lib/leaveLetterPdf';
 import { leaveSelectionYear } from '../lib/leaveDates';
 import { companyClosuresForYear, leaveDatesConflictReason, leaveDaysConfirmedUsed, leaveDaysRemaining, leaveDaysReserved } from '../lib/leaveLogic';
-import { today } from '../../../shared/lib/format';
+import { fmtLongDate, today } from '../../../shared/lib/format';
+import { leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
 
 // Extracted from LeaveScreen.tsx's real NewLeaveForm -- same logic, now its
 // own route (/dashboard/leave/requests/new), rebuilt on the shell's real
@@ -35,6 +36,7 @@ export function LeaveNewRequestForm() {
   const { data: companyClosures } = useLeaveHolidays();
   const monthParam = searchParams.get('month');
   const yearParam = searchParams.get('year');
+  const fromPlanner = searchParams.get('intent') === 'plan';
   const [year, setYear] = useState(() => (yearParam && /^\d{4}$/.test(yearParam) && Number(yearParam) > 0 ? Number(yearParam) : new Date(today()).getFullYear()));
   const [month, setMonth] = useState(() => (monthParam && Number.isInteger(Number(monthParam)) && Number(monthParam) >= 0 && Number(monthParam) < 12 ? Number(monthParam) : new Date(today()).getMonth()));
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
@@ -76,6 +78,8 @@ export function LeaveNewRequestForm() {
   const reserved = config ? leaveDaysReserved(all, agentKey, selectionYear) : 0;
   const confirmedUsed = leaveDaysConfirmedUsed(all, agentKey, selectionYear, today());
   const sortedDates = selectedDates.slice().sort();
+  const planningToday = leavePlanningDay();
+  const submission = fromPlanner ? scheduledLeaveSubmission(sortedDates, planningToday) : null;
   const generatedLetter = profile && sortedDates.length
     ? buildLeaveLetterText(profile.name, sortedDates, selectionYear, config?.quoteCompanyName)
     : '';
@@ -95,7 +99,7 @@ export function LeaveNewRequestForm() {
       return;
     }
     if (!selectedAvailability.isSuccess) {
-      setError('Team availability could not be checked. Reload Leave and try again before submitting.');
+      setError('Team availability could not be checked. Retry availability before submitting.');
       return;
     }
     if (selectedDates.length > (remaining ?? 0)) {
@@ -110,7 +114,7 @@ export function LeaveNewRequestForm() {
     const dates = sortedDates;
     try {
       await create.mutateAsync({ dates, letterText: letterText || generatedLetter, asDraft });
-      router.push('/dashboard/leave/requests');
+      router.push(asDraft && fromPlanner ? `/dashboard/leave/plan?year=${selectionYear}` : '/dashboard/leave/requests');
     } catch (error) {
       setError(leaveErrorMessage(error));
     }
@@ -127,8 +131,16 @@ export function LeaveNewRequestForm() {
           ) : (
             <p className="text-sm text-muted-foreground">Loading…</p>
           )}
-          {conflictQuery.isPending && <p className="mt-2 text-sm text-muted-foreground">Checking team availability…</p>}
-          {conflictQuery.isError && <p role="alert" className="mt-2 text-sm text-destructive">Team availability could not be checked. Reload Leave before submitting a request.</p>}
+          {(conflictQuery.isPending || selectedAvailability.isPending) && <p className="mt-2 text-sm text-muted-foreground">Checking team availability…</p>}
+          {(conflictQuery.isError || selectedAvailability.isError) && (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive">
+              Team availability could not be checked.
+              <Button type="button" size="sm" variant="outline" onClick={() => {
+                if (conflictQuery.isError) void conflictQuery.refetch();
+                if (selectedAvailability.isError && selectionYear !== year) void selectedAvailability.refetch();
+              }}>Retry availability</Button>
+            </div>
+          )}
           {selectedDates.length > 0 && (
             <div className="mt-4 grid gap-2">
               <div>
@@ -146,9 +158,21 @@ export function LeaveNewRequestForm() {
             </div>
           )}
           {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+          {fromPlanner && <div className="mt-4 grid gap-1 text-sm">
+            <p className="text-muted-foreground">The letter stays with your plan. Leave is not granted until Management approves.</p>
+            <p role="status" aria-atomic="true" className={submission?.state === 'due' && submission.target < planningToday ? 'font-medium text-foreground' : 'text-muted-foreground'}>
+              {!submission ? 'Select your dates to see when the plan can go to Management.'
+                : submission.state === 'expired' ? 'The first date has passed. Choose new dates.'
+                : submission.target < planningToday
+                  ? `Less than seven days’ notice. To give Management a full week, save by ${fmtLongDate(submission.target)}. A plan saved now can be picked up on the next scheduled check.`
+                : submission.state === 'due'
+                  ? 'Today is the seven-day mark. A saved plan can be picked up on the next scheduled check.'
+                  : `Scheduled submission: ${fmtLongDate(submission.target)}. Management reviews your plan before leave starts.`}
+            </p>
+          </div>}
           <div className="mt-4 flex flex-wrap gap-2">
             <Button variant="outline" disabled={create.isPending || !config || !selectedAvailability.isSuccess} onClick={() => submit(true)}>
-              Save as Draft
+              {fromPlanner ? "Save to annual plan" : "Save as Draft"}
             </Button>
             <SubmitButton type="button" loading={create.isPending} disabled={!config || !selectedAvailability.isSuccess} onClick={() => submit(false)}>
               Send request

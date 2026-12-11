@@ -274,11 +274,6 @@ export function SettingsScreen() {
               {showConsole && <ShieldCheck aria-hidden="true" />}
               Access
             </TabsTrigger>
-            {profile.role === "manager" && (
-              <TabsTrigger value="team" className="min-h-9 flex-none px-3">
-                Team
-              </TabsTrigger>
-            )}
           </TabsList>
           <TabsContent value="profile" className="min-w-0">
             <Card className="min-w-0">
@@ -513,27 +508,12 @@ export function SettingsScreen() {
                 </CardHeader>
                 <CardContent>
                   <Button asChild variant="outline">
-                    <Link href="/dashboard/settings/access">Open access settings</Link>
+                    <Link href="/dashboard/staff-hub/access">Open Staff Hub access</Link>
                   </Button>
                 </CardContent>
               </Card>
             )}
           </TabsContent>
-          {profile.role === "manager" && (
-            <TabsContent value="team" className="min-w-0">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Team roster</CardTitle>
-                  <CardDescription>Invite staff, review work roles and maintain company records.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Button asChild variant="outline">
-                    <Link href="/dashboard/settings/team">Manage team</Link>
-                  </Button>
-                </CardContent>
-              </Card>
-            </TabsContent>
-          )}
         </SettingsTabs>
       )}
       {!loading && !profile && (
@@ -544,4 +524,3 @@ export function SettingsScreen() {
     </div>
   );
 }
-

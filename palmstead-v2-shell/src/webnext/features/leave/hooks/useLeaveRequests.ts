@@ -23,9 +23,22 @@ export function useLeaveRequests() {
   const profileKey = useSessionStore((s) => s.profile?.key);
   return useQuery({
     queryKey: ['leaveRequests', profileKey],
-    queryFn: () => getDataSource(demoMode).leaveRequests.list(),
+    queryFn: ({ signal }) => getDataSource(demoMode).leaveRequests.list(signal),
     refetchInterval: 30_000,
     enabled: !!profileKey,
+  });
+}
+
+// Keep the existing leaveRequests invalidation prefix, without fetching or
+// caching other requests when opening one bookmarked/detail URL.
+export function useLeaveRequest(id: string) {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const profileKey = useSessionStore((s) => s.profile?.key);
+  return useQuery({
+    queryKey: ['leaveRequests', profileKey, 'detail', id],
+    queryFn: ({ signal }) => getDataSource(demoMode).leaveRequests.get(id, signal),
+    refetchInterval: 30_000,
+    enabled: !!profileKey && !!id,
   });
 }
 
@@ -91,7 +104,13 @@ export function useSendPlannedLeave() {
       const request = await ds.leaveRequests.sendPlanned(id);
       return request;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leaveRequests'] }),
+    // A lost response can still mean the database applied the change.
+    // Re-read before offering another action; do not replay the write.
+    onSettled: (_result, _error, id) => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['leaveRequests'] }),
+      queryClient.invalidateQueries({ queryKey: ['leaveRequestLogs'], predicate: (query) => query.queryKey[2] === id }),
+      queryClient.invalidateQueries({ queryKey: ['leaveConflictDates'] }),
+    ]),
   });
 }
 
@@ -103,7 +122,13 @@ export function useDeletePlannedLeave() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => getDataSource(demoMode).leaveRequests.remove(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leaveRequests'] }),
+    // A lost response can still mean the database applied the change.
+    // Re-read before offering another action; do not replay the write.
+    onSettled: (_result, _error, id) => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['leaveRequests'] }),
+      queryClient.invalidateQueries({ queryKey: ['leaveRequestLogs'], predicate: (query) => query.queryKey[2] === id }),
+      queryClient.invalidateQueries({ queryKey: ['leaveConflictDates'] }),
+    ]),
   });
 }
 

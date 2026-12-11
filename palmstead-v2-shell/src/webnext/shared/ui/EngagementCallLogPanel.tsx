@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { TableEmpty } from "@/components/table-empty";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import type { ActivityLogEntry, Lead, SiteVisit } from "../../types/domain";
+import { matchesCallAuthor } from "../lib/callAuthorFilter";
 import { getOpenFollowUps } from "../lib/callActivityLogic";
 import { accraDayKey, isCallActivity } from "../lib/callTiming";
 import { useEngagementTrends } from "../hooks/useEngagementTrends";
@@ -35,6 +36,7 @@ export function EngagementCallLogPanel({
   visits,
   isLoading,
   viewerKey,
+  authorKey,
   detailBasePath,
   clientLabel = "clients",
 }: {
@@ -43,14 +45,18 @@ export function EngagementCallLogPanel({
   visits: SiteVisit[];
   isLoading?: boolean;
   viewerKey?: string;
+  authorKey?: string;
   detailBasePath: string;
   clientLabel?: string;
 }) {
-  const [filter, setFilter] = useState<QuickFilter>("all");
-  const calls = useMemo(() => activity.filter(isCallActivity), [activity]);
+  const [quickFilter, setFilter] = useState<QuickFilter>("all");
+  const filter = authorKey && quickFilter === "mine" ? "all" : quickFilter;
+  const visibleActivity = useMemo(() => activity.filter(entry => matchesCallAuthor(entry, authorKey)), [activity, authorKey]);
+  const calls = useMemo(() => visibleActivity.filter(isCallActivity), [visibleActivity]);
   const trends = useEngagementTrends(leads, calls, visits);
 
-  const openFollowUps = useMemo(() => getOpenFollowUps(activity), [activity]);
+  // Resolve each open item from the full history first; another staff member may already have completed it.
+  const openFollowUps = useMemo(() => getOpenFollowUps(activity).filter(item => matchesCallAuthor(item.latestEntry, authorKey)), [activity, authorKey]);
   const today = accraDayKey(new Date());
   const todaysCalls = useMemo(() => calls.filter((entry) => accraDayKey(entry.createdAt) === today), [calls, today]);
   const overdueCount = openFollowUps.filter((f) => f.overdue).length;
@@ -58,13 +64,13 @@ export function EngagementCallLogPanel({
   const filtered = useMemo(() => {
     if (filter === "mine") return todaysCalls.filter((e) => e.agentKey === viewerKey);
     if (filter === "followups") return [];
-    return activity;
-  }, [activity, filter, viewerKey, todaysCalls]);
+    return visibleActivity;
+  }, [visibleActivity, filter, viewerKey, todaysCalls]);
 
   const emptyHistory =
     filter === "mine"
       ? "You haven’t logged any calls today."
-      : "No contacts logged yet. Use Log a call to start a contact history.";
+      : authorKey ? "No contacts logged by the selected staff member." : "No contacts logged yet. Use Log a call to start a contact history.";
 
   return (
     <div>
@@ -102,11 +108,11 @@ export function EngagementCallLogPanel({
             activityDates={trends.activityDates}
           />
         </div>
-        <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+        <div className={authorKey ? "grid gap-4" : "grid gap-4 lg:grid-cols-[2fr_1fr]"}>
           <Card className={styles.section}>
             <CardHeader className="pb-2">
               <CardTitle className="font-normal">Calls logged by {trends.filter.granularity}</CardTitle>
-              <CardDescription>Confirmed visits in this period: {trends.siteVisitsInPeriod}</CardDescription>
+              {!authorKey && <CardDescription>Confirmed visits in this period: {trends.siteVisitsInPeriod}</CardDescription>}
             </CardHeader>
             <CardContent>
               <ChartContainer config={trendsChartConfig} className="aspect-auto h-44 w-full">
@@ -127,7 +133,7 @@ export function EngagementCallLogPanel({
               </ChartContainer>
             </CardContent>
           </Card>
-          <Card className={styles.section}>
+          {!authorKey && <Card className={styles.section}>
             <CardHeader className="pb-2">
               <CardDescription>Visited {clientLabel}</CardDescription>
               <CardTitle className="text-2xl">{trends.cohort.visitedCount}</CardTitle>
@@ -142,7 +148,7 @@ export function EngagementCallLogPanel({
                 <span className="font-bold font-mono">{trends.cohort.notBoughtCount}</span>
               </div>
             </CardContent>
-          </Card>
+          </Card>}
         </div>
       </section>
 
@@ -156,7 +162,7 @@ export function EngagementCallLogPanel({
         >
           Contact history
         </Button>
-        <Button
+        {!authorKey && <Button
           type="button"
           size="sm"
           aria-pressed={filter === "mine"}
@@ -164,7 +170,7 @@ export function EngagementCallLogPanel({
           onClick={() => setFilter("mine")}
         >
           My calls logged today
-        </Button>
+        </Button>}
         <Button
           type="button"
           size="sm"
@@ -194,7 +200,7 @@ export function EngagementCallLogPanel({
                 ) : openFollowUps.length === 0 ? (
                   <TableEmpty
                     colSpan={4}
-                    message="No open follow-ups — every client's most recent contact has nothing pending."
+                    message={authorKey ? "No open follow-ups for the selected staff member." : "No open follow-ups."}
                   />
                 ) : (
                   openFollowUps.map((f) => (

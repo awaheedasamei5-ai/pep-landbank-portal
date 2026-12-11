@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
+import { useSessionStore } from "../../../auth/useSessionStore";
 import { clientKey } from "../../clients/lib/groupClients";
 import type { PaymentReconciliationItem } from "../hooks/useDataCheck";
 
@@ -67,6 +68,7 @@ export function PaymentReconciliation({
 }
 
 function ReconciliationRecord({ item }: { item: PaymentReconciliationItem }) {
+  const isManager = useSessionStore(state => state.profile?.role === "manager" && state.profile.active === true);
   const { lead, ownerName, approvedPayments, approvedTotal, difference } = item;
   return (
     <Card size="sm">
@@ -126,11 +128,11 @@ function ReconciliationRecord({ item }: { item: PaymentReconciliationItem }) {
         </details>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">Review source before adjustment</Badge>
-          <Button asChild variant="outline" size="sm">
+          {isManager && <Button asChild variant="outline" size="sm">
             <Link href={`/dashboard/clients/${encodeURIComponent(clientKey(lead.name, lead.contact))}`}>
               Client history <ArrowUpRight data-icon="inline-end" />
             </Link>
-          </Button>
+          </Button>}
           <Button asChild variant="outline" size="sm">
             <Link href={`/dashboard/pipeline/${lead.id}`}>
               Pipeline record <ArrowUpRight data-icon="inline-end" />

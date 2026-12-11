@@ -28,6 +28,7 @@ const itemPermissions: Record<string, readonly NavigationPermission[]> = {
 
 export function canOpenNavigationItem(id: string, access: NavigationAccess | undefined, isManager: boolean) {
   if (isManager) return true;
+  if (id === "client-database") return false;
   const required = itemPermissions[id];
   if (!required) return true;
   return required.some((key) => access?.[key] === true);

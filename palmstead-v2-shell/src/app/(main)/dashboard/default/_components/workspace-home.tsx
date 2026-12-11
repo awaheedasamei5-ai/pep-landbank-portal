@@ -1,206 +1,83 @@
 "use client";
 
-import Image from "next/image";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
-import { CalendarDays, ClipboardList, FlagTriangleRight, Megaphone, MapPinned } from "lucide-react";
+import { ArrowUpRight, CalendarDays, MapPin } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { today } from "@/lib/palmstead/format";
-import { canOpenNavigationItem, useNavigationAccess } from "@/lib/permissions/use-navigation-access";
+import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
-import { useAnnouncements } from "../../announcements/_components/use-announcements";
-import { useMySchedule } from "../../operations/_components/use-my-schedule";
-import { useSiteVisits } from "@/webnext/features/site-visits/hooks/useSiteVisits";
+import { requireSupabase } from "@/lib/supabase.client";
+import { homeOpenTaskCountKey, readHomeOpenTaskCount } from "./home-task-count";
+import { getSupabaseClient } from "@/webnext/data/client";
+import { homeUpcomingVisitCountKey, readHomeUpcomingVisitCount } from "./home-visit-count";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
-import desktop from "./home-desktop.module.css";
-import agendaRegister from "./home-agenda-register.module.css";
-import home from "./home-workspace.module.css";
+import { homeGhanaDay } from "./reference-period";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
-function weekEnd(start: string): string {
-  const date = new Date(`${start}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + 7);
-  return date.toISOString().slice(0, 10);
+function nextWeek(start:string) {
+  const date=new Date(start+"T00:00:00Z");
+  date.setUTCDate(date.getUTCDate()+6);
+  return date.toISOString().slice(0,10);
 }
 
 export function WorkspaceHome() {
-  const profile = useAuthStore((state) => state.profile);
-  const isManager = profile?.role === "manager";
-  const access = useNavigationAccess(profile?.key, isManager);
-  const canViewOperations = canOpenNavigationItem("operations-tracker", access.data, isManager);
-  const canViewSchedule = isManager || access.data?.["operations.todos.view"] === true || access.data?.["operations.meetings.view"] === true;
-  const canViewAnnouncements = canOpenNavigationItem("announcements", access.data, isManager);
-  const start = today();
-  const schedule = useMySchedule(canViewSchedule ? profile?.key : undefined, start, weekEnd(start));
-  const announcements = useAnnouncements(canViewAnnouncements ? profile?.key : undefined);
-  const myVisits = useSiteVisits({ enabled: !isManager });
-  const demoMode = useSessionStore((state) => state.demoMode);
-  const teamVisits = useQuery({
-    queryKey: ["siteVisitsAll"],
-    enabled: Boolean(isManager && profile?.key),
-    queryFn: () => getDataSource(demoMode).siteVisits.listAll(),
+  const profile=useAuthStore(s=>s.profile);
+  const isManager=profile?.role==="manager" && profile.active===true;
+  const access=useNavigationAccess(profile?.key,isManager);
+  const canViewSchedule=isManager||access.data?.["operations.todos.view"]===true||access.data?.["operations.meetings.view"]===true;
+  const start=homeGhanaDay();
+  const until=nextWeek(start);
+  const taskScope={staffKey:canViewSchedule?profile?.key??"":"",start,until};
+  const schedule=useQuery({
+    queryKey:homeOpenTaskCountKey(taskScope),
+    enabled:!!taskScope.staffKey,
+    queryFn:({ signal })=>readHomeOpenTaskCount(requireSupabase(),taskScope,signal),
+    refetchInterval:15_000,
   });
-  const visibleVisits = isManager ? teamVisits : myVisits;
-  const nextVisits = (visibleVisits.data ?? [])
-    .filter((visit) => !visit.deletedAt && visit.visitDate >= start && visit.status.toLowerCase() !== "cancelled")
-    .sort((a, b) => `${a.visitDate} ${a.visitTime ?? ""}`.localeCompare(`${b.visitDate} ${b.visitTime ?? ""}`))
-    .slice(0, 3);
-  const upcoming = (schedule.data ?? []).filter((item) => item.status === "open").slice(0, 2);
-  const published = (announcements.data ?? []).filter((item) => item.active && new Date(item.publishAt).getTime() <= Date.now() && (!item.expiresAt || new Date(item.expiresAt).getTime() > Date.now()));
-  const unread = published.filter((item) => !item.isRead).length;
-  const firstName = profile?.name?.trim().split(/\s+/)[0] || "there";
-  const dateLabel = new Intl.DateTimeFormat("en-GH", {
-    weekday: "long", month: "long", day: "numeric", timeZone: "UTC",
-  }).format(new Date(`${start}T12:00:00Z`));
-
-  return (
-    <section className={`grid gap-4 ${desktop.workspace}`} aria-label="Workspace overview">
-      <div className={`min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground ${desktop.hero}`}>
-        <div className={`flex items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-2.5 sm:px-6 ${desktop.masthead}`}>
-          <p className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-wide">
-            <Image src="/trulander-logo.png" alt="" width={18} height={18} className="shrink-0 object-contain" /> Palmstead workspace
-          </p>
-          <time dateTime={start} className="text-right text-xs text-muted-foreground">{dateLabel}</time>
-        </div>
-        <div className={`flex flex-wrap items-end justify-between gap-4 px-4 py-5 sm:px-6 sm:py-6 ${desktop.greeting}`}>
-          <div>
-            <h2 className="font-heading text-[clamp(1.55rem,4vw,2.25rem)] leading-tight font-semibold tracking-tight">Hello, {firstName}</h2>
-            <p className="mt-1 max-w-md text-sm text-muted-foreground">
-              {profile?.role === "manager" ? "Review the team and open the work that needs attention." : "Your next tasks, client visits and company updates are here."}
-            </p>
-          </div>
-          {canViewSchedule && <Link href="/dashboard/operations?view=schedule" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
-            <CalendarDays className="size-4" aria-hidden="true" /> Open schedule
-          </Link>}
-        </div>
-        <div className={`flex flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-1 text-sm sm:px-6 ${desktop.shortcuts}`}>
-          {canViewOperations && <Link href="/dashboard/operations" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><ClipboardList className="size-4 text-primary" aria-hidden="true" />Operations</Link>}
-          <Link href="/dashboard/site-visits" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><MapPinned className="size-4 text-primary" aria-hidden="true" />Site visits</Link>
-          <Link href="/dashboard/banners" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><FlagTriangleRight className="size-4 text-primary" aria-hidden="true" />Banners</Link>
-          {canViewAnnouncements && <Link href="/dashboard/announcements" className="inline-flex min-h-11 items-center gap-2 rounded-sm font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><Megaphone className="size-4 text-primary" aria-hidden="true" />Company updates{unread ? <Badge variant="secondary">{unread}</Badge> : null}</Link>}
-        </div>
-      </div>
-
-      <Card className={`min-w-0 ${desktop.agenda}`}>
-        <CardHeader className={desktop.agendaHead}><CardTitle>Today and next</CardTitle></CardHeader>
-        <CardContent data-lanes={canViewSchedule ? "2" : "1"} className={`grid min-w-0 gap-3 ${desktop.agendaGrid} ${home.agenda}`}>
-          {canViewSchedule && (
-            <section aria-labelledby="home-operations-agenda" className={`min-w-0 lg:pr-5 ${desktop.taskLane} ${desktop.lane} ${agendaRegister.operations} ${agendaRegister.register}`}>
-              <p className={`${desktop.sourceLabel} ${agendaRegister.source}`}><ClipboardList aria-hidden="true" />Operations Tracker</p>
-              <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead} ${agendaRegister.header}`}>
-                <h2 id="home-operations-agenda" className="text-sm font-semibold">
-                  <span className={desktop.legacyOnly}>Coming up</span>
-                  <span className={desktop.desktopOnly}>Coming Up</span>
-                </h2>
-                <Link href="/dashboard/operations?view=schedule" className="text-sm font-medium text-primary hover:underline">View schedule</Link>
-              </div>
-              <div className={`grid gap-2 ${desktop.laneRows}`}>
-                <div className={desktop.legacyOnly}>
-                  {schedule.isLoading && <p className="text-sm text-muted-foreground">Loading your schedule…</p>}
-                  {schedule.isError && <p className="text-sm text-muted-foreground">Schedule is unavailable right now. Open it to retry.</p>}
-                  {!schedule.isLoading && !schedule.isError && upcoming.length === 0 && <p className="text-sm text-muted-foreground">No open tasks in the next seven days.</p>}
-                </div>
-                <div className={desktop.desktopOnly}>
-                  {schedule.isError ? (
-                    <div className={desktop.agendaState}>
-                      <p role="alert">Operations schedule could not load.</p>
-                      <button type="button" disabled={schedule.isFetching} onClick={() => void schedule.refetch()}>Retry Operations schedule</button>
-                    </div>
-                  ) : !schedule.isSuccess ? (
-                    <p className={desktop.agendaState} role="status">Loading Operations schedule…</p>
-                  ) : upcoming.length === 0 ? (
-                    <p className={desktop.agendaState}>No open tasks in the next seven days.</p>
-                  ) : null}
-                </div>
-                {upcoming.length > 0 && (
-                  <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${schedule.isSuccess ? "" : desktop.legacyOnly}`}>
-                    {upcoming.map((item) => (
-                      <li key={item.id}>
-                        <Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(item.id)}&date=${item.date}`} className={`flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row} ${agendaRegister.entry}`}>
-                          <span className="min-w-0 break-words text-sm font-medium">{item.title}</span>
-                          <span className="text-xs text-muted-foreground">{item.date}{item.startTime ? ` · ${item.startTime}` : ""}</span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-          )}
-          <section aria-labelledby="home-site-visits-agenda" className={`min-w-0 lg:px-5 ${desktop.visitLane} ${desktop.lane} ${agendaRegister.visits} ${agendaRegister.register}`}>
-            <p className={`${desktop.sourceLabel} ${agendaRegister.source}`}><MapPinned aria-hidden="true" />Site Visits</p>
-            <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${desktop.laneHead} ${agendaRegister.header}`}>
-              <h2 id="home-site-visits-agenda" className="text-sm font-semibold">
-                <span className={desktop.legacyOnly}>{isManager ? "Upcoming team visits" : "My upcoming visits"}</span>
-                <span className={desktop.desktopOnly}>{isManager ? "Upcoming Team Visits" : "My Upcoming Site Visits"}</span>
-              </h2>
-              <Link href="/dashboard/site-visits" className="shrink-0 text-sm font-medium text-primary hover:underline">All visits</Link>
-            </div>
-            <div className={`grid gap-2 ${desktop.laneRows}`}>
-              <div className={desktop.legacyOnly}>
-                {visibleVisits.isLoading && <p className="text-sm text-muted-foreground">Loading visits…</p>}
-                {visibleVisits.isError && <p role="alert" className="text-sm text-destructive">Visits are unavailable. Open Site Visits to retry.</p>}
-                {!visibleVisits.isLoading && !visibleVisits.isError && nextVisits.length === 0 && <p className="text-sm text-muted-foreground">No upcoming visits recorded.</p>}
-              </div>
-              <div className={desktop.desktopOnly}>
-                {visibleVisits.isError ? (
-                  <div className={desktop.agendaState}>
-                    <p role="alert">Site visits could not load.</p>
-                    <button type="button" disabled={visibleVisits.isFetching} onClick={() => void visibleVisits.refetch()}>Retry site visits</button>
-                  </div>
-                ) : !visibleVisits.isSuccess ? (
-                  <p className={desktop.agendaState} role="status">Loading upcoming site visits…</p>
-                ) : nextVisits.length === 0 ? (
-                  <p className={desktop.agendaState}>No upcoming site visits recorded.</p>
-                ) : null}
-              </div>
-              {nextVisits.length > 0 && (
-                <ul role="list" className={`grid gap-2 ${desktop.laneRows} ${visibleVisits.isSuccess ? "" : desktop.legacyOnly}`}>
-                  {nextVisits.map((visit) => (
-                    <li key={visit.id}>
-                      <Link href={`/dashboard/site-visits/${visit.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row} ${agendaRegister.entry}`}>
-                        <span className="min-w-0"><span className="block truncate text-sm font-medium">{visit.name}</span><span className="block truncate text-xs text-muted-foreground">{isManager ? `${visit.agentName} · ` : ""}{visit.site || "Site pending"}{visit.clientPool === "company" ? " · Company Lead" : ""}</span></span>
-                        <span className="shrink-0 text-right text-xs text-muted-foreground">{visit.visitDate}{visit.visitTime ? <span className="block">{visit.visitTime}</span> : null}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-        </CardContent>
-      </Card>
-    </section>
-  );
+  const demo=useSessionStore(s=>s.demoMode);
+  const visitScope={agentKey:profile?.key??"",allVisible:isManager,start,until};
+  const visits=useQuery({
+    queryKey:homeUpcomingVisitCountKey(visitScope,demo),
+    enabled:!!visitScope.agentKey,
+    queryFn:async ({ signal })=>{
+      if (demo) {
+        const ds=getDataSource(true).siteVisits;
+        const sample=isManager?await ds.listAll():await ds.listForAgent(visitScope.agentKey);
+        return sample.filter(v=>!v.deletedAt&&v.visitDate>=start&&v.visitDate<=until&&v.status.toLowerCase()!=="cancelled").length;
+      }
+      const db=getSupabaseClient();
+      if (!db) throw new Error("Site Visits is not connected.");
+      return readHomeUpcomingVisitCount(db,visitScope,signal);
+    },
+  });
+  const taskCount=schedule.isSuccess?schedule.data:null;
+  const visitCount=visits.isSuccess?visits.data:null;
+  const tiles=[
+    { ready:canViewSchedule, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
+    { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
+  ];
+  return <>{tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
+    <Card key={id} aria-labelledby={`home-service-${id}`} className="min-w-0 gap-0 border pt-0 shadow-none">
+      <CardHeader className="border-b border-blue-100/80 bg-linear-to-r from-blue-50 to-blue-50/30 px-4 pt-2.5 [.border-b]:pb-2.5 dark:border-blue-400/15 dark:from-blue-500/15 dark:to-blue-500/5">
+        <CardTitle id={`home-service-${id}`} className="flex items-center gap-2 text-sm font-medium">
+          <span className="grid size-8 shrink-0 place-items-center rounded-md border border-blue-200/80 bg-card/80 text-blue-700 dark:border-blue-400/25 dark:bg-blue-400/10 dark:text-blue-300"><Icon size={16} aria-hidden="true" /></span>
+          {title}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-4 py-3">
+        {error ? <p role="status" className="text-sm text-muted-foreground">Count unavailable</p> :
+          value===null ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> :
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <strong className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{value}</strong>
+            <span className="text-sm text-muted-foreground">{id==="tasks" ? (value===1?"upcoming task":"upcoming tasks") : (value===1?"upcoming visit":"upcoming visits")}</span>
+          </p>}
+      </CardContent>
+      <CardFooter className="mt-auto border-t px-4 py-0.5">
+        <Link href={href} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-sm text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          {action}<ArrowUpRight size={15} aria-hidden="true" />
+        </Link>
+      </CardFooter>
+    </Card>
+  ))}</>;
 }
 
-export function CompanyUpdates() {
-  const profile = useAuthStore((state) => state.profile);
-  const isManager = profile?.role === "manager";
-  const access = useNavigationAccess(profile?.key, isManager);
-  const canView = canOpenNavigationItem("announcements", access.data, isManager);
-  const announcements = useAnnouncements(canView ? profile?.key : undefined);
-  if (!canView) return null;
-  const now = Date.now();
-  const news = (announcements.data ?? [])
-    .filter((item) => item.active && new Date(item.publishAt).getTime() <= now && (!item.expiresAt || new Date(item.expiresAt).getTime() > now))
-    .slice(0, 3);
-
-  return <Card className={`min-w-0 ${desktop.updates}`}>
-    <CardHeader className={`flex flex-row items-center justify-between gap-3 ${desktop.updatesHead}`}>
-      <CardTitle>Company updates</CardTitle>
-      <Link href="/dashboard/announcements" className="shrink-0 text-sm font-medium text-primary hover:underline">All updates</Link>
-    </CardHeader>
-    <CardContent className={`grid gap-2 sm:grid-cols-2 xl:grid-cols-3 ${desktop.updatesBody}`}>
-      {announcements.isLoading && <p className="text-sm text-muted-foreground">Loading updates…</p>}
-      {announcements.isError && <p role="alert" className="text-sm text-destructive">Updates are unavailable right now.</p>}
-      {!announcements.isLoading && !announcements.isError && news.length === 0 && <p className="text-sm text-muted-foreground">No active company updates.</p>}
-      {news.map((item) => <Link key={item.id} href={`/dashboard/announcements#announcement-${item.id}`} className={`flex min-w-0 items-start justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50 ${desktop.row}`}>
-        <span className="min-w-0"><span className="block truncate text-sm font-medium">{item.title}</span><span className="block text-xs text-muted-foreground">{item.createdAt.slice(0, 10)}</span></span>
-        {!item.isRead && <Badge variant="secondary">New</Badge>}
-      </Link>)}
-    </CardContent>
-  </Card>;
-}

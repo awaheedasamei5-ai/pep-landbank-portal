@@ -21,6 +21,7 @@ import type {
 // services
 import { APIService } from "@openplane-web/services/api.service";
 import { requireSupabase } from "@/lib/supabase.client";
+import { readProjectRelationships, readVerifiedProjectPages } from "./project-issue-reading";
 import { currentStaffKey, toPlaneIssue, type OpIssueRow } from "@openplane-web/lib/palmstead-adapters";
 
 /**
@@ -29,16 +30,48 @@ import { currentStaffKey, toPlaneIssue, type OpIssueRow } from "@openplane-web/l
  * maps each row through toPlaneIssue. sub_issues_count is a real grouped
  * count of op_issues.parent_id against this same id list.
  */
-async function hydrateIssues(rows: OpIssueRow[]): Promise<TIssue[]> {
+type AssigneeJoin = { issue_id: string; assignee_key: string };
+type LabelJoin = { issue_id: string; label_id: string };
+type ModuleJoin = { issue_id: string; module_id: string };
+type ChildJoin = { id?: string; parent_id: string | null };
+
+async function hydrateIssues(rows: OpIssueRow[], verifiedSignal?: AbortSignal): Promise<TIssue[]> {
   if (rows.length === 0) return [];
   const sb = requireSupabase();
   const ids = rows.map((r) => r.id);
-  const [{ data: assignees }, { data: labels }, { data: modules }, { data: children }] = await Promise.all([
-    sb.from("op_issue_assignees").select("issue_id,assignee_key").in("issue_id", ids),
-    sb.from("op_issue_labels").select("issue_id,label_id").in("issue_id", ids),
-    sb.from("op_issue_modules").select("issue_id,module_id").in("issue_id", ids),
-    sb.from("op_issues").select("parent_id").in("parent_id", ids),
-  ]);
+  let assignees: AssigneeJoin[] | null;
+  let labels: LabelJoin[] | null;
+  let modules: ModuleJoin[] | null;
+  let children: ChildJoin[] | null;
+  if (verifiedSignal) {
+    const signal = verifiedSignal;
+    [assignees, labels, modules, children] = await Promise.all([
+      readProjectRelationships<AssigneeJoin>(ids, (keys, from, to) =>
+        sb.from("op_issue_assignees").select("issue_id,assignee_key", { count: "exact" })
+          .in("issue_id", keys).order("issue_id").order("assignee_key").range(from, to).abortSignal(signal),
+        (row) => JSON.stringify([row.issue_id, row.assignee_key]), signal),
+      readProjectRelationships<LabelJoin>(ids, (keys, from, to) =>
+        sb.from("op_issue_labels").select("issue_id,label_id", { count: "exact" })
+          .in("issue_id", keys).order("issue_id").order("label_id").range(from, to).abortSignal(signal),
+        (row) => JSON.stringify([row.issue_id, row.label_id]), signal),
+      readProjectRelationships<ModuleJoin>(ids, (keys, from, to) =>
+        sb.from("op_issue_modules").select("issue_id,module_id", { count: "exact" })
+          .in("issue_id", keys).order("issue_id").order("module_id").range(from, to).abortSignal(signal),
+        (row) => JSON.stringify([row.issue_id, row.module_id]), signal),
+      readProjectRelationships<{ id: string; parent_id: string | null }>(ids, (keys, from, to) =>
+        sb.from("op_issues").select("id,parent_id", { count: "exact" })
+          .in("parent_id", keys).order("id").range(from, to).abortSignal(signal),
+        (row) => row.id, signal),
+    ]);
+  } else {
+    const result = await Promise.all([
+      sb.from("op_issue_assignees").select("issue_id,assignee_key").in("issue_id", ids),
+      sb.from("op_issue_labels").select("issue_id,label_id").in("issue_id", ids),
+      sb.from("op_issue_modules").select("issue_id,module_id").in("issue_id", ids),
+      sb.from("op_issues").select("parent_id").in("parent_id", ids),
+    ]);
+    [assignees, labels, modules, children] = [result[0].data, result[1].data, result[2].data, result[3].data];
+  }
   const byIssue = <T extends { issue_id: string }>(list: T[] | null, pick: (row: T) => string) => {
     const map = new Map<string, string[]>();
     (list ?? []).forEach((row) => {
@@ -131,30 +164,29 @@ export class IssueService extends APIService {
     return hydrated;
   }
 
-  /**
-   * Phase 6 simplification: real read of every non-archived op_issues row
-   * for the project, returned UNGROUPED (grouped_by: "") regardless of the
-   * group_by/order_by/cursor params the caller builds for plane's own
-   * Django pagination -- Palmstead's issue counts don't need server-side
-   * pagination yet, and grouping/kanban views are a later Phase 6 slice,
-   * not this one. Not silently wrong: every real issue for the project IS
-   * returned, just not grouped or paged the way plane's backend would.
-   */
+  /** Project List and Board verify full reads before supplying their client-side groups and filters. */
   async getIssuesFromServer(
     _workspaceSlug: string,
     projectId: string,
     queries?: Partial<Record<string, string | boolean>>,
-    _config = {}
+    config: { verifyProjectPages?: boolean; signal?: AbortSignal } = {}
   ): Promise<TIssuesResponse> {
     const sb = requireSupabase();
-    const { data, error } = await sb
-      .from("op_issues")
-      .select("*")
-      .eq("project_id", projectId)
-      .is("archived_at", null)
-      .order("sort_order");
-    if (error) throw error;
-    const issues = await hydrateIssues((data ?? []) as OpIssueRow[]);
+    const signal = config.verifyProjectPages ? config.signal ?? new AbortController().signal : undefined;
+    let records: OpIssueRow[];
+    if (signal) {
+      records = await readVerifiedProjectPages<OpIssueRow>((from, to) =>
+        sb.from("op_issues").select("*", { count: "exact" }).eq("project_id", projectId)
+          .is("archived_at", null).order("sort_order").order("id").range(from, to).abortSignal(signal),
+        (row) => row.id, signal);
+    } else {
+      const { data, error } = await sb.from("op_issues").select("*").eq("project_id", projectId)
+        .is("archived_at", null).order("sort_order");
+      if (error) throw error;
+      records = (data ?? []) as OpIssueRow[];
+    }
+    const issues = await hydrateIssues(records, signal);
+    signal?.throwIfAborted();
 
     // Phase 6 kanban slice: only "state" grouping is real so far (priority/
     // labels/assignees/cycle/module grouping are later refinements) --

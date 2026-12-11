@@ -1,0 +1,61 @@
+.section { min-inline-size:0; container:banner-footprint / inline-size; }
+.header { padding-inline:var(--card-spacing); display:flex; justify-content:space-between; flex-wrap:wrap; gap:0 .75rem; align-items:center; }
+.heading { display:flex; align-items:center; gap:.55rem; min-inline-size:0; }
+.heading h2 { margin:0; font-size:1rem; font-weight:620; line-height:1.25; letter-spacing:-.018em; }
+.headingIcon { display:grid; flex:none; place-items:center; inline-size:1.9rem; block-size:1.9rem; border:1px solid var(--border); border-radius:.45rem; background:var(--muted); color:var(--foreground); }
+.content,.overview { min-inline-size:0; }
+.overview { display:grid; gap:.45rem .95rem; align-items:center; }
+.action,.more button { display:inline-flex; align-items:center; gap:.3rem; min-block-size:44px; color:var(--primary); font-size:.78rem; font-weight:600; text-decoration:underline; text-underline-offset:.2em; }
+.header .action { margin-inline-start:auto; }
+.figures { margin:0; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem .75rem; }
+.figures div { display:flex; min-inline-size:0; flex-direction:column; gap:.15rem; border-inline-start:1px solid var(--border); padding-inline-start:.52rem; }
+.figures dt { color:var(--muted-foreground); font-size:.72rem; line-height:1.2; overflow-wrap:anywhere; }
+.figures dd { margin:0; line-height:1.1; font-size:clamp(1.1rem,2vw,1.4rem); font-weight:650; letter-spacing:-.025em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; }
+.section :is(a,button,select,input):focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.actions button,.state button { min-block-size:44px; max-inline-size:100%; }
+.details { margin-block-start:.55rem; padding-block-start:.55rem; border-block-start:1px solid var(--border); display:grid; gap:.55rem; min-inline-size:0; }
+.controls { display:grid; gap:.5rem; }
+.controls :is(label,input,select) { min-inline-size:0; }
+.controls label { flex-direction:column; align-items:stretch; }
+.controls :is(input,select) { inline-size:100%; }
+.controls .search input { flex:none; }
+.register { display:grid; min-inline-size:0; gap:.15rem; }
+.area { display:flex; gap:.3rem; align-items:center; color:var(--muted-foreground); font-size:.75rem; min-inline-size:0; }
+.area select,.search input { min-inline-size:0; inline-size:min(12rem,100%); min-block-size:44px; padding:.3rem .45rem; border:1px solid var(--border); border-radius:.38rem; background:var(--card); color:var(--foreground); }
+.search { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .55rem; color:var(--muted-foreground); font-size:.76rem; }
+.search input { flex:1 1 8rem; max-inline-size:100%; }
+.state { margin:0; padding:.35rem 0 0; color:var(--muted-foreground); font-size:.8rem; }
+@container banner-footprint (width >= 27rem) {
+  .figures { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .controls { grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); }
+}
+@container banner-footprint (width >= 43rem) {
+  .overview { grid-template-columns:minmax(0,1fr) auto; }
+}
+.list { margin:0; padding:0; list-style:none; border-block-start:1px solid var(--border); }
+.list a { min-block-size:44px; display:flex; align-items:center; justify-content:space-between; gap:.25rem .6rem; flex-wrap:wrap; padding:.35rem 0; border-block-end:1px solid var(--border); overflow-wrap:anywhere; }
+.list a:hover strong { color:var(--primary); text-decoration:underline; text-underline-offset:.15em; }
+.list strong,.list small { display:block; }
+.list strong { font-size:.82rem; font-weight:650; }
+.list small { font-size:.73rem; color:var(--muted-foreground); }
+.badge { font-size:.7rem; padding:.14rem .35rem; border-radius:.28rem; background:var(--muted); }
+.more { display:flex; align-items:center; flex-wrap:wrap; gap:0 .6rem; color:var(--muted-foreground); font-size:.73rem; }
+/* Atlas is a quiet rendering of the existing street tiles, not invented geography. */
+.mapShell { display:grid; gap:.5rem; min-inline-size:0; border:1px solid var(--border); border-radius:.7rem; padding:.35rem; background:var(--card); }
+.mapFrame { position:relative; isolation:isolate; min-block-size:clamp(14rem,34vw,22rem); overflow:hidden; border:1px solid var(--border); border-radius:.48rem; background:#d7e6ed; }
+.mapFrame[data-appearance=atlas] .mapCanvas :global(.leaflet-tile-pane) { filter:saturate(.55) contrast(.93) hue-rotate(9deg); }
+.mapCount { display:inline-flex; align-items:center; gap:.32rem; position:absolute; z-index:1; inset:.6rem auto auto .6rem; padding:.42rem .55rem; border:1px solid var(--border); border-radius:.45rem; background:var(--card); color:var(--foreground); font-size:.76rem; font-weight:700; }
+.mapCanvas { position:absolute; inset:0; }
+.mapFrame .mapCount { z-index:450; }
+.mapError { position:absolute; z-index:501; inset:3.35rem .55rem auto; max-inline-size:calc(100% - 6rem); margin:0; border-radius:.35rem; padding:.55rem; background:var(--card); color:var(--destructive); font-size:.76rem; }
+.mapError button { display:block; min-block-size:44px; text-decoration:underline; font-weight:660; }
+.mapDetails { display:grid; min-inline-size:0; gap:.45rem; padding:.25rem; }
+.legend { display:flex; gap:.28rem .65rem; flex-wrap:wrap; color:var(--muted-foreground); font-size:.71rem; }
+.legend span { display:inline-flex; align-items:center; gap:.3rem; }
+.legend i { inline-size:.5rem; block-size:.5rem; border-radius:50%; }
+.selection { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.3rem .75rem; padding:.4rem .55rem; border-radius:.4rem; background:var(--muted); overflow-wrap:anywhere; }
+.selection strong { font-size:.83rem; }
+.selection p { margin:0; font-size:.72rem; color:var(--muted-foreground); }
+
+.mapNoPins { position:absolute; z-index:450; inset:auto 4.6rem 1.7rem .6rem; margin:0; padding:.4rem .55rem; background:var(--card); border:1px solid var(--border); border-radius:.38rem; font-size:.74rem; }

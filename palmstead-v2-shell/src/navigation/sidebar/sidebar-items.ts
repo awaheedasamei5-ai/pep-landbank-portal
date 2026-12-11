@@ -1,6 +1,5 @@
 import {
 	AlertTriangle,
-	Bell,
 	BookOpen,
 	Boxes,
 	Briefcase,
@@ -23,13 +22,11 @@ import {
 	Phone,
 	ReceiptText,
 	Send,
-	Server,
 	Settings,
 	ShieldCheck,
 	StickyNote,
 	Trophy,
 	UserCheck,
-	UserPlus,
 	Users,
 	Wallet,
 } from "lucide-react";
@@ -72,15 +69,7 @@ export interface NavGroup {
 	items: NavMainItem[];
 }
 
-// Palmstead's real app list (the same groups/apps web-next's own sidebar
-// carries, itself ported from v1) -- rebuilt here as the shell's real
-// navigation rather than the template's demo dashboards. Every app not
-// yet built in THIS shell points at /dashboard/coming-soon (a real,
-// honest "not built yet" page the template already ships, reused rather
-// than left as a dead link) instead of a broken route -- swap the `url`
-// to the real route the moment that app actually exists here.
-const NOT_BUILT_YET = "/dashboard/coming-soon";
-
+// Only include pages that are available in the Palmstead dashboard.
 export const sidebarItems: NavGroup[] = [
 	{
 		id: 1,
@@ -160,9 +149,9 @@ export const sidebarItems: NavGroup[] = [
 				icon: Contact,
 			},
 			{
-				id: "staff-hub",
-				title: "Staff Hub",
-				url: "/dashboard/staff-hub",
+				id: "staff-workspace",
+				title: "Staff Commons",
+				url: "/dashboard/staff-workspace",
 				icon: Users,
 			},
 		],
@@ -246,15 +235,9 @@ export const sidebarItems: NavGroup[] = [
 		items: [
 			{
 				id: "announcements",
-				title: "Announcements",
+				title: "Company News",
 				url: "/dashboard/announcements",
 				icon: Megaphone,
-			},
-			{
-				id: "notifications",
-				title: "Notifications",
-				url: NOT_BUILT_YET,
-				icon: Bell,
 			},
 			{ id: "chat", title: "Chat", url: "/dashboard/chat", icon: MessageSquare },
 		],
@@ -300,18 +283,7 @@ export const sidebarItems: NavGroup[] = [
 		id: 6,
 		label: "Management",
 		items: [
-			{
-				id: "team-roster",
-				title: "Team Roster",
-				url: "/dashboard/settings/team",
-				icon: UserPlus,
-			},
-			{
-				id: "system-health",
-				title: "System Health",
-				url: NOT_BUILT_YET,
-				icon: Server,
-			},
+			{ id: "staff-hub", title: "Staff Hub", url: "/dashboard/staff-hub", icon: Users },
 			{ id: "settings", title: "Settings", url: "/dashboard/settings", icon: Settings },
 		],
 	},

@@ -1,5 +1,7 @@
 "use client";
 
+import { readTaskReminderRef, TASK_REMINDER_FRAGMENT } from "@/app/(main)/dashboard/_components/operations-reminder-cue-model";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
@@ -17,7 +19,7 @@ import dayGridPlugin from "@fullcalendar/react/daygrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
 import listPlugin from "@fullcalendar/react/list";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   BellRing,
@@ -39,7 +41,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -59,6 +61,7 @@ import {
 } from "./schedule-time.ts";
 import { getScheduleUrgency } from "./schedule-urgency";
 import { isVisibleScheduleMeeting, isVisibleScheduleTodo } from "./schedule-visibility";
+import { useScheduleLeave } from "./use-schedule-leave";
 import {
   checkScheduleConflicts,
   type RecurFreq,
@@ -68,14 +71,17 @@ import {
   useCreateTodo,
   useDeleteTodo,
   useEscalateTodo,
+  useLinkedScheduleTask,
   useMySchedule,
+  useUrgentScheduleTasks,
   useRescheduleTodo,
   useUpdateTodo,
   useUpdateTodoStatus,
 } from "./use-my-schedule";
 import {
-  type ScheduleMeeting,
+  type ScheduleMeetingSummary,
   useActiveMeetingStaff,
+  useScheduleMeetingDetails,
   useScheduleMeetings,
   useUpdateScheduleMeeting,
 } from "./use-schedule-meetings";
@@ -88,11 +94,11 @@ import {
 // editable:true + eventDrop/eventResize for real drag-to-reschedule,
 // not a hand-rolled grid.
 const VIEWS = [
-  { key: "dayGridMonth", label: "Month" },
-  { key: "timeGridWeek", label: "Week" },
   { key: "timeGridDay", label: "Day" },
+  { key: "timeGridWeek", label: "Week" },
+  { key: "dayGridMonth", label: "Month" },
   { key: "listWeek", label: "Agenda" },
-];
+] as const;
 
 const STATUS_COLOR: Record<string, string> = {
   open: "var(--primary)",
@@ -101,7 +107,12 @@ const STATUS_COLOR: Record<string, string> = {
   rescheduled: "var(--muted-foreground)",
 };
 
-function toEventInput(todo: Todo): EventInput {
+function canMoveScheduleTodo(todo: Todo, canManage: boolean, staffKey?: string, isManager = false) {
+  return Boolean(canManage && staffKey && todo.status === "open" &&
+    (isManager || todo.ownerKey === staffKey || todo.assignedTo === staffKey));
+}
+
+function toEventInput(todo: Todo, canMove: boolean): EventInput {
   const start = todo.startTime ? `${todo.date}T${todo.startTime}:00` : todo.date;
   const end = todo.endTime ? `${todo.date}T${todo.endTime}:00` : undefined;
   return {
@@ -110,13 +121,15 @@ function toEventInput(todo: Todo): EventInput {
     start,
     end,
     allDay: !todo.startTime,
+    editable: canMove,
+    durationEditable: canMove && Boolean(todo.startTime && todo.endTime),
     color: STATUS_COLOR[todo.status],
     classNames: todo.status === "cancelled" || todo.status === "rescheduled" ? ["opacity-40", "line-through"] : [],
     extendedProps: { kind: "todo", todo },
   };
 }
 
-function toMeetingEvent(meeting: ScheduleMeeting, canEdit: boolean): EventInput {
+function toMeetingEvent(meeting: ScheduleMeetingSummary, canEdit: boolean): EventInput {
   return {
     id: `meeting:${meeting.id}`,
     title: `Meeting · ${meeting.title}`,
@@ -147,24 +160,39 @@ function reminderLeadLabel(minutes: number) {
   return DEVICE_REMINDER_OPTIONS.find((option) => Number(option.value) === minutes)?.label ?? "When this task starts";
 }
 
+function readTaskReminderSetting(data: unknown): TaskReminderSetting {
+  const value = data as Partial<TaskReminderSetting> | null;
+  const isAllowed = (minutes: unknown) => DEVICE_REMINDER_OPTIONS.some((option) => Number(option.value) === minutes);
+  if (!value || !isAllowed(value.defaultMinutes) ||
+      !(value.overrideMinutes === null || isAllowed(value.overrideMinutes)) ||
+      value.effectiveMinutes !== (value.overrideMinutes ?? value.defaultMinutes)) {
+    throw new Error("The task alert setting could not be verified.");
+  }
+  return value as TaskReminderSetting;
+}
+
 function TaskReminderOverride({ todo }: { todo: Todo }) {
   const profile = useAuthStore((state) => state.profile);
-  const taskStart = workspaceDeadline(todo.date, todo.startTime);
+  const queryClient = useQueryClient();
+  const taskStart = todo.startTime ? workspaceDeadline(todo.date, todo.startTime) : null;
   const canChoose =
-    profile?.key === todo.assignedTo && todo.status === "open" && taskStart !== null && taskStart > Date.now();
+    profile?.active && profile.key === todo.assignedTo && todo.status === "open" && taskStart !== null && taskStart > Date.now();
   const [draft, setDraft] = useState("default");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const queryKey = ["myOpTodoPushOverride", profile?.key, todo.id] as const;
   const setting = useQuery({
-    queryKey: ["myOpTodoPushOverride", profile?.key, todo.id],
+    queryKey,
+    retry: false,
     enabled: Boolean(profile?.active && canChoose),
     queryFn: async () => {
       const { data, error } = await requireSupabase().rpc("get_my_op_todo_push_override", {
         p_todo_id: todo.id,
       });
       if (error) throw error;
-      return data as TaskReminderSetting;
+      return readTaskReminderSetting(data);
     },
   });
 
@@ -173,25 +201,40 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
       setDraft(setting.data.overrideMinutes === null ? "default" : String(setting.data.overrideMinutes));
   }, [setting.data]);
 
+  async function checkSavedSetting() {
+    const result = await setting.refetch();
+    if (!result.isSuccess) return;
+    setDraft(result.data.overrideMinutes === null ? "default" : String(result.data.overrideMinutes));
+    setSaveError(null);
+    setSaved(false);
+  }
+
   async function save() {
-    if (saving || !setting.data) return;
+    if (savingRef.current || !setting.data || setting.isError || setting.isFetching || saveError || !canChoose) return;
+    if (taskStart === null || taskStart <= Date.now()) {
+      setSaveError("This task has already started. You can no longer change its alert.");
+      return;
+    }
+    const minutes = draft === "default" ? null : Number(draft);
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSaved(false);
     try {
-      const { error } = await requireSupabase().rpc("set_my_op_todo_push_override", {
+      const { data, error } = await requireSupabase().rpc("set_my_op_todo_push_override", {
         p_todo_id: todo.id,
-        p_minutes: draft === "default" ? null : Number(draft),
+        p_minutes: minutes,
       });
       if (error) throw error;
-      const refreshed = await setting.refetch();
-      if (refreshed.isError)
-        throw new Error("Saved, but could not refresh this reminder. Reopen the task to check it.");
+      const confirmed = readTaskReminderSetting(data);
+      if (confirmed.overrideMinutes !== minutes) throw new Error("Save returned an unexpected alert setting.");
+      queryClient.setQueryData(queryKey, confirmed);
       setSaved(true);
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Could not save this reminder. Try again.");
+    } catch {
+      setSaveError("Could not confirm whether the alert was saved. Check the saved alert before trying again.");
     } finally {
       setSaving(false);
+      savingRef.current = false;
     }
   }
 
@@ -203,17 +246,22 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
         <BellRing className="size-4" aria-hidden="true" /> Device alert for this task
       </div>
       <p className="text-xs text-muted-foreground">
-        Your default is {setting.data ? reminderLeadLabel(setting.data.defaultMinutes).toLowerCase() : "loading"}. This
-        changes only your device alert for this task; company SMS and missed-task reminders stay the same. Alerts
-        already sent cannot be recalled or repeated.
+        This changes only your device alert for this task. Company SMS and missed-task reminders stay the same.
+        Alerts already sent cannot be recalled or repeated.
       </p>
       {setting.isPending ? <p className="text-xs text-muted-foreground">Loading reminder choice…</p> : null}
-      {setting.isError ? (
-        <p role="alert" className="text-xs text-destructive">
-          Could not load this reminder choice. Reopen the task to retry.
-        </p>
+      {setting.isError || saveError ? (
+        <div className="grid gap-2">
+          <p role="alert" className="text-xs text-destructive">
+            {saveError ?? "Could not load the saved alert for this task."}
+          </p>
+          <Button type="button" size="sm" variant="outline" className="w-fit"
+            disabled={setting.isFetching} onClick={() => void checkSavedSetting()}>
+            {setting.isFetching ? "Checking…" : "Check saved alert"}
+          </Button>
+        </div>
       ) : null}
-      {setting.data ? (
+      {setting.data && !setting.isError && !saveError ? (
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
           <div className="grid min-w-0 flex-1 gap-1">
             <label htmlFor={`task-reminder-${todo.id}`} className="text-xs font-medium">
@@ -226,7 +274,7 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
                 setSaved(false);
                 setSaveError(null);
               }}
-              disabled={saving}
+              disabled={saving || setting.isFetching}
             >
               <SelectTrigger id={`task-reminder-${todo.id}`} className="w-full min-w-0">
                 <SelectValue placeholder="Choose an alert time" />
@@ -249,18 +297,13 @@ function TaskReminderOverride({ todo }: { todo: Todo }) {
             variant="outline"
             onClick={() => void save()}
             disabled={
-              saving ||
+              saving || setting.isFetching ||
               draft === (setting.data.overrideMinutes === null ? "default" : String(setting.data.overrideMinutes))
             }
           >
             {saving ? "Saving…" : "Save alert"}
           </Button>
         </div>
-      ) : null}
-      {saveError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {saveError}
-        </p>
       ) : null}
       {saved ? (
         <p role="status" className="text-xs text-muted-foreground">
@@ -277,7 +320,8 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
   const updateTodo = useUpdateTodo();
   const deleteTodo = useDeleteTodo();
   const reassignTodo = useEscalateTodo(profile?.key, profile?.name);
-  const staffQuery = useActiveMeetingStaff();
+  const canReassign = canManage && profile?.role === "manager" && todo.status === "open" && !todo.recursFreq;
+  const staffQuery = useActiveMeetingStaff(profile?.key, canReassign);
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes ?? "");
   const [contact, setContact] = useState(todo.contact ?? "");
@@ -318,8 +362,8 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
     if (startTime && endTime && endTime <= startTime) return setFormError("The end time must be after the start time.");
     setIsSaving(true);
     try {
-      if (startTime && endTime && profile?.key) {
-        const conflicts = await checkScheduleConflicts(profile.key, date, startTime, endTime, todo.id);
+      if (startTime && endTime && todo.assignedTo) {
+        const conflicts = await checkScheduleConflicts(todo.assignedTo, date, startTime, endTime, todo.id);
         if (conflicts.length) {
           setFormError(
             `This overlaps with “${conflicts[0].title}” (${conflicts[0].startTime ?? "all day"}${conflicts[0].endTime ? `–${conflicts[0].endTime}` : ""}).`,
@@ -355,11 +399,18 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{canManage ? "Edit task" : "Task details"}</DialogTitle>
+          <DialogDescription>Saved schedule in Ghana time. This task’s start and due times use the same task date.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
+          <dl aria-label="Saved task dates" className="grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+            <div><dt className="text-xs text-muted-foreground">Start date</dt>
+              <dd>{todo.startTime ? `${todo.date} · ${todo.startTime}` : "Not scheduled"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Due date</dt>
+              <dd>{todo.date}{todo.endTime ? ` · ${todo.endTime}` : ""}</dd></div>
+          </dl>
           <div className="grid gap-1.5 text-sm font-medium">
             <label htmlFor="todo-edit-title">Task title</label>
             <Input
@@ -373,7 +424,7 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="grid gap-1.5 text-sm font-medium">
-              <label htmlFor="todo-edit-date">Due date</label>
+              <label htmlFor="todo-edit-date">Task date</label>
               <Input
                 id="todo-edit-date"
                 type="date"
@@ -436,7 +487,7 @@ function TodoDetailDialog({ todo, onClose, canManage }: { todo: Todo; onClose: (
               {todo.escalationNote && `: "${todo.escalationNote}"`}
             </p>
           )}
-          {canManage && profile?.role === "manager" && todo.status === "open" && !todo.recursFreq && (
+          {canReassign && (
             <div className="grid gap-2 rounded-md border p-3">
               <p className="text-sm font-medium">Assign to a staff member</p>
               <p className="text-xs text-muted-foreground">Currently assigned to {todo.assignedToName}.</p>
@@ -525,7 +576,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const createTodo = useCreateTodo(profile?.key, profile?.name);
   const createSharedTodo = useCreateSharedTodo();
   const createRecurring = useCreateRecurringTodo(profile?.key, profile?.name);
-  const staffQuery = useActiveMeetingStaff();
+  const staffQuery = useActiveMeetingStaff(profile?.key);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [contact, setContact] = useState("");
@@ -538,6 +589,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const [assignees, setAssignees] = useState<string[] | null>(null);
   const selectedAssignees = assignees ?? (profile?.key ? [profile.key] : []);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
   const [conflict, setConflict] = useState<{
     title: string;
     startTime: string | null;
@@ -548,17 +600,14 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
   const [conflictCheckError, setConflictCheckError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Real-time collision detection -- same real V1 logic
-  // (apiCheckScheduleConflicts/scheduleConflictReasonText) this app
-  // already uses for Operations Tracker issue escalation, applied here:
-  // queried live against the real op_todos table on every start/end
-  // time change, not computed off whatever's already loaded in the
-  // visible calendar range.
+  // Preview only. Clear old results as the slot changes; the save checks
+  // the exact submitted slot and assignees again before writing.
   useEffect(() => {
-    if (!profile?.key) {
-      setConflict(null);
+    setConflict(null);
+    setConflictCheckError(null);
+    setFormError(null);
+    if (!profile?.key || !date || !startTime || !endTime || startTime >= endTime) {
       setCheckingConflicts(false);
-      setConflictCheckError(null);
       return;
     }
     let cancelled = false;
@@ -597,9 +646,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     if (repeat && until && until < date)
       return setFormError("The repeat end date must be on or after the first task date.");
     if (!repeat && selectedAssignees.length === 0) return setFormError("Choose at least one colleague.");
-    if (checkingConflicts) return setFormError("Wait for the schedule conflict check to finish.");
-    if (conflictCheckError) return setFormError(conflictCheckError);
-    if (conflict) return setFormError(`This overlaps with “${conflict.title}”. Choose another time.`);
+    if (submitInFlight.current) return;
     if (!repeat && selectedAssignees.some((key) => !staffQuery.data?.some((person) => person.key === key)))
       return setFormError("Choose active colleagues for this task.");
     const input = {
@@ -610,16 +657,29 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
       startTime: startTime || null,
       endTime: endTime || null,
     };
+    submitInFlight.current = true;
     setIsSubmitting(true);
     try {
+      if (startTime && endTime) {
+        const keys = repeat && profile?.key ? [profile.key] : selectedAssignees;
+        const busy = await Promise.all(keys.map((key) => checkScheduleConflicts(key, date, startTime, endTime)))
+          .catch(() => { throw new Error("Could not check this time slot. Try adding the task again."); });
+        const overlap = busy.flat()[0];
+        if (overlap) {
+          setFormError(`This time overlaps with “${overlap.title}”. Choose another time.`);
+          return;
+        }
+      }
       if (repeat) await createRecurring.mutateAsync({ ...input, recur: { freq, interval: 1, until: until || null } });
       else if (selectedAssignees.length === 1 && selectedAssignees[0] === profile?.key)
         await createTodo.mutateAsync(input);
       else await createSharedTodo.mutateAsync({ ...input, assignees: selectedAssignees });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Could not create this task. Try again.");
-      setIsSubmitting(false);
       return;
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
     }
     setTitle("");
     setNotes("");
@@ -629,7 +689,6 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
     setRepeat(false);
     setUntil("");
     setAssignees(null);
-    setIsSubmitting(false);
     onDone(profile?.key);
   }
 
@@ -655,6 +714,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         {!repeat && (
           <div className="grid gap-1.5 text-sm font-medium">
             <span>Assign to</span>
+            {staffQuery.isLoading && <p role="status" className="text-xs text-muted-foreground">Loading staff…</p>}
             <div className="grid max-h-40 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2" role="group" aria-label="Task assignees">
               {(staffQuery.data ?? []).map((person) => (
                 <label key={person.key} className="flex min-w-0 items-center gap-2 rounded-md p-1.5 hover:bg-muted">
@@ -682,7 +742,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         )}
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="grid gap-1.5 text-sm font-medium">
-            <label htmlFor="todo-new-date">Due date</label>
+            <label htmlFor="todo-new-date">Task date</label>
             <Input id="todo-new-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
           <div className="grid gap-1.5 text-sm font-medium">
@@ -694,6 +754,12 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
             <Input id="todo-new-end" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
           </div>
         </div>
+        {date && <dl aria-label="Task dates before saving" className="grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+          <div><dt className="text-xs text-muted-foreground">Start date</dt>
+            <dd>{startTime ? `${date} · ${startTime}` : "Not scheduled"}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Due date</dt>
+            <dd>{date}{endTime ? ` · ${endTime}` : ""}</dd></div>
+        </dl>}
         <Alert>
           <BellRing />
           <AlertTitle>Automatic task reminders</AlertTitle>
@@ -725,7 +791,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         {conflict && (
           <p className="flex items-center gap-1.5 text-amber-600 text-xs dark:text-amber-400">
             <AlertTriangle className="size-3.5" />
-            This overlaps with your {conflict.kind}: &quot;
+            This time overlaps with an assigned {conflict.kind}: &quot;
             {conflict.title}&quot; ({conflict.startTime ?? "all day"}
             {conflict.endTime ? `–${conflict.endTime}` : ""}).
           </p>
@@ -772,7 +838,7 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
         )}
         <SubmitButton
           type="button"
-          disabled={checkingConflicts || Boolean(conflictCheckError)}
+          disabled={checkingConflicts}
           loading={isSubmitting || createTodo.isPending || createSharedTodo.isPending || createRecurring.isPending}
           onClick={submit}
           className="ml-auto"
@@ -786,14 +852,19 @@ function QuickAddForm({ defaultDate, onDone }: { defaultDate: string; onDone: (a
 
 export function MyScheduleScreen() {
   const profile = useAuthStore((s) => s.profile);
-  const [linkedTodo, setLinkedTodo] = useState<{ id: string; date: string } | null>(null);
+  const [deviceReminderRef, setDeviceReminderRef] = useState<string | null>(null);
+  const [legacyTodo, setLegacyTodo] = useState<{ id: string; date: string } | null>(null);
   const openedLinkedTodo = useRef<string | null>(null);
+  const [reminderDialog, setReminderDialog] = useState<{ id: string; staff: string } | null>(null);
   useEffect(() => {
+    if (window.location.hash.startsWith(TASK_REMINDER_FRAGMENT)) {
+      setDeviceReminderRef(readTaskReminderRef(window.location.hash.slice(TASK_REMINDER_FRAGMENT.length)));
+    }
     const params = new URLSearchParams(window.location.search);
     const id = params.get("todo");
     const date = params.get("date");
     if (id && date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T12:00:00Z`))) {
-      setLinkedTodo({ id, date });
+      setLegacyTodo({ id, date });
     }
   }, []);
   const todoAccess = useQuery({
@@ -829,21 +900,28 @@ export function MyScheduleScreen() {
   const canViewMeetings = !meetingAccess.isError && meetingAccess.data?.view === true;
   const canManageMeetings = canViewMeetings && meetingAccess.data?.manage === true;
   const controller = useCalendarController();
+  const explicitlyPickedView = useRef(false);
+  const [jumpDate, setJumpDate] = useState("");
+  const [jumpError, setJumpError] = useState("");
   useEffect(() => {
     const mobile = window.matchMedia("(max-width: 639px)");
-    const setResponsiveView = () => controller.changeView(mobile.matches ? "listWeek" : "dayGridMonth");
+    const setResponsiveView = () => {
+      if (!explicitlyPickedView.current) controller.changeView(mobile.matches ? "listWeek" : "timeGridWeek");
+    };
     setResponsiveView();
     mobile.addEventListener("change", setResponsiveView);
     return () => mobile.removeEventListener("change", setResponsiveView);
   }, [controller]);
+  const taskMoveInFlight = useRef(false);
+  const [taskMoveError, setTaskMoveError] = useState("");
   const reschedule = useRescheduleTodo(profile?.key, profile?.name);
   const updateMeeting = useUpdateScheduleMeeting();
-  const staffQuery = useActiveMeetingStaff();
+  const staffQuery = useActiveMeetingStaff(profile?.key, profile?.role === "manager");
   const [showForm, setShowForm] = useState(false);
   const [showMeetingForm, setShowMeetingForm] = useState(false);
   const [selected, setSelected] = useState<Todo | null>(null);
   const [now, setNow] = useState(() => new Date());
-  const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
+  const [selectedMeeting, setSelectedMeeting] = useState<{ id: string; viewer: string } | null>(null);
   const [teamScheduleKey, setTeamScheduleKey] = useState("");
   const [meetingDefaultDate, setMeetingDefaultDate] = useState(workspaceDateOnly(new Date()));
   const [meetingDefaultStart, setMeetingDefaultStart] = useState<string | undefined>();
@@ -853,6 +931,15 @@ export function MyScheduleScreen() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const scheduleStaffKey = profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key;
+  const leaveQuery = useScheduleLeave(
+    canViewTodos && profile?.active ? profile.key : undefined,
+    scheduleStaffKey,
+    range.from,
+    range.to,
+  );
+  const leaveDates = leaveQuery.isSuccess ? leaveQuery.data : undefined;
+
   // Keep the action queue anchored to today even when the calendar is
   // browsed to another month. This query is bounded to recent overdue work
   // and near-term tasks, independent of the visible calendar range.
@@ -861,60 +948,145 @@ export function MyScheduleScreen() {
     isLoading: todosLoading,
     isError: todosError,
   } = useMySchedule(
-    profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key,
+    scheduleStaffKey,
     range.from,
     range.to,
   );
   const today = workspaceDateOnly(now);
-  const triageTodos = useMySchedule(
-    profile?.role === "manager" && teamScheduleKey ? teamScheduleKey : profile?.key,
+  const triageTodos = useUrgentScheduleTasks(
+    canViewTodos ? profile?.key : undefined,
+    scheduleStaffKey,
     addScheduleDays(today, -90),
     addScheduleDays(today, 3),
   );
-  const linkedDate = linkedTodo?.date ?? today;
-  const linkedTodoQuery = useMySchedule(canViewTodos && linkedTodo ? profile?.key : undefined, linkedDate, linkedDate);
+  const reminderTarget = useQuery({
+    queryKey: ["operationsDeviceReminderTarget", profile?.key, deviceReminderRef],
+    enabled: Boolean(profile?.active && canViewTodos && deviceReminderRef),
+    retry: false,
+    queryFn: async ({ signal }): Promise<{ id: string; date: string } | null> => {
+      if (!deviceReminderRef) return null;
+      const { data, error } = await requireSupabase()
+        .rpc("resolve_device_task_reminder", { p_event_id: deviceReminderRef }).abortSignal(signal);
+      if (error) throw error;
+      if (data === null) return null;
+      const id = readTaskReminderRef(data?.id);
+      if (!id || typeof data?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(data.date)) {
+        throw new Error("The task reminder response could not be verified.");
+      }
+      return { id, date: data.date };
+    },
+  });
+  const deviceTarget = reminderTarget.isSuccess && !reminderTarget.isFetching ? reminderTarget.data : null;
+  const linkedTodo = deviceReminderRef ? deviceTarget : legacyTodo;
+  const linkedTodoQuery = useLinkedScheduleTask(canViewTodos ? profile?.key : undefined, linkedTodo);
+  const linkedResult = linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching ? linkedTodoQuery.data : null;
+  const verifiedReminder = linkedResult && reminderDialog?.id === linkedResult.id &&
+    reminderDialog.staff === profile?.key && canViewTodos ? linkedResult : null;
+  const activeTask = selected ?? verifiedReminder;
   useEffect(() => {
-    if (!linkedTodo || !canViewTodos || !linkedTodoQuery.data || openedLinkedTodo.current === linkedTodo.id) return;
-    const todo = linkedTodoQuery.data.find((item) => item.id === linkedTodo.id);
-    if (todo) {
-      openedLinkedTodo.current = linkedTodo.id;
-      setSelected(todo);
-    }
-  }, [linkedTodo, linkedTodoQuery.data, canViewTodos]);
+    if (!linkedTodo || !canViewTodos || !profile?.key || linkedResult?.id !== linkedTodo.id ||
+        openedLinkedTodo.current === linkedTodo.id) return;
+    openedLinkedTodo.current = linkedTodo.id;
+    setReminderDialog({ id: linkedResult.id, staff: profile.key });
+  }, [linkedTodo, linkedResult, canViewTodos, profile?.key]);
+
+  async function openMovedReminderTask() {
+    const staff = profile?.key;
+    if (!staff || !canViewTodos) return;
+    const result = await linkedTodoQuery.refetch();
+    if (!result.isSuccess || !result.data || result.data.assignedTo !== staff ||
+        useAuthStore.getState().profile?.key !== staff) return;
+    setSelected(null);
+    setReminderDialog({ id: result.data.id, staff });
+  }
   const meetingsQuery = useScheduleMeetings(canViewMeetings ? profile?.key : undefined, range.from, range.to);
   const meetings = meetingsQuery.data;
 
   const events = useMemo(
     () => [
-      ...(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).map(toEventInput),
+      ...(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).map((todo) =>
+        toEventInput(todo, canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"))),
+      ...(leaveDates ?? []).map((date): EventInput => ({
+        id: `approved-leave:${date}`, title: "Approved leave", start: date, allDay: true,
+        color: "var(--muted-foreground)", editable: false, durationEditable: false,
+        extendedProps: { kind: "leave" },
+      })),
       ...(canViewMeetings ? (meetings ?? []) : [])
         .filter((meeting) => isVisibleScheduleMeeting(meeting.status))
         .map((meeting) => toMeetingEvent(meeting, canManageMeetings && (profile?.role === "manager" || meeting.ownerKey === profile?.key))),
     ],
-    [canViewTodos, canViewMeetings, canManageMeetings, meetings, profile?.key, profile?.role, todos],
+    [canViewTodos, canManageTodos, canViewMeetings, canManageMeetings, leaveDates, meetings, profile?.key, profile?.role, todos],
   );
-  const selectedMeeting = canViewMeetings ? meetings?.find((meeting) => meeting.id === selectedMeetingId) ?? null : null;
+  const meetingViewer = canViewMeetings ? profile?.key : undefined;
+  const selectedMeetingId = meetingViewer && selectedMeeting?.viewer === meetingViewer ? selectedMeeting.id : null;
+  const meetingDetails = useScheduleMeetingDetails(meetingViewer, selectedMeetingId);
+  const verifiedMeeting = meetingDetails.isSuccess && meetingDetails.data?.id === selectedMeetingId
+    ? meetingDetails.data
+    : null;
 
   const urgency = useMemo(
     () =>
       getScheduleUrgency(
         canViewTodos ? (triageTodos.data ?? []) : [],
         now,
-        new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000),
+        new Date(`${addScheduleDays(workspaceDateOnly(now), 3)}T23:59:59.999Z`),
       ),
     [canViewTodos, triageTodos.data, now],
   );
   const overdue = urgency.overdue;
+  const dueToday = urgency.dueToday;
   const dueSoon = urgency.dueSoon;
+
+  async function moveCalendarTask(todo: Todo, info: EventDropInfo | EventResizeDoneInfo) {
+    const reject = (message: string) => {
+      info.revert();
+      setTaskMoveError(message);
+    };
+    if (!canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"))
+      return reject("You cannot move this task.");
+    if (taskMoveInFlight.current) return reject("Wait for the previous task change to finish.");
+    const { start, end, allDay } = info.event;
+    if (!start) return reject("Choose a valid date for this task.");
+    const newDate = calendarDateOnly(start);
+    if (allDay !== !todo.startTime || Boolean(todo.startTime) !== Boolean(todo.endTime))
+      return reject("Open the task to add or remove its start and end times.");
+    const newStart = allDay ? null : calendarTime(start);
+    const newEnd = allDay || !end ? null : calendarTime(end);
+    if (allDay ? end && calendarDateOnly(end) !== addScheduleDays(newDate, 1) :
+      !end || calendarDateOnly(end) !== newDate || !newStart || !newEnd || newEnd <= newStart)
+      return reject("A task must start and finish on the same day. Choose a slot that ends after it starts.");
+    if (newDate === todo.date && newStart === todo.startTime && newEnd === todo.endTime) {
+      info.revert();
+      return;
+    }
+
+    setTaskMoveError("");
+    taskMoveInFlight.current = true;
+    try {
+      if (newStart !== null && newEnd !== null) {
+        if (!todo.assignedTo) return reject("This task has no assignee. Open it to review the assignment.");
+        const conflicts = await checkScheduleConflicts(todo.assignedTo, newDate, newStart, newEnd, todo.id)
+          .catch(() => null);
+        if (!conflicts) return reject("Could not check that time slot. The task was not moved.");
+        if (conflicts.length) return reject(`This time overlaps with “${conflicts[0].title}”. Choose another time.`);
+      }
+      await reschedule.mutateAsync({ todo, newDate, newStart, newEnd });
+      setTaskMoveError("");
+    } catch {
+      reject("Could not confirm the new time. Refresh My Schedule before trying again.");
+    } finally {
+      taskMoveInFlight.current = false;
+    }
+  }
 
   async function handleEventDrop(info: EventDropInfo) {
     const props = info.event.extendedProps as {
       kind?: string;
       todo?: Todo;
-      meeting?: ScheduleMeeting;
+      meeting?: ScheduleMeetingSummary;
     };
     const newStart = info.event.start;
-    if (!newStart) return;
+    if (!newStart) { info.revert(); return; }
     const newDate = calendarDateOnly(newStart);
     if (props.kind === "meeting" && props.meeting) {
       if (!canManageMeetings) { info.revert(); return; }
@@ -932,35 +1104,20 @@ export function MyScheduleScreen() {
       }
       return;
     }
-    const todo = props.todo;
-    if (!todo) return;
-    if (!canManageTodos) {
-      info.revert();
-      return;
-    }
-    const newStartTime = todo.startTime ? calendarTime(newStart) : null;
-    const newEndTime = info.event.end ? calendarTime(info.event.end) : todo.endTime;
-    try {
-      await reschedule.mutateAsync({
-        todo,
-        newDate,
-        newStart: newStartTime,
-        newEnd: newEndTime,
-      });
-    } catch {
-      info.revert();
-    }
+    if (props.todo) await moveCalendarTask(props.todo, info);
+    else info.revert();
   }
 
   async function handleEventResize(info: EventResizeDoneInfo) {
     const props = info.event.extendedProps as {
       kind?: string;
       todo?: Todo;
-      meeting?: ScheduleMeeting;
+      meeting?: ScheduleMeetingSummary;
     };
+    if (props.todo) return moveCalendarTask(props.todo, info);
     const newStart = info.event.start;
     const newEnd = info.event.end;
-    if (!newStart || !newEnd) return;
+    if (!newStart || !newEnd) { info.revert(); return; }
     try {
       if (props.kind === "meeting" && props.meeting) {
         if (!canManageMeetings) { info.revert(); return; }
@@ -972,18 +1129,7 @@ export function MyScheduleScreen() {
             endTime: calendarTime(newEnd),
           },
         });
-      } else if (props.todo) {
-        if (!canManageTodos) {
-          info.revert();
-          return;
-        }
-        await reschedule.mutateAsync({
-          todo: props.todo,
-          newDate: calendarDateOnly(newStart),
-          newStart: calendarTime(newStart),
-          newEnd: calendarTime(newEnd),
-        });
-      }
+      } else info.revert();
     } catch {
       info.revert();
     }
@@ -993,9 +1139,10 @@ export function MyScheduleScreen() {
     const props = info.event.extendedProps as {
       kind?: string;
       todo?: Todo;
-      meeting?: ScheduleMeeting;
+      meeting?: ScheduleMeetingSummary;
     };
-    if (props.kind === "meeting" && props.meeting) setSelectedMeetingId(props.meeting.id);
+    if (props.kind === "meeting" && props.meeting && meetingViewer)
+      setSelectedMeeting({ id: props.meeting.id, viewer: meetingViewer });
     else if (props.todo) setSelected(props.todo);
   }
 
@@ -1015,8 +1162,39 @@ export function MyScheduleScreen() {
 
   return (
     <div className="grid gap-4">
-      {linkedTodo && canViewTodos && linkedTodoQuery.data && !linkedTodoQuery.data.some((item) => item.id === linkedTodo.id) && (
+      {deviceReminderRef && canViewTodos && reminderTarget.isError && (
+        <Alert><AlertTitle>Could not open the reminder</AlertTitle>
+          <AlertDescription>Check your connection and try again.
+            <Button type="button" variant="outline" size="sm" onClick={() => void reminderTarget.refetch()}>Retry reminder</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {deviceReminderRef && canViewTodos && reminderTarget.isSuccess && !reminderTarget.isFetching && deviceTarget === null && (
+        <Alert><AlertTitle>Task unavailable</AlertTitle><AlertDescription>Your own schedule remains available below.</AlertDescription></Alert>
+      )}
+      {linkedTodo && canViewTodos && linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching && linkedTodoQuery.data === null && (
         <Alert><AlertTitle>Task unavailable</AlertTitle><AlertDescription>This task may have moved, been removed, or is not assigned to you. Your own schedule remains available below.</AlertDescription></Alert>
+      )}
+      {linkedTodo && canViewTodos && linkedResult && linkedResult.id !== linkedTodo.id && (
+        <Alert>
+          <AlertTitle>Task rescheduled</AlertTitle>
+          <AlertDescription>
+            <p>This reminder is for the old slot. The current task is on {linkedResult.date} (Ghana time).</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void openMovedReminderTask()}>
+              Open rescheduled task
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {linkedTodo && canViewTodos && linkedTodoQuery.isError && (
+        <Alert variant="destructive">
+          <AlertTitle>Could not load the task from this reminder</AlertTitle>
+          <AlertDescription>
+            <Button type="button" variant="outline" size="sm" disabled={linkedTodoQuery.isFetching} onClick={() => void linkedTodoQuery.refetch()}>
+              {linkedTodoQuery.isFetching ? "Checking…" : "Retry opening task"}
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
       <SchedulePushSettings />
       {todoAccess.isError && (
@@ -1050,7 +1228,21 @@ export function MyScheduleScreen() {
       {meetingAccess.data && canViewMeetings && !canManageMeetings && (
         <Alert><AlertTitle>Meetings are read-only</AlertTitle><AlertDescription>You can review and respond to invitations, but cannot schedule or edit meetings.</AlertDescription></Alert>
       )}
-      {overdue.length > 0 && (
+      {canViewTodos && triageTodos.isLoading && (
+        <p role="status" className="text-sm text-muted-foreground">Checking overdue and upcoming tasks…</p>
+      )}
+      {canViewTodos && triageTodos.isError && (
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>Could not check overdue and upcoming tasks</AlertTitle>
+          <AlertDescription>
+            <Button type="button" variant="outline" size="sm" disabled={triageTodos.isFetching} onClick={() => void triageTodos.refetch()}>
+              {triageTodos.isFetching ? "Checking…" : "Retry task check"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {!triageTodos.isError && overdue.length > 0 && (
         <Alert variant="destructive" className="border-destructive/40 bg-destructive/5">
           <AlertTriangle />
           <AlertTitle>
@@ -1077,31 +1269,27 @@ export function MyScheduleScreen() {
           </AlertDescription>
         </Alert>
       )}
-      {dueSoon.length > 0 && (
-        <Alert>
+      {!triageTodos.isError && ([
+        { title: "Due today", tasks: dueToday },
+        { title: "Upcoming · next 3 days", tasks: dueSoon },
+      ] as const).filter(({ tasks }) => tasks.length > 0).map(({ title, tasks }) => (
+        <Alert key={title} aria-label={title}>
           <CalendarDays />
-          <AlertTitle>Due in the next three days</AlertTitle>
+          <AlertTitle>{title}</AlertTitle>
           <AlertDescription className="flex flex-wrap gap-2">
-            {dueSoon.slice(0, 5).map((todo) => (
-              <Button
-                key={todo.id}
-                variant="outline"
-                size="sm"
-                className="max-w-full"
-                onClick={() => setSelected(todo)}
-                aria-label={`Open ${todo.title}, due ${todo.date}`}
-              >
+            {tasks.slice(0, 5).map((todo) => (
+              <Button key={todo.id} variant="outline" size="sm" className="max-w-full" onClick={() => setSelected(todo)}
+                aria-label={`Open ${todo.title}, due ${todo.date}`}>
                 <span className="min-w-0 flex-1 truncate">{todo.title}</span>
                 <span className="shrink-0 text-muted-foreground">
-                  {todo.date}
-                  {todo.endTime || todo.startTime ? ` · ${todo.endTime || todo.startTime}` : ""}
+                  {todo.date}{todo.endTime || todo.startTime ? ` · ${todo.endTime || todo.startTime}` : ""}
                 </span>
               </Button>
             ))}
-            {dueSoon.length > 5 && <span>+{dueSoon.length - 5} more coming up</span>}
+            {tasks.length > 5 && <span>+{tasks.length - 5} more</span>}
           </AlertDescription>
         </Alert>
-      )}
+      ))}
 
       <div className="flex flex-col overflow-hidden rounded-md border">
         <div className="flex flex-col gap-4 border-b bg-sidebar p-4 text-sidebar-foreground lg:flex-row lg:items-center lg:justify-between">
@@ -1111,6 +1299,7 @@ export function MyScheduleScreen() {
               {(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).length +
                 (canViewMeetings ? (meetings ?? []) : []).filter((meeting) => isVisibleScheduleMeeting(meeting.status)).length}{" "}
               scheduled items
+              {!!leaveDates?.length && <span className="ml-2">· {leaveDates.length} approved leave {leaveDates.length === 1 ? "day" : "days"}</span>}
               {(todosLoading || meetingsQuery.isFetching) && <span className="ml-2">· syncing</span>}
             </p>
             <p className="text-xs text-muted-foreground">
@@ -1120,7 +1309,7 @@ export function MyScheduleScreen() {
               {profile?.role === "manager" && canViewMeetings ? "; management can view all meetings" : ""} · Africa/Accra
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {profile?.role === "manager" && (
               <Select
                 value={teamScheduleKey || "__mine"}
@@ -1148,32 +1337,29 @@ export function MyScheduleScreen() {
               </Button>
             )}
             <ButtonGroup>
-              <Button size="icon" variant="outline" onClick={() => controller.prev()}>
+              <Button size="icon" variant="outline" aria-label="Previous period" onClick={() => controller.prev()}>
                 <ChevronLeft />
               </Button>
               <Button variant="outline" onClick={() => controller.today()}>
                 Today
               </Button>
-              <Button size="icon" variant="outline" onClick={() => controller.next()}>
+              <Button size="icon" variant="outline" aria-label="Next period" onClick={() => controller.next()}>
                 <ChevronRight />
               </Button>
             </ButtonGroup>
-            <Select value={controller.view?.type ?? VIEWS[0].key} onValueChange={(v) => controller.changeView(v)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                {VIEWS.map((v) => (
-                  <SelectItem key={v.key} value={v.key}>
-                    {v.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div role="group" aria-label="Calendar view" className="flex flex-wrap gap-1 rounded-lg border bg-background p-1">
+              {VIEWS.map(({ key, label }) => {
+                const selectedView = (controller.view?.type ?? "timeGridWeek") === key;
+                return <Button key={key} size="sm" type="button" variant={selectedView ? "secondary" : "ghost"}
+                  aria-pressed={selectedView} onClick={() => { explicitlyPickedView.current = true; controller.changeView(key); }}>
+                  {label}
+                </Button>;
+              })}
+            </div>
             {canManageTodos && (
               <Button
                 onClick={() => {
-                  setQuickAddDate(today);
+                  setQuickAddDate(calendarDateOnly(controller.getDate() ?? now));
                   setShowForm((v) => !v);
                 }}
               >
@@ -1193,6 +1379,27 @@ export function MyScheduleScreen() {
               Meeting
             </Button>}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b bg-background px-4 py-3">
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(jumpDate) || Number.isNaN(Date.parse(jumpDate + "T00:00:00Z"))) {
+              setJumpError("Choose a valid calendar date.");
+              return;
+            }
+            setJumpError("");
+            controller.gotoDate(jumpDate);
+          }}>
+            <label className="grid gap-1 text-xs font-medium">Go to date
+              <Input type="date" value={jumpDate} onChange={(event) => { setJumpDate(event.target.value); setJumpError(""); }} />
+            </label>
+            <Button type="submit" size="sm" variant="outline">Go</Button>
+            {jumpError && <p className="text-xs text-destructive" role="alert">{jumpError}</p>}
+          </form>
+          <p className="flex max-w-md items-start gap-2 text-xs text-muted-foreground">
+            <BellRing className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> Timed tasks use the configured reminders. Open a task to review its device alert.
+          </p>
         </div>
 
         {showForm && canManageTodos && (
@@ -1218,7 +1425,20 @@ export function MyScheduleScreen() {
             Your tasks could not be loaded. Check your connection and refresh to try again.
           </p>
         )}
+        {leaveQuery.isError && (
+          <Alert variant="destructive" className="m-4 w-auto">
+            <AlertTitle>Approved leave could not be loaded</AlertTitle>
+            <AlertDescription>
+              <p>Tasks and meetings are still available.</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void leaveQuery.refetch()}
+                disabled={leaveQuery.isFetching}>Retry approved leave</Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {!showForm &&
+          !leaveQuery.isError &&
+          !(leaveQuery.isEnabled && leaveQuery.isPending) &&
+          !leaveDates?.length &&
           !todosLoading &&
           !todosError &&
           !meetingsQuery.isLoading &&
@@ -1256,9 +1476,13 @@ export function MyScheduleScreen() {
           defaultStartTime={meetingDefaultStart}
         />}
 
+        {taskMoveError && (
+          <p role="alert" className="border-b px-4 py-2 text-sm text-destructive">{taskMoveError}</p>
+        )}
+
         <EventCalendarViews
           controller={controller}
-          initialView={VIEWS[0].key}
+          initialView="timeGridWeek"
           initialDate={today}
           timeZone="UTC"
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
@@ -1282,17 +1506,43 @@ export function MyScheduleScreen() {
         />
       </div>
 
-      {selected && canViewTodos && (
-        <TodoDetailDialog todo={selected} canManage={canManageTodos} onClose={() => setSelected(null)} />
+      {activeTask && canViewTodos && (
+        <TodoDetailDialog key={activeTask.id} todo={activeTask} canManage={canManageTodos} onClose={() => {
+          setSelected(null);
+          setReminderDialog(null);
+        }} />
       )}
-      {selectedMeeting && (
+      {selectedMeetingId && (verifiedMeeting ? (
         <ScheduleMeetingDetails
-          meeting={selectedMeeting}
+          key={verifiedMeeting.id}
+          meeting={verifiedMeeting}
           profile={profile}
           canManageAccess={canManageMeetings}
-          onClose={() => setSelectedMeetingId(null)}
+          onClose={() => setSelectedMeeting(null)}
         />
-      )}
+      ) : (
+        <Dialog open onOpenChange={(open) => !open && setSelectedMeeting(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Meeting details</DialogTitle>
+              <DialogDescription>
+                {meetingDetails.isError
+                  ? "Could not load this meeting and its attendee details."
+                  : meetingDetails.isSuccess
+                    ? "This meeting is no longer available to you."
+                    : "Loading this meeting and its attendee details…"}
+              </DialogDescription>
+            </DialogHeader>
+            {meetingDetails.isError && (
+              <DialogFooter>
+                <Button type="button" disabled={meetingDetails.isFetching} onClick={() => void meetingDetails.refetch()}>
+                  {meetingDetails.isFetching ? "Retrying…" : "Retry"}
+                </Button>
+              </DialogFooter>
+            )}
+          </DialogContent>
+        </Dialog>
+      ))}
     </div>
   );
 }

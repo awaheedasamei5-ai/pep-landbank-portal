@@ -2,14 +2,27 @@
 
 import { useRef, useState } from 'react';
 import { ArrowLeft, Camera, Images, MapPin } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { resizeImageToDataUri } from '../../../shared/lib/image';
-import { BANNER_STATUS, BANNER_STATUS_ORDER, directionsUrl } from '../lib/bannerLogic';
+import { BANNER_STATUS, BANNER_STATUS_ORDER, directionsUrl, validBannerCoordinates } from '../lib/bannerLogic';
 import { useBannerStatusLog, useBanners, useDeleteBanner, useLeadsForBanner, useLogBannerStatusUpdate, useUpdateBannerArea } from '../hooks/useBanners';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import type { BannerStatus } from '../../../types/domain';
 import styles from './BannerDetailScreen.module.css';
 import { BannerInspectionPanel } from '../components/BannerInspectionPanel';
+
+function BannerRecordArt() {
+  return <div className={styles.recordArt} aria-hidden="true">
+    <svg viewBox="0 0 280 130" fill="none" aria-hidden="true">
+      <path d="M-18 93c39-25 62-23 94-42s45-41 85-35 75 31 132 8M-16 107c42-27 64-26 100-47s44-36 81-30 74 28 129 8M-13 121c42-28 67-28 105-49s42-32 79-24 75 25 125 6M-4 134c40-25 65-29 101-47s44-30 77-21 75 21 120 3" stroke="currentColor" opacity=".22" strokeWidth="1"/>
+      <path d="M28 102h225" stroke="currentColor" opacity=".28" strokeDasharray="4 6"/>
+      <path d="M116 65v32m45-32v32M109 97h14m31 0h14" stroke="currentColor" strokeWidth="3" strokeLinecap="round"/>
+      <rect x="96" y="33" width="85" height="41" rx="6" fill="var(--card)" stroke="currentColor" strokeWidth="2.5"/>
+      <path d="M106 58l12-10 11 7 11-11 14 14m8-14h9m-9 8h9m-9 8h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <circle cx="209" cy="83" r="4" fill="currentColor" opacity=".62"/><circle cx="65" cy="73" r="3" fill="currentColor" opacity=".48"/>
+    </svg>
+  </div>;
+}
 
 // Real user ask (2026-09-11): literal port of v1's real viewBannerDetail/
 // bindBannerDetailCtrls/loadBannerTimeline (index.html:18468-18538) --
@@ -19,10 +32,15 @@ import { BannerInspectionPanel } from '../components/BannerInspectionPanel';
 // and a full History timeline of every logged update underneath.
 export function BannerDetailScreen() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const suppliedReturn = (location.state as { bannerReturn?: unknown } | null)?.bannerReturn;
+  const backHref = typeof suppliedReturn === 'string' && /^\/dashboard\/banners(?:\?[^#]*)?$/.test(suppliedReturn)
+    ? suppliedReturn : '/dashboard/banners';
   const { id } = useParams<{ id: string }>();
-  const { data: banners } = useBanners();
-  const { data: log, isLoading: logLoading } = useBannerStatusLog(id ?? '');
-  const { data: sourcedLeads, isLoading: leadsLoading } = useLeadsForBanner(id ?? '');
+  const list = useBanners();
+  const banners = list.isError || list.isPaused ? undefined : list.data;
+  const { data: log, isLoading: logLoading, isError: logError, isPaused: logPaused } = useBannerStatusLog(id ?? '');
+  const { data: sourcedLeads, isLoading: leadsLoading, isError: leadsError, isPaused: leadsPaused } = useLeadsForBanner(id ?? '');
   const logUpdate = useLogBannerStatusUpdate();
   const updateArea = useUpdateBannerArea();
   const deleteBanner = useDeleteBanner();
@@ -42,15 +60,16 @@ export function BannerDetailScreen() {
   if (!banner) {
     return (
       <div className={styles.wrap}>
-        <button type="button" className={styles.backBtn} onClick={() => navigate('/dashboard/banners')}>
+        <button type="button" className={styles.backBtn} onClick={() => navigate(backHref)}>
           <ArrowLeft className="size-4" aria-hidden="true" /> Back
         </button>
-        <p className={styles.emptyMsg}>This banner may have been deleted.</p>
+        <p className={styles.emptyMsg}>{list.isError || list.isPaused ? 'Could not load this banner.' : list.isLoading ? 'Loading banner…' : 'This banner is not available.'}</p>
       </div>
     );
   }
 
-  const st = BANNER_STATUS[banner.status] || BANNER_STATUS.placed;
+  const st = BANNER_STATUS[banner.status] || { label: 'Condition not recorded', color: 'var(--foreground)', bg: 'var(--muted)' };
+  const tone = banner.status === 'placed' ? 'green' : banner.status === 'needs_maintenance' ? 'violet' : banner.status === 'being_replaced' ? 'red' : banner.status === 'location_only' ? 'blue' : 'neutral';
   const currentStatus = status ?? banner.status;
   const currentArea = areaDraft ?? banner.area ?? '';
 
@@ -90,7 +109,7 @@ export function BannerDetailScreen() {
 
   return (
     <div className={styles.wrap}>
-      <button type="button" className={styles.backBtn} onClick={() => navigate('/dashboard/banners')}>
+      <button type="button" className={styles.backBtn} onClick={() => navigate(backHref)}>
         <ArrowLeft className="size-4" aria-hidden="true" /> Back
       </button>
       <div className={styles.head}>
@@ -98,27 +117,32 @@ export function BannerDetailScreen() {
           <div className={styles.eyebrow}>{banner.area || ''}</div>
           <h1 className={styles.title}>{banner.name}</h1>
         </div>
-        <span className={styles.tag} style={{ background: st.bg, color: st.color }}>
-          {st.label}
+        <span className={`${styles.tag} ${styles.conditionTag}`} data-tone={tone}>
+          <i aria-hidden="true" />{st.label}
         </span>
       </div>
 
-      <div className={styles.card}>
-        {banner.image && (
+      <div className={`${styles.card} ${styles.recordCover}`} data-tone={tone}>
+        <div className={styles.recordSummary}>
+          <p className={styles.eyebrow}>Placement details</p>
+          <strong>{banner.area?.trim() || 'Area not recorded'}</strong>
+          <p className={styles.hint}>{validBannerCoordinates(banner.lat,banner.lng) ? 'Saved map location' : 'No saved map location'}</p>
+          {banner.notes && <p className={styles.notes}>{banner.notes}</p>}
+        </div>
+        {banner.image ? (
           // eslint-disable-next-line @next/next/no-img-element -- a stored data URI / remote photo, not worth next/image's remote-loader config for this
           <img src={banner.image} alt="" className={styles.bannerPhoto} />
-        )}
-        {banner.lat != null && banner.lng != null && (
-          <a className={styles.directionsChip} href={directionsUrl(banner.lat, banner.lng)} target="_blank" rel="noopener noreferrer">
+        ) : <BannerRecordArt />}
+        {validBannerCoordinates(banner.lat,banner.lng) && (
+          <a className={styles.directionsChip} href={directionsUrl(banner.lat!, banner.lng!)} target="_blank" rel="noopener noreferrer">
             <MapPin className="inline size-4" aria-hidden="true" /> Directions
           </a>
         )}
-        {banner.notes && <p className={styles.notes}>{banner.notes}</p>}
       </div>
 
       <BannerInspectionPanel bannerId={banner.id} />
 
-      <div className={styles.sectitle}>Log a status update</div>
+      <h2 className={styles.sectitle}>Log a status update</h2>
       <div className={styles.card}>
         <div className={styles.field}>
           <label className={styles.label}>Area</label>
@@ -166,13 +190,14 @@ export function BannerDetailScreen() {
         </button>
       </div>
 
-      <div className={styles.sectitle}>
+      <h2 className={styles.sectitle}>
         Leads sourced from this banner
-        <span className={styles.cnt}>{sourcedLeads?.length ?? 0}</span>
-      </div>
+        <span className={styles.cnt}>{leadsError || leadsPaused || leadsLoading ? "—" : sourcedLeads?.length ?? 0}</span>
+      </h2>
       {leadsLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!leadsLoading && (sourcedLeads ?? []).length === 0 && <p className={styles.emptyMsg}>No leads sourced from this banner yet</p>}
-      {(sourcedLeads ?? []).length > 0 && (
+      {(leadsError || leadsPaused) && <p role="status" className={styles.emptyMsg}>Linked leads unavailable.</p>}
+      {!leadsError && !leadsPaused && !leadsLoading && (sourcedLeads ?? []).length === 0 && <p className={styles.emptyMsg}>No leads sourced from this banner yet</p>}
+      {!leadsError && !leadsPaused && (sourcedLeads ?? []).length > 0 && (
         <div className={styles.list}>
           {(sourcedLeads ?? []).map((lead) => (
             <button
@@ -194,14 +219,15 @@ export function BannerDetailScreen() {
         </div>
       )}
 
-      <div className={styles.sectitle}>
+      <h2 className={styles.sectitle}>
         History
-        <span className={styles.cnt}>{log?.length ?? 0}</span>
-      </div>
+        <span className={styles.cnt}>{logError || logPaused || logLoading ? "—" : log?.length ?? 0}</span>
+      </h2>
       {logLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {!logLoading && (log ?? []).length === 0 && <p className={styles.emptyMsg}>No history yet</p>}
+      {(logError || logPaused) && <p role="status" className={styles.emptyMsg}>Status history unavailable.</p>}
+      {!logError && !logPaused && !logLoading && (log ?? []).length === 0 && <p className={styles.emptyMsg}>No history yet</p>}
       <div className={styles.list}>
-        {(log ?? []).map((entry) => {
+        {!logError && !logPaused && (log ?? []).map((entry) => {
           const entrySt = BANNER_STATUS[entry.status] || BANNER_STATUS.placed;
           return (
             <div key={entry.id} className={styles.logRow} style={{ borderLeftColor: entrySt.color }}>
@@ -217,7 +243,7 @@ export function BannerDetailScreen() {
                 <div className={styles.photoPreviewRow}>
                   {entry.images.map((src, i) => (
                     // eslint-disable-next-line @next/next/no-img-element -- a stored data URI photo, not worth next/image's remote-loader config
-                    <img key={i} src={src} alt="" className={styles.logPhoto} />
+                    <img key={i} src={src} alt="" loading="lazy" decoding="async" className={styles.logPhoto} />
                   ))}
                 </div>
               )}
@@ -248,7 +274,7 @@ export function BannerDetailScreen() {
                 setDeleting(true);
                 try {
                   await deleteBanner.mutateAsync(banner!.id);
-                  navigate('/dashboard/banners');
+                  navigate(backHref);
                 } catch (e) {
                   setError(friendlyError(e, 'Failed to delete this banner'));
                   setDeleting(false);

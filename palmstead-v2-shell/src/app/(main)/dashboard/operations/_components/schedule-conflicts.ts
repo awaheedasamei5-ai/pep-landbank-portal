@@ -34,8 +34,10 @@ export function findScheduleConflicts<T extends ScheduleConflictItem>(
 	items: T[],
 	input: ScheduleConflictInput,
 ): T[] {
-	const start = input.startTime ? toMinutes(input.startTime) : 0;
-	const end = input.endTime ? toMinutes(input.endTime) : 24 * 60;
+	// A task without times is due that day but reserves no slot.
+	if (!input.startTime || !input.endTime) return [];
+	const start = toMinutes(input.startTime);
+	const end = toMinutes(input.endTime);
 	if (start === null || end === null || start >= end) return [];
 
 	return items
@@ -47,14 +49,13 @@ export function findScheduleConflicts<T extends ScheduleConflictItem>(
 			) {
 				return false;
 			}
-			const itemStart = item.startTime ? toMinutes(item.startTime) : 0;
-			const itemEnd = item.endTime ? toMinutes(item.endTime) : 24 * 60;
-			return (
-				itemStart !== null &&
-				itemEnd !== null &&
-				itemStart < end &&
-				start < itemEnd
-			);
+			// Explicit all-day meetings reserve the day; untimed tasks do not.
+			if (!item.startTime && !item.endTime) return item.kind === "meeting";
+			if (!item.startTime || !item.endTime) return false;
+			const itemStart = toMinutes(item.startTime);
+			const itemEnd = toMinutes(item.endTime);
+			return itemStart !== null && itemEnd !== null && itemStart < itemEnd
+				&& itemStart < end && start < itemEnd;
 		})
 		.sort((a, b) => {
 			const aStart = a.startTime ? (toMinutes(a.startTime) ?? 0) : 0;

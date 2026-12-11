@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SiteVisitRouteLink } from '@/webnext/features/site-visits/components/SiteVisitRouteLink';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { jsPDF } from 'jspdf';
@@ -209,6 +209,7 @@ export function SiteVisitReportsScreen(){
   const profile=useAuthStore((s)=>s.profile);
   const queryClient=useQueryClient();
   const manager=profile?.role==='manager';
+  const activeKey=profile?.active?profile.key:undefined;
   const today=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Accra'});
   const [from,setFrom]=useState(today.slice(0,7)+'-01');
   const [to,setTo]=useState(today);
@@ -248,15 +249,15 @@ export function SiteVisitReportsScreen(){
     window.history.replaceState(window.history.state,'',`${window.location.pathname}?${params.toString()}${window.location.hash}`);
   },[from,to,rangeReady]);
   const valid=!!from&&!!to&&from<=to;
-  const report=useQuery({queryKey:['site-visit-report',profile?.key,manager,from,to,staffKey],queryFn:({signal})=>loadVisits(profile!.key,manager,from,to,staffKey,signal),enabled:!!profile&&valid&&rangeReady,staleTime:60000,retry:false});
+  const report=useQuery({queryKey:['site-visit-report',activeKey,manager,from,to,staffKey],queryFn:({signal})=>loadVisits(profile!.key,manager,from,to,staffKey,signal),enabled:!!activeKey&&valid&&rangeReady,staleTime:60000,retry:false});
   const priorPeriod=useMemo(()=>valid?previousPeriod(from,to):null,[from,to,valid]);
-  const priorReport=useQuery({queryKey:['site-visit-report',profile?.key,manager,priorPeriod?.from,priorPeriod?.to,staffKey],queryFn:({signal})=>loadVisits(profile!.key,manager,priorPeriod!.from,priorPeriod!.to,staffKey,signal),enabled:!!profile&&!!priorPeriod&&compare&&rangeReady,staleTime:60000,retry:false});
+  const priorReport=useQuery({queryKey:['site-visit-report',activeKey,manager,priorPeriod?.from,priorPeriod?.to,staffKey],queryFn:({signal})=>loadVisits(profile!.key,manager,priorPeriod!.from,priorPeriod!.to,staffKey,signal),enabled:!!activeKey&&!!priorPeriod&&compare&&rangeReady,staleTime:60000,retry:false});
   useEffect(()=>{
-    if(!profile?.key)return;
+    if(!activeKey)return;
     const db=requireSupabase();
     let timer:number|undefined;
-    const refresh=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>{void queryClient.invalidateQueries({queryKey:['site-visit-report',profile.key]});},250);};
-    const channel=db.channel(`site-visit-report-${profile.key}`)
+    const refresh=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>{void queryClient.invalidateQueries({queryKey:['site-visit-report',activeKey]});},250);};
+    const channel=db.channel(`site-visit-report-${activeKey}`)
       .on('postgres_changes',{event:'*',schema:'public',table:'site_visits'},refresh)
       .on('postgres_changes',{event:'*',schema:'public',table:'site_visit_experience_invites'},refresh)
       .on('postgres_changes',{event:'*',schema:'public',table:'site_visit_experience_submissions'},refresh)
@@ -266,7 +267,7 @@ export function SiteVisitReportsScreen(){
       .on('postgres_changes',{event:'*',schema:'public',table:'weekly_visit_forms'},refresh)
       .subscribe();
     return ()=>{window.clearTimeout(timer);void db.removeChannel(channel)};
-  },[profile?.key,queryClient]);
+  },[activeKey,queryClient]);
   const visits=report.data?.visits??[];
   const surveyStatusByVisit=useMemo(()=>{
     const result=new Map<string,'Invited'|'Submitted'>();
@@ -382,17 +383,16 @@ export function SiteVisitReportsScreen(){
     }
     return [...byWeek.values()].sort((a,b)=>a.week.localeCompare(b.week));
   },[filtered]);
-  const reportReady=!!report.data&&valid&&!report.isFetching&&!report.isError;
-  const comparisonReady=!compare||!!priorReport.data&&!priorReport.isFetching&&!priorReport.isError;
+  const reportReady=!!activeKey&&rangeReady&&valid&&report.isSuccess&&!report.isFetching;
+  const comparisonReady=!compare||priorReport.isSuccess&&!priorReport.isFetching;
   // Compare source/filter identity again after the on-demand PDF libraries load.
-  const exportIdentity=useMemo(()=>({}),[profile?.key,manager,report.data,reportReady,comparisonReady,priorReport.data,from,to,staffKey,site,source,status,linkFilter,poolFilter,surveyFilter,intentSearch,paymentFilter,compare,pdfSections]);
+  const exportIdentity=useMemo(()=>({}),[activeKey,manager,report.data,reportReady,comparisonReady,priorReport.data,from,to,staffKey,site,source,status,linkFilter,poolFilter,surveyFilter,intentSearch,paymentFilter,compare,pdfSections]);
   const currentExport=useRef<typeof exportIdentity|null>(null);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     currentExport.current=exportIdentity;
-    setPdfReady(false);
-    setPdfError('');
     return ()=>{currentExport.current=null;};
   },[exportIdentity]);
+  useEffect(()=>{setPdfReady(false);setPdfError('');},[exportIdentity]);
 
   const registerLastPage=Math.max(0,Math.ceil(filtered.length/50)-1);
   const shownRegisterPage=Math.min(registerPage,registerLastPage);
@@ -406,8 +406,12 @@ export function SiteVisitReportsScreen(){
     setPdfBusy(true);setPdfError('');setPdfReady(false);
     try{
       const [{jsPDF},{default:autoTable}]=await Promise.all([import('jspdf'),import('jspdf-autotable')]);
-      const activeProfile=useAuthStore.getState().profile;
-      if(currentExport.current!==exportIdentity||activeProfile?.key!==profile.key||activeProfile.role!==profile.role)return;
+      const stillCurrent=()=>{
+        const activeProfile=useAuthStore.getState().profile;
+        return currentExport.current===exportIdentity&&!!activeProfile?.active
+          &&activeProfile.key===profile.key&&activeProfile.role===profile.role;
+      };
+      if(!stillCurrent())return;
       const doc=new jsPDF({compress:true});
       const staffLabel=manager?(report.data.staff.find((s)=>s.agent_key===staffKey)?.name??'All staff'):profile.name;
       let y=pdfBrandedHeader(doc,'Site visits report',from+' to '+to,[staffLabel,'Generated '+new Date().toLocaleString('en-GB',{timeZone:'Africa/Accra'})],null);
@@ -577,6 +581,7 @@ export function SiteVisitReportsScreen(){
       autoTable(doc,{startY:y,margin:{left:14,right:14,bottom:18},head:[['Visit date','Recorded by','Client','Site','Outcome','Ownership','Client survey']],body:filtered.map((v)=>[v.visit_date,agentName(v),v.name,v.site??'—',outcomeLabel(outcome(v)),pipelinePoolLabel(pipelinePool(v)),clientSurveyStatus(v.id)]),theme:'grid',styles:{fontSize:7,cellPadding:2},headStyles:{fillColor:[11,30,61]}});
       }
       pdfReportFooter(doc,'Palmstead');
+      if(!stillCurrent())return;
       await doc.save('Palmstead-site-visits-'+from+'-to-'+to+'.pdf',{returnPromise:true});
       if(currentExport.current===exportIdentity)setPdfReady(true);
     }catch(cause){if(currentExport.current===exportIdentity)setPdfError(cause instanceof Error?cause.message:'Could not create the PDF.')}finally{downloadLock.current=false;setPdfBusy(false)}
@@ -619,7 +624,7 @@ export function SiteVisitReportsScreen(){
     {compare&&priorReport.isFetching&&<p role="status">Loading comparison period…</p>}
     {compare&&priorReport.error&&<div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-destructive">Could not verify comparison. {priorReport.error.message}</p><Button variant="outline" onClick={()=>void priorReport.refetch()}>Retry comparison</Button></div>}
     {pdfError&&<p role="alert" className="text-destructive">{pdfError}</p>}
-    {report.data&&!report.isError&&valid&&<>
+    {activeKey&&report.isSuccess&&report.data&&valid&&<>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[
         ['Visit records',counts.records],['Attended',counts.attended],['Attendance unknown',counts.unconfirmed],
         ['Past visits still unconfirmed',counts.pastUnconfirmed],['Did not attend',counts.noShow],['Cancelled',counts.cancelled],

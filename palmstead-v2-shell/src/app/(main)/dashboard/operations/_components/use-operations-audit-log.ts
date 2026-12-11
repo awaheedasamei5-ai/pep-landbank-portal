@@ -1,15 +1,45 @@
 "use client";
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
+import { useAuthStore } from "@/stores/auth/auth-store";
 
-// Real company-wide audit log -- the reference dashboard's "Audit Log"
-// nav item, grounded in real op_issue_activity rows (patchIssue's own
-// diffing already writes a real row per change -- see issue.service.ts).
-// Separate from use-operations-overview.ts's 8-row "Recent activity"
-// preview: this is the real paginated, filterable full log.
 const PAGE_SIZE = 25;
+const READ_SIZE = 500;
+
+type CountedPage<T> = { data: T[] | null; count: number | null; error: { message: string } | null };
+
+export async function readAuditPages<T>(
+  read: (from: number, to: number) => PromiseLike<CountedPage<T>>,
+  key: (row: T) => string,
+  signal: AbortSignal,
+): Promise<T[]> {
+  const rows: T[] = [];
+  const seen = new Set<string>();
+  let expected: number | undefined;
+  for (;;) {
+    signal.throwIfAborted();
+    const { data, count, error } = await read(rows.length, rows.length + READ_SIZE - 1);
+    if (error) throw error;
+    signal.throwIfAborted();
+    if (count === null || !data || (expected !== undefined && expected !== count)) {
+      throw new Error("The Audit Log changed or could not be verified. Try again.");
+    }
+    expected = count;
+    for (const row of data) {
+      const id = key(row);
+      if (seen.has(id)) throw new Error("The Audit Log changed while loading. Try again.");
+      seen.add(id);
+      rows.push(row);
+    }
+    if (rows.length === expected) return rows;
+    if (!data.length || rows.length > expected) {
+      throw new Error("The Audit Log read was incomplete. Try again.");
+    }
+  }
+}
 
 export interface AuditLogRow {
   id: string;
@@ -40,68 +70,50 @@ export interface AuditLogResult {
   rows: AuditLogRow[];
   total: number;
   pageSize: number;
+  page: number;
   projects: { id: string; name: string; identifier: string }[];
   actors: { key: string; name: string }[];
 }
 
-async function fetchAuditLog(filters: AuditLogFilters): Promise<AuditLogResult> {
+type AuditSnapshot = Pick<AuditLogResult, "rows" | "projects" | "actors">;
+
+async function fetchAuditLog(actorKey: string, signal: AbortSignal): Promise<AuditSnapshot> {
   const sb = requireSupabase();
-  const [projectsRes, profilesRes, issuesRes] = await Promise.all([
-    sb.from("op_projects").select("id,name,identifier"),
-    sb.from("profiles").select("agent_key,name"),
-    sb.from("op_issues").select("id,name,sequence_id,project_id,state_id"),
+  const [projects, profiles, issues, activity] = await Promise.all([
+    readAuditPages((from, to) => sb.from("op_projects").select("id,name,identifier", { count: "exact" })
+      .order("id").range(from, to).abortSignal(signal), row => row.id, signal),
+    readAuditPages((from, to) => sb.from("profiles").select("id,agent_key,name", { count: "exact" })
+      .order("id").range(from, to).abortSignal(signal), row => row.id, signal),
+    readAuditPages((from, to) => sb.from("op_issues").select("id,name,sequence_id,project_id", { count: "exact" })
+      .order("id").range(from, to).abortSignal(signal), row => row.id, signal),
+    readAuditPages((from, to) => {
+      const query = sb.from("op_issue_activity")
+        .select("id,issue_id,actor_key,verb,field,old_value,new_value,comment,created_at", { count: "exact" })
+        .order("created_at", { ascending: false }).order("id", { ascending: false })
+        .range(from, to).abortSignal(signal);
+      return actorKey === "all" ? query : query.eq("actor_key", actorKey);
+    }, row => row.id, signal),
   ]);
-  if (projectsRes.error) throw projectsRes.error;
-  if (profilesRes.error) throw profilesRes.error;
-  if (issuesRes.error) throw issuesRes.error;
-
-  const projects = (projectsRes.data ?? []) as { id: string; name: string; identifier: string }[];
-  const profiles = (profilesRes.data ?? []) as { agent_key: string; name: string }[];
-  const issues = (issuesRes.data ?? []) as { id: string; name: string; sequence_id: number; project_id: string; state_id: string | null }[];
-
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const profileMap = new Map(profiles.map((p) => [p.agent_key, p.name]));
   const issueMap = new Map(issues.map((i) => [i.id, i]));
 
-  // Real server-side filtering where it's cheap (actor), real
-  // project/search filtering client-side since it needs the issue join
-  // op_issue_activity itself doesn't carry -- the real table is small
-  // enough (company-wide activity on one workspace) that this stays
-  // correct and fast without a bespoke SQL view.
-  let query = sb
-    .from("op_issue_activity")
-    .select("id,issue_id,actor_key,verb,field,old_value,new_value,comment,created_at")
-    .order("created_at", { ascending: false });
-  if (filters.actorKey !== "all") query = query.eq("actor_key", filters.actorKey);
-
-  const { data, error } = await query;
-  if (error) throw error;
-
-  type Raw = {
-    id: string;
-    issue_id: string;
-    actor_key: string;
-    verb: string;
-    field: string | null;
-    old_value: string | null;
-    new_value: string | null;
-    comment: string | null;
-    created_at: string;
-  };
-
-  // State-id-valued fields (field==="state") resolve through op_states so
-  // the log never shows a raw UUID -- same real bug class already fixed
-  // in issue-detail-screen.tsx and the Command Center's activity feed.
   const stateIds = new Set<string>();
-  for (const r of (data ?? []) as Raw[]) {
+  for (const r of activity) {
     if (r.field === "state" && r.new_value) stateIds.add(r.new_value);
     if (r.field === "state" && r.old_value) stateIds.add(r.old_value);
   }
-  const statesRes = stateIds.size > 0 ? await sb.from("op_states").select("id,name").in("id", [...stateIds]) : { data: [], error: null };
-  if (statesRes.error) throw statesRes.error;
-  const stateNameMap = new Map(((statesRes.data ?? []) as { id: string; name: string }[]).map((s) => [s.id, s.name]));
+  const ids = [...stateIds];
+  const stateNameMap = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    const states = await readAuditPages((from, to) =>
+      sb.from("op_states").select("id,name", { count: "exact" }).in("id", batch)
+        .order("id").range(from, to).abortSignal(signal), row => row.id, signal);
+    for (const state of states) stateNameMap.set(state.id, state.name);
+  }
 
-  let rows: AuditLogRow[] = ((data ?? []) as Raw[]).map((r) => {
+  const rows: AuditLogRow[] = activity.map((r) => {
     const issue = issueMap.get(r.issue_id);
     const project = issue ? projectMap.get(issue.project_id) : undefined;
     const resolve = (v: string | null) => (r.field === "state" && v ? (stateNameMap.get(v) ?? v) : v);
@@ -124,32 +136,35 @@ async function fetchAuditLog(filters: AuditLogFilters): Promise<AuditLogResult> 
     };
   });
 
-  if (filters.projectId !== "all") rows = rows.filter((r) => r.projectId === filters.projectId);
-  if (filters.search.trim()) {
-    const q = filters.search.trim().toLowerCase();
-    rows = rows.filter((r) =>
-      `${r.actorName} ${r.issueName} ${r.projectIdentifier} ${r.field ?? ""} ${r.newValue ?? ""} ${r.comment ?? ""}`
-        .toLowerCase()
-        .includes(q),
-    );
-  }
-
-  const total = rows.length;
-  const start = filters.page * PAGE_SIZE;
-  const pageRows = rows.slice(start, start + PAGE_SIZE);
-
   return {
-    rows: pageRows,
-    total,
-    pageSize: PAGE_SIZE,
-    projects: projects.map((p) => ({ id: p.id, name: p.name, identifier: p.identifier })),
-    actors: profiles.map((p) => ({ key: p.agent_key, name: p.name })),
+    rows,
+    projects,
+    actors: profiles.flatMap((p) => p.agent_key ? [{ key: p.agent_key, name: p.name }] : []),
   };
 }
 
-export function useOperationsAuditLog(filters: AuditLogFilters) {
-  return useQuery({
-    queryKey: ["operationsAuditLog", filters.projectId, filters.actorKey, filters.search, filters.page],
-    queryFn: () => fetchAuditLog(filters),
+export function paginateAuditLog(snapshot: AuditSnapshot, filters: Pick<AuditLogFilters, "projectId" | "search" | "page">): AuditLogResult {
+  const needle = filters.search.trim().toLowerCase();
+  const rows = snapshot.rows.filter((row) => (
+    (filters.projectId === "all" || row.projectId === filters.projectId) &&
+    (!needle || `${row.actorName} ${row.issueName} ${row.projectIdentifier} ${row.field ?? ""} ${row.newValue ?? ""} ${row.comment ?? ""}`
+      .toLowerCase().includes(needle))
+  ));
+  const total = rows.length;
+  const page = Math.min(Math.max(0, filters.page), Math.max(0, Math.ceil(total / PAGE_SIZE) - 1));
+  return { ...snapshot, rows: rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), total, pageSize: PAGE_SIZE, page };
+}
+
+export function useOperationsAuditLog({ actorKey, projectId, search, page }: AuditLogFilters) {
+  const profile = useAuthStore((state) => state.profile);
+  const enabled = Boolean(profile?.active && profile.key);
+  const query = useQuery({
+    queryKey: ["operationsAuditLog", "snapshot", profile?.key, profile?.role, actorKey],
+    queryFn: ({ signal }) => fetchAuditLog(actorKey, signal),
+    enabled,
   });
+  const data = useMemo(() => (
+    enabled && query.isSuccess && query.data ? paginateAuditLog(query.data, { projectId, search, page }) : undefined
+  ), [enabled, query.isSuccess, query.data, projectId, search, page]);
+  return { data, isLoading: query.isLoading, isError: query.isError, isFetching: query.isFetching, refetch: query.refetch };
 }

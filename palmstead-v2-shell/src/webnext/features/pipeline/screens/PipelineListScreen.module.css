@@ -345,3 +345,8 @@
 .archivedLink:hover { color: var(--c-accent); }
 
 .overdueChip { color: var(--c-danger); font-weight: 700; }
+
+/* Both controls share one center line instead of aligning their text/SVG baselines. */
+.rowActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.rowActions .editIconBtn { display: grid; flex: none; place-items: center; padding: 0; }
+.rowActions .editIconBtn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

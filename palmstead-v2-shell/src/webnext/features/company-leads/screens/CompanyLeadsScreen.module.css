@@ -1,11 +1,5 @@
-/* Byte-identical to PipelineListScreen.module.css's own layout classes
-   (head/search/KPI/stage-tabs/filter-panel/bulk-bar/table/card-list) --
-   the user's explicit correction: "let the view and ui everything should
-   look like the my pipeline app, the only distinction is the app name
-   and also the fact that it only houses company leads." Only the
-   handful of classes below the "Company Leads-specific" marker (the
-   per-lead assign-to-agent / source flow, a real functional difference
-   this screen alone needs) don't exist in Pipeline's own file. */
+/* Company Leads register and its company-only assignment panel.
+   Dashboard cards and mobile lead rows share the Pipeline components. */
 .wrap { padding: 20px 16px 90px; }
 
 .wrapHiddenMobile { display: none; }
@@ -29,32 +23,10 @@
 .emptyMsg { color: var(--c-muted); font-size: 13.5px; }
 
 .head > :first-child { min-width: 0; }
-.headActions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-@media (width < 1100px) {
-  .head { align-items: stretch; flex-direction: column; }
-  .headActions { width: 100%; }
-  .headActions button { min-height: 44px; }
-  .headActions .iconBtn { min-width: 44px; }
-}
-
-.iconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--c-line);
-  background: var(--c-card);
-  color: var(--c-text);
-  font-size: 15px;
-  cursor: pointer;
-  box-shadow: var(--shadow);
-}
-.iconBtn:disabled { opacity: .6; cursor: default; }
 
 .addBtn {
   display: inline-flex;
+  min-height: 44px;
   align-items: center;
   gap: 6px;
   background: var(--c-accent);
@@ -67,6 +39,9 @@
   cursor: pointer;
   white-space: nowrap;
 }
+
+.addBtn:disabled { opacity: .6; cursor: default; }
+.addBtn:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 
 .stageTabsRow { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stageTabs {
@@ -117,12 +92,13 @@
   margin-bottom: 14px;
   box-shadow: var(--shadow);
 }
-.filterGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.filterGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (width >= 640px) {
-  .filterGrid { grid-template-columns: repeat(4, 1fr); }
+  .filterGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .filterField { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 700; color: var(--c-muted); }
 .filterField select, .filterField input {
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--c-line);
@@ -172,15 +148,17 @@
 .clientOpen:hover { color: var(--c-accent); text-decoration: underline; }
 .clientOpen:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
 .tdMono { font-family: var(--font-mono); }
-.tdOverdue { color: var(--c-danger); font-weight: 700; }
 .expandedTd { white-space: normal; background: var(--c-paper); }
 
+.rowActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .editIconBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border-radius: 8px;
   border: 1px solid var(--c-line);
   background: var(--c-paper);
@@ -188,7 +166,10 @@
   cursor: pointer;
   font-size: 12px;
 }
-.editIconBtn:hover { background: var(--c-accent-soft); color: var(--c-accent); }
+.editIconBtn:not(:disabled):hover { background: var(--c-accent-soft); color: var(--c-accent); }
+.editIconBtn:disabled { opacity: .6; cursor: default; }
+.editIconBtn:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.quoteGlyph { display: grid; place-items: center; width: 14px; height: 14px; font: 600 14px/1 system-ui, sans-serif; }
 
 .cardList { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
 @media (width >= 900px) {

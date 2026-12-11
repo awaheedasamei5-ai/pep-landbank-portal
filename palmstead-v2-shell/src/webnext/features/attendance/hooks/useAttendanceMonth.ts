@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo } from 'react';
+import { requireSupabase } from '@/lib/supabase.client';
 import { useQuery } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadSiteVisitAttendanceLeave } from '../lib/loadSiteVisitAttendanceLeave';
 import { accraDay, classifyAttendanceDay } from '../lib/siteVisitAttendanceLeave';
 import { isConfiguredWorkday } from '../lib/attendanceGeo';
-import type { AttendancePolicy, AttendanceRecord, LeaveRequest } from '../../../types/domain';
+import type { AttendancePolicy, AttendanceRecord } from '../../../types/domain';
 
 function monthKeyOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -18,6 +19,7 @@ export type DayCell = {
   dayOfMonth: number;
   isFuture: boolean;
   isWorkday: boolean;
+  isCompanyClosure: boolean;
   isOnLeave: boolean;
   isOnSiteVisitLeave: boolean;
   record: AttendanceRecord | null;
@@ -29,7 +31,7 @@ export type DayCell = {
 // future, on-leave, has a record) is not. Reused by both the calendar
 // heatmap and the month KPI counts so the two never disagree with each
 // other about what counts as "absent".
-function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>): DayCell[] {
+function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>, closureDates: Set<string>): DayCell[] {
   const cells: DayCell[] = [];
   const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const byDate = new Map(records.map((r) => [r.workDate, r]));
@@ -41,7 +43,8 @@ function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy
       date: iso,
       dayOfMonth: d,
       isFuture,
-      isWorkday: isConfiguredWorkday(date, policy),
+      isWorkday: isConfiguredWorkday(date, policy) && !closureDates.has(iso),
+      isCompanyClosure: closureDates.has(iso),
       isOnLeave: leaveDates.has(iso) || siteVisitLeaveDates.has(iso),
       isOnSiteVisitLeave: siteVisitLeaveDates.has(iso),
       record: byDate.get(iso) ?? null,
@@ -84,13 +87,58 @@ export function useAttendanceMonth(monthOffset = 0) {
     queryFn: () => getDataSource(demoMode).attendance.history(staffKey, daysBack),
   });
 
-  const regularLeave = useQuery({
-    queryKey: ['leaveRequestsMine', staffKey],
+  const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+  const closuresRead = useQuery({
+    queryKey: ['leaveHolidays', 'attendance', monthKey, demoMode],
     enabled: !!staffKey,
-    queryFn: () => getDataSource(demoMode).leaveRequests.list(),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const from = `${monthKey}-01`;
+      const to = `${monthKey}-${lastDay}`;
+      if (demoMode) {
+        const rows = await getDataSource(true).leaveHolidays.list();
+        return rows.map((row) => row.holidayDate).filter((date) => date >= from && date <= to);
+      }
+      const { data, count, error } = await requireSupabase().from('leave_holidays')
+        .select('holiday_date', { count: 'exact' }).gte('holiday_date', from)
+        .lte('holiday_date', to).limit(31).abortSignal(signal);
+      if (error || !Array.isArray(data) || count !== data.length ||
+        data.some((row) => !/^\d{4}-\d{2}-\d{2}$/.test(row.holiday_date) || row.holiday_date < from || row.holiday_date > to)) {
+        throw new Error('Company closures could not be verified.');
+      }
+      return data.map((row) => row.holiday_date);
+    },
+  });
+  const regularLeave = useQuery({
+    queryKey: ['leaveRequests', staffKey, 'attendance-approved-dates', monthKey, demoMode],
+    enabled: !!staffKey,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      const days = Array.from({ length: lastDay }, (_, index) =>
+        `${monthKey}-${String(index + 1).padStart(2, '0')}`);
+      const inMonth = new Set(days);
+      if (demoMode) {
+        const rows = await getDataSource(true).leaveRequests.list();
+        return rows.filter((r) => r.agentKey === staffKey && r.status === 'approved')
+          .flatMap((r) => r.dates.filter((day) => inMonth.has(day)));
+      }
+      const { data, count, error } = await requireSupabase().from('leave_requests')
+        .select('dates', { count: 'exact' }).eq('agent_key', staffKey)
+        .eq('status', 'approved').eq('year', Number(monthKey.slice(0, 4))).limit(500).abortSignal(signal);
+      if (error || !Array.isArray(data) || count !== data.length)
+        throw new Error('Approved leave could not be verified.');
+      const dates = new Set<string>();
+      for (const row of data) {
+        if (!Array.isArray(row.dates) || !row.dates.length || !row.dates.every((day) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)))
+          throw new Error('Approved leave dates could not be verified.');
+        for (const day of row.dates) if (inMonth.has(day)) dates.add(day);
+      }
+      return [...dates];
+    },
   });
 
-  const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const siteVisitLeave = useQuery({
     staleTime: 0,
     retry: false,
@@ -98,30 +146,25 @@ export function useAttendanceMonth(monthOffset = 0) {
     enabled: !!staffKey && !demoMode,
     queryFn: () => loadSiteVisitAttendanceLeave(`${monthKey}-01`, `${monthKey}-${lastDay}`, staffKey),
   });
-  const { data: leaveRequests } = regularLeave;
+  const { data: approvedDates } = regularLeave;
   const { data: records } = recordsRead;
   const { data: policy } = policyRead;
-  const isMonthLoading = recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && (siteVisitLeave.isPending || siteVisitLeave.isFetching));
-  const monthHasError = recordsRead.isError || policyRead.isError || regularLeave.isError || (!demoMode && siteVisitLeave.isError);
+  const isMonthLoading = closuresRead.isPending || recordsRead.isPending || policyRead.isPending || regularLeave.isPending || (!demoMode && (siteVisitLeave.isPending || siteVisitLeave.isFetching));
+  const monthHasError = closuresRead.isError || closuresRead.isPaused || recordsRead.isError || policyRead.isError || regularLeave.isError || (!demoMode && siteVisitLeave.isError);
   const retryMonth = () => {
-    void Promise.all([recordsRead.refetch(),policyRead.refetch(),regularLeave.refetch(),...(demoMode ? [] : [siteVisitLeave.refetch()])]);
+    void Promise.all([closuresRead.refetch(),recordsRead.refetch(),policyRead.refetch(),regularLeave.refetch(),...(demoMode ? [] : [siteVisitLeave.refetch()])]);
   };
   const siteVisitLeaveDates = useMemo(() => new Set((!demoMode ? siteVisitLeave.data ?? [] : []).map((day) => day.leave_date)), [demoMode,siteVisitLeave.data]);
 
-  const leaveDates = useMemo(() => {
-    const set = new Set<string>();
-    (leaveRequests ?? [])
-      .filter((r: LeaveRequest) => r.agentKey === staffKey && (r.status === 'approved' || r.status === 'pending'))
-      .forEach((r: LeaveRequest) => r.dates.forEach((d) => set.add(d)));
-    return set;
-  }, [leaveRequests, staffKey]);
+  const leaveDates = useMemo(() => new Set(approvedDates ?? []), [approvedDates]);
 
   const monthRecords = useMemo(() => {
     const monthPrefix = monthKey;
     return (records ?? []).filter((r) => r.workDate.startsWith(monthPrefix));
   }, [records, monthKey]);
 
-  const cells = useMemo(() => buildMonthCells(monthStart, today, policy ?? null, monthRecords, leaveDates, siteVisitLeaveDates), [monthStart, today, policy, monthRecords, leaveDates, siteVisitLeaveDates]);
+  const closureDates = useMemo(() => new Set(closuresRead.data ?? []), [closuresRead.data]);
+  const cells = useMemo(() => buildMonthCells(monthStart, today, policy ?? null, monthRecords, leaveDates, siteVisitLeaveDates, closureDates), [monthStart, today, policy, monthRecords, leaveDates, siteVisitLeaveDates, closureDates]);
 
   const stats = useMemo(() => {
     const past = cells.filter((c) => !c.isFuture);

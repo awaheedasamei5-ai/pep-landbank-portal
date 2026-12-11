@@ -39,13 +39,13 @@ function yearRange(key: string): PeriodRange {
   return { from: `${key}-01-01`, to: `${key}-12-31` };
 }
 
-export function usePeriodFilter() {
-  const [mode, setMode] = useState<PeriodMode>('month');
+export function usePeriodFilter(initialRange?: PeriodRange) {
+  const [mode, setMode] = useState<PeriodMode>(initialRange ? 'custom' : 'month');
   const [monthKey, setMonthKey] = useState(currentMonthKey());
   const [dayKey, setDayKey] = useState(todayIso());
   const [yearKey, setYearKey] = useState(currentYearKey());
-  const [customFrom, setCustomFrom] = useState(currentMonthKey() + '-01');
-  const [customTo, setCustomTo] = useState(todayIso());
+  const [customFrom, setCustomFrom] = useState(initialRange?.from ?? currentMonthKey() + '-01');
+  const [customTo, setCustomTo] = useState(initialRange?.to ?? todayIso());
 
   const range: PeriodRange | null =
     mode === 'all' ? null : mode === 'month' ? monthRange(monthKey) : mode === 'day' ? { from: dayKey, to: dayKey } : mode === 'year' ? yearRange(yearKey) : { from: customFrom, to: customTo };

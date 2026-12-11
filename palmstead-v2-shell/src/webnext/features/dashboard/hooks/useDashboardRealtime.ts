@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { invalidatePaymentEvidence, invalidatePaymentLinkedPipeline } from '../../payments/lib/invalidatePaymentViews';
+import { invalidateClientPaymentHistory, invalidatePaymentEvidence, invalidatePaymentLinkedPipeline, isUnpostedPaymentChange, paymentChangeLead } from '../../payments/lib/invalidatePaymentViews';
 
 // Genuine cross-device/cross-tab live sync for every dashboard number
 // this app shows -- mounted once at the app-shell level (same reasoning
@@ -67,10 +67,17 @@ export function useDashboardRealtime() {
       // everywhere else.
       queryClient.invalidateQueries({ queryKey: ['leadBannerCounts'] });
     };
-    const invalidatePaymentChange = () => {
+    const invalidatePaymentChange = (change?: Parameters<typeof paymentChangeLead>[0]) => {
+      const leadId = paymentChangeLead(change);
+      void queryClient.invalidateQueries({ queryKey: ['finance-payments'] });
+      if (leadId && isUnpostedPaymentChange(change)) {
+        void invalidateClientPaymentHistory(queryClient, leadId);
+        void queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+        void queryClient.invalidateQueries({ queryKey: ['report-payments'] });
+        return;
+      }
       invalidatePipeline();
       void invalidatePaymentEvidence(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['finance-payments'] });
     };
     const invalidateLeave = () => {
       queryClient.invalidateQueries({ queryKey: ['leaveRequests'] });
@@ -304,6 +311,9 @@ export function useDashboardRealtime() {
     const invalidateNoticeBoard = () => {
       queryClient.invalidateQueries({ queryKey: ['noticeBoard'] });
     };
+    const invalidateNoticeModeration = () => {
+      queryClient.invalidateQueries({ queryKey: ['noticeBoardModeration'] });
+    };
     const invalidatePolls = () => {
       queryClient.invalidateQueries({ queryKey: ['polls'] });
     };
@@ -337,9 +347,6 @@ export function useDashboardRealtime() {
     // useAttendanceComparison/useAttendanceManagement, all keyed ['attendancePolicy'])
     // but was never wired here. attendance_reviews has zero real call sites
     // anywhere in the app (checked) -- left unwired, nothing to invalidate.
-    // notice_board_reports is read inline by useNoticeBoard() under the
-    // existing ['noticeBoard'] key, so it reuses invalidateNoticeBoard rather
-    // than needing its own invalidate function.
     const invalidateAttendancePolicy = () => {
       queryClient.invalidateQueries({ queryKey: ['attendancePolicy'] });
     };
@@ -349,7 +356,8 @@ export function useDashboardRealtime() {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items' }, invalidateTodos)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, invalidatePipeline)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePaymentChange);
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePaymentChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notice_board_reports' }, invalidateNoticeModeration);
     } else {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items', filter: `owner_key=eq.${myKey}` }, invalidateTodos)
@@ -418,7 +426,6 @@ export function useDashboardRealtime() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_request_logs' }, invalidateLeaveRequestLogs)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'office_locations' }, invalidateOfficeLocations)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_policy' }, invalidateAttendancePolicy)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notice_board_reports' }, invalidateNoticeBoard)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, invalidateNotes);
     let subscribedBefore = false;
     channel.subscribe((status) => {

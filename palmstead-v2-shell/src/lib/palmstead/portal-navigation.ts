@@ -14,6 +14,8 @@ export const portalRoutePatterns = [
   "/dashboard/banners/[id]",
   "/dashboard/chat",
   "/dashboard/clients",
+  "/dashboard/clients/analytics",
+  "/dashboard/clients/calls",
   "/dashboard/clients/[key]",
   "/dashboard/company-leads",
   "/dashboard/company-leads/[id]",
@@ -70,6 +72,10 @@ export const portalRoutePatterns = [
   "/dashboard/site-visits/experience",
   "/dashboard/site-visits/new",
   "/dashboard/staff-hub",
+  "/dashboard/staff-hub/access",
+  "/dashboard/staff-hub/team",
+  "/dashboard/staff-hub/handover",
+  "/dashboard/staff-workspace",
 ] as const;
 
 const appNames: Record<string, string> = {
@@ -85,6 +91,7 @@ const appNames: Record<string, string> = {
   "company-leads": "Company leads",
   directory: "Directory",
   "staff-hub": "Staff Hub",
+  "staff-workspace": "Staff Commons",
   operations: "Operations",
   memorandum: "Memorandum",
   attendance: "Attendance",
@@ -94,7 +101,7 @@ const appNames: Record<string, string> = {
   notes: "Notes",
   banners: "Banner tracking",
   "site-visit-authorization": "Site visit authorization",
-  announcements: "Announcements",
+  announcements: "Company News",
   chat: "Chat",
 };
 const home = "/dashboard/default";
@@ -166,6 +173,8 @@ export function matchPortalRoute(pathname: string): string | null {
 
 export function portalRoleAllows(pathname: string, role?: PortalRole) {
   const restricted = [
+    "/dashboard/staff-hub",
+    "/dashboard/clients",
     "/dashboard/leave/management",
     "/dashboard/attendance/management",
     "/dashboard/operations/settings/data",

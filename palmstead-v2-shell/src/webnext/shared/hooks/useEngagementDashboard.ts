@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { ActivityLogEntry, Lead, Payment, SiteVisit } from "../../types/domain";
 import { getOpenFollowUps, type OpenFollowUp } from "../lib/callActivityLogic";
+import { isCallActivity } from "../lib/callTiming";
 import {
   activeDaysCount,
   avgPerActiveDay,
@@ -51,22 +52,25 @@ export type EngagementDrillDownKey =
 // staff member's own leads, every company lead, every lead company-wide
 // for a manager) by what it passes in here -- this hook holds no
 // data-fetching or RLS assumptions of its own.
-export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry[], visits: SiteVisit[], payments: Payment[]) {
-  const [filter, setFilter] = useState<PeriodFilter>(defaultPeriodFilter());
+export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry[], visits: SiteVisit[], payments: Payment[], reportingPeriod?: PeriodFilter) {
+  const [localFilter, setFilter] = useState<PeriodFilter>(defaultPeriodFilter);
+  const filter = reportingPeriod ?? localFilter;
 
+  // Use the same recorded-call rule as Call Log; reminders still use all contact activity.
+  const callEntries = useMemo(() => activity.filter(isCallActivity), [activity]);
   const metrics = useMemo(() => {
     const leadIds = new Set(leads.map((l) => l.id));
     const allVisits = visits.filter((v) => v.leadId && leadIds.has(v.leadId));
     const allPayments = payments.filter((p) => p.leadId && leadIds.has(p.leadId) && (p.status ?? "approved") === "approved");
 
     const range = periodToRange(filter);
-    const callsInPeriod = activity.filter((e) => inRange(e.createdAt, range));
+    const callsInPeriod = callEntries.filter((e) => inRange(e.createdAt, range));
     const callDates = callsInPeriod.map((e) => e.createdAt);
     const callDays = activeDaysCount(callDates);
     const visitsInPeriod = allVisits.filter((v) => v.attended === true && inRange(v.visitDate, range));
     const cashInPeriod = allPayments.filter((p) => inRange(p.date, range)).reduce((s, p) => s + p.amount, 0);
 
-    const visitedLeadIds = new Set(allVisits.filter((v) => v.attended === true).map((v) => v.leadId as string));
+    const visitedLeadIds = new Set((reportingPeriod ? visitsInPeriod : allVisits.filter((v) => v.attended === true)).map((v) => v.leadId as string));
     const purchased = leads.filter((l) => l.grandTotal > 0 && l.amtPaid >= l.grandTotal);
     const boughtCount = purchased.length;
     const notBoughtCount = leads.length - boughtCount;
@@ -76,11 +80,11 @@ export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry
 
     const openFollowUps = getOpenFollowUps(activity);
     const todayIso = today();
-    const followUpsDueList = openFollowUps.filter((f) => f.follow <= todayIso);
+    const followUpsDueList = openFollowUps.filter((f) => f.follow <= todayIso && (!reportingPeriod || inRange(f.follow, range)));
 
     const dayChart = filter.month === "all" ? bucketByMonthOfYear(filterDatesInRange(callDates, range), filter.year) : bucketByDayOfMonth(callDates, filter.year, filter.month);
     const monthChart = bucketByMonthOfYear(
-      activity.map((e) => e.createdAt),
+      callEntries.map((e) => e.createdAt),
       filter.year,
     );
 
@@ -124,9 +128,9 @@ export function useEngagementDashboard(leads: Lead[], activity: ActivityLogEntry
       },
       drilldown,
     };
-  }, [leads, activity, visits, payments, filter]);
+  }, [leads, activity, callEntries, visits, payments, filter, reportingPeriod]);
 
-  return { filter, setFilter, metrics: metrics.metrics, drilldown: metrics.drilldown, activityDates: activity.map((e) => e.createdAt) };
+  return { filter, setFilter, metrics: metrics.metrics, drilldown: metrics.drilldown, activityDates: activity.map((e) => e.createdAt), callDates: callEntries.map((e) => e.createdAt) };
 }
 
 export type EngagementDashboardMetrics = ReturnType<typeof useEngagementDashboard>["metrics"];

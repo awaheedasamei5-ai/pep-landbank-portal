@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 
-import { ghs } from "../../../shared/lib/format";
+import { receiptMoney as ghs } from "./receiptMoney";
 import { pdfGeneratedStamp } from "../../../shared/lib/pdfReport";
 import { pdfStampSignature } from "../../../shared/lib/pdfSignature";
 import type { Config, Lead, Payment } from "../../../types/domain";

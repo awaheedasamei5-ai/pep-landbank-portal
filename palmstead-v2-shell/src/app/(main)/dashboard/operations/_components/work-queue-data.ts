@@ -17,12 +17,14 @@ type PageReader<T> = (
   to: number,
 ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 
+type ScopedPageReader<T> = (keys: string[], from: number, to: number) => ReturnType<PageReader<T>>;
+
 export type WorkQueueSources = {
   issues: PageReader<IssueRow>;
   states: PageReader<StateRow>;
   projects: PageReader<ProjectRow>;
-  assignments: PageReader<AssignmentRow>;
-  profiles: PageReader<ProfileRow>;
+  assignments: ScopedPageReader<AssignmentRow>;
+  profiles: ScopedPageReader<ProfileRow>;
 };
 
 export type WorkQueueIssue = {
@@ -40,6 +42,8 @@ export type WorkQueueIssue = {
 };
 
 const PAGE_SIZE = 1_000;
+const KEYS_PER_BATCH = 100;
+const PARALLEL_BATCHES = 4;
 const RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 
 async function allPages<T>(read: PageReader<T>): Promise<T[]> {
@@ -53,17 +57,40 @@ async function allPages<T>(read: PageReader<T>): Promise<T[]> {
   }
 }
 
-export async function readWorkQueue(sources: WorkQueueSources): Promise<WorkQueueIssue[]> {
-  const [issues, states, projects, assignments, profiles] = await Promise.all([
+async function readScoped<T>(keys: string[], read: ScopedPageReader<T>, signal?: AbortSignal): Promise<T[]> {
+  const groups: string[][] = [];
+  for (let i = 0; i < keys.length; i += KEYS_PER_BATCH) groups.push(keys.slice(i, i + KEYS_PER_BATCH));
+  const rows: T[] = [];
+  for (let i = 0; i < groups.length; i += PARALLEL_BATCHES) {
+    signal?.throwIfAborted();
+    const pages = await Promise.all(groups.slice(i, i + PARALLEL_BATCHES).map((group) =>
+      allPages((from, to) => {
+        signal?.throwIfAborted();
+        return read(group, from, to);
+      }),
+    ));
+    for (const page of pages) rows.push(...page);
+  }
+  return rows;
+}
+
+export async function readWorkQueue(sources: WorkQueueSources, signal?: AbortSignal): Promise<WorkQueueIssue[]> {
+  const [issues, states, projects] = await Promise.all([
     allPages(sources.issues),
     allPages(sources.states),
     allPages(sources.projects),
-    allPages(sources.assignments),
-    allPages(sources.profiles),
   ]);
+  signal?.throwIfAborted();
 
   const stateById = new Map(states.map((state) => [state.id, state]));
   const projectById = new Map(projects.map((project) => [project.id, project.identifier]));
+  const openIssues = issues.filter((issue) => {
+    const state = issue.state_id ? stateById.get(issue.state_id) : undefined;
+    // Keep null/missing or RLS-hidden state visible as unstarted, as before.
+    return state?.group !== "completed" && state?.group !== "cancelled";
+  });
+  const assignments = await readScoped([...new Set(openIssues.map((issue) => issue.id))], sources.assignments, signal);
+  const profiles = await readScoped([...new Set(assignments.map((row) => row.assignee_key))], sources.profiles, signal);
   const nameByKey = new Map(profiles.map((profile) => [profile.agent_key, profile.name]));
   const assigneesByIssue = new Map<string, string[]>();
   for (const row of assignments) {
@@ -74,11 +101,8 @@ export async function readWorkQueue(sources: WorkQueueSources): Promise<WorkQueu
   }
 
   const open: WorkQueueIssue[] = [];
-  for (const issue of issues) {
+  for (const issue of openIssues) {
     const state = issue.state_id ? stateById.get(issue.state_id) : undefined;
-    // Keep null/missing or RLS-hidden state visible as unstarted, just as Overview's queue did.
-    if (state?.group === "completed" || state?.group === "cancelled") continue;
-
     open.push({
       id: issue.id,
       name: issue.name,
@@ -105,10 +129,12 @@ export async function readWorkQueue(sources: WorkQueueSources): Promise<WorkQueu
   });
 }
 
-export function filterWorkQueue(
-  issues: WorkQueueIssue[],
+type SearchableQueueIssue = Pick<WorkQueueIssue, "projectId" | "stateGroup" | "priority" | "projectIdentifier" | "sequence_id" | "name" | "assignees">;
+
+export function filterWorkQueue<T extends SearchableQueueIssue>(
+  issues: T[],
   { query, project, status, priority }: { query: string; project: string; status: string; priority: string },
-): WorkQueueIssue[] {
+): T[] {
   const needle = query.trim().toLowerCase();
   return issues.filter((issue) => {
     if (project !== "all" && issue.projectId !== project) return false;
@@ -118,4 +144,15 @@ export function filterWorkQueue(
       .toLowerCase()
       .includes(needle);
   });
+}
+
+const DISPLAY_PAGE_SIZE = 25;
+
+export function paginateWorkQueue<T>(issues: T[], requestedPage: number) {
+  const total = issues.length;
+  const pageCount = Math.max(1, Math.ceil(total / DISPLAY_PAGE_SIZE));
+  const page = Math.min(Math.max(0, requestedPage), pageCount - 1);
+  const offset = page * DISPLAY_PAGE_SIZE;
+  const end = Math.min(offset + DISPLAY_PAGE_SIZE, total);
+  return { page, pageCount, start: total ? offset + 1 : 0, end, rows: issues.slice(offset, end) };
 }

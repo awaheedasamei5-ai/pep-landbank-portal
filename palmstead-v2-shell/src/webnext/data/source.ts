@@ -6,6 +6,7 @@ import { agentPoints } from "../features/manager/lib/leaderboardLogic";
 import { computeGrandTotal, deriveStageFromPayment, STAGES } from "../features/pipeline/lib/pipelineLogic";
 import { monthKey, shiftMonth, today } from "../shared/lib/format";
 import { friendlyErrorObj, friendlyFunctionsInvokeError } from "../shared/lib/friendlyError";
+import { readCompleteRows } from "../shared/lib/scopedEngagementRead";
 import { isPaymentPlan } from "../types/domain";
 import type {
   AchievementDef,
@@ -1009,7 +1010,8 @@ export interface DataSource {
   leaveRequests: {
     reminderHealth(): Promise<LeaveReminderHealth>;
     retryFailedReminder(id: string): Promise<void>;
-    list(): Promise<LeaveRequest[]>;
+    list(signal?: AbortSignal): Promise<LeaveRequest[]>;
+    get(id: string, signal?: AbortSignal): Promise<LeaveRequest | null>;
     conflictDates(startDate: string, endDate: string, excludeRequestId?: string): Promise<string[]>;
     // Single-agent, date-only yes/no check (Phase 6, C2.7) -- same real
     // SECURITY DEFINER pattern as conflictDates above, so any canAllocate
@@ -3695,13 +3697,23 @@ function createLiveDataSource(): DataSource {
         const { error } = await requireClient().rpc("retry_failed_leave_sms", { p_message_id: id });
         if (error) throw error;
       },
-      async list() {
-        const { data, error } = await requireClient()
-          .from("leave_requests")
-          .select("*")
-          .order("created_at", { ascending: false });
+      async list(signal) {
+        const client = requireClient();
+        const rows = await readCompleteRows(async (offset, limit) => {
+          const query = client.from("leave_requests").select("*", { count: "exact" })
+            .order("created_at", { ascending: false }).order("id").range(offset, offset + limit - 1);
+          const { data, count, error } = await (signal ? query.abortSignal(signal) : query);
+          if (error) throw error;
+          if (!Array.isArray(data)) throw new Error("Leave requests could not be verified. Please retry.");
+          return { rows: data, total: count };
+        }, (row) => typeof row.id === "string");
+        return rows.map(mapLeaveRequestRow);
+      },
+      async get(id, signal) {
+        const query = requireClient().from("leave_requests").select("*").eq("id", id);
+        const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
         if (error) throw error;
-        return (data ?? []).map(mapLeaveRequestRow);
+        return data ? mapLeaveRequestRow(data) : null;
       },
       async conflictDates(startDate, endDate, excludeRequestId) {
         const { data, error } = await requireClient().rpc("get_leave_conflict_dates", {

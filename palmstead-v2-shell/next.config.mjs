@@ -17,6 +17,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The holiday route reads official PDF text in Node. PDF.js resolves its
+  // worker relative to itself at runtime rather than through Next's chunks.
+  serverExternalPackages: ["pdfjs-dist"],
+  outputFileTracingIncludes: {
+    "/api/internal/holiday-sync": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
+  },
   // Real fix for the "Compiling... freezes the tab" complaint: the React
   // Compiler's Babel transform runs on every file on every dev compile,
   // which is a production-only memoization win with zero dev benefit --

@@ -13,7 +13,7 @@ const AREAS = [
   { label: "Personal notes", view: "notes.view", manage: "notes.manage", elevated: "Full" },
   { label: "Memorandum", view: "memorandum.view", manage: "memorandum.manage", elevated: "Full" },
   { label: "Company Leads", view: "company_leads.view", manage: "company_leads.create", elevated: "View + create" },
-  { label: "Announcements", view: "announcements.view", manage: "announcements.comment", elevated: "View + comment" },
+  { label: "Company News", view: "announcements.view", manage: "announcements.comment", elevated: "View + comment" },
   { label: "View all site visits", manage: "site_visits.view_all", elevated: "Allowed" },
   { label: "Site Visit day reports", view: "site_visit_experience.view_reports", manage: "site_visit_experience.manage_reports", elevated: "Full" },
   { label: "Manage plot allocations", manage: "allocations.manage", elevated: "Allowed" },

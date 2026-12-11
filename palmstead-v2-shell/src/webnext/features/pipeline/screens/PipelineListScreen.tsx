@@ -1,14 +1,18 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { matchesPipelineBalance, pipelineBalanceFilter, pipelineRegisterSearch, pipelineRegisterSignal, pipelineStageFilter, type PipelineRegisterSignal } from '@/lib/palmstead/home-drilldown';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { AlertTriangle, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
+import { Archive, Trash2, ArrowRight, BarChart3, Download, FileText, Pencil, Phone, Receipt, Upload } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
-import { PipelineOverview } from '../components/PipelineOverview';
+import { PipelineReportingPeriod } from '../components/PipelineReportingPeriod';
+import { inRange, periodToRange } from '../../../shared/lib/engagementPeriod';
+import { readPipelineReportingPeriod, writePipelineReportingPeriod } from '../lib/pipelineDashboardPeriod';
+import { pipelineVisitsHref } from '../../../shared/lib/pipelineVisitsLink';
+import { PipelineFinancialOverview } from '../components/PipelineFinancialOverview';
 import { PipelineRegisterSearch } from '../components/PipelineRegisterSearch';
-import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
+import { PipelineEngagement, type EvidenceStatus } from '../components/PipelineEngagement';
 import { usePipelineRegister, useScopedActivity, useScopedPayments, useScopedVisits } from '../../../shared/hooks/useScopedActivity';
-import { EngagementUnavailable } from '../../../shared/ui/EngagementUnavailable';
 import { useAssignLead, useUpdateLead, useDeleteLead, useDeleteFullPipeline } from '../hooks/useLead';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -28,9 +32,10 @@ import {
   STAGE_FUNNEL_ORDER,
   computePipelineKpis,
   filterLeads,
-  isLeadOverdue,
+  filterPipelineSignalLeads,
   type PipelineFilters,
 } from '../lib/pipelineListLogic';
+import { visibleBulkSelection } from '../lib/visibleBulkSelection';
 import { qtyOfType } from '../lib/pipelineLogic';
 import type { Lead } from '../../../types/domain';
 import styles from './PipelineListScreen.module.css';
@@ -91,10 +96,21 @@ function exportLeadsCsv(leads: Lead[]) {
 export function PipelineListScreen() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === 'manager';
   const basePath = '/dashboard/pipeline';
+  const view = searchParams.get('view');
+  const signal = pipelineRegisterSignal(searchParams.get('signal'));
+  const hasDrilldown = Boolean(signal || pipelineStageFilter(searchParams.get('stage'))
+    || pipelineBalanceFilter(searchParams.get('balance')) || (isMaster && searchParams.get('agent')));
+  const dashboardView = location.pathname === basePath && (view === 'dashboard' || (view !== 'register' && !hasDrilldown));
+  function showPipelineView(view: 'dashboard' | 'register') {
+    const next = new URLSearchParams(searchParams);
+    next.set('view', view);
+    if (view === 'dashboard') next.delete('signal');
+    setSearchParams(next);
+  }
   // Real fix, caught live: the detail route is now nested under this
   // one (see router.tsx's own comment) so the list stays mounted while
   // the drawer is open -- necessary for the desktop split view to have
@@ -106,7 +122,7 @@ export function PipelineListScreen() {
   // aren't lost) and fully visible again once desktop's own CSS takes
   // over.
   const hasDetailOpen = new RegExp(`^${basePath}/[^/]+$`).test(location.pathname);
-  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen);
+  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen, pipelineRegisterSearch(searchParams, isMaster));
   const workspace = isMaster ? 'master' : 'staff';
   const register = usePipelineRegister(workspace);
   const { data: leads, isLoading } = register;
@@ -122,28 +138,92 @@ export function PipelineListScreen() {
   const demoMode = useSessionStore((s) => s.demoMode);
 
   const [query, setQuery] = useState('');
-  // Seeded once from Manager Home's own drill-down links
-  // (?stage=/&agent=, the only two entry points that ever set these) --
-  // local state afterward, matching every other filter on this screen,
-  // not continuously URL-synced.
-  const [filters, setFilters] = useState<PipelineFilters>(() => ({ ...EMPTY_FILTERS, stage: (searchParams.get('stage') as PipelineFilters['stage']) ?? '' }));
-  const [staffFilter, setStaffFilter] = useState(() => searchParams.get('agent') ?? '');
+  const reportPeriod = searchParams.get('report');
+  const period = useMemo(() => readPipelineReportingPeriod(reportPeriod), [reportPeriod]);
+  const leadCohort = searchParams.get('balanceScope') === 'added';
+  const range = useMemo(() => periodToRange(period), [period]);
+  const wantedStage = pipelineStageFilter(searchParams.get('stage'));
+  const wantedStaff = isMaster ? searchParams.get('agent') ?? '' : '';
+  const wantedBalance = pipelineBalanceFilter(searchParams.get('balance'));
+  const [filters, setFilters] = useState<PipelineFilters>(() => ({ ...EMPTY_FILTERS, stage: wantedStage }));
+  const [staffFilter, setStaffFilter] = useState(wantedStaff);
+  const [balanceFilter, setBalanceFilter] = useState(wantedBalance);
+  // This list remains mounted when the client drawer opens. Only new
+  // drill-down parameters reset its filters; drawer navigation carries them.
+  // An explicit bare register URL also clears the previous drill-down.
+  const lastDrilldown = useRef({ stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal });
+  useEffect(() => {
+    if (hasDetailOpen) return;
+    if (lastDrilldown.current.stage === wantedStage && lastDrilldown.current.staff === wantedStaff && lastDrilldown.current.balance === wantedBalance && lastDrilldown.current.signal === signal) return;
+    if (lastDrilldown.current.staff !== wantedStaff) clearBulk();
+    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal };
+    setQuery('');
+    setFilters({ ...EMPTY_FILTERS, stage: wantedStage });
+    setStaffFilter(wantedStaff);
+    setBalanceFilter(wantedBalance);
+  }, [hasDetailOpen, signal, wantedStage, wantedStaff, wantedBalance]);
+  function clearBalanceFilter() {
+    setBalanceFilter('');
+    const next = new URLSearchParams(searchParams);
+    next.delete('balance');
+    next.set('view', 'register');
+    lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: '', signal };
+    setSearchParams(next);
+  }
+  function changeStaffScope(key: string) {
+    if (!isMaster || hasDetailOpen || bulkBusy || key === staffFilter) return;
+    clearBulk();
+    const next = new URLSearchParams(searchParams);
+    next.set('view', dashboardView ? 'dashboard' : 'register');
+    if (key) next.set('agent', key);
+    else next.delete('agent');
+    // A deliberate scope change should not discard the current search or filters.
+    lastDrilldown.current = { stage: wantedStage, staff: key, balance: wantedBalance, signal };
+    setStaffFilter(key);
+    setSearchParams(next);
+  }
+  const staffOptions = (staff ?? []).filter(person => person.role === 'agent');
+  const staffScopeLabel = staffFilter
+    ? staffOptions.find(person => person.key === staffFilter)?.name ?? 'Selected staff member'
+    : 'All staff and company leads';
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showArchiveTools, setShowArchiveTools] = useState(false);
+  function toggleArchiveTools() {
+    if (hasDetailOpen) return;
+    setShowArchiveTools(active => dashboardView || !active);
+    if (dashboardView) showPipelineView('register');
+  }
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkMode, setBulkMode] = useState<'assign' | 'tag' | 'archive' | null>(null);
   const [bulkValue, setBulkValue] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState('');
 
   const byAgent = useMemo(() => (leads ?? []).filter((l) => !isMaster || !staffFilter || l.agent === staffFilter), [leads, isMaster, staffFilter]);
   const all = byAgent;
-  const engagementLeads = leads ? all : undefined;
+  const periodLeads = useMemo(() => leadCohort ? all.filter(lead => inRange(lead.date, range)) : all, [all, leadCohort, range]);
+  function signalHref(metric: PipelineRegisterSignal) {
+    // Start from a clean register so unrelated filters cannot change the card's count.
+    const next = writePipelineReportingPeriod(new URLSearchParams(), period, leadCohort);
+    if (isMaster && staffFilter) next.set('agent', staffFilter);
+    next.set('signal', metric);
+    return basePath + pipelineRegisterSearch(next, isMaster);
+  }
+  const engagementLeads = dashboardView && leads ? all : undefined;
   const scopedActivity = useScopedActivity(engagementLeads, workspace);
   const visitsQuery = useScopedVisits(engagementLeads, workspace);
   const paymentsQuery = useScopedPayments(engagementLeads, workspace);
   const siteVisits = visitsQuery.data;
-  const pipelineEngagementLoading = !leads || scopedActivity.isPending || visitsQuery.isPending || paymentsQuery.isPending;
-  const pipelineEngagementError = register.isError || scopedActivity.isError || visitsQuery.isError || paymentsQuery.isError;
+  function status(query: {isError:boolean;isPaused:boolean;isPending:boolean}): EvidenceStatus {
+    return query.isError || query.isPaused ? 'unavailable' : query.isPending ? 'loading' : 'ready';
+  }
+  const engagementStates = {
+    register: status(register),
+    calls: status(scopedActivity),
+    visits: status(visitsQuery),
+    cash: !paymentsQuery.isPending && !paymentsQuery.cashVerified ? 'unavailable' as const : status(paymentsQuery),
+  };
   function retryPipelineEngagement() {
     void register.refetch();
     if (!leads) return;
@@ -154,15 +234,42 @@ export function PipelineListScreen() {
   const sources = useMemo(() => Array.from(new Set(all.map((l) => l.leadSource).filter(Boolean))) as string[], [all]);
 
   const q = query.trim().toLowerCase();
-  const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
-  const filtered = filterLeads(searched, filters);
+  const filtered = useMemo(() => {
+    if (dashboardView || !leads || register.isError || register.isPaused) return [];
+    const registerRows = signal ? filterPipelineSignalLeads(periodLeads, signal) : all;
+    const searched = q ? registerRows.filter(l => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : registerRows;
+    return filterLeads(searched, filters).filter(lead => matchesPipelineBalance(balanceFilter, lead.grandTotal, lead.amtPaid));
+  }, [all, balanceFilter, dashboardView, filters, leads, periodLeads, q, register.isError, register.isPaused, signal]);
+  const selectedRows = useMemo(() => visibleBulkSelection(filtered, selected), [filtered, selected]);
 
-  const staffedVisits = siteVisits ?? [];
-  const kpis = computePipelineKpis(all, staffedVisits.length);
-  const paidCount = all.filter((l) => l.stage === '4').length;
-  const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
+  // Do not keep or resurrect off-screen selections after a search or filter changes.
+  useEffect(() => {
+    if (selectedRows.length === selected.size || bulkBusy) return;
+    setSelected(new Set(selectedRows.map(lead => lead.id)));
+    setBulkMode(null);
+    setBulkValue('');
+  }, [bulkBusy, selected, selectedRows]);
+
+  const attendedInPeriod = siteVisits?.filter(visit => visit.attended === true && inRange(visit.visitDate, range)).length ?? null;
+  const registerTotals = computePipelineKpis(all, 0);
+  const kpis = leadCohort ? computePipelineKpis(periodLeads, 0) : registerTotals;
+  const reportingDates = dashboardView ? [range.from, ...scopedActivity.data.map(entry => entry.createdAt),
+    ...(siteVisits ?? []).map(visit => visit.visitDate), ...all.map(lead => lead.date)].filter((value):value is string=>typeof value==='string') : [];
+  const visitsHref = pipelineVisitsHref(range, isMaster ? staffFilter : undefined);
+  const activeFilterCount = Object.entries(filters).filter(([k, v]) => k === 'overdueOnly' ? v === true : v !== '').length;
+
+  const registerFiltered = !dashboardView && Boolean(q || activeFilterCount || staffFilter || balanceFilter || signal);
+  const shownCount = dashboardView ? all.length : filtered.length;
+  const shownPaidCount = registerFiltered
+    ? filtered.filter((lead) => matchesPipelineBalance('fully-paid', lead.grandTotal, lead.amtPaid)).length
+    : registerTotals.fullyPaid;
+  const registerSubtitle = isLoading ? 'Loading leads…'
+    : register.isError || !leads ? 'Lead count unavailable'
+    : `${shownCount} ${registerFiltered ? 'matching ' : ''}lead${shownCount === 1 ? '' : 's'}${isMaster && !registerFiltered && !staffFilter ? ' company-wide' : ''} · ${shownPaidCount} paid in full`;
 
   function toggleSelect(id: string) {
+    if (bulkBusy || !filtered.some(lead => lead.id === id)) return;
+    setBulkError('');
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -177,42 +284,42 @@ export function PipelineListScreen() {
     setBulkValue('');
   }
 
-  async function runBulkAssign() {
-    if (!bulkValue) return;
-    const target = (staff ?? []).find((s) => s.key === bulkValue);
-    if (!target) return;
+  async function applyBulk(action: (lead: Lead) => Promise<unknown>) {
+    if (bulkBusy || !selectedRows.length || selectedRows.length !== selected.size) return;
+    const targets = selectedRows;
+    setBulkError('');
     setBulkBusy(true);
-    for (const id of selected) {
-      await assignLead.mutateAsync({ id, agentKey: target.key }).catch(() => {});
+    let failures = 0;
+    try {
+      for (const lead of targets) {
+        try { await action(lead); } catch { failures++; }
+      }
+    } finally {
+      setBulkBusy(false);
+      clearBulk();
     }
-    setBulkBusy(false);
-    clearBulk();
+    if (failures) setBulkError(`${failures} of ${targets.length} selected leads could not be updated. Check the register before retrying.`);
+  }
+
+  async function runBulkAssign() {
+    const target = (staff ?? []).find(person => person.key === bulkValue);
+    if (!target) return;
+    await applyBulk(lead => assignLead.mutateAsync({ id: lead.id, agentKey: target.key }));
   }
 
   async function runBulkTag() {
     const tag = bulkValue.trim();
     if (!tag) return;
-    setBulkBusy(true);
-    for (const id of selected) {
-      const lead = all.find((l) => l.id === id);
-      if (!lead) continue;
-      const existingTags = (lead.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
-      if (existingTags.includes(tag)) continue;
-      await updateLead.mutateAsync({ id, patch: { tags: [...existingTags, tag].join(', ') } }).catch(() => {});
-    }
-    setBulkBusy(false);
-    clearBulk();
+    await applyBulk(async lead => {
+      const existing = (lead.tags || '').split(',').map(value => value.trim()).filter(Boolean);
+      if (!existing.includes(tag)) await updateLead.mutateAsync({ id: lead.id, patch: { tags: [...existing, tag].join(', ') } });
+    });
   }
 
   async function runBulkArchive() {
     const reason = bulkValue.trim();
     if (!reason) return;
-    setBulkBusy(true);
-    for (const id of selected) {
-      await deleteLead.mutateAsync({ id, reason }).catch(() => {});
-    }
-    setBulkBusy(false);
-    clearBulk();
+    await applyBulk(lead => deleteLead.mutateAsync({ id: lead.id, reason }));
   }
 
   // Ported from V1's real deleteFullPipelineConfirm (index.html) -- same
@@ -224,14 +331,14 @@ export function PipelineListScreen() {
   // underlying delete is soft (archive_lead_and_vacate), not V1's hard
   // DELETE.
   async function confirmDeleteFullPipeline() {
-    if (!profile || isMaster || !leads) return;
+    if (!profile?.active || isMaster || !leads || hasDetailOpen || bulkBusy || register.isError || register.isPaused || deleteFullPipeline.isPending) return;
     const mineCount = leads.length;
     if (mineCount === 0) {
       window.alert('Your pipeline is already empty');
       return;
     }
     const sure = window.confirm(
-      `Archive all ${mineCount} leads in My Pipeline? They will leave the active register, and Management can restore them. Management will be notified by SMS after records are archived.`
+      `Delete all ${mineCount} leads from the active pipeline? They will leave the active register, and Management can restore them. Management will be notified by SMS after records are archived.`
     );
     if (!sure) return;
     let archived: number;
@@ -266,87 +373,114 @@ export function PipelineListScreen() {
   // whole app (see ClientDatabaseScreen's identical structure); fixing it
   // here and only here, applied everywhere this pattern is used, is the
   // actual ask -- not a one-off patch.
+  const reportAction = "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none";
+  const pipelineTools = (
+    <section aria-label="Client register tools" className="mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath + '?view=register' } })}>+ Add lead</button>
+          <button type="button" className={styles.addBtn} aria-expanded={showImport} aria-controls="pipeline-import-tools" onClick={() => setShowImport(value => !value)}>
+            <Upload className="size-4" aria-hidden="true" /> Import workbook
+          </button>
+          <button type="button" className={styles.addBtn} disabled={!profile || (isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending)}
+            onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}>
+            <Download className="size-4" aria-hidden="true" /> Export workbook
+          </button>
+          <button type="button" className={styles.addBtn} disabled={hasDetailOpen} aria-expanded={!dashboardView && showArchiveTools}
+            aria-controls="pipeline-archive-tools" onClick={toggleArchiveTools}>
+            <Archive className="size-4" aria-hidden="true" /> Archive leads
+          </button>
+        </div>
+        <div id="pipeline-import-tools" hidden={!showImport}>{showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}</div>
+        {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}</p>}
+        {downloadAgentPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadAgentPipeline.error, 'Could not build the export.')}</p>}
+        {downloadMasterPipeline.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadMasterPipeline.error, 'Could not build the export.')}</p>}
+      </section>
+  );
+
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
     <div className={`${styles.wrap} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>{isMaster ? 'Master Pipeline' : 'My pipeline'}</h1>
-          <p className={styles.sub}>
-            {all.length} lead{all.length === 1 ? '' : 's'}
-            {isMaster ? ' company-wide' : ''} · {paidCount} paid in full
-          </p>
+          <p className={styles.sub}>{registerSubtitle}</p>
         </div>
-        <div className={styles.headActions}>
-          {/* Real gap the user caught live: this screen used to only offer
-              a plain CSV export, with no counterpart to Master Pipeline's
-              full canonical-workbook export+import round trip on Reports.
-              Same buildCanonicalPipelineWorkbook this agent's own data
-              already flows through there (via useDownloadAgentPipeline,
-              called here with the signed-in agent's own key/name) --
-              matching column set, Lead ID and all, so a file round-tripped
-              here can also be read back in by the Import panel below.
-              Master mode swaps in the company-wide counterparts of both
-              (useDownloadMasterPipeline / PipelineImportCard) -- the same
-              two components Reports already used, not new ones. */}
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/calls')}>
+      </div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <nav aria-label="Pipeline views" className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
+        <button type="button" aria-pressed={dashboardView} disabled={hasDetailOpen} onClick={() => showPipelineView('dashboard')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Pipeline dashboard</button>
+        <button type="button" aria-pressed={!dashboardView} disabled={hasDetailOpen} onClick={() => showPipelineView('register')} className="min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">Client register</button>
+      </nav>
+          {!dashboardView && !isMaster && profile?.active && (
+            <button type="button" id="deletePipelineBtn" className="ml-auto inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50"
+              title="Removes your leads from the active register. Management can restore them."
+              disabled={hasDetailOpen || bulkBusy || deleteFullPipeline.isPending || register.isError || register.isPaused || !leads?.length}
+              onClick={() => void confirmDeleteFullPipeline()}>
+              <Trash2 className="size-4" aria-hidden="true"/>
+              {deleteFullPipeline.isPending ? 'Archiving…' : 'Delete pipeline'}
+            </button>
+          )}
+      {isMaster && <label className="flex max-w-full flex-wrap items-center gap-2 text-sm font-medium">
+        <span>Staff scope</span>
+        <select className={`${styles.staffSelect} min-h-11 max-w-full`} value={staffFilter}
+          onChange={(event) => changeStaffScope(event.target.value)} disabled={hasDetailOpen || bulkBusy}>
+          <option value="">All staff and company leads</option>
+          {staffFilter && !staffOptions.some(person => person.key === staffFilter) && <option value={staffFilter}>Selected staff member</option>}
+          {staffOptions.map(person => <option key={person.key} value={person.key}>{person.name}</option>)}
+        </select>
+      </label>}
+      </div>
+      {dashboardView ? <section aria-label="Pipeline dashboard" className="space-y-5">
+      <PipelineFinancialOverview kpis={leads && !register.isError && !register.isPaused ? kpis : null} siteVisits={attendedInPeriod}
+        highPriorityHref={signalHref('high-priority')} allocationReadyHref={signalHref('allocation-ready')}
+        loading={isLoading} scopeLabel={isMaster ? staffScopeLabel : undefined} cohort={leadCohort} visitsHref={visitsHref}
+        periodControl={<PipelineReportingPeriod filter={period} onChange={next => setSearchParams(writePipelineReportingPeriod(searchParams, next, true), { replace: true })}
+          dates={reportingDates} cohort={leadCohort} setCohort={active => setSearchParams(writePipelineReportingPeriod(searchParams, period, active), { replace: true })}/>} />
+      <PipelineEngagement leadRows={all} activity={scopedActivity.data} visits={siteVisits ?? []}
+        payments={paymentsQuery.data ?? []} states={engagementStates}
+        scope={isMaster ? staffScopeLabel : undefined} onRetry={retryPipelineEngagement} filter={period} visitsHref={visitsHref}
+        cashMismatch={paymentsQuery.isSuccess && !paymentsQuery.cashVerified}/>
+      </section> : <section aria-label="Client register">
+      {pipelineTools}
+      <section id="pipeline-archive-tools" hidden={!showArchiveTools} className="mb-4 rounded-lg border bg-card p-4" aria-label="Archive tools">
+        {showArchiveTools && <>
+          <h2 className="text-sm font-semibold">Remove leads from the active register</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Select leads in the table to archive them. Archiving is not permanent deletion.</p>
+      {profile?.role === 'manager' && (
+        <button type="button" className={styles.archivedLink} onClick={() => navigate('/dashboard/pipeline/archived')}>
+          View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />
+        </button>
+      )}
+        </>}
+      </section>
+      {signal && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
+        <strong>{signal === 'high-priority' ? 'High priority leads' : 'Leads ready for allocation'}</strong>
+        {leadCohort && <span className="text-muted-foreground">Added {range.from} to {range.to}</span>}
+        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={() => {
+          const next = new URLSearchParams(searchParams);
+          next.delete('signal');
+          lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal: '' };
+          setSearchParams(next);
+        }}>Clear dashboard filter</button>
+      </div>}
+      {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
+        <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
+        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
+      </div>}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-64"><PipelineRegisterSearch value={query} onChange={setQuery}/></div>
+        <div className="flex min-w-0 flex-wrap gap-2" aria-label="Pipeline reports">
+          <button type="button" className={`${reportAction} border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300`} onClick={() => navigate('/dashboard/pipeline/calls')}>
             <Phone className="size-4" aria-hidden="true" /> Call Log
           </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/analytics')}>
+          <button type="button" className={`${reportAction} border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300`} onClick={() => navigate('/dashboard/pipeline/analytics')}>
             <BarChart3 className="size-4" aria-hidden="true" /> Analytics
           </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/reports')}>
+          <button type="button" className={`${reportAction} border-violet-500/25 bg-violet-500/5 text-violet-700 dark:text-violet-300`} onClick={() => navigate('/dashboard/pipeline/reports')}>
             <FileText className="size-4" aria-hidden="true" /> Sales report
-          </button>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            title={isMaster ? 'Export Master Pipeline (.xlsx)' : 'Export my pipeline (.xlsx)'}
-            disabled={isMaster ? downloadMasterPipeline.isPending : downloadAgentPipeline.isPending}
-            onClick={() => (isMaster ? downloadMasterPipeline.mutate() : profile && downloadAgentPipeline.mutate({ agentKey: profile.key, agentName: profile.name }))}
-          >
-            <Download className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.iconBtn} title={isMaster ? 'Import Master Pipeline (.xlsx)' : 'Import my pipeline (.xlsx)'} onClick={() => setShowImport((v) => !v)}>
-            <Upload className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath } })}>
-            + Add lead
           </button>
         </div>
       </div>
-
-      {downloadAgentPipeline.isError && <p className={styles.emptyMsg}>{friendlyError(downloadAgentPipeline.error, 'Could not build the export.')}</p>}
-      {downloadMasterPipeline.isError && <p className={styles.emptyMsg}>{friendlyError(downloadMasterPipeline.error, 'Could not build the export.')}</p>}
-
-      {showImport && (isMaster ? <PipelineImportCard /> : <StaffPipelineImportCard />)}
-
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={siteVisits && leads ? kpis.siteVisits : null} loading={isLoading} />
-
-      {pipelineEngagementError ? (
-        <EngagementUnavailable register={register.isError} onRetry={retryPipelineEngagement} />
-      ) : (<EngagementDashboardPanel
-        leads={all}
-        activity={scopedActivity.data}
-        visits={siteVisits ?? []}
-        payments={paymentsQuery.data ?? []}
-        cashVerified={paymentsQuery.cashVerified}
-        isLoading={pipelineEngagementLoading}
-        heading={isMaster && !staffFilter ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
-      />)}
-
-      <PipelineRegisterSearch value={query} onChange={setQuery}>
-        {isMaster && (
-          <select className={styles.staffSelect} aria-label="Filter leads by staff" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
-            <option value="">All staff</option>
-            {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </PipelineRegisterSearch>
 
       {/* Real fix, caught live by the user: "Filters" used to sit inside
           the same horizontally-scrolling stage-pill row, so it scrolled
@@ -370,13 +504,13 @@ export function PipelineListScreen() {
           </button>
         ))}
       </div>
-      <button type="button" className={styles.filterToggle} onClick={() => setShowFilters((v) => !v)}>
+      <button type="button" className={styles.filterToggle} aria-expanded={showFilters} aria-controls="pipeline-register-filters" onClick={() => setShowFilters((v) => !v)}>
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
       </div>
 
       {showFilters && (
-        <div className={styles.filterPanel}>
+        <div id="pipeline-register-filters" className={styles.filterPanel}>
           <div className={styles.filterGrid}>
             <label className={styles.filterField}>
               <span>Priority</span>
@@ -433,7 +567,7 @@ export function PipelineListScreen() {
             </label>
             <label className={styles.filterCheck}>
               <input type="checkbox" checked={filters.overdueOnly} onChange={(e) => setFilters((f) => ({ ...f, overdueOnly: e.target.checked }))} />
-              Overdue next action only
+              Follow-ups overdue
             </label>
           </div>
           {activeFilterCount > 0 && (
@@ -444,14 +578,15 @@ export function PipelineListScreen() {
         </div>
       )}
 
-      {selected.size > 0 && (
+      {bulkError && <p role="alert" className={styles.emptyMsg}>{bulkError}</p>}
+      {selectedRows.length > 0 && (
         <div className={styles.bulkBar}>
           {!bulkMode ? (
             <>
-              <span className={styles.bulkCount}>{selected.size} selected</span>
+              <span className={styles.bulkCount}>{selectedRows.length} selected</span>
               <div className={styles.bulkActions}>
-                <button type="button" className={styles.bulkBtn} onClick={() => exportLeadsCsv(all.filter((l) => selected.has(l.id)))}>
-                  Export
+                <button type="button" className={styles.bulkBtn} disabled={bulkBusy || selectedRows.length !== selected.size} onClick={() => exportLeadsCsv(selectedRows)}>
+                  Export selected CSV
                 </button>
                 <button type="button" className={styles.bulkBtn} onClick={() => setBulkMode('assign')}>
                   Assign
@@ -471,7 +606,7 @@ export function PipelineListScreen() {
             <>
               {bulkMode === 'assign' && (
                 <select className={styles.bulkInput} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
-                  <option value="">Reassign {selected.size} lead(s) to…</option>
+                  <option value="">Reassign {selectedRows.length} lead(s) to…</option>
                   {(staff ?? []).filter((s) => s.key !== profile?.key).map((s) => (
                     <option key={s.key} value={s.key}>
                       {s.name}
@@ -489,7 +624,7 @@ export function PipelineListScreen() {
                 <button
                   type="button"
                   className={bulkMode === 'archive' ? styles.bulkBtnDanger : styles.bulkBtn}
-                  disabled={bulkBusy || !bulkValue.trim()}
+                  disabled={bulkBusy || selectedRows.length !== selected.size || !bulkValue.trim()}
                   onClick={bulkMode === 'assign' ? runBulkAssign : bulkMode === 'tag' ? runBulkTag : runBulkArchive}
                 >
                   {bulkBusy ? 'Working…' : 'Confirm'}
@@ -522,7 +657,6 @@ export function PipelineListScreen() {
                 <th className={styles.th}>Grand total</th>
                 <th className={styles.th}>Paid</th>
                 <th className={styles.th}>Balance</th>
-                <th className={styles.th}>Next action</th>
                 <th className={styles.th}>Stage</th>
                 <th className={styles.th}>Priority</th>
                 <th className={styles.th} />
@@ -530,7 +664,6 @@ export function PipelineListScreen() {
             </thead>
             <tbody>
               {filtered.map((l) => {
-                const overdue = isLeadOverdue(l);
                 return (
                   <tr key={l.id} className={styles.tr}>
                     <td className={styles.td}>
@@ -547,28 +680,26 @@ export function PipelineListScreen() {
                     <td className={`${styles.td} ${styles.tdMono}`}>{ghs(l.grandTotal)}</td>
                     <td className={`${styles.td} ${styles.tdMono}`}>{ghs(l.amtPaid)}</td>
                     <td className={`${styles.td} ${styles.tdMono}`}>{ghs(Math.max(l.grandTotal - l.amtPaid, 0))}</td>
-                    <td className={`${styles.td} ${overdue ? styles.tdOverdue : ''}`}>
-                      {l.nextAction || '—'}
-                      {overdue ? <AlertTriangle className="inline size-3" aria-hidden="true" /> : ''}
-                    </td>
                     <td className={styles.td}>
                       <StageBadge stage={l.stage} />
                     </td>
                     <td className={styles.td}>{l.priority || 'Low'}</td>
                     <td className={styles.td}>
-                      <button
-                        type="button"
-                        className={styles.editIconBtn}
-                        title="Download quotation"
-                        aria-label={`Download quotation for ${l.name}`}
-                        disabled={!config || downloadLeadQuotation.isPending}
-                        onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
-                      >
-                        <Receipt className="size-4" aria-hidden="true" />
-                      </button>
-                      <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
-                        <Pencil className="size-4" aria-hidden="true" />
-                      </button>
+                      <div className={styles.rowActions}>
+                        <button
+                          type="button"
+                          className={styles.editIconBtn}
+                          title="Download quotation"
+                          aria-label={`Download quotation for ${l.name}`}
+                          disabled={!config || downloadLeadQuotation.isPending}
+                          onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
+                        >
+                          <span aria-hidden="true" className="grid size-4 place-items-center rounded-[3px] border border-current text-[11px] leading-none font-semibold">₵</span>
+                        </button>
+                        <button type="button" className={styles.editIconBtn} title="Edit" aria-label={`Edit ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
+                          <Pencil className="size-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -583,11 +714,12 @@ export function PipelineListScreen() {
           <LeadRegisterCard
             key={lead.id}
             lead={lead}
+            variant="pipeline"
             onOpen={(event) => openClient(lead.id, event.currentTarget)}
             selection={{ checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) }}
             actions={[
               {
-                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt,
+                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt, glyph: "₵",
                 disabled: !config || downloadLeadQuotation.isPending,
                 onClick: () => { if (config) downloadLeadQuotation.mutate({ lead, config }); },
               },
@@ -597,22 +729,7 @@ export function PipelineListScreen() {
         ))}
       </div>
 
-      {!isMaster && !!leads?.length && (
-        <div className={styles.archiveActions}>
-          <button type="button" id="deletePipelineBtn" className={styles.archivedLink}
-            disabled={deleteFullPipeline.isPending} onClick={() => void confirmDeleteFullPipeline()}>
-            {deleteFullPipeline.isPending ? 'Archiving…' : 'Archive all my leads'}
-          </button>
-          {deleteFullPipeline.isError && <p role="alert" className={styles.emptyMsg}>
-            {friendlyError(deleteFullPipeline.error, 'Could not archive your leads. Check the register before retrying.')}
-          </p>}
-        </div>
-      )}
-      {profile?.role === 'manager' && (
-        <button type="button" className={styles.archivedLink} onClick={() => navigate('/dashboard/pipeline/archived')}>
-          View archived leads <ArrowRight className="inline size-4" aria-hidden="true" />
-        </button>
-      )}
+      </section>}
     </div>
     {/* Nested route for a lead's own detail drawer -- see router.tsx's
         own comment. Sibling of .wrap (not inside it) so it renders

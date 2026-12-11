@@ -6,6 +6,12 @@ export type SiteVisitAttendanceLeave = {
 };
 
 export const siteVisitLeaveLabel = 'Approved Site Visit leave';
+export type AttendanceLeave = SiteVisitAttendanceLeave & {kind?: 'regular' | 'siteVisit' | 'both'};
+export function attendanceLeaveLabel(leave: AttendanceLeave): string {
+  if (leave.kind === 'regular') return 'Approved regular leave';
+  if (leave.kind === 'both') return 'Approved regular and Site Visit leave';
+  return siteVisitLeaveLabel;
+}
 export const accraDay = (date: Date) => date.toISOString().slice(0, 10);
 
 type PageRead = (from: string, to: string, start: number, end: number)
@@ -51,16 +57,16 @@ export function siteVisitLeaveKey(staffKey: string, date: string): string {
  * a register entry, never a fake attendance_log record or worked shift. */
 export function buildSiteVisitAwareRegister<Row extends {id: string; staff_key: string; staff_name: string; work_date: string}>(
   records: Row[],
-  leave: SiteVisitAttendanceLeave[],
+  leave: AttendanceLeave[],
 ) {
-  const leaveByStaffDate = new Map<string,SiteVisitAttendanceLeave>();
+  const leaveByStaffDate = new Map<string,AttendanceLeave>();
   for (const day of leave) leaveByStaffDate.set(siteVisitLeaveKey(day.staff_key, day.leave_date), day);
   const represented = new Set<string>();
   const entries = records.map((record) => {
     const key = siteVisitLeaveKey(record.staff_key, record.work_date);
     represented.add(key);
     return { key: record.id, day: record.work_date, staff: record.staff_name, record, leave: leaveByStaffDate.get(key) ?? null };
-  }) as Array<{key:string; day:string; staff:string; record:Row|null; leave:SiteVisitAttendanceLeave|null}>;
+  }) as Array<{key:string; day:string; staff:string; record:Row|null; leave:AttendanceLeave|null}>;
   for (const [key, day] of leaveByStaffDate) {
     if (!represented.has(key)) entries.push({key: `leave:${day.staff_id}:${day.leave_date}`, day:day.leave_date, staff:day.staff_name, record:null, leave:day});
   }
@@ -68,11 +74,12 @@ export function buildSiteVisitAwareRegister<Row extends {id: string; staff_key: 
 }
 
 export function classifyAttendanceDay(options: {
-  isFuture: boolean; isWorkday: boolean; hasCheckIn: boolean; isLate: boolean; isOnLeave: boolean; isOnSiteVisitLeave: boolean;
-}): 'future'|'weekend'|'onTime'|'late'|'absent'|'leave'|'siteVisitLeave' {
+  isFuture: boolean; isWorkday: boolean; isCompanyClosure?: boolean; hasCheckIn: boolean; isLate: boolean; isOnLeave: boolean; isOnSiteVisitLeave: boolean;
+}): 'future'|'weekend'|'closure'|'onTime'|'late'|'absent'|'leave'|'siteVisitLeave' {
   if (options.isOnSiteVisitLeave) return 'siteVisitLeave';
-  if (options.isFuture) return 'future';
   if (options.isOnLeave) return 'leave';
+  if (options.isCompanyClosure) return options.hasCheckIn ? (options.isLate ? 'late' : 'onTime') : 'closure';
+  if (options.isFuture) return 'future';
   if (!options.isWorkday) return 'weekend';
   if (!options.hasCheckIn) return 'absent';
   return options.isLate ? 'late' : 'onTime';

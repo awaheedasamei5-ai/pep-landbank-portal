@@ -14,6 +14,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { useLogDownload } from "@/webnext/shared/hooks/useLogDownload";
 import { pdfBrandedHeader, pdfReportFooter, pdfSectionTitle } from "@/webnext/shared/lib/pdfReport";
 import { PortalForwardLink } from "../../../_components/portal-navigation";
+import { readOperationsReportPages } from "./operations-report-pages";
 
 type TodoRow = {
   id: string;
@@ -43,41 +44,30 @@ type InviteRow = {
 };
 type ScheduleData = { todos: TodoRow[]; meetings: MeetingRow[]; invites: InviteRow[] };
 
-async function allPages<T>(
-  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-) {
-  const rows: T[] = [];
-  for (let from = 0; ; from += 500) {
-    const { data, error } = await fetchPage(from, from + 499);
-    if (error) throw new Error(error.message);
-    rows.push(...(data ?? []));
-    if ((data?.length ?? 0) < 500) return rows;
-  }
-}
-
-async function loadSchedule(start: string, end: string, key: string, manager: boolean): Promise<ScheduleData> {
+async function loadSchedule(start: string, end: string, key: string, manager: boolean, signal: AbortSignal): Promise<ScheduleData> {
   const sb = requireSupabase();
   const [todos, meetings] = await Promise.all([
-    allPages<TodoRow>((from, to) => {
+    readOperationsReportPages<TodoRow>((from, to) => {
       const query = sb
         .from("op_todos")
-        .select("id,title,item_date,start_time,status,assigned_to,assigned_to_name,completed_at")
+        .select("id,title,item_date,start_time,status,assigned_to,assigned_to_name,completed_at", { count: "exact" })
         .gte("item_date", start)
         .lte("item_date", end)
         .order("item_date")
         .order("id");
-      return (manager ? query : query.eq("assigned_to", key)).range(from, to);
-    }),
-    allPages<MeetingRow>((from, to) =>
+      return (manager ? query : query.eq("assigned_to", key)).range(from, to).abortSignal(signal);
+    }, (row) => row.id, signal),
+    readOperationsReportPages<MeetingRow>((from, to) =>
       sb
         .from("schedule_items")
-        .select("id,title,item_date,start_time,status,owner_key,owner_name,meeting_location")
+        .select("id,title,item_date,start_time,status,owner_key,owner_name,meeting_location", { count: "exact" })
         .eq("kind", "meeting")
         .gte("item_date", start)
         .lte("item_date", end)
         .order("item_date")
         .order("id")
-        .range(from, to),
+        .range(from, to).abortSignal(signal),
+      (row) => row.id, signal,
     ),
   ]);
   const invites: InviteRow[] = [];
@@ -85,15 +75,15 @@ async function loadSchedule(start: string, end: string, key: string, manager: bo
   for (let offset = 0; offset < meetings.length; offset += 100) {
     const ids = meetings.slice(offset, offset + 100).map((meeting) => meeting.id);
     invites.push(
-      ...(await allPages<InviteRow>((from, to) => {
+      ...(await readOperationsReportPages<InviteRow>((from, to) => {
         const query = sb
           .from("schedule_item_invitees")
-          .select("schedule_item_id,staff_key,staff_name,status")
+          .select("schedule_item_id,staff_key,staff_name,status", { count: "exact" })
           .in("schedule_item_id", ids)
           .order("schedule_item_id")
           .order("staff_key");
-        return (manager ? query : query.eq("staff_key", key)).range(from, to);
-      })),
+        return (manager ? query : query.eq("staff_key", key)).range(from, to).abortSignal(signal);
+      }, (row) => JSON.stringify([row.schedule_item_id, row.staff_key]), signal)),
     );
   }
   return { todos, meetings, invites };
@@ -126,21 +116,26 @@ export function OperationsScheduleReport({
 }) {
   const [exporting, setExporting] = useState(false);
   const logDownload = useLogDownload();
+  const valid = Boolean(profileKey && start && end && start <= end);
   const query = useQuery({
     queryKey: ["operationsScheduleReport", start, end, profileKey, manager],
-    queryFn: () => loadSchedule(start, end, profileKey, manager),
-    enabled: Boolean(profileKey) && Boolean(start) && Boolean(end) && start <= end,
+    queryFn: ({ signal }) => loadSchedule(start, end, profileKey, manager, signal),
+    enabled: valid,
   });
+  const data = valid && query.isSuccess ? query.data : undefined;
   const selected = manager && personKey !== "all" ? personKey : null;
   const todos = useMemo(
-    () => (query.data?.todos ?? []).filter((todo) => !selected || todo.assigned_to === selected),
-    [query.data, selected],
+    () => (data?.todos ?? []).filter((todo) => !selected || todo.assigned_to === selected),
+    [data, selected],
   );
   const meetings = useMemo(() => {
     const inviteByMeeting = new Map<string, InviteRow[]>();
-    for (const invite of query.data?.invites ?? [])
-      inviteByMeeting.set(invite.schedule_item_id, [...(inviteByMeeting.get(invite.schedule_item_id) ?? []), invite]);
-    return (query.data?.meetings ?? [])
+    for (const invite of data?.invites ?? []) {
+      const current = inviteByMeeting.get(invite.schedule_item_id);
+      if (current) current.push(invite);
+      else inviteByMeeting.set(invite.schedule_item_id, [invite]);
+    }
+    return (data?.meetings ?? [])
       .filter((meeting) => {
         const person = selected ?? (manager ? null : profileKey);
         return (
@@ -155,16 +150,13 @@ export function OperationsScheduleReport({
           (invite) => !selected || invite.staff_key === selected,
         ),
       }));
-  }, [query.data, selected, manager, profileKey]);
+  }, [data, selected, manager, profileKey]);
   const today = new Date().toISOString().slice(0, 10);
   const open = todos.filter((todo) => todo.status === "open").length;
   const done = todos.filter((todo) => todo.status === "done").length;
   const overdue = todos.filter((todo) => todo.status === "open" && todo.item_date < today).length;
   const upcoming = meetings.filter((meeting) => meeting.item_date >= today && meeting.status !== "cancelled").length;
-  const inviteStatuses = (query.data?.invites ?? []).filter((invite) => {
-    const meeting = meetings.find((item) => item.id === invite.schedule_item_id);
-    return meeting && (!selected || invite.staff_key === selected);
-  });
+  const inviteStatuses = meetings.flatMap((meeting) => meeting.invitees);
   const acceptedInvites = inviteStatuses.filter((invite) => invite.status === "accepted").length;
   const awaitingInvites = inviteStatuses.filter((invite) => invite.status === "invited").length;
   const declinedInvites = inviteStatuses.filter((invite) => invite.status === "declined").length;
@@ -196,6 +188,7 @@ export function OperationsScheduleReport({
   const filename = `operations-schedule-${start}-${end}`;
 
   function downloadCsv() {
+    if (!data) return;
     const content = [["Scope", scope], ["Period", `${start} to ${end}`], ["As of", today], [], headings, ...rows]
       .map((row) => row.map(csvCell).join(","))
       .join("\r\n");
@@ -204,6 +197,7 @@ export function OperationsScheduleReport({
   }
 
   async function downloadPdf() {
+    if (!data || exporting) return;
     setExporting(true);
     try {
       const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -268,7 +262,7 @@ export function OperationsScheduleReport({
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={downloadCsv} disabled={!query.data || start > end}>
+            <Button variant="outline" size="sm" onClick={downloadCsv} disabled={!data}>
               <Download data-icon="inline-start" />
               CSV
             </Button>
@@ -276,7 +270,7 @@ export function OperationsScheduleReport({
               variant="outline"
               size="sm"
               onClick={downloadPdf}
-              disabled={!query.data || exporting || start > end}
+              disabled={!data || exporting}
             >
               <FileText data-icon="inline-start" />
               {exporting ? "Preparing…" : "PDF"}
@@ -285,9 +279,12 @@ export function OperationsScheduleReport({
         </CardHeader>
         <CardContent className="space-y-4">
           {query.isLoading && <Skeleton className="h-28 w-full" />}
-          {query.error && (
+          {valid && query.isError && (
             <Alert variant="destructive">
-              <AlertDescription>{query.error.message}</AlertDescription>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                The schedule report could not be verified. Downloads are unavailable until it loads.
+                <Button type="button" size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry</Button>
+              </AlertDescription>
             </Alert>
           )}
           {start > end && (
@@ -295,7 +292,7 @@ export function OperationsScheduleReport({
               <AlertDescription>Choose a valid date range.</AlertDescription>
             </Alert>
           )}
-          {query.data && (
+          {data && (
             <>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {[
@@ -323,7 +320,7 @@ export function OperationsScheduleReport({
           )}
         </CardContent>
       </Card>
-      {query.data && (
+      {data && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Schedule register</CardTitle>

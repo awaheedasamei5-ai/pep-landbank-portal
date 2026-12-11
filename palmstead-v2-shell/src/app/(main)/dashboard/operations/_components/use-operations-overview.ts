@@ -1,9 +1,14 @@
 "use client";
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { isoDateOnly } from "@/lib/palmstead/format";
 import { requireSupabase } from "@/lib/supabase.client";
+import { useAuthStore } from "@/stores/auth/auth-store";
+
+import { readOperationsReportPages } from "../reports/_components/operations-report-pages";
+import { describeRecentOperationsActivity, type ActivityLabels, type RawOperationsActivity } from "./operations-recent-activity";
 
 // Real company-wide Operations Tracker overview -- same house pattern as
 // use-manager-overview.ts (one hook, a handful of real parallel queries,
@@ -45,26 +50,6 @@ export interface OpsIssueRow {
 	assigneeKeys: string[];
 }
 
-export interface OpsActivityRow {
-	id: string;
-	verb: string;
-	field: string | null;
-	newValue: string | null;
-	comment: string | null;
-	createdAt: string;
-	actorName: string;
-	issueName: string;
-	issueSequence: number;
-	projectId: string;
-	projectIdentifier: string;
-	issueId: string;
-}
-
-export interface Delta {
-	value: number;
-	direction: "up" | "down" | "flat";
-}
-
 export interface WorkloadRow {
 	key: string;
 	name: string;
@@ -80,9 +65,6 @@ export interface OperationsOverview {
 	dueTodayCount: number;
 	overdueCount: number;
 	completedCount: number;
-	openDelta: Delta;
-	highPriorityDelta: Delta;
-	completedDelta: Delta;
 	statusBreakdown: {
 		group: string;
 		label: string;
@@ -93,7 +75,7 @@ export interface OperationsOverview {
 	createdTrend: { day: string; label: string; count: number }[];
 	allOpenIssues: OpsIssueRow[];
 	attention: OpsIssueRow[];
-	recentActivity: OpsActivityRow[];
+	activityLabels: ActivityLabels;
 	workloadByStaff: WorkloadRow[];
 }
 
@@ -107,27 +89,6 @@ function trailingDays(n: number): string[] {
 	return out;
 }
 
-// Fetch stable pages so PostgREST row caps never silently undercount company-wide dashboard totals.
-const POSTGREST_PAGE_SIZE = 1000;
-
-async function fetchAllRows<T>(
-	fetchPage: (
-		from: number,
-		to: number,
-	) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-): Promise<T[]> {
-	const rows: T[] = [];
-	for (let from = 0; ; from += POSTGREST_PAGE_SIZE) {
-		const { data, error } = await fetchPage(
-			from,
-			from + POSTGREST_PAGE_SIZE - 1,
-		);
-		if (error) throw error;
-		const page = data ?? [];
-		rows.push(...page);
-		if (page.length < POSTGREST_PAGE_SIZE) return rows;
-	}
-}
 const PRIORITY_RANK: Record<string, number> = {
 	urgent: 0,
 	high: 1,
@@ -144,68 +105,57 @@ const STATUS_GROUP_COLOR: Record<string, string> = {
 	cancelled: "var(--chart-3)",
 };
 
-function pctDelta(current: number, previous: number): Delta {
-	if (previous === 0)
-		return {
-			value: current > 0 ? 100 : 0,
-			direction: current > 0 ? "up" : "flat",
-		};
-	const change = Math.round(((current - previous) / previous) * 100);
-	return {
-		value: Math.abs(change),
-		direction: change > 0 ? "up" : change < 0 ? "down" : "flat",
-	};
-}
-
-async function fetchOperationsOverview(): Promise<OperationsOverview> {
+async function fetchOperationsOverview(signal: AbortSignal): Promise<OperationsOverview> {
 	const sb = requireSupabase();
-	const [issues, states, projects, assigneeRows, profiles, activityRes] =
+	const [issues, states, projects, assigneeRows, profiles] =
 		await Promise.all([
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_issues")
 					.select(
 						"id,name,sequence_id,priority,target_date,created_at,completed_at,project_id,state_id",
+						{ count: "exact" },
 					)
 					.is("archived_at", null)
 					.order("id", { ascending: true })
-					.range(from, to),
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_states")
-					.select("id,name,color,group")
+					.select("id,name,color,group", { count: "exact" })
 					.order("id", { ascending: true })
-					.range(from, to),
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_projects")
-					.select("id,identifier")
+					.select("id,identifier", { count: "exact" })
 					.order("id", { ascending: true })
-					.range(from, to),
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("op_issue_assignees")
-					.select("issue_id,assignee_key")
+					.select("issue_id,assignee_key", { count: "exact" })
 					.order("issue_id", { ascending: true })
-					.range(from, to),
+					.order("assignee_key", { ascending: true })
+					.range(from, to).abortSignal(signal),
+				(row) => JSON.stringify([row.issue_id, row.assignee_key]), signal,
 			),
-			fetchAllRows((from, to) =>
+			readOperationsReportPages((from, to) =>
 				sb
 					.from("profiles")
-					.select("agent_key,name")
-					.order("agent_key", { ascending: true })
-					.range(from, to),
+					.select("id,agent_key,name", { count: "exact" })
+					.order("id", { ascending: true })
+					.range(from, to).abortSignal(signal),
+				(row) => row.id, signal,
 			),
-			sb
-				.from("op_issue_activity")
-				.select("id,issue_id,actor_key,verb,field,new_value,comment,created_at")
-				.order("created_at", { ascending: false })
-				.limit(8),
 		]);
-	if (activityRes.error) throw activityRes.error;
+	signal.throwIfAborted();
 
 	type IssueRaw = {
 		id: string;
@@ -231,17 +181,6 @@ async function fetchOperationsOverview(): Promise<OperationsOverview> {
 		assignee_key: string;
 	}[];
 	const typedProfiles = profiles as { agent_key: string; name: string }[];
-	const activity = (activityRes.data ?? []) as {
-		id: string;
-		issue_id: string;
-		actor_key: string;
-		verb: string;
-		field: string | null;
-		new_value: string | null;
-		comment: string | null;
-		created_at: string;
-	}[];
-
 	const stateMap = new Map(typedStates.map((s) => [s.id, s]));
 	const projectMap = new Map(typedProjects.map((p) => [p.id, p]));
 	const profileMap = new Map(typedProfiles.map((p) => [p.agent_key, p.name]));
@@ -281,23 +220,6 @@ async function fetchOperationsOverview(): Promise<OperationsOverview> {
 	);
 	const todayIso = isoDateOnly(new Date());
 	const completed = rows.filter((r) => r.stateGroup === "completed");
-
-	// Real week-over-week deltas, not fabricated: a 7-day-old snapshot
-	// reconstructed from the same created_at/completed_at columns already
-	// fetched (an issue was "open as of" a past date if it existed by then
-	// and either isn't completed yet or completed after that date).
-	const weekAgoIso = isoDateOnly(new Date(Date.now() - 7 * 86400000));
-	const openAsOfWeekAgo = rows.filter(
-		(r) =>
-			r.createdAt.slice(0, 10) <= weekAgoIso &&
-			(!r.completedAt || r.completedAt.slice(0, 10) > weekAgoIso),
-	);
-	const highPriorityAsOfWeekAgo = openAsOfWeekAgo.filter(
-		(r) => r.priority === "high" || r.priority === "urgent",
-	);
-	const completedAsOfWeekAgo = rows.filter(
-		(r) => r.completedAt && r.completedAt.slice(0, 10) <= weekAgoIso,
-	);
 
 	const statusBreakdown = (
 		["backlog", "unstarted", "started", "completed", "cancelled"] as const
@@ -346,33 +268,6 @@ async function fetchOperationsOverview(): Promise<OperationsOverview> {
 		)
 		.sort((a, b) => (a.target_date ?? "").localeCompare(b.target_date ?? ""));
 
-	const recentActivity: OpsActivityRow[] = activity.map((a) => {
-		const issue = issueById.get(a.issue_id);
-		const project = issue ? projectMap.get(issue.project_id) : undefined;
-		// Real bug fixed here (same root cause as issue-detail-screen.tsx's
-		// activity feed): op_issue_activity stores the raw state_id as
-		// new_value for field==="state" -- resolve it through the state map
-		// instead of rendering a UUID.
-		const newValue =
-			a.field === "state" && a.new_value
-				? (stateMap.get(a.new_value)?.name ?? a.new_value)
-				: a.new_value;
-		return {
-			id: a.id,
-			verb: a.verb,
-			field: a.field,
-			newValue,
-			comment: a.comment,
-			createdAt: a.created_at,
-			actorName: profileMap.get(a.actor_key) ?? a.actor_key,
-			issueName: issue?.name ?? "Unknown issue",
-			issueSequence: issue?.sequence_id ?? 0,
-			projectId: issue?.project_id ?? "",
-			projectIdentifier: project?.identifier ?? "?",
-			issueId: a.issue_id,
-		};
-	});
-
 	// Management-only panel: real per-staff workload, company-wide --
 	// every active profile, not just staff who happen to have an issue
 	// (a 0-everywhere row is itself the signal that someone has nothing
@@ -408,13 +303,6 @@ async function fetchOperationsOverview(): Promise<OperationsOverview> {
 		overdueCount: open.filter((r) => r.target_date && r.target_date < todayIso)
 			.length,
 		completedCount: completed.length,
-		openDelta: pctDelta(open.length, openAsOfWeekAgo.length),
-		highPriorityDelta: pctDelta(
-			open.filter((r) => r.priority === "high" || r.priority === "urgent")
-				.length,
-			highPriorityAsOfWeekAgo.length,
-		),
-		completedDelta: pctDelta(completed.length, completedAsOfWeekAgo.length),
 		statusBreakdown,
 		priorityBreakdown,
 		createdTrend,
@@ -428,14 +316,51 @@ async function fetchOperationsOverview(): Promise<OperationsOverview> {
 			return 0;
 		}),
 		attention,
-		recentActivity,
+		activityLabels: { issues: issueById, projects: projectMap, profiles: profileMap, states: stateMap },
 		workloadByStaff,
 	};
 }
 
 export function useOperationsOverview() {
-	return useQuery({
-		queryKey: ["operationsOverview"],
-		queryFn: fetchOperationsOverview,
+	const profile = useAuthStore((state) => state.profile);
+	const enabled = Boolean(profile?.active && profile.key);
+	const query = useQuery({
+		queryKey: ["operationsOverview", profile?.key, profile?.role],
+		queryFn: ({ signal }) => fetchOperationsOverview(signal),
+		enabled,
 	});
+	return {
+		data: enabled && query.isSuccess ? query.data : undefined,
+		isLoading: !enabled || query.isLoading,
+		error: query.error,
+		isFetching: query.isFetching,
+		refetch: query.refetch,
+	};
+}
+
+async function fetchRecentOperationsActivity(signal: AbortSignal): Promise<RawOperationsActivity[]> {
+	const { data, error } = await requireSupabase()
+		.from("op_issue_activity")
+		.select("id,issue_id,actor_key,verb,field,new_value,created_at")
+		.order("created_at", { ascending: false }).order("id", { ascending: false })
+		.limit(8).abortSignal(signal);
+	signal.throwIfAborted();
+	if (error || !data) throw new Error("Recent activity could not load.");
+	return data;
+}
+
+export function useOperationsRecentActivity(labels: ActivityLabels | undefined) {
+	const profile = useAuthStore((state) => state.profile);
+	const enabled = Boolean(profile?.active && profile.key);
+	const query = useQuery({
+		queryKey: ["operationsRecentActivity", profile?.key, profile?.role],
+		queryFn: ({ signal }) => fetchRecentOperationsActivity(signal),
+		enabled,
+	});
+	const rows = useMemo(() => (
+		enabled && query.isSuccess && query.data && labels
+			? describeRecentOperationsActivity(query.data, labels)
+			: undefined
+	), [enabled, labels, query.isSuccess, query.data]);
+	return { rows, isError: query.isError, isFetching: query.isFetching, refetch: query.refetch };
 }

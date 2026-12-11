@@ -147,3 +147,29 @@
 .inspectionPhotoButton:disabled { opacity: .6; }
 @media (width <= 480px) { .head { flex-wrap: wrap; } .photoRow > .ghostBtn { min-width: 130px; } .inspectionLocation .ghostBtn { flex: 1 1 100%; } }
 
+
+.wrap { padding:0 0 3rem; }
+.head { flex-wrap:wrap; align-items:center; }
+.title { font-size:clamp(1.45rem,3vw,2rem); letter-spacing:-.025em; }
+.recordCover { display:grid; gap:.8rem; align-items:start; min-width:0; }
+.recordSummary { min-width:0; overflow-wrap:anywhere; }
+.recordSummary strong { display:block; margin-top:.25rem; font-size:1.06rem; }
+.recordCover .bannerPhoto { max-height:15rem; width:100%; height:auto; object-fit:contain; background:var(--muted); }
+.recordCover .directionsChip { justify-self:start; }
+.backBtn { min-height:44px; display:inline-flex; gap:.35rem; align-items:center; padding:0; margin-bottom:.25rem; }
+@media (min-width:850px) { .recordCover:has(.bannerPhoto) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .recordCover .directionsChip { grid-column:1; } }
+
+/* Match the atlas legend without relying on colour alone. */
+.conditionTag,[data-tone].recordCover { --banner-tone:#64748b; --banner-text:#334155; }
+[data-tone=green].conditionTag,[data-tone=green].recordCover { --banner-tone:#65a30d; --banner-text:#3f6212; }
+[data-tone=violet].conditionTag,[data-tone=violet].recordCover { --banner-tone:#7c3aed; --banner-text:#5b21b6; }
+[data-tone=red].conditionTag,[data-tone=red].recordCover { --banner-tone:#dc2626; --banner-text:#991b1b; }
+[data-tone=blue].conditionTag,[data-tone=blue].recordCover { --banner-tone:#2563eb; --banner-text:#1e40af; }
+:global(.dark) .conditionTag { --banner-text:var(--foreground); }
+:global(.dark) [data-tone].conditionTag { color:var(--foreground); }
+.conditionTag { display:inline-flex; align-items:center; gap:.36rem; background:color-mix(in srgb,var(--banner-tone) 10%,var(--card)); color:var(--banner-text); border:1px solid color-mix(in srgb,var(--banner-tone) 36%,var(--border)); }
+.conditionTag i { width:.45rem; height:.45rem; background:var(--banner-tone); border-radius:999px; }
+.recordCover { overflow:hidden; border-top:3px solid var(--banner-tone); background:linear-gradient(145deg,color-mix(in srgb,var(--banner-tone) 7%,var(--card)),var(--card) 66%); }
+.recordArt { display:grid; min-height:7rem; place-items:center; overflow:hidden; color:var(--banner-tone); background:color-mix(in srgb,var(--banner-tone) 8%,var(--card)); border:1px solid color-mix(in srgb,var(--banner-tone) 32%,var(--border)); border-radius:.65rem; }
+.recordArt svg { display:block; width:min(100%,19rem); height:8rem; }
+@media (min-width:850px) { .recordCover:has(.recordArt) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }

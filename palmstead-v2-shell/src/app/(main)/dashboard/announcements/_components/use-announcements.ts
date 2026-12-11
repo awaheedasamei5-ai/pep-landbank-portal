@@ -1,7 +1,11 @@
 "use client";
 
+import { NEWS_PDF_BUCKET } from "@/lib/company-news-pdf";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { NEWS_VIDEO_BUCKET } from "@/lib/company-news-video";
+import { useAuthStore } from "@/stores/auth/auth-store";
+import type { CompanyNewsImage } from "@/lib/company-news-image";
 import { requireSupabase } from "@/lib/supabase.client";
 
 // Real Announcements (OSS item 2, B.2). V1 logic is the primary spec here
@@ -34,57 +38,45 @@ export interface Announcement {
   title: string;
   body: string;
   category: string;
-  imageB64: string | null;
+  hasPrivateImage: boolean;
+  hasVideo: boolean;
+  hasPdf: boolean;
   active: boolean;
-  createdBy: string;
-  createdAt: string;
+  featureOnHome: boolean;
   publishAt: string;
   audience: AnnouncementAudience;
   expiresAt: string | null;
   isRead: boolean;
   readCount: number;
-  commentCount: number;
-}
-
-export interface AnnouncementComment {
-  id: string;
-  authorKey: string;
-  authorName: string;
-  body: string;
-  createdAt: string;
 }
 
 async function fetchAnnouncements(staffKey: string | undefined): Promise<Announcement[]> {
   const sb = requireSupabase();
-  const [annRes, readsRes, commentsRes] = await Promise.all([
-    sb.from("announcements").select("id,title,body,category,image_b64,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
+  const [annRes, readsRes] = await Promise.all([
+    sb.from("announcements").select("id,title,body,category,company_news_image_attached,company_news_video_attached,company_news_pdf_attached,feature_on_home,active,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
     sb.from("announcement_reads").select("announcement_id,staff_key"),
-    sb.from("announcement_comments").select("announcement_id"),
   ]);
   if (annRes.error) throw annRes.error;
   if (readsRes.error) throw readsRes.error;
-  if (commentsRes.error) throw commentsRes.error;
 
   const reads = (readsRes.data ?? []) as { announcement_id: string; staff_key: string }[];
-  const comments = (commentsRes.data ?? []) as { announcement_id: string }[];
   const readCountByAnn = new Map<string, number>();
   const myReads = new Set<string>();
   for (const r of reads) {
     readCountByAnn.set(r.announcement_id, (readCountByAnn.get(r.announcement_id) ?? 0) + 1);
     if (r.staff_key === staffKey) myReads.add(r.announcement_id);
   }
-  const commentCountByAnn = new Map<string, number>();
-  for (const c of comments) commentCountByAnn.set(c.announcement_id, (commentCountByAnn.get(c.announcement_id) ?? 0) + 1);
 
   type Raw = {
     id: string;
     title: string;
     body: string;
     category: string;
-    image_b64: string | null;
+    company_news_image_attached: boolean;
+    company_news_video_attached: boolean;
+    company_news_pdf_attached: boolean;
     active: boolean;
-    created_by: string;
-    created_at: string;
+    feature_on_home: boolean;
     publish_at: string;
     audience: AnnouncementAudience;
     expires_at: string | null;
@@ -94,30 +86,40 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
       title: a.title,
       body: a.body,
       category: a.category,
-      imageB64: a.image_b64,
+      hasPrivateImage: a.company_news_image_attached===true,
+      hasVideo: a.company_news_video_attached===true,
+      hasPdf: a.company_news_pdf_attached===true,
       active: a.active,
-      createdBy: a.created_by,
-      createdAt: a.created_at,
+      featureOnHome: a.feature_on_home === true,
       publishAt: a.publish_at,
       audience: a.audience,
       expiresAt: a.expires_at,
       isRead: myReads.has(a.id),
       readCount: readCountByAnn.get(a.id) ?? 0,
-      commentCount: commentCountByAnn.get(a.id) ?? 0,
     }));
 }
 
-export function useAnnouncements(staffKey: string | undefined) {
-  return useQuery({ queryKey: ["announcements", staffKey], queryFn: () => fetchAnnouncements(staffKey), enabled: Boolean(staffKey) });
+export function useAnnouncements(staffKey: string | undefined, refreshWhileOpen: boolean) {
+  return useQuery({
+    queryKey: ["announcements", staffKey],
+    queryFn: () => fetchAnnouncements(staffKey),
+    enabled: Boolean(staffKey),
+    retry: false,
+    // Staff cannot read future posts, so the displayed rows cannot schedule their own refresh.
+    refetchInterval: refreshWhileOpen ? 30_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: refreshWhileOpen ? "always" : undefined,
+  });
 }
 
 export function useMarkAnnouncementRead(staffKey: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (announcementId: string) => {
-      if (!staffKey) return;
+      const profile=useAuthStore.getState().profile;
+      if (!staffKey || profile?.active!==true || profile.key!==staffKey) throw Error("Staff session changed");
       const sb = requireSupabase();
-      const { error } = await sb.from("announcement_reads").upsert({ announcement_id: announcementId, staff_key: staffKey }, { onConflict: "announcement_id,staff_key" });
+      const { error } = await sb.from("announcement_reads").upsert({ announcement_id: announcementId, staff_key: staffKey }, { onConflict: "announcement_id,staff_key", ignoreDuplicates:true });
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements", staffKey] }),
@@ -127,19 +129,53 @@ export function useMarkAnnouncementRead(staffKey: string | undefined) {
 export function useCreateAnnouncement(staffKey: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { title: string; body: string; category: AnnouncementCategory; audience: AnnouncementAudience; publishAt: string; expiresAt: string | null }) => {
+    mutationFn: async (data: { requestId: string; title: string; body: string; category: AnnouncementCategory; audience: AnnouncementAudience; publishAt: string; expiresAt: string | null; featureOnHome: boolean; homeSummary: string | null; artwork?: CompanyNewsImage; video?: {file: File; objectId: string; transcript: string}; pdf?: {file:File;name:string} }) => {
       const sb = requireSupabase();
-      const { error } = await sb.from("announcements").insert({
-        title: data.title,
-        body: data.body,
-        category: data.category,
-        audience: data.audience,
-        publish_at: data.publishAt,
-        expires_at: data.expiresAt,
-        active: true,
-        created_by: staffKey,
-      });
-      if (error) throw error;
+      const profile=useAuthStore.getState().profile;
+      const sameManager=()=>{
+        const current=useAuthStore.getState().profile;
+        return current?.active&&current.role==="manager"&&current.key===staffKey&&profile?.key===staffKey;
+      };
+      if(!sameManager())throw Error("Sign-in changed");
+      let videoObject:string|null=null;
+      let pdfObject:string|null=null;
+      if(data.video||data.pdf){
+        const {data:auth,error:authError}=await sb.auth.getUser();
+        if(authError||!sameManager()||!auth.user?.id)throw Error("Sign in again to publish attachments");
+        async function upload(bucket:string,object:string,file:File,contentType:string){
+          if(!sameManager())throw Error("Sign-in changed");
+          const result=await sb.storage.from(bucket).upload(object,file,{contentType,upsert:false,cacheControl:"0"});
+          const code=result.error&&"statusCode" in result.error?String(result.error.statusCode):"";
+          if(result.error&&code!=="409")throw result.error;
+        }
+        if(data.pdf){
+          pdfObject=auth.user.id+"/"+data.requestId+".pdf";
+          await upload(NEWS_PDF_BUCKET,pdfObject,data.pdf.file,"application/pdf");
+        }
+        if(data.video){
+          videoObject=auth.user.id+"/"+data.video.objectId+".mp4";
+          await upload(NEWS_VIDEO_BUCKET,videoObject,data.video.file,"video/mp4");
+        }
+      }
+      if(!sameManager())throw Error("Sign-in changed");
+      const fields={
+        p_title:data.title,p_body:data.body,p_category:data.category,p_audience:data.audience,
+        p_publish_at:data.publishAt,p_expires_at:data.expiresAt,p_feature:data.featureOnHome,p_summary:data.homeSummary,
+        p_alt:data.artwork?.alt??null,p_full:data.artwork?.full??null,p_thumb:data.artwork?.thumbnail??null,
+      };
+      if(data.pdf){
+        const {data:confirmed,error}=await sb.rpc("publish_company_news_with_pdf",{
+          ...fields,p_request_id:data.requestId,p_pdf_object:pdfObject,p_pdf_name:data.pdf.name,
+          p_video_object:videoObject,p_transcript:data.video?.transcript??null,
+        });
+        if(error||typeof confirmed!=="string")throw error??Error("PDF publication could not be confirmed");
+      }else if(data.video){
+        const {error}=await sb.rpc("publish_company_news_video",{...fields,p_object:videoObject,p_transcript:data.video.transcript});
+        if(error)throw error;
+      }else{
+        const {error}=await sb.rpc("publish_company_news",{...fields,p_request_id:data.requestId});
+        if(error)throw error;
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
   });
@@ -150,33 +186,9 @@ export function useRetractAnnouncement() {
   return useMutation({
     mutationFn: async (id: string) => {
       const sb = requireSupabase();
-      const { error } = await sb.from("announcements").update({ active: false }).eq("id", id);
-      if (error) throw error;
+      const { data, error } = await sb.from("announcements").update({ active: false }).eq("id", id).select("id,active").maybeSingle();
+      if (error || data?.id !== id || data.active !== false) throw error ?? Error("Retraction was not confirmed");
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
   });
 }
-
-async function fetchComments(announcementId: string): Promise<AnnouncementComment[]> {
-  const sb = requireSupabase();
-  const { data, error } = await sb.from("announcement_comments").select("id,author_key,author_name,body,created_at").eq("announcement_id", announcementId).order("created_at");
-  if (error) throw error;
-  return (data ?? []).map((c) => ({ id: c.id, authorKey: c.author_key, authorName: c.author_name, body: c.body, createdAt: c.created_at }));
-}
-
-export function useAnnouncementComments(announcementId: string | null) {
-  return useQuery({ queryKey: ["announcementComments", announcementId], queryFn: () => fetchComments(announcementId as string), enabled: Boolean(announcementId) });
-}
-
-export function usePostComment(announcementId: string | null) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ body, authorKey, authorName }: { body: string; authorKey: string; authorName: string }) => {
-      const sb = requireSupabase();
-      const { error } = await sb.from("announcement_comments").insert({ announcement_id: announcementId, author_key: authorKey, author_name: authorName, body });
-      if (error) throw error;
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["announcementComments", announcementId] }),
-  });
-}
-

@@ -17,7 +17,7 @@ import { LeaveDashboardCalendar } from '../components/LeaveDashboardCalendar';
 import { LeaveRequestsDataTable } from '../components/LeaveRequestsDataTable';
 import { DueSoonBanner, UsageConfirmationBanner } from '../components/LeaveBanners';
 import { leaveDaysConfirmedUsed, leaveDaysRemaining, leaveDaysReserved, leaveNeedingUsageConfirmation, leavePlannedDueSoon, leaveUpcomingForAll } from '../lib/leaveLogic';
-import { today } from '../../../shared/lib/format';
+import { leavePlanningDay } from '../lib/leavePlanningDates';
 
 // Real Leave app home page, rebuilt on the shell's own real shadcn
 // component system (Card/Badge/Table/Button -- the same primitives
@@ -34,30 +34,34 @@ export function LeaveDashboardScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isManager = profile?.role === 'manager';
   const myKey = profile?.key ?? '';
-  const { data: requests, isLoading } = useLeaveRequests();
-  const { data: config } = useConfig();
+  const requests = useLeaveRequests();
+  const policy = useConfig();
+  const requestsUnavailable = requests.isError || requests.isPaused;
+  const policyUnavailable = policy.isError || policy.isPaused;
+  const requestsVerified = requests.isSuccess && !requestsUnavailable;
+  const config = policy.isSuccess && !policyUnavailable ? policy.data : undefined;
   const { data: companyClosures } = useLeaveHolidays();
-  const now = new Date(today());
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth());
+  const ghanaToday = leavePlanningDay();
+  const thisYear = Number(ghanaToday.slice(0, 4));
+  const [year, setYear] = useState(thisYear);
+  const [month, setMonth] = useState(Number(ghanaToday.slice(5, 7)) - 1);
 
   const siteVisitLeave = useApprovedSiteVisitCalendar(year, month, 'personal');
-  const all = requests ?? [];
+  const all = requestsVerified ? requests.data : [];
   const mine = all.filter((r) => r.agentKey === myKey);
   const visible = mine.filter((r) => r.status !== 'planned').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const dueSoon = leavePlannedDueSoon(all, myKey, today());
-  const needsUsageConfirmation = leaveNeedingUsageConfirmation(all, myKey, today());
+  const dueSoon = leavePlannedDueSoon(all, myKey, ghanaToday);
+  const needsUsageConfirmation = leaveNeedingUsageConfirmation(all, myKey, ghanaToday);
 
-  const thisYear = now.getFullYear();
   const myReserved = leaveDaysReserved(all, myKey, thisYear);
-  const myRemaining = config ? leaveDaysRemaining(config, all, myKey, thisYear) : 0;
-  const myConfirmedUsed = leaveDaysConfirmedUsed(all, myKey, thisYear, today());
+  const myRemaining = config && requestsVerified ? leaveDaysRemaining(config, all, myKey, thisYear) : null;
+  const myConfirmedUsed = leaveDaysConfirmedUsed(all, myKey, thisYear, ghanaToday);
   const myPending = mine.filter((r) => r.status === 'pending').length;
 
   const myMonthApproved = mine.filter((r) => r.status === 'approved');
   const viewedMonth = `${year}-${String(month + 1).padStart(2, '0')}-`;
   const approvedDaysInView = new Set(myMonthApproved.flatMap((request) => request.dates.filter((date) => date.startsWith(viewedMonth)))).size;
-  const companyUpcoming = isManager ? leaveUpcomingForAll(all.filter((r) => r.status !== 'planned'), today(), 7) : [];
+  const companyUpcoming = isManager ? leaveUpcomingForAll(all.filter((r) => r.status !== 'planned'), ghanaToday, 7) : [];
 
   function navMonth(delta: number) {
     let m = month + delta;
@@ -107,14 +111,31 @@ export function LeaveDashboardScreen() {
         }
       />
 
+      {requestsUnavailable && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span>{requests.isPaused ? 'Reconnect to check leave requests.' : 'Leave requests could not be verified.'}</span>
+          <Button type="button" variant="outline" size="sm" disabled={requests.isFetching} onClick={() => void requests.refetch()}>
+            Retry requests
+          </Button>
+        </div>
+      )}
+      {policyUnavailable && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span>{policy.isPaused ? 'Reconnect to check your leave allowance.' : 'Annual leave allowance could not be verified.'}</span>
+          <Button type="button" variant="outline" size="sm" disabled={policy.isFetching} onClick={() => void policy.refetch()}>
+            Retry allowance
+          </Button>
+        </div>
+      )}
+
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard label="Days remaining" value={myRemaining} icon={CalendarDays} />
-        <StatCard label="Pending requests" value={myPending} icon={Hourglass} />
-        <StatCard label={`Confirmed used (${thisYear})`} value={myConfirmedUsed} icon={CalendarClock} />
+        <StatCard label="Days remaining" value={myRemaining ?? "—"} icon={CalendarDays} />
+        <StatCard label="Pending requests" value={requestsVerified ? myPending : "—"} icon={Hourglass} />
+        <StatCard label={`Confirmed used (${thisYear})`} value={requestsVerified ? myConfirmedUsed : "—"} icon={CalendarClock} />
       </div>
 
       <div className="mb-6">
-        {config && <LeaveBalanceCard total={config.leaveTotalDays} reserved={myReserved} remaining={myRemaining} confirmedUsed={myConfirmedUsed} />}
+        {config && myRemaining !== null && <LeaveBalanceCard total={config.leaveTotalDays} reserved={myReserved} remaining={myRemaining} confirmedUsed={myConfirmedUsed} />}
       </div>
 
       {(dueSoon.length > 0 || needsUsageConfirmation.length > 0) && (
@@ -132,13 +153,15 @@ export function LeaveDashboardScreen() {
         <Card className="lg:col-span-1">
           <CardHeader>
             <CardTitle>Calendar</CardTitle>
-            <CardDescription>{approvedDaysInView} approved regular leave day(s) this month</CardDescription>
+            <CardDescription>
+              {requestsVerified ? `${approvedDaysInView} approved regular leave day(s) this month` : 'Regular leave dates not verified'}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {config ? (
               <LeaveDashboardCalendar year={year} month={month} onNavMonth={navMonth} approvedRequests={myMonthApproved} siteVisitDates={siteVisitLeave.isSuccess ? siteVisitLeave.data.map((day) => day.leave_date) : []} config={config} companyClosures={companyClosures} />
             ) : (
-              <p className="text-sm text-muted-foreground">Loading…</p>
+              <p className="text-sm text-muted-foreground">{policyUnavailable ? "Calendar settings unavailable." : "Loading calendar…"}</p>
             )}
             {siteVisitLeave.isLoading && <p role="status" className="mt-2 text-xs text-muted-foreground">Checking approved Site Visit leave…</p>}
             {siteVisitLeave.isError && <p role="alert" className="mt-2 text-xs">Could not load Site Visit leave. <button type="button" className="underline" onClick={() => void siteVisitLeave.refetch()}>Retry</button></p>}
@@ -161,10 +184,12 @@ export function LeaveDashboardScreen() {
             </CardAction>
           </CardHeader>
           <CardContent>
-            {isLoading ? (
-              <p className="text-sm text-muted-foreground">Loading…</p>
-            ) : (
+            {requestsVerified ? (
               <LeaveRequestsDataTable requests={visible.slice(0, 5)} emptyMessage="You have no leave requests yet." />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {requestsUnavailable ? "Recent requests are unavailable." : "Loading recent requests…"}
+              </p>
             )}
           </CardContent>
         </Card>

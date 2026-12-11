@@ -1,17 +1,22 @@
 "use client";
 
+import { useState } from 'react';
+
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, CalendarClock, FileText, Pencil, Send, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PageHeader } from '@/components/page-header';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { useDeletePlannedLeave, useLeaveRequestLogs, useLeaveRequests, useSendPlannedLeave } from '../hooks/useLeaveRequests';
+import { useDeletePlannedLeave, useLeaveRequest, useLeaveRequestLogs, useSendPlannedLeave } from '../hooks/useLeaveRequests';
+import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
+import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
+import { leavePlanningDay } from '../lib/leavePlanningDates';
 import { fmtLongDate } from '../../../shared/lib/format';
 
 const STATUS_LABEL: Record<string, string> = { planned: 'Planned — not sent yet', pending: 'Pending', approved: 'Approved', declined: 'Declined', rescheduled: 'Reschedule requested' };
@@ -28,16 +33,21 @@ export function LeaveRequestDetailScreen() {
   const router = useRouter();
   const { id: requestId } = useParams<{ id: string }>();
   const profile = useSessionStore((s) => s.profile);
-  const { data: requests, isLoading } = useLeaveRequests();
-  const { data: logs } = useLeaveRequestLogs(requestId);
+  const requestQuery = useLeaveRequest(requestId);
+  const request = requestQuery.isSuccess && !requestQuery.isPaused ? requestQuery.data : null;
+  const closures = useLeaveHolidays();
+  const heldDates = request ? existingLeaveClosureDates(request, closures.isSuccess ? closures.data : undefined) : [];
+  const historyQuery = useLeaveRequestLogs(request?.id ?? null);
+  const logs = historyQuery.isSuccess && !historyQuery.isPaused ? historyQuery.data : [];
   const downloadLetter = useDownloadLeaveLetterPdf();
   const sendPlanned = useSendPlannedLeave();
   const remove = useDeletePlannedLeave();
+  const [actionError, setActionError] = useState<string | null>(null);
+  const actionPending = sendPlanned.isPending || remove.isPending;
 
-  const request = (requests ?? []).find((r) => r.id === requestId);
   const isMine = request && profile && request.agentKey === profile.key;
 
-  if (isLoading) {
+  if (requestQuery.isPending && !requestQuery.isPaused) {
     return (
       <div>
         <p className="text-sm text-muted-foreground">Loading…</p>
@@ -53,7 +63,13 @@ export function LeaveRequestDetailScreen() {
             My requests
           </Link>
         </Button>
-        <p className="text-sm text-muted-foreground">Request not found.</p>
+        {requestQuery.isError || requestQuery.isPaused ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            This request could not be verified.
+            <Button type="button" variant="outline" onClick={() => void requestQuery.refetch()}>Retry request</Button>
+          </div>
+        ) : <p className="text-sm text-muted-foreground">Request not found.</p>}
+        {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
       </div>
     );
   }
@@ -78,10 +94,21 @@ export function LeaveRequestDetailScreen() {
 
       <div className="grid gap-6 xl:grid-cols-12">
         <div className="grid gap-4 self-start xl:col-span-7">
+          {heldDates.length > 0 && (
+            <Alert variant="destructive">
+              <AlertTitle>Leave dates need review</AlertTitle>
+              <AlertDescription>
+                <p>Company closure: {heldDates.map(fmtLongDate).join(', ')}.</p>
+                <p>{isMine && request.status === 'planned'
+                  ? 'Edit your dates before sending. Your plan and letter are still saved.'
+                  : 'This request needs new dates before approval. The original letter is still available.'}</p>
+              </AlertDescription>
+            </Alert>
+          )}
           {request.autoSubmittedAt && (
             <Alert>
               <AlertDescription>
-                Your saved leave plan was sent to Management automatically on {new Date(request.autoSubmittedAt).toLocaleDateString()}.
+                Your saved leave plan was sent to Management automatically on {fmtLongDate(leavePlanningDay(new Date(request.autoSubmittedAt)))}.
                 Management&apos;s decision and any changes will appear here.
               </AlertDescription>
             </Alert>
@@ -97,6 +124,7 @@ export function LeaveRequestDetailScreen() {
           <Card>
             <CardContent className="grid gap-4 pt-6">
               {request.status === 'approved' && !request.deductQuota && <p className="text-sm text-muted-foreground">Not counted against the annual quota (Management&apos;s call).</p>}
+              {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
               <div className="flex flex-wrap gap-2">
                 {request.letterText && (
                   <Button variant="outline" disabled={downloadLetter.isPending} onClick={() => downloadLetter.mutate(request)}>
@@ -107,18 +135,28 @@ export function LeaveRequestDetailScreen() {
                 {isMine && request.status === 'planned' && (
                   <>
                     <Button asChild variant="outline">
-                      <Link href={`/dashboard/leave/requests/${request.id}/edit`}>
+                      <Link href={`/dashboard/leave/requests/${request.id}/edit`} inert={actionPending}>
                         <Pencil />
                         Edit dates
                       </Link>
                     </Button>
-                    <Button disabled={sendPlanned.isPending} onClick={() => sendPlanned.mutate(request.id)}>
+                    <Button disabled={actionPending || heldDates.length > 0} onClick={() => {
+                      setActionError(null);
+                      sendPlanned.mutate(request.id, { onError: (error) => {
+                        if (error && typeof error === 'object' && 'code' in error && error.code === 'PLV01') {
+                          setActionError('A closure was added to these dates. Edit the dates before sending.');
+                          void closures.refetch();
+                        } else {
+                          setActionError('Sending was not confirmed. Check the current status before trying again.');
+                        }
+                      } });
+                    }}>
                       <Send />
                       {sendPlanned.isPending ? 'Sending…' : 'Send to Management now'}
                     </Button>
                     <ConfirmDialog
                       trigger={
-                        <Button variant="destructive">
+                        <Button variant="destructive" disabled={actionPending}>
                           <Trash2 />
                           Delete
                         </Button>
@@ -126,7 +164,15 @@ export function LeaveRequestDetailScreen() {
                       title="Delete this planned leave?"
                       description="This can't be undone."
                       confirmLabel="Delete"
-                      onConfirm={() => remove.mutateAsync(request.id).then(() => router.push('/dashboard/leave/requests'))}
+                      onConfirm={async () => {
+                        setActionError(null);
+                        try {
+                          await remove.mutateAsync(request.id);
+                          router.push('/dashboard/leave/requests');
+                        } catch {
+                          setActionError('Deletion was not confirmed. Check the current status before trying again.');
+                        }
+                      }}
                     />
                   </>
                 )}
@@ -149,9 +195,16 @@ export function LeaveRequestDetailScreen() {
               <CardTitle>History</CardTitle>
             </CardHeader>
             <CardContent>
-              {(logs ?? []).length === 0 && <p className="text-sm text-muted-foreground">No history yet.</p>}
+              {historyQuery.isError || historyQuery.isPaused ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                  Request history could not be loaded.
+                  <Button type="button" variant="outline" onClick={() => void historyQuery.refetch()}>Retry history</Button>
+                </div>
+              ) : historyQuery.isPending ? (
+                <p role="status" className="text-sm text-muted-foreground">Loading history…</p>
+              ) : logs.length === 0 && <p className="text-sm text-muted-foreground">No history yet.</p>}
               <div className="grid gap-4">
-                {(logs ?? []).map((log) => (
+                {logs.map((log) => (
                   <div key={log.id} className="flex gap-3 border-l-2 pl-3">
                     <div className="grid gap-0.5">
                       <div className="text-sm font-medium">

@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { isoDateOnly } from "@/lib/palmstead/format";
 import { useOperationsWorkQueue } from "./use-operations-work-queue";
-import { filterWorkQueue } from "./work-queue-data";
+import { filterWorkQueue, paginateWorkQueue } from "./work-queue-data";
 
 // Real standalone "Work Queue" page -- the reference dashboard treats
 // this as its own primary nav item, not just a dashboard widget, so it
@@ -48,6 +48,8 @@ export function OperationsWorkQueuePage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
 
+  const [page, setPage] = useState(0);
+
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
     for (const i of data ?? []) seen.set(i.projectId, i.projectIdentifier);
@@ -58,6 +60,7 @@ export function OperationsWorkQueuePage() {
     () => filterWorkQueue(data ?? [], { query: search, project: projectFilter, status: statusFilter, priority: priorityFilter }),
     [data, search, projectFilter, statusFilter, priorityFilter],
   );
+  const visible = useMemo(() => paginateWorkQueue(filtered, page), [filtered, page]);
   const ready = !isLoading && !isDenied && !isError && data !== undefined;
 
   return (
@@ -71,10 +74,11 @@ export function OperationsWorkQueuePage() {
           <Input
             placeholder="Search issues, assignees..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search issues and assignees"
+            onChange={(e) => { setSearch(e.target.value); setPage(0); }}
             className="h-8 w-56"
           />
-          <Select value={projectFilter} onValueChange={setProjectFilter}>
+          <Select value={projectFilter} onValueChange={(value) => { setProjectFilter(value); setPage(0); }}>
             <SelectTrigger className="w-36" size="sm">
               <SelectValue placeholder="Project" />
             </SelectTrigger>
@@ -87,7 +91,7 @@ export function OperationsWorkQueuePage() {
               ))}
             </SelectContent>
           </Select>
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value); setPage(0); }}>
             <SelectTrigger className="w-32" size="sm">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
@@ -98,7 +102,7 @@ export function OperationsWorkQueuePage() {
               <SelectItem value="started">In progress</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={priorityFilter} onValueChange={setPriorityFilter}>
+          <Select value={priorityFilter} onValueChange={(value) => { setPriorityFilter(value); setPage(0); }}>
             <SelectTrigger className="w-32" size="sm">
               <SelectValue placeholder="Priority" />
             </SelectTrigger>
@@ -133,7 +137,22 @@ export function OperationsWorkQueuePage() {
         {ready && filtered.length === 0 && (
           <p className="py-6 text-center text-sm text-muted-foreground">No issues match the current filters.</p>
         )}
-        {ready && filtered.length > 0 && (
+        {ready && visible.pageCount > 1 && (
+          <nav aria-label="Work queue pages" className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p aria-live="polite" className="text-xs text-muted-foreground">
+              Showing {visible.start}–{visible.end} of {filtered.length}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>
+                Previous
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={visible.page + 1 >= visible.pageCount} onClick={() => setPage(visible.page + 1)}>
+                Next
+              </Button>
+            </div>
+          </nav>
+        )}
+        {ready && visible.rows.length > 0 && (
           <Table>
             <TableHeader>
               <TableRow>
@@ -146,7 +165,7 @@ export function OperationsWorkQueuePage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((issue) => {
+              {visible.rows.map((issue) => {
                 const due = dueLabel(issue.target_date);
                 return (
                   <TableRow key={issue.id}>

@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Icon } from '../../../shared/ui/Icon';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import { PeriodFilterBar } from '../../../shared/ui/PeriodFilterBar';
 import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter';
 import type { Complaint } from '../../../types/domain';
-import { useComplaints, useDeleteComplaint, useUpdateComplaint } from '../hooks/useComplaints';
+import { useComplaintRecord, useComplaints, useDeleteComplaint, useUpdateComplaint } from '../hooks/useComplaints';
 import styles from './ComplaintsScreen.module.css';
 
 function initials(name: string): string {
@@ -36,35 +36,49 @@ function priorityClass(priority: string | null): string {
 // whoever can see the complaint, no manager gate, no RPC.
 export function ComplaintsScreen() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const referencedComplaint = searchParams.get('complaint') || null;
   const isManager = useSessionStore((s) => s.profile?.role === 'manager');
   const myKey = useSessionStore((s) => s.profile?.key ?? '');
-  const { data: complaints, isLoading } = useComplaints();
+  const register = useComplaints(!referencedComplaint);
+  const record = useComplaintRecord(referencedComplaint);
+  const { data: complaints } = register;
+  const query = referencedComplaint ? record : register;
+  const waiting = !myKey || query.isLoading;
+  const unavailable = query.isError || query.isPaused;
   const { data: staff } = useStaffDirectory();
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(referencedComplaint);
   const period = usePeriodFilter();
+  useEffect(() => setExpanded(referencedComplaint), [referencedComplaint]);
 
   function ownerName(ownerKey: string | null): string | null {
     if (!ownerKey) return null;
     return staff?.find((s) => s.key === ownerKey)?.name ?? ownerKey;
   }
 
-  const filtered = (complaints ?? []).filter((c) => inPeriodRange(c.createdAt, period.range));
+  const filtered = unavailable || waiting ? [] : referencedComplaint
+    ? record.data ? [record.data] : []
+    : (complaints ?? []).filter((c) => inPeriodRange(c.createdAt, period.range));
 
   return (
     <div className={styles.wrap}>
       <div className={styles.head}>
         <div>
           <h1 className={styles.title}>Complaints</h1>
-          <p className={styles.sub}>{isManager ? `${complaints?.length ?? 0} across the team` : `${complaints?.length ?? 0} logged or assigned to you`}</p>
+          <p className={styles.sub}>{referencedComplaint ? "Complaint record" : complaints && !unavailable ? (isManager ? `${complaints.length} across the team` : `${complaints.length} logged or assigned to you`) : ""}</p>
         </div>
         <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/complaints/new')}>
           + Log complaint
         </button>
       </div>
 
-      <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={complaints?.length} />
+      {referencedComplaint ? <button type="button" className="min-h-11 w-fit underline" onClick={() => navigate('/dashboard/complaints')}>All complaints</button> :
+        <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={complaints?.length} />}
+      {referencedComplaint && !waiting && !unavailable && record.data === null && <p role="status" className={styles.emptyMsg}>Complaint unavailable.</p>}
 
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
+      {unavailable ? <p role="status" className={styles.emptyMsg}>Could not load {referencedComplaint ? 'this complaint' : 'complaints'}.{' '}
+        <button type="button" className="min-h-11 underline" disabled={query.isFetching || query.isPaused} onClick={() => void query.refetch()}>Retry</button>
+      </p> : waiting && <p role="status" className={styles.emptyMsg}>Loading…</p>}
       {filtered.map((c) => {
         const isOpen = expanded === c.id;
         return (
@@ -80,7 +94,7 @@ export function ComplaintsScreen() {
                 </div>
               </div>
               <div className={styles.right}>
-                <div className={styles.date}>{c.createdAt.slice(0, 10)}</div>
+                <div className={styles.date}>{c.createdAt?.slice(0, 10) || "No date"}</div>
                 <div className={styles.pillRow}>
                   {c.priority && <span className={`${styles.pill} ${priorityClass(c.priority)}`}>{c.priority}</span>}
                   <span className={`${styles.pill} ${statusClass(c.status)}`}>{c.status}</span>
@@ -94,8 +108,8 @@ export function ComplaintsScreen() {
           </div>
         );
       })}
-      {complaints && complaints.length === 0 && !isLoading && <p className={styles.emptyMsg}>No complaints logged yet.</p>}
-      {complaints && complaints.length > 0 && filtered.length === 0 && !isLoading && (
+      {!referencedComplaint && complaints && complaints.length === 0 && !waiting && !unavailable && <p className={styles.emptyMsg}>No complaints logged yet.</p>}
+      {!referencedComplaint && complaints && complaints.length > 0 && filtered.length === 0 && !waiting && !unavailable && (
         <p className={styles.emptyMsg}>No complaints logged for {period.label}. Widen the filter above to see older ones.</p>
       )}
     </div>

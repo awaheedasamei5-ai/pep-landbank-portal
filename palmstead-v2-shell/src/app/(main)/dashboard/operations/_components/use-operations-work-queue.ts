@@ -25,21 +25,22 @@ function fetchWorkQueue(signal: AbortSignal) {
       sb.from("op_states").select("id,name,color,group").order("id").range(from, to).abortSignal(signal),
     projects: (from, to) =>
       sb.from("op_projects").select("id,identifier").order("id").range(from, to).abortSignal(signal),
-    assignments: (from, to) =>
+    assignments: (issueIds, from, to) =>
       sb.from("op_issue_assignees")
         .select("issue_id,assignee_key")
+        .in("issue_id", issueIds)
         .order("issue_id")
         .order("assignee_key")
         .range(from, to)
         .abortSignal(signal),
-    profiles: (from, to) =>
+    profiles: (assigneeKeys, from, to) =>
       sb.from("profiles")
         .select("agent_key,name")
-        .not("agent_key", "is", null)
+        .in("agent_key", assigneeKeys)
         .order("agent_key")
         .range(from, to)
         .abortSignal(signal),
-  });
+  }, signal);
 }
 
 export function useOperationsWorkQueue() {

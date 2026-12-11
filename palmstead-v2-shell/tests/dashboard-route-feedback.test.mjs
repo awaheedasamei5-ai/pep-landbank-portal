@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dashboardNavigationTarget, shellPrefetch } from "../src/lib/palmstead/route-feedback.ts";
 import { preserveRegisterScroll, registerTransitionKey } from "../src/lib/palmstead/register-transition.ts";
+import { sidebarItems } from "../src/navigation/sidebar/sidebar-items.ts";
 const home = "https://palmstead.example/dashboard/default";
 
 test("workspace changes trigger feedback with meaningful queries retained", () => {
@@ -28,4 +29,12 @@ test("Plot Reconciliation is a separate screen, not a scroll-preserving record d
   assert.equal(preserveRegisterScroll("/dashboard/plots", "/dashboard/plots/plot-id", true), true);
   assert.equal(preserveRegisterScroll("/dashboard/pipeline", "/dashboard/pipeline/lead-id", true), true);
   assert.equal(preserveRegisterScroll("/dashboard/pipeline", "/dashboard/pipeline/lead-id", false), false);
+});
+
+test("the sidebar links only to available dashboard features", () => {
+  const items = sidebarItems.flatMap((group) => group.items);
+  const links = items.flatMap((item) => item.subItems ?? [item]);
+  assert.equal(links.some((item) => item.url === "/dashboard/coming-soon"), false);
+  assert.ok(links.some((item) => item.id === "announcements" && item.url === "/dashboard/announcements"));
+  assert.ok(links.some((item) => item.id === "staff-hub" && item.url === "/dashboard/staff-hub"));
 });

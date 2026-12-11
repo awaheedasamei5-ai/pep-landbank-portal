@@ -1,10 +1,9 @@
 "use client";
 
-import { Fragment, useMemo, useState } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router';
-import { AlertTriangle, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, Upload, UserPlus } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Archive, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, Upload, UserPlus } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
-import { PipelineOverview } from '../../pipeline/components/PipelineOverview';
 import { PipelineRegisterSearch } from '../../pipeline/components/PipelineRegisterSearch';
 import { useClientRegisterNavigation } from '../../pipeline/hooks/useClientRegisterNavigation';
 import { LeadRegisterCard } from '../../pipeline/components/LeadRegisterCard';
@@ -16,24 +15,28 @@ import { useDownloadCompanyLeadsPipeline } from '../../manager/hooks/usePipeline
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useDownloadLeadQuotationPdf } from '../../quotation/hooks/useQuotationPdf';
 import { friendlyError } from '../../../shared/lib/friendlyError';
-import { useSessionStore } from '../../../auth/useSessionStore';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
 import {
   EMPTY_FILTERS,
   STAGE_FUNNEL_LABELS,
   STAGE_FUNNEL_ORDER,
-  computePipelineKpis,
   filterLeads,
-  isLeadOverdue,
   type PipelineFilters,
 } from '../../pipeline/lib/pipelineListLogic';
 import { useAgentRoster, useAssignCompanyLead, useAssignCompanyLeadHandler, useCanManageCompanyLeads, useSetLeadSource } from '../hooks/useCompanyLeads';
 import { LogCallDialog } from '../components/LogCallDialog';
 import { CompanyLeadsDashboardPanel } from '../components/CompanyLeadsDashboardPanel';
-import { usePipelineRegister, useScopedVisits } from '../../../shared/hooks/useScopedActivity';
+import { usePipelineRegister } from '../../../shared/hooks/useScopedActivity';
+import { visibleBulkSelection } from '../../pipeline/lib/visibleBulkSelection';
+import { readPipelineReportingPeriod } from '../../pipeline/lib/pipelineDashboardPeriod';
+import { inRange, periodToRange } from '../../../shared/lib/engagementPeriod';
+import { companyRegisterSearch, readCompanySignal, type CompanySignal } from '../lib/companyLeadsNavigation';
 import { EngagementUnavailable } from '../../../shared/ui/EngagementUnavailable';
 import type { Lead } from '../../../types/domain';
 import styles from './CompanyLeadsScreen.module.css';
+
+const viewButton = 'min-h-11 rounded-md px-3 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm focus-visible:outline-2 focus-visible:outline-ring';
+const reportButton = 'inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none';
 
 const LEAD_SOURCES = ['Banner', 'Referral', 'Facebook', 'Instagram', 'TikTok', 'Google', 'Website', 'Radio', 'TV', 'Other'] as const;
 
@@ -57,17 +60,8 @@ function exportLeadsCsv(leads: Lead[]) {
 // while its agent_key is still 'company', which is exactly the assign
 // action below.
 //
-// Real user correction (2026-09-11, re-stated after an earlier, shallower
-// pass): "let the view and ui everything should look like the my
-// pipeline app, the only distinction is the app name and also the fact
-// that it only houses company leads." That first pass only matched the
-// KPI-strip/search/Add-Lead/Export-Import SHAPE -- it never carried over
-// Pipeline's actual stage tabs, 8-dimension filter panel, bulk actions,
-// or the dense table/mobile-card dual list, which are most of what that
-// screen actually is. This version reuses PipelineListScreen's own logic
-// (pipelineListLogic.ts) and CSS classes (see the .module.css's own
-// comment) directly rather than re-deriving a second copy, so the two
-// screens can't silently drift apart again.
+// Reuse the Pipeline presentation, but keep the company register and action
+// permissions independent. No master/staff hooks are used from this screen.
 //
 // Ground rule (also explicit, unchanged from the first pass): these
 // leads never appear in, or silently enter, any staff member's own
@@ -84,17 +78,31 @@ function exportLeadsCsv(leads: Lead[]) {
 export function CompanyLeadsScreen() {
   const navigate = useNavigate();
   const location = useLocation();
-  const profile = useSessionStore((s) => s.profile);
   const canManage = useCanManageCompanyLeads();
+  const [search, setSearch] = useSearchParams();
+  const basePath = '/dashboard/company-leads';
+  const signal = readCompanySignal(search.get('focus'));
+  const period = readPipelineReportingPeriod(search.get('report'));
+  const cohort = search.get('balanceScope') === 'added';
+  function showView(view: 'dashboard' | 'register') {
+    const next = new URLSearchParams(search);
+    next.set('view', view);
+    setSearch(next);
+  }
+  function signalHref(signal: CompanySignal) {
+    const next = new URLSearchParams(search);
+    next.set('focus', signal);
+    return basePath + companyRegisterSearch(next);
+  }
   // Same nested-route split-view trick as My/Master Pipeline and Client
   // Database (see PipelineListScreen's own comment) -- the list stays
   // mounted (and, on desktop, visible) behind a lead's own detail drawer
   // instead of a sibling route unmounting it.
   const hasDetailOpen = /^\/dashboard\/company-leads\/[^/]+$/.test(location.pathname);
-  const openClient = useClientRegisterNavigation('/dashboard/company-leads', hasDetailOpen);
+  const dashboardView = !hasDetailOpen && search.get('view') !== 'register';
+  const openClient = useClientRegisterNavigation(basePath, hasDetailOpen, companyRegisterSearch(search));
   const register = usePipelineRegister('company');
   const { data: leads, isLoading } = register;
-  const visits = useScopedVisits(leads, 'company');
   const { data: staff } = useStaffDirectory();
   const assignLead = useAssignLead();
   const updateLead = useUpdateLead();
@@ -107,6 +115,7 @@ export function CompanyLeadsScreen() {
   const [filters, setFilters] = useState<PipelineFilters>(EMPTY_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkMode, setBulkMode] = useState<'assign' | 'tag' | 'archive' | null>(null);
   const [bulkValue, setBulkValue] = useState('');
@@ -114,15 +123,39 @@ export function CompanyLeadsScreen() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [callLead, setCallLead] = useState<Lead | null>(null);
 
-  const all = leads ?? [];
+  const all = useMemo(() => register.isError || register.isPaused ? [] : leads ?? [], [leads, register.isError, register.isPaused]);
   const sources = useMemo(() => Array.from(new Set(all.map((l) => l.leadSource).filter(Boolean))) as string[], [all]);
-
   const q = query.trim().toLowerCase();
-  const searched = q ? all.filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)) : all;
-  const filtered = filterLeads(searched, filters);
-
-  const kpis = computePipelineKpis(all, visits.data?.length ?? 0);
+  const filtered = useMemo(() => {
+    if (dashboardView) return [];
+    const range = periodToRange(period);
+    const candidates = all.filter((lead) => (!q || lead.name.toLowerCase().includes(q) || lead.contact.includes(q))
+      && (!signal || !cohort || inRange(lead.date, range)));
+    const signalFilters: PipelineFilters = signal === 'high-priority' ? { ...filters, priority: 'High' }
+      : signal === 'allocation-ready' ? { ...filters, allocationReady: 'ready' } : filters;
+    return filterLeads(candidates, signalFilters);
+  }, [all, q, dashboardView, signal, cohort, period, filters]);
+  const selectedRows = useMemo(() => visibleBulkSelection(filtered, selected), [filtered, selected]);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => (k === 'overdueOnly' ? v === true : v !== '')).length;
+
+  useEffect(() => {
+    setQuery('');
+    setFilters(EMPTY_FILTERS);
+  }, [signal]);
+
+  useEffect(() => {
+    if (bulkBusy || selectedRows.length === selected.size) return;
+    setSelected(new Set(selectedRows.map((lead) => lead.id)));
+    setBulkMode(null);
+    setBulkValue('');
+  }, [bulkBusy, selectedRows, selected]);
+
+  function clearSignal() {
+    const next = new URLSearchParams(search);
+    next.delete('focus');
+    next.set('view', 'register');
+    setSearch(next);
+  }
 
   function toggleSelect(id: string) {
     setSelected((prev) => {
@@ -144,7 +177,7 @@ export function CompanyLeadsScreen() {
     const target = (staff ?? []).find((s) => s.key === bulkValue);
     if (!target) return;
     setBulkBusy(true);
-    for (const id of selected) {
+    for (const { id } of selectedRows) {
       await assignLead.mutateAsync({ id, agentKey: target.key }).catch(() => {});
     }
     setBulkBusy(false);
@@ -155,9 +188,8 @@ export function CompanyLeadsScreen() {
     const tag = bulkValue.trim();
     if (!tag) return;
     setBulkBusy(true);
-    for (const id of selected) {
-      const lead = all.find((l) => l.id === id);
-      if (!lead) continue;
+    for (const lead of selectedRows) {
+      const { id } = lead;
       const existingTags = (lead.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
       if (existingTags.includes(tag)) continue;
       await updateLead.mutateAsync({ id, patch: { tags: [...existingTags, tag].join(', ') } }).catch(() => {});
@@ -170,7 +202,7 @@ export function CompanyLeadsScreen() {
     const reason = bulkValue.trim();
     if (!reason) return;
     setBulkBusy(true);
-    for (const id of selected) {
+    for (const { id } of selectedRows) {
       await deleteLead.mutateAsync({ id, reason }).catch(() => {});
     }
     setBulkBusy(false);
@@ -180,43 +212,69 @@ export function CompanyLeadsScreen() {
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
     <div className={`${styles.wrap} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
-      <div className={styles.head}>
+      <header className={styles.head}>
         <div>
           <h1 className={styles.title}>Company Leads</h1>
-          <p className={styles.sub}>Clients who came to the company directly -- through company socials, banners, etc. -- not tied to any staff&apos;s own pipeline until assigned.</p>
+          <p className={styles.sub}>{register.isError || register.isPaused ? 'Lead count unavailable' : isLoading ? 'Loading company leads…' : dashboardView ? 'Leads owned by the company, not staff pipelines' : `${filtered.length.toLocaleString('en-GH')} company lead${filtered.length === 1 ? '' : 's'}`}</p>
         </div>
-        <div className={styles.headActions}>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/company-leads/calls')}>
+      </header>
+
+      <nav aria-label="Company Leads views" className="mb-4 flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
+        <button type="button" className={viewButton} aria-pressed={dashboardView} disabled={hasDetailOpen} onClick={() => showView('dashboard')}>Company dashboard</button>
+        <button type="button" className={viewButton} aria-pressed={!dashboardView} disabled={hasDetailOpen} onClick={() => showView('register')}>Client register</button>
+      </nav>
+
+      {dashboardView ? (
+        <CompanyLeadsDashboardPanel
+          register={register}
+          period={period}
+          cohort={cohort}
+          search={search}
+          onSearchChange={(next) => setSearch(next, { replace: true })}
+          highPriorityHref={signalHref('high-priority')}
+          allocationReadyHref={signalHref('allocation-ready')}
+        />
+      ) : <section aria-label="Company Leads client register">
+      <section aria-label="Company Leads register tools" className="mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath + '?view=register', agentKeyOverride: 'company' } })}>+ Add lead</button>
+          {canManage && <button type="button" className={styles.addBtn} aria-expanded={showImport} aria-controls="company-leads-import" onClick={() => setShowImport((value) => !value)}>
+            <Upload className="size-4" aria-hidden="true" /> Import workbook
+          </button>}
+          <button type="button" className={styles.addBtn} disabled={downloadCompanyLeads.isPending} onClick={() => downloadCompanyLeads.mutate()}>
+            <Download className="size-4" aria-hidden="true" /> Export workbook
+          </button>
+          {canManage && <button type="button" className={styles.addBtn} aria-expanded={showArchive} aria-controls="company-leads-archive" onClick={() => setShowArchive((value) => !value)}>
+            <Archive className="size-4" aria-hidden="true" /> Archive leads
+          </button>}
+        </div>
+        {canManage && <div id="company-leads-import" hidden={!showImport}>{showImport && <StaffPipelineImportCard companyOnly />}</div>}
+        {downloadCompanyLeads.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadCompanyLeads.error, 'Could not build the export.')}</p>}
+      </section>
+      {canManage && <section id="company-leads-archive" hidden={!showArchive} aria-label="Archive company leads" className="mb-4 rounded-lg border bg-card p-4">
+        <h2 className="text-sm font-semibold">Remove leads from the active Company Leads register</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Select leads in the register, then choose Archive. This is not permanent deletion.</p>
+      </section>}
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-64"><PipelineRegisterSearch value={query} onChange={setQuery} /></div>
+        <div className="flex min-w-0 flex-wrap gap-2" aria-label="Company Leads reports">
+          <button type="button" className={`${reportButton} border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300`} onClick={() => navigate('/dashboard/company-leads/calls')}>
             <Phone className="size-4" aria-hidden="true" /> Call Log
           </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/company-leads/analytics')}>
+          <button type="button" className={`${reportButton} border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300`} onClick={() => navigate('/dashboard/company-leads/analytics')}>
             <BarChart3 className="size-4" aria-hidden="true" /> Analytics
           </button>
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/company-leads/reports')}>
+          <button type="button" className={`${reportButton} border-violet-500/25 bg-violet-500/5 text-violet-700 dark:text-violet-300`} onClick={() => navigate('/dashboard/company-leads/reports')}>
             <FileText className="size-4" aria-hidden="true" /> Sales report
-          </button>
-          <button type="button" className={styles.iconBtn} title="Export Company Leads (.xlsx)" disabled={downloadCompanyLeads.isPending} onClick={() => downloadCompanyLeads.mutate()}>
-            <Download className="size-4" aria-hidden="true" />
-          </button>
-          {canManage && <button type="button" className={styles.iconBtn} title="Import Company Leads (.xlsx)" onClick={() => setShowImport((v) => !v)}>
-            <Upload className="size-4" aria-hidden="true" />
-          </button>}
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: '/dashboard/company-leads', agentKeyOverride: 'company' } })}>
-            + Add lead
           </button>
         </div>
       </div>
-
-      {downloadCompanyLeads.isError && <p className={styles.emptyMsg}>{friendlyError(downloadCompanyLeads.error, 'Could not build the export.')}</p>}
-      {canManage && showImport && <StaffPipelineImportCard companyOnly />}
-
-      <PipelineOverview kpis={leads ? kpis : null} siteVisits={leads && visits.data ? kpis.siteVisits : null} loading={isLoading} />
-
-      {register.isError
-        ? <EngagementUnavailable register onRetry={() => { void register.refetch(); }} />
-        : <CompanyLeadsDashboardPanel leads={leads} />}
-
-      <PipelineRegisterSearch value={query} onChange={setQuery} />
+      {signal && <div className="mb-3 flex flex-wrap items-center gap-2 px-1 text-sm">
+        <strong>{signal === 'high-priority' ? 'High priority' : 'Allocation ready'}</strong>
+        {cohort && <span className="text-muted-foreground">Added in the selected reporting period</span>}
+        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearSignal}>Clear dashboard filter</button>
+      </div>}
 
       <div className={styles.stageTabsRow}>
       <div className={styles.stageTabs}>
@@ -234,17 +292,17 @@ export function CompanyLeadsScreen() {
           </button>
         ))}
       </div>
-      <button type="button" className={styles.filterToggle} onClick={() => setShowFilters((v) => !v)}>
+      <button type="button" className={styles.filterToggle} aria-expanded={showFilters} aria-controls="company-leads-filters" onClick={() => setShowFilters((v) => !v)}>
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
       </div>
 
       {showFilters && (
-        <div className={styles.filterPanel}>
+        <div id="company-leads-filters" className={styles.filterPanel}>
           <div className={styles.filterGrid}>
             <label className={styles.filterField}>
               <span>Priority</span>
-              <select value={filters.priority} onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value }))}>
+              <select value={signal === 'high-priority' ? 'High' : filters.priority} disabled={signal === 'high-priority'} onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value }))}>
                 <option value="">Any</option>
                 <option value="High">High</option>
                 <option value="Medium">Medium</option>
@@ -270,7 +328,7 @@ export function CompanyLeadsScreen() {
             </label>
             <label className={styles.filterField}>
               <span>Allocation</span>
-              <select value={filters.allocationReady} onChange={(e) => setFilters((f) => ({ ...f, allocationReady: e.target.value as PipelineFilters['allocationReady'] }))}>
+              <select value={signal === 'allocation-ready' ? 'ready' : filters.allocationReady} disabled={signal === 'allocation-ready'} onChange={(e) => setFilters((f) => ({ ...f, allocationReady: e.target.value as PipelineFilters['allocationReady'] }))}>
                 <option value="">Any</option>
                 <option value="ready">Ready</option>
                 <option value="not_ready">Not ready</option>
@@ -308,13 +366,13 @@ export function CompanyLeadsScreen() {
         </div>
       )}
 
-      {canManage && selected.size > 0 && (
+      {canManage && selectedRows.length > 0 && (
         <div className={styles.bulkBar}>
           {!bulkMode ? (
             <>
-              <span className={styles.bulkCount}>{selected.size} selected</span>
+              <span className={styles.bulkCount}>{selectedRows.length} selected</span>
               <div className={styles.bulkActions}>
-                <button type="button" className={styles.bulkBtn} onClick={() => exportLeadsCsv(all.filter((l) => selected.has(l.id)))}>
+                <button type="button" className={styles.bulkBtn} onClick={() => exportLeadsCsv(selectedRows)}>
                   Export
                 </button>
                 <button type="button" className={styles.bulkBtn} onClick={() => setBulkMode('assign')}>
@@ -335,7 +393,7 @@ export function CompanyLeadsScreen() {
             <>
               {bulkMode === 'assign' && (
                 <select className={styles.bulkInput} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
-                  <option value="">Reassign {selected.size} lead(s) to…</option>
+                  <option value="">Reassign {selectedRows.length} lead(s) to…</option>
                   {(staff ?? []).filter((s) => s.role === 'agent').map((s) => (
                     <option key={s.key} value={s.key}>
                       {s.name}
@@ -363,10 +421,9 @@ export function CompanyLeadsScreen() {
         </div>
       )}
 
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
-      {leads && !isLoading && filtered.length === 0 && (
-        <p className={styles.emptyMsg}>{all.length === 0 ? 'No company leads yet -- clients who come to the company directly land here until assigned.' : 'No leads match these filters.'}</p>
-      )}
+      {register.isError || register.isPaused ? <EngagementUnavailable register onRetry={() => { void register.refetch(); }} />
+        : isLoading ? <p role="status" className={styles.emptyMsg}>Loading company leads…</p>
+        : leads && filtered.length === 0 && <p className={styles.emptyMsg}>{all.length === 0 ? 'No company leads yet.' : 'No leads match these filters.'}</p>}
 
       {filtered.length > 0 && (
         <div className={styles.tableWrap}>
@@ -380,20 +437,17 @@ export function CompanyLeadsScreen() {
                 <th className={styles.th}>Grand total</th>
                 <th className={styles.th}>Paid</th>
                 <th className={styles.th}>Balance</th>
-                <th className={styles.th}>Next action</th>
                 <th className={styles.th}>Stage</th>
                 <th className={styles.th}>Priority</th>
                 <th className={styles.th} />
               </tr>
             </thead>
             <tbody>
-              {filtered.map((l) => {
-                const overdue = isLeadOverdue(l);
-                return (
+              {filtered.map((l) => (
                   <Fragment key={l.id}>
                     <tr className={styles.tr}>
                       <td className={styles.td}>
-                        {canManage && <input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} />}
+                        {canManage && <input type="checkbox" checked={selected.has(l.id)} aria-label={`Select ${l.name}`} onChange={() => toggleSelect(l.id)} />}
                       </td>
                       <td className={`${styles.td} ${styles.tdName}`}>
                         <button type="button" className={styles.clientOpen} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>{l.name}</button>
@@ -406,15 +460,12 @@ export function CompanyLeadsScreen() {
                       <td className={`${styles.td} ${styles.tdMono}`}>{ghs(l.grandTotal)}</td>
                       <td className={`${styles.td} ${styles.tdMono}`}>{ghs(l.amtPaid)}</td>
                       <td className={`${styles.td} ${styles.tdMono}`}>{ghs(Math.max(l.grandTotal - l.amtPaid, 0))}</td>
-                      <td className={`${styles.td} ${overdue ? styles.tdOverdue : ''}`}>
-                        {l.nextAction || '—'}
-                        {overdue ? <AlertTriangle className="ml-1 inline size-3.5 align-text-top" aria-hidden="true" /> : ''}
-                      </td>
                       <td className={styles.td}>
                         <StageBadge stage={l.stage} />
                       </td>
                       <td className={styles.td}>{l.priority || 'Low'}</td>
                       <td className={styles.td}>
+                        <div className={styles.rowActions}>
                         <button type="button" className={styles.editIconBtn} title="Log a call" aria-label={`Log a call with ${l.name}`} onClick={() => setCallLead(l)}>
                           <Phone className="size-3.5" aria-hidden="true" />
                         </button>
@@ -426,7 +477,7 @@ export function CompanyLeadsScreen() {
                           disabled={!config || downloadLeadQuotation.isPending}
                           onClick={() => config && downloadLeadQuotation.mutate({ lead: l, config })}
                         >
-                          <Receipt className="size-3.5" aria-hidden="true" />
+                          <span aria-hidden="true" className={styles.quoteGlyph}>₵</span>
                         </button>
                         <button type="button" className={styles.editIconBtn} title={canManage ? 'Edit' : 'View'} aria-label={`${canManage ? 'Edit' : 'View'} ${l.name}`} data-client-entry="true" onClick={(event) => openClient(l.id, event.currentTarget)}>
                           {canManage ? <Pencil className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
@@ -440,18 +491,18 @@ export function CompanyLeadsScreen() {
                         >
                           <UserPlus className="size-3.5" aria-hidden="true" />
                         </button>}
+                        </div>
                       </td>
                     </tr>
                     {canManage && expandedId === l.id && (
                       <tr>
-                        <td className={`${styles.td} ${styles.expandedTd}`} colSpan={11}>
+                        <td className={`${styles.td} ${styles.expandedTd}`} colSpan={10}>
                           <LeadAssignPanel lead={l} onDone={() => setExpandedId(null)} />
                         </td>
                       </tr>
                     )}
                   </Fragment>
-                );
-              })}
+              ))}
             </tbody>
           </table>
         </div>
@@ -462,12 +513,13 @@ export function CompanyLeadsScreen() {
           <LeadRegisterCard
             key={lead.id}
             lead={lead}
+            variant="pipeline"
             onOpen={(event) => openClient(lead.id, event.currentTarget)}
             selection={canManage ? { checked: selected.has(lead.id), onChange: () => toggleSelect(lead.id) } : undefined}
             actions={[
               { label: 'Log a call', accessibleLabel: `Log a call with ${lead.name}`, icon: Phone, onClick: () => setCallLead(lead) },
               {
-                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt,
+                label: 'Quotation', accessibleLabel: `Download quotation for ${lead.name}`, icon: Receipt, glyph: '₵',
                 disabled: !config || downloadLeadQuotation.isPending,
                 onClick: () => { if (config) downloadLeadQuotation.mutate({ lead, config }); },
               },
@@ -482,6 +534,7 @@ export function CompanyLeadsScreen() {
           </LeadRegisterCard>
         ))}
       </div>
+      </section>}
     </div>
     {callLead && <LogCallDialog lead={callLead} open={!!callLead} onOpenChange={(open) => !open && setCallLead(null)} />}
     {/* Nested route for a lead's own detail drawer -- sibling of .wrap

@@ -4,7 +4,7 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
-import { contractFilename, prepareStandardContractPdf } from '../lib/contractPdf';
+import { contractFilename, prepareStandardContractPdf, type ContractSite } from '../lib/contractPdf';
 import { buildContractFromSections } from '../lib/contractSectionsPdf';
 import { resolveContractFields, resolveSections, findUnresolvedTokens } from '../lib/contractFieldResolver';
 import type { Config, ContractSection, Lead } from '../../../types/domain';
@@ -48,6 +48,7 @@ export type GenerateContractInput = {
   amountPaidOverride?: number;
   acresOverride?: number;
   legalOverride?: Pick<Config, 'contractPreamble' | 'contractDefinitions' | 'contractTerms'>;
+  contractSite?: ContractSite;
 };
 
 // Builds the branded PDF and downloads it. Without a template, existing
@@ -71,11 +72,12 @@ export function useGenerateContract() {
   const queryClient = useQueryClient();
   const logDownload = useLogDownload();
   return useMutation({
-    mutationFn: async ({ lead, template, contractRequestId, isWalkIn, amountPaidOverride, acresOverride, legalOverride }: GenerateContractInput) => {
+    mutationFn: async ({ lead, template, contractRequestId, isWalkIn, amountPaidOverride, acresOverride, legalOverride, contractSite = 'royal-palm' }: GenerateContractInput) => {
       if (!config) throw new Error('Config not loaded yet');
       if (!profile) throw new Error('Not signed in');
 
       if (template) {
+        if (contractSite === 'nova-royal') throw new Error('Choose the standard ten-page document for Nova Royal Enclave.');
         const fieldValues = resolveContractFields(lead, config, amountPaidOverride);
         const resolvedContent = resolveSections(template.content, fieldValues);
         const missing = findUnresolvedTokens(resolvedContent);
@@ -132,8 +134,8 @@ export function useGenerateContract() {
 
       const standardLead = isWalkIn ? { ...lead, amtPaid: amountPaidOverride ?? 0 } : lead;
       const standardConfig = legalOverride ? { ...config, ...legalOverride } : config;
-      const doc = await prepareStandardContractPdf(standardLead, standardConfig, acresOverride);
-      const legacyDocFilename = contractFilename(lead.name);
+      const doc = await prepareStandardContractPdf(standardLead, standardConfig, acresOverride, contractSite);
+      const legacyDocFilename = contractFilename(lead.name, contractSite);
       if (isWalkIn) {
         const ds = getDataSource(demoMode);
         const storagePath = `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`;
@@ -146,7 +148,7 @@ export function useGenerateContract() {
           templateVersionId: null,
           versionNumberSnapshot: null,
           contentSnapshot: [],
-          fieldValuesSnapshot: resolveContractFields(standardLead, standardConfig, amountPaidOverride),
+          fieldValuesSnapshot: { ...resolveContractFields(standardLead, standardConfig, amountPaidOverride), contractSite },
           pdfStoragePath: uploadedPath,
           generatedBy: profile.key,
           generatedByName: profile.name,
@@ -165,7 +167,7 @@ export function useGenerateContract() {
         templateVersionId: null,
         versionNumberSnapshot: null,
         contentSnapshot: [],
-        fieldValuesSnapshot: resolveContractFields(standardLead, standardConfig, amountPaidOverride),
+        fieldValuesSnapshot: { ...resolveContractFields(standardLead, standardConfig, amountPaidOverride), contractSite },
         pdfStoragePath: uploadedPath,
         generatedBy: profile.key,
         generatedByName: profile.name,

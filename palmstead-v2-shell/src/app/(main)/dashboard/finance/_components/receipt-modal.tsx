@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useAuthStore } from "@/stores/auth/auth-store";
 
 import type { Payment } from "./use-finance-payments";
-import { useDownloadReceipt, useIssueReceiptLink, useReceiptConfig, useReceiptLeadInfo } from "./use-finance-receipts";
+import { useDownloadEditorialReceipt, useDownloadReceipt, useIssueReceiptLink, useReceiptConfig, useReceiptLeadInfo } from "./use-finance-receipts";
 
 // Real post-approval receipt flow (matches V1's real offerSendReceipt(),
 // index.html:18800) -- shown right after a payment is approved (either
@@ -33,6 +33,7 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
   const { data: config } = useReceiptConfig();
   const { data: lead } = useReceiptLeadInfo(payment?.leadId ?? null);
   const download = useDownloadReceipt(config, profile?.signatureData, profile?.name);
+  const editorial = useDownloadEditorialReceipt(config);
   const issueLink = useIssueReceiptLink(config, profile?.signatureData, profile?.name, profile?.key);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -73,6 +74,17 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
             {download.isPending ? <Loader2 className="animate-spin" /> : <Download data-icon="inline-start" />}
             Download receipt PDF
           </Button>
+
+          {payment.status === "approved" && payment.receiptNumber && (
+            <Button variant="outline" onClick={() => editorial.mutate(payment)}
+              disabled={editorial.isPending || !config}>
+              {editorial.isPending ? <Loader2 className="animate-spin" /> : <Download data-icon="inline-start" />}
+              Download Receipt A copy
+            </Button>
+          )}
+          {editorial.error && <p role="alert" className="text-destructive text-sm">
+            {editorial.error instanceof Error ? editorial.error.message : "Receipt A could not be downloaded."}
+          </p>}
 
           {!shareUrl ? (
             <Button variant="outline" onClick={handleGetLink} disabled={issueLink.isPending || !config}>

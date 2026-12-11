@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
@@ -8,6 +9,9 @@ import { usePipelineRegister, useScopedActivity, useScopedVisits } from "../../.
 import { EngagementUnavailable } from "../../../shared/ui/EngagementUnavailable";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { EngagementCallLogPanel } from "../../../shared/ui/EngagementCallLogPanel";
+
+import { useStaffDirectory } from "../../memos/hooks/useMemos";
+import { callAuthorOptions } from "../../../shared/lib/callAuthorFilter";
 
 // docs/plans/29-company-leads-full-system-blueprint.md, generalized --
 // the real Call Log (every real call, outcome, follow-up, period trends,
@@ -17,12 +21,13 @@ import { EngagementCallLogPanel } from "../../../shared/ui/EngagementCallLogPane
 export function PipelineCallLogScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMaster = profile?.role === "manager";
+  const [selectedAuthor, setSelectedAuthor] = useState("");
   const workspace = isMaster ? "master" : "staff";
   const register = usePipelineRegister(workspace);
   const leads = register.data;
   const activity = useScopedActivity(leads, workspace);
   const visits = useScopedVisits(leads, workspace);
-  const incomplete = register.isError || activity.isError || visits.isError;
+  const incomplete = register.isError || activity.isError || visits.isError || register.isPaused || activity.isPaused || visits.isPaused;
   const loading = !leads || activity.isPending || visits.isPending;
 
   return (
@@ -37,12 +42,13 @@ export function PipelineCallLogScreen() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <PageHeader
           title="Call Log"
-          description={`Every real call, message and contact attempt logged${isMaster ? " company-wide" : " for your own pipeline"}.`}
+          description={`Calls, messages and contact attempts recorded${isMaster ? " company-wide" : " for your own pipeline"}.`}
         />
+        {isMaster && <ManagementCallAuthorFilter activity={activity.data} value={selectedAuthor} onChange={setSelectedAuthor} disabled={loading || incomplete} />}
       </div>
 
       {incomplete ? (
-        <EngagementUnavailable register={register.isError} onRetry={() => {
+        <EngagementUnavailable register={register.isError || register.isPaused} onRetry={() => {
           void register.refetch();
           if (leads) {
             void activity.refetch();
@@ -56,10 +62,29 @@ export function PipelineCallLogScreen() {
           visits={visits.data ?? []}
           isLoading={loading}
           viewerKey={profile?.key}
+          authorKey={isMaster ? selectedAuthor : undefined}
           detailBasePath="/dashboard/pipeline"
           clientLabel={isMaster ? "clients company-wide" : "your clients"}
         />
       )}
     </div>
   );
+}
+
+function ManagementCallAuthorFilter({ activity, value, onChange, disabled }: {
+  activity: Parameters<typeof callAuthorOptions>[1];
+  value: string;
+  onChange: (key: string) => void;
+  disabled: boolean;
+}) {
+  const { data: staff } = useStaffDirectory();
+  const options = useMemo(() => callAuthorOptions(staff ?? [], activity), [staff, activity]);
+  return <label className="grid min-w-52 gap-1.5 text-sm font-medium">
+    <span>Logged by staff</span>
+    <select className="min-h-11 max-w-full rounded-lg border bg-card px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
+      <option value="">All staff</option>
+      {value && !options.some(person => person.key === value) && <option value={value}>Selected staff member</option>}
+      {options.map(person => <option key={person.key} value={person.key}>{person.name}</option>)}
+    </select>
+  </label>;
 }

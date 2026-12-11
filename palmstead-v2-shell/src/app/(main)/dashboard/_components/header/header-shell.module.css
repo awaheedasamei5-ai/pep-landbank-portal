@@ -73,3 +73,6 @@
     transition: none;
   }
 }
+
+/* Home owns its toolbar. The mounted command dialog still receives Home's search event. */
+.header:has(+ div :global([data-palmstead-single-home])) { display:none; }

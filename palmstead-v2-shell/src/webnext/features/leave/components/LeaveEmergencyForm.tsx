@@ -18,7 +18,8 @@ import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { buildLeaveLetterText } from '../lib/leaveLetterPdf';
 import { companyClosuresForYear, leaveDatesConflictReason } from '../lib/leaveLogic';
 import { leaveSelectionYear, leaveWeekdaysInRange } from '../lib/leaveDates';
-import { today } from '../../../shared/lib/format';
+import { leavePlanningDay } from "../lib/leavePlanningDates";
+import { fmtLongDate } from '../../../shared/lib/format';
 
 // Extracted from LeaveScreen.tsx's real EmergencyLeaveForm, rebuilt on
 // the shell's real shadcn Card/FormItem (Shreyasmark1/leave-management-
@@ -32,17 +33,23 @@ export function LeaveEmergencyForm() {
   const profile = useSessionStore((s) => s.profile);
   const { data: config } = useConfig();
   const { data: requests } = useLeaveRequests();
-  const { data: companyClosures } = useLeaveHolidays();
-  const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const closureRead = useLeaveHolidays();
+  const closuresVerified = closureRead.isSuccess && !closureRead.isPaused;
+  const companyClosures = closureRead.data ?? [];
+  const ghanaToday = leavePlanningDay();
+  const [fromDate, setFromDate] = useState(() => leavePlanningDay());
+  const [toDate, setToDate] = useState(() => leavePlanningDay());
   const [reason, setReason] = useState('');
   const [letterText, setLetterText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const all = requests ?? [];
   const agentKey = profile?.key ?? '';
-  const dates = leaveWeekdaysInRange(fromDate, toDate);
-  const year = leaveSelectionYear([fromDate]) ?? new Date(today()).getFullYear();
+  const weekdays = leaveWeekdaysInRange(fromDate, toDate);
+  const closureDates = new Set(companyClosures.map((holiday) => holiday.holidayDate));
+  const excluded = weekdays.filter((day) => closureDates.has(day));
+  const dates = weekdays.filter((day) => !closureDates.has(day));
+  const year = leaveSelectionYear([fromDate]) ?? Number(ghanaToday.slice(0, 4));
   const { data: conflictDates = [] } = useLeaveConflictDates(year);
   const generatedLetter = profile && dates.length
     ? `${buildLeaveLetterText(profile.name, dates, year, config?.quoteCompanyName)}\n\n(Emergency leave — ${reason.trim()})`
@@ -55,6 +62,10 @@ export function LeaveEmergencyForm() {
 
   async function submit() {
     setError(null);
+    if (!closuresVerified) {
+      setError('The holiday calendar must be verified before sending.');
+      return;
+    }
     if (!reason.trim()) {
       setError('Please give a reason for the emergency leave.');
       return;
@@ -63,12 +74,12 @@ export function LeaveEmergencyForm() {
       setError('Choose valid dates within one calendar year. Submit a separate request for another year.');
       return;
     }
-    if (fromDate < today()) {
+    if (fromDate < leavePlanningDay()) {
       setError('Choose today or a future leave date.');
       return;
     }
     if (dates.length === 0) {
-      setError('Pick a valid date range (end date on or after start date).');
+      setError(fromDate > toDate ? 'The end date must be on or after the start date.' : 'That range contains no working days. Choose another range.');
       return;
     }
     if (!profile) return;
@@ -92,16 +103,28 @@ export function LeaveEmergencyForm() {
       <CardContent className="grid gap-4">
         <div className="grid grid-cols-2 gap-4">
           <FormItem label="From" htmlFor={`${letterReviewId}-from`}>
-            <Input id={`${letterReviewId}-from`} type="date" min={today()} value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            <Input id={`${letterReviewId}-from`} type="date" min={ghanaToday} value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
           </FormItem>
           <FormItem label="To" htmlFor={`${letterReviewId}-to`}>
-            <Input id={`${letterReviewId}-to`} type="date" min={fromDate || today()} max={/^\d{4}-/.test(fromDate) ? `${fromDate.slice(0, 4)}-12-31` : undefined} value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            <Input id={`${letterReviewId}-to`} type="date" min={fromDate || ghanaToday} max={/^\d{4}-/.test(fromDate) ? `${fromDate.slice(0, 4)}-12-31` : undefined} value={toDate} onChange={(e) => setToDate(e.target.value)} />
           </FormItem>
         </div>
         <FormItem label="Reason (required)" htmlFor={`${letterReviewId}-reason`}>
           <Textarea id={`${letterReviewId}-reason`} placeholder="What's the emergency?" value={reason} onChange={(e) => setReason(e.target.value)} />
         </FormItem>
-        {dates.length > 0 && (
+        {!closuresVerified && (
+          <div role={closureRead.isError || closureRead.isPaused ? 'alert' : 'status'} className="text-sm">
+            <p>{closureRead.isError || closureRead.isPaused ? 'The holiday calendar could not be verified. Your draft is still here.' : 'Checking the holiday calendar…'}</p>
+            {(closureRead.isError || closureRead.isPaused) && <button type="button" className="underline" disabled={closureRead.isFetching} onClick={() => void closureRead.refetch()}>Retry holiday calendar</button>}
+          </div>
+        )}
+        {closuresVerified && excluded.length > 0 && (
+          <p className="text-xs text-muted-foreground">Closed days not requested: {excluded.map(fmtLongDate).join(', ')}.</p>
+        )}
+        {closuresVerified && leaveSelectionYear([fromDate, toDate]) !== null && fromDate <= toDate && dates.length === 0 && (
+          <p className="text-sm text-muted-foreground">That range contains no working days. Choose another range.</p>
+        )}
+        {closuresVerified && dates.length > 0 && (
           <p className="text-xs text-muted-foreground">
             {dates.length} working day(s): {dates[0]} to {dates[dates.length - 1]}
           </p>
@@ -126,7 +149,7 @@ export function LeaveEmergencyForm() {
           </div>
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <SubmitButton type="button" variant="destructive" disabled={!config || !profile} loading={create.isPending} onClick={submit}>
+        <SubmitButton type="button" variant="destructive" disabled={!config || !profile || !closuresVerified || dates.length === 0} loading={create.isPending} onClick={submit}>
           Send emergency request
         </SubmitButton>
       </CardContent>

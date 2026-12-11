@@ -36,3 +36,31 @@ export function invalidatePostedPaymentViews(qc: QueryClient): Promise<void> {
     invalidatePaymentEvidence(qc),
   ]).then(() => undefined);
 }
+
+/** Refresh the affected client's already-authorized history, not cash KPIs. */
+export function invalidateClientPaymentHistory(qc: QueryClient, leadId: string): Promise<void> {
+  if (!leadId) return Promise.resolve();
+  return qc.invalidateQueries({
+    predicate: ({ queryKey: key }) => {
+      if (key[0] !== 'payments') return false;
+      if (key[1] === 'client360') return Array.isArray(key[5]) && key[5].includes(leadId);
+      return key[1] === leadId;
+    },
+  });
+}
+
+type StatusChange = { eventType?: string; new?: { status?: unknown; lead_id?: unknown }; old?: { status?: unknown; lead_id?: unknown } };
+const isUnposted = (status: unknown) =>
+  status === 'pending' || status === 'needs_correction' || status === 'declined';
+
+export function paymentChangeLead(change: StatusChange | undefined) {
+  const id = change?.new?.lead_id;
+  return typeof id === 'string' && id.trim() ? id : null;
+}
+
+/** Only skip financial refresh if the event proves no posted state was involved. */
+export function isUnpostedPaymentChange(change: StatusChange | undefined) {
+  if (!change || !isUnposted(change.new?.status)) return false;
+  return change.eventType === 'INSERT' || (change.eventType === 'UPDATE' && isUnposted(change.old?.status)
+    && change.old?.lead_id === change.new?.lead_id);
+}
