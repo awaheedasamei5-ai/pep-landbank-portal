@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -18,10 +18,8 @@ type BankLine = {
   id: string; statement_id: string; row_number: number; transaction_date: string;
   description: string; reference: string; amount: number; matched_vault_line_id: string | null;
 };
-type BookLine = {
-  id: string; vault_id: string; side: string; amount: number; journal_id: string;
-  finance_vault_journals: { posted_at: string; evidence_reference: string } | null;
-};
+type StatementStatus = { statement_id: string; total_rows: number; unresolved_rows: number };
+type MatchCandidate = { id: string; posted_at: string; evidence_reference: string };
 type ImportLine = { date: string; description: string; reference: string; amount: string };
 const columns = ["date", "description", "reference", "amount"];
 
@@ -77,6 +75,7 @@ export function BankReconciliationPanel() {
   const [preview, setPreview] = useState<ImportLine[]>([]);
   const [error, setError] = useState("");
   const [candidate, setCandidate] = useState<Record<string, string>>({});
+  const [activeLineId, setActiveLineId] = useState("");
   const access = useQuery({
     queryKey: ["finance-reconcile-access", profile?.key], enabled: Boolean(profile),
     queryFn: async () => {
@@ -95,21 +94,38 @@ export function BankReconciliationPanel() {
     queryKey: ["finance-bank-register"], enabled: access.data?.allowed === true,
     queryFn: async () => {
       const sb = requireSupabase();
-      const [vaults, statements, lines, book] = await Promise.all([
+      const [vaults, statements, status] = await Promise.all([
         sb.from("finance_vaults").select("id,name,code,kind,active").eq("kind", "bank").eq("active", true).order("name"),
         sb.from("finance_bank_statements").select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,imported_at").order("imported_at", { ascending: false }).limit(100),
-        sb.from("finance_bank_statement_lines").select("id,statement_id,row_number,transaction_date,description,reference,amount,matched_vault_line_id").order("row_number").limit(5000),
-        sb.from("finance_vault_lines").select("id,vault_id,side,amount,journal_id,finance_vault_journals(posted_at,evidence_reference)").not("vault_id", "is", null).limit(5000),
+        sb.rpc("finance_bank_statement_status"),
       ]);
-      for (const result of [vaults, statements, lines, book]) if (result.error) throw result.error;
+      for (const result of [vaults, statements, status]) if (result.error) throw result.error;
       return { vaults: (vaults.data ?? []) as Vault[], statements: (statements.data ?? []) as Statement[],
-        lines: (lines.data ?? []) as BankLine[], book: (book.data ?? []) as unknown as BookLine[] };
+        status: (status.data ?? []) as StatementStatus[] };
     },
   });
   const selected = register.data?.statements.find((item) => item.id === statementId);
-  const lines = useMemo(() => (register.data?.lines ?? []).filter((line) => line.statement_id === statementId), [register.data?.lines, statementId]);
-  const matchedBookIds = useMemo(() => new Set((register.data?.lines ?? []).map((line) => line.matched_vault_line_id).filter(Boolean)), [register.data?.lines]);
-  const unresolved = lines.filter((line) => !line.matched_vault_line_id).length;
+  const statementLines = useQuery({
+    queryKey: ["finance-bank-lines", statementId], enabled: access.data?.allowed === true && Boolean(selected),
+    queryFn: async () => {
+      const result = await requireSupabase().from("finance_bank_statement_lines")
+        .select("id,statement_id,row_number,transaction_date,description,reference,amount,matched_vault_line_id")
+        .eq("statement_id", statementId).order("row_number").limit(500);
+      if (result.error) throw result.error;
+      return (result.data ?? []) as BankLine[];
+    },
+  });
+  const candidates = useQuery({
+    queryKey: ["finance-bank-candidates", activeLineId],
+    enabled: access.data?.allowed === true && Boolean(activeLineId),
+    queryFn: async () => {
+      const result = await requireSupabase().rpc("finance_bank_match_candidates", { p_statement_line_id: activeLineId });
+      if (result.error) throw result.error;
+      return (result.data ?? []) as MatchCandidate[];
+    },
+  });
+  const lines = statementLines.data ?? [];
+  const unresolved = register.data?.status.find((item) => item.statement_id === statementId)?.unresolved_rows ?? 0;
   const importStatement = useMutation({
     mutationFn: async () => {
       if (!access.data?.canMatch || !file || !vaultId || !start || !end || !preview.length)
@@ -132,7 +148,8 @@ export function BankReconciliationPanel() {
     },
     onSuccess: async (id) => {
       setError(""); setFile(null); setPreview([]); setStatementId(id);
-      await qc.invalidateQueries({ queryKey: ["finance-bank-register"] });
+      await Promise.all([qc.invalidateQueries({ queryKey: ["finance-bank-register"] }),
+        qc.invalidateQueries({ queryKey: ["finance-bank-lines"] })]);
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "Statement import failed."),
   });
@@ -144,11 +161,13 @@ export function BankReconciliationPanel() {
       });
       if (result.error) throw result.error;
     },
-    onSuccess: async () => { setError(""); await qc.invalidateQueries({ queryKey: ["finance-bank-register"] }); },
+    onSuccess: async () => { setError(""); setActiveLineId(""); await Promise.all([
+      qc.invalidateQueries({ queryKey: ["finance-bank-register"] }),
+      qc.invalidateQueries({ queryKey: ["finance-bank-lines"] })]); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "The match failed."),
   });
   if (access.isLoading || register.isLoading) return <p className="text-sm text-muted-foreground">Loading bank reconciliation…</p>;
-  if (access.isError || register.isError) return <p role="alert" className="text-sm text-destructive">{access.error?.message ?? register.error?.message}</p>;
+  if (access.isError || register.isError || statementLines.isError) return <p role="alert" className="text-sm text-destructive">{access.error?.message ?? register.error?.message ?? statementLines.error?.message}</p>;
   if (!access.data?.allowed) return <p className="text-sm text-muted-foreground">Bank reconciliation is for Management and assigned Finance readers.</p>;
   return <div className="space-y-4">
     <div><h2 className="text-lg font-medium">Bank reconciliation</h2>
@@ -157,8 +176,8 @@ export function BankReconciliationPanel() {
     <div className="grid gap-4 lg:grid-cols-2">
       <Card><CardHeader><CardTitle className="text-base">Statement register</CardTitle><CardDescription>Choose a statement to inspect unresolved bank items.</CardDescription></CardHeader>
         <CardContent className="space-y-2">{register.data?.statements.map((item) => {
-          const count = register.data?.lines.filter((line) => line.statement_id === item.id && !line.matched_vault_line_id).length ?? 0;
-          return <button key={item.id} type="button" onClick={() => setStatementId(item.id)} className={`w-full rounded-md border p-3 text-left text-sm hover:bg-muted ${statementId === item.id ? "border-primary" : ""}`}>
+          const count = register.data?.status.find((status) => status.statement_id === item.id)?.unresolved_rows ?? 0;
+          return <button key={item.id} type="button" onClick={() => { setStatementId(item.id); setActiveLineId(""); }} className={`w-full rounded-md border p-3 text-left text-sm hover:bg-muted ${statementId === item.id ? "border-primary" : ""}`}>
             <span className="font-medium">{register.data?.vaults.find((vault) => vault.id === item.vault_id)?.name ?? "Bank vault"}</span>
             <span className="block text-muted-foreground">{item.period_start} to {item.period_end} · {count} unresolved · {money(Number(item.closing_balance))} closing</span>
             <span className="block truncate text-xs text-muted-foreground">{item.source_name}</span>
@@ -185,14 +204,10 @@ export function BankReconciliationPanel() {
     </div>
     {selected && <Card><CardHeader><CardTitle className="text-base">{selected.period_start} to {selected.period_end} · {unresolved} unresolved</CardTitle>
       <CardDescription>Statement closing {money(Number(selected.closing_balance))}. Matching requires the same bank vault and signed amount within 31 days of the recorded movement.</CardDescription></CardHeader>
-      <CardContent className="space-y-2">{lines.map((line) => {
-        const options = (register.data?.book ?? []).filter((book) => book.vault_id === selected.vault_id
-          && cents(book.side === "debit" ? book.amount : -book.amount) === cents(line.amount)
-          && Math.abs(Date.parse(book.finance_vault_journals?.posted_at ?? "") - Date.parse(line.transaction_date)) <= 31 * 86400000
-          && !matchedBookIds.has(book.id));
+      <CardContent className="space-y-2">{statementLines.isLoading && <p className="text-sm text-muted-foreground">Loading statement rows…</p>}{lines.map((line) => {
         return <div key={line.id} className="grid gap-2 rounded-md border p-3 text-sm md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0"><p className="font-medium">{line.transaction_date} · {money(Number(line.amount))}</p><p className="break-words text-muted-foreground">{line.description} {line.reference && `· ${line.reference}`}</p></div>
-          {line.matched_vault_line_id ? <span className="text-xs text-emerald-700">Matched</span> : access.data?.canMatch ? <div className="flex min-w-0 flex-wrap gap-2"><select aria-label={`Book movement for statement row ${line.row_number}`} value={candidate[line.id] ?? ""} onChange={(event) => setCandidate((current) => ({ ...current, [line.id]: event.target.value }))} className="h-9 max-w-full rounded-md border bg-background px-2 text-xs"><option value="">Choose recorded movement</option>{options.map((book) => <option key={book.id} value={book.id}>{book.finance_vault_journals?.posted_at?.slice(0, 10)} · {book.finance_vault_journals?.evidence_reference}</option>)}</select><Button size="sm" disabled={!candidate[line.id] || match.isPending} onClick={() => match.mutate(line.id)}>Match</Button></div> : <span className="text-xs text-muted-foreground">Unresolved</span>}
+          {line.matched_vault_line_id ? <span className="text-xs text-emerald-700">Matched</span> : access.data?.canMatch ? <div className="flex min-w-0 flex-wrap gap-2">{activeLineId !== line.id ? <Button size="sm" variant="outline" onClick={() => setActiveLineId(line.id)}>Find matches</Button> : <><select aria-label={`Book movement for statement row ${line.row_number}`} value={candidate[line.id] ?? ""} onChange={(event) => setCandidate((current) => ({ ...current, [line.id]: event.target.value }))} className="h-9 max-w-full rounded-md border bg-background px-2 text-xs"><option value="">{candidates.isLoading ? "Finding movements…" : "Choose recorded movement"}</option>{candidates.data?.map((book) => <option key={book.id} value={book.id}>{book.posted_at.slice(0, 10)} · {book.evidence_reference}</option>)}</select><Button size="sm" disabled={!candidate[line.id] || match.isPending} onClick={() => match.mutate(line.id)}>Match</Button>{candidates.isError && <span role="alert" className="text-xs text-destructive">{candidates.error.message}</span>}</>}</div> : <span className="text-xs text-muted-foreground">Unresolved</span>}
         </div>;
       })}</CardContent></Card>}
   </div>;
