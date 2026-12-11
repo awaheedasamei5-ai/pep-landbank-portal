@@ -19,7 +19,7 @@ export const SITE_INK: [number, number, number] = [20, 20, 20];
 
 // Full-width navy band, logo top-left, "PEP LANDBANK" + subtitle, title
 // right-aligned -- index.html:15648-15660.
-export function sitePdfHeader(doc: jsPDF, title: string, logoDataUri: string | null): number {
+export function sitePdfHeader(doc: jsPDF, title: string, logoDataUri: string | null, destination = 'Royal Palm Enclave, Tsopoli'): number {
   const pageW = doc.internal.pageSize.getWidth();
   doc.setFillColor(...SITE_NAVY);
   doc.rect(0, 0, pageW, 26, 'F');
@@ -36,7 +36,7 @@ export function sitePdfHeader(doc: jsPDF, title: string, logoDataUri: string | n
   doc.text('PEP LANDBANK', 36, 12);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text('Royal Palm Enclave, Tsopoli · Trulander JSF Limited', 36, 18);
+  doc.text(sanitizePdfText(destination ? destination + ' · Trulander JSF Limited' : 'Trulander JSF Limited'), 36, 18, { maxWidth: 101 });
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.text(sanitizePdfText(title), pageW - 12, 16, { align: 'right' });

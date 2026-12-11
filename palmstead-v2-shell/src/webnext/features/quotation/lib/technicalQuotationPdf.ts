@@ -110,7 +110,7 @@ export function buildTechnicalQuotationPdf(
   const typeLines: string[] = doc.splitTextToSize(docType, 60);
   typeLines.forEach((line, i) => doc.text(line, pageW - 12, 15 + i * 5, { align: 'right' }));
 
-  let y = 48;
+  let y = 41;
   const leftX = 14;
   const rightX = 110;
   const leftColWidth = rightX - leftX - 4;
@@ -120,18 +120,30 @@ export function buildTechnicalQuotationPdf(
   // regardless would show something other than 30% whenever interest was
   // included, looking like a miscalculation.
   const depositBasis = q.depositMode === 'amount' ? 'Fixed agreed amount' : `${q.depositPercent ?? 0}% of ${q.depositIncludesInterest ? 'net + interest' : 'net'}`;
+  const groups = Number(q.fullCount > 0) + Number(q.halfCount > 0) + q.customLots.length;
+  const units = groups === 1 ? q.fullCount || q.halfCount || 1 : 0;
   const leftRows: [string, string][] = [
     ['Customer Name', client.name],
-    ['Address', client.address || '—'],
-    ['Contact / Phone', client.contact || '—'],
-    ['Email', client.email || '—'],
-    ['Payment Plan', q.planMonths ? `${q.planMonths} Months` : 'Outright'],
-    ['Deposit Amount', q.planMonths ? quoteMoney(q.deposit) : '—'],
-    ['Deposit basis', q.planMonths ? depositBasis : '—'],
-  ];
-  // Real user ask: "the credit period month: should be outright payemnt
-  // since the person isnt making installemnts... fix this for both
-  // standard and technical quotations" -- same fix as quotationPdf.ts.
+    ['Address', client.address?.trim() || ''],
+    ['Contact / Phone', client.contact?.trim() || ''],
+    ['Email', client.email?.trim() || ''],
+    ...(q.planMonths ? [['Deposit basis', depositBasis] as [string, string]] : []),
+  ].filter((row) => Boolean(row[1])) as [string, string][];
+  if (units > 0) {
+    const perPlot = (total: number) => quoteMoney(total / units);
+    // A rounded average is not a promised price for each indivisible plot.
+    const perPlotLabel = (total: number, title: string) => {
+      const minor = Math.round(total * 100);
+      return Number.isInteger(minor / units) ? title + ' / plot' : 'Avg. ' + title.toLowerCase() + ' / plot';
+    };
+    leftRows.push([perPlotLabel(q.gross, 'Original'), perPlot(q.gross)]);
+    if (q.discountTotal > 0) {
+      leftRows.push([perPlotLabel(q.net, 'Discounted'), perPlot(q.net)]);
+      leftRows.push([perPlotLabel(q.discountTotal, 'Discount'), perPlot(q.discountTotal)]);
+    }
+    if (q.planMonths) leftRows.push([perPlotLabel(q.interestTotal, 'Interest'), perPlot(q.interestTotal)]);
+    leftRows.push([perPlotLabel(q.grand, 'Final'), perPlot(q.grand)]);
+  }
   const rightRows: [string, string, [number, number, number] | null][] = [
     ['Date:', dateStr, null],
     q.planMonths ? ['Credit Period months', String(q.planMonths), QRED] : ['Payment Type', 'Outright payment', QRED],
@@ -139,19 +151,19 @@ export function buildTechnicalQuotationPdf(
     ['Dynamic Rate', ghsPerSqft(q.rate), null],
     ['Area price', quoteMoney(q.gross), null],
     ...(q.discountTotal ? ([['Quotation discount', quoteMoney(q.discountTotal), null]] as [string, string, [number, number, number] | null][]) : []),
-    ['Net price', quoteMoney(q.net), null],
-    ['Interest', quoteMoney(q.interestTotal || 0), null],
-    ['Total', quoteMoney(q.grand), null],
+    ['Net after discount', quoteMoney(q.net), null],
+    ...(q.planMonths ? [['Total interest', quoteMoney(q.interestTotal), null] as [string, string, [number, number, number] | null]] : []),
+    ['Final payable', quoteMoney(q.grand), null],
   ];
   let ly = y;
   leftRows.forEach((r) => {
     const n = kv(doc, leftX, ly, r[0], r[1], null, leftColWidth, theme);
-    ly += n > 1 ? n * 4.6 + 4.5 : 8.6;
+    ly += n > 1 ? n * 4.1 + 3.7 : 6.6;
   });
   let ry = y;
   rightRows.forEach((r) => {
     const n = kv(doc, rightX, ry, r[0], r[1], r[2], rightColWidth, theme);
-    ry += n > 1 ? n * 4.6 + 4.5 : 8.6;
+    ry += n > 1 ? n * 4.1 + 3.7 : 6.6;
   });
   y = Math.max(ly, ry) + 7;
 
@@ -162,20 +174,18 @@ export function buildTechnicalQuotationPdf(
   y += 5;
   const items: LineItem[] = [];
   if (q.fullCount) items.push({ label: `Standard Full Plot (${config.techFullPlotLengthFt}×${config.techFullPlotWidthFt} ft) × ${q.fullCount}`, value: sqft(q.fullArea) });
+  if (q.fullCount > 1) items.push({ label: 'Area per full plot', value: sqft(q.fullArea / q.fullCount) });
   if (q.halfCount) items.push({ label: `Standard Half Plot (${config.techHalfPlotLengthFt}×${config.techHalfPlotWidthFt} ft) × ${q.halfCount}`, value: sqft(q.halfArea) });
+  if (q.halfCount > 1) items.push({ label: 'Area per half plot', value: sqft(q.halfArea / q.halfCount) });
   (q.customLots || []).forEach((lot, i) => {
     const dims = lot.shape === 'trapezoidal' ? `Trapezoidal, sides ${Number(lot.a) || 0}/${Number(lot.b) || 0} ft, height ${Number(lot.h) || 0} ft` : `Rectangular, ${Number(lot.len) || 0}×${Number(lot.wid) || 0} ft`;
     items.push({ label: `Custom Plot ${i + 1} (${dims})`, value: sqft(q.customAreas[i]) });
   });
   items.push({ label: 'Combined Total Area', value: sqft(q.totalArea), bold: true });
   y = lineItemTable(doc, y, pageW, pageH, items, theme);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(20, 20, 20);
-  doc.text('Dynamic Rate: ' + ghsPerSqft(q.rate), 14, y);
-  doc.text('Net after discount: ' + quoteMoney(q.net), pageW - 12, y, { align: 'right' });
-  y += 8;
-
+  if (y + 17 + (q.planMonths ? (q.schedule.length + 2) * 7 : 0) > 276) {
+    doc.addPage(); quoteBg(doc, pageW, pageH, theme); y = 18;
+  }
   if (q.planMonths) {
     y = greenBar(
       doc,
@@ -183,7 +193,7 @@ export function buildTechnicalQuotationPdf(
       pageW,
       [
         { label: 'Total Value', value: quoteMoney(q.grand) },
-        { label: 'Deposit', value: quoteMoney(q.deposit), color: QRED },
+        { label: 'Deposit', value: quoteMoney(q.deposit) },
         { label: 'Balance', value: quoteMoney(q.balance) },
         { label: 'Monthly Due', value: quoteMoney(q.monthlyDue) },
       ],
@@ -208,8 +218,7 @@ export function buildTechnicalQuotationPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(20, 20, 20);
-  doc.text('Note:', 14, y);
-  y += 4.5;
+  if (notes.length) { doc.text('Note:', 14, y); y += 4.5; }
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
   doc.setTextColor(80, 90, 84);
@@ -229,10 +238,10 @@ export function buildTechnicalQuotationPdf(
     ['Total Invoice Amount', quoteMoney(q.grand)],
   ];
   totalsRows.forEach((r, i) => {
-    doc.text(r[0], totalsX, ty + i * 7);
-    doc.text(r[1], pageW - 12, ty + i * 7, { align: 'right' });
+    doc.text(r[0], totalsX, ty + i * 5.5);
+    doc.text(r[1], pageW - 12, ty + i * 5.5, { align: 'right' });
   });
-  y = Math.max(y, ty + totalsRows.length * 7) + 7;
+  y = Math.max(y, ty + totalsRows.length * 5.5) + 6;
 
   if (y > 260) {
     doc.addPage();
@@ -262,8 +271,9 @@ export function buildTechnicalQuotationPdf(
   y += 8;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  const landLines: string[] = doc.splitTextToSize(`Note: ${config.quoteLandNoteText || ''}`, pageW - 24);
-  doc.text(landLines, 14, y);
+  const landNote = config.quoteLandNoteText?.trim();
+  const landLines: string[] = landNote ? doc.splitTextToSize(`Note: ${landNote}`, pageW - 24) : [];
+  if (landLines.length) doc.text(landLines, 14, y);
   y += landLines.length * 4;
 
   // Same real collision fix as quotationPdf.ts's own footer -- see its

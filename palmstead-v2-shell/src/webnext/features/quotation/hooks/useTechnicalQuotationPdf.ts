@@ -1,5 +1,6 @@
 "use client";
 
+import { assertNewQuotationReconciles } from "../lib/quotationExportCheck";
 import { useMutation } from '@tanstack/react-query';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
@@ -14,6 +15,7 @@ export function useDownloadTechnicalQuotationPdf() {
   const logDownload = useLogDownload();
   return useMutation({
     mutationFn: async ({ totals, client, config }: { totals: TechnicalQuotationTotals; client: QuotationClientInfo; config: Config }) => {
+      assertNewQuotationReconciles(totals);
       // Real user ask: a Template Settings logo upload override -- see
       // useQuotationPdf.ts's own comment.
       let logo: string | null = config.quoteLogoImage;

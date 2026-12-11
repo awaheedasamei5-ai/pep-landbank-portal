@@ -91,7 +91,7 @@ export function pricingFor(config: Config, plotType: PlotType): { list: number; 
   return plotType === 'Half Plot' ? { list: config.halfPrice, disc: config.halfDiscount, eq: 0.5 } : { list: config.fullPrice, disc: config.fullDiscount, eq: 1 };
 }
 
-export function interestFor(config: Config, plan: PaymentPlanKey): number {
+export function interestFor(config: Pick<Config, 'int3' | 'int6' | 'int9' | 'int12'>, plan: PaymentPlanKey): number {
   const table: Record<PaymentPlanKey, number> = { 'Full Payment': 0, '3 Months': config.int3, '6 Months': config.int6, '9 Months': config.int9, '12 Months': config.int12 };
   return table[plan] ?? 0;
 }
@@ -120,7 +120,7 @@ function computeInstallmentPlan(net: number, interestTotal: number, planMonths: 
     monthlyDue = money(balance / planMonths);
     let opening = balance;
     for (let m = 1; m <= planMonths; m++) {
-      const payment = m === planMonths ? opening : monthlyDue;
+      const payment = m === planMonths ? opening : Math.min(opening, monthlyDue);
       const closing = Math.max(0, money(opening - payment));
       schedule.push({ month: m, opening, payment, closing });
       opening = closing;

@@ -323,6 +323,7 @@ export function QuotationScreen() {
             >
               {downloadPdf.isPending ? 'Generating…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download PDF</span>)}
             </button>
+            {downloadPdf.isError && <p role="alert" className="text-sm text-destructive">{downloadPdf.error.message}</p>}
             {/* docs/plans/41 Phase 5 (C2.6) -- optional, additive: generating a
                 quotation here still works exactly as before either way. If the
                 prospect is worth tracking, this carries the real figures

@@ -1,0 +1,236 @@
+"use client";
+
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { ESTATES, ESTATE_KEYS, type EstateKey } from '../../../shared/lib/estates';
+import { useSessionStore } from '../../../auth/useSessionStore';
+import { useLead } from '../../pipeline/hooks/useLead';
+import { prepareMixedQuoteOriginal, saveOriginalQuoteDownload, type MixedQuoteOriginal } from '../lib/mixedQuoteOriginal';
+import { mixedQuoteRelease } from '../lib/mixedQuoteRelease';
+import { attachMixedQuoteProposal } from '../lib/mixedQuotePipeline';
+import { makeMixedSnapshot, type MixedQuoteSnapshot } from '../lib/mixedQuoteSnapshot';
+import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { loadImageAsDataUri } from '../../../shared/lib/image';
+import { canUseCompanyInterest, resolveMixedInterest } from '../lib/mixedQuotationInterest';
+import { CASH_PLOT_SIZES } from '../lib/plotCatalog';
+import { cedis, quoteClientRows, reconcileMixedQuote, type MixedQuote, type QuoteClientInput, type QuoteLineInput, type ScheduleInput } from '../lib/mixedQuotation';
+
+const newLine=(id: number)=>({id,preset:'custom',label:'',quantity:'1',unitPrice:'',discountPerPlot:''});
+const fieldClass='mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm';
+const sectionClass='rounded-xl border bg-card p-4 sm:p-6';
+const actionClass='rounded-md border px-3 py-2 text-sm font-semibold disabled:opacity-50';
+const primaryClass='rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50';
+
+export function MixedQuotationScreen({leadId,workspace='pipeline'}:{leadId?:string;workspace?:'pipeline'|'company'}={}) {
+  const profile=useSessionStore(s=>s.profile);
+  const demo=useSessionStore(s=>s.demoMode);
+  const leadQuery=useLead(leadId??'',workspace);
+  const target=leadQuery.isFetchedAfterMount&&!leadQuery.isError?leadQuery.data:null;
+  const canAttach=Boolean(mixedQuoteRelease.canAttach&&!demo&&target&&!target.deletedAt&&profile?.active&&(profile.role==='manager'||profile.key===target.agent));
+  const [pendingAttach,setPendingAttach]=useState<{id:string;leadId:string;scope:string;snapshot:MixedQuoteSnapshot;original:MixedQuoteOriginal}|null>(null);
+  const [attachStatus,setAttachStatus]=useState<'idle'|'saving'|'failed'|'saved'>('idle');
+  const saveGuard=useRef(false);
+  const originalRef=useRef<{key:string;bytes:ArrayBuffer}|null>(null);
+  const scope=JSON.stringify([profile?.key,profile?.role,profile?.active,leadId,workspace]);
+  const attachScope=useRef(scope);
+  attachScope.current=scope;
+  const {data:config}=useConfig();
+  const [estate,setEstate]=useState<EstateKey>('royal-palm');
+  const [sequence,setSequence]=useState(2);
+  const [lines,setLines]=useState([newLine(1)]);
+  const [client,setClient]=useState<QuoteClientInput>({name:'',contact:'',email:'',address:''});
+  useEffect(()=>{
+    originalRef.current=null;setPendingAttach(null);setAttachStatus('idle');
+    setClient({name:'',contact:'',email:'',address:''});
+  },[scope]);
+  const boundClient=target?{...client,name:target.name}:client;
+  const [mode,setMode]=useState<ScheduleInput['mode']>('cash');
+  const [months,setMonths]=useState(6);
+  const [deposit,setDeposit]=useState('');
+  const [depositMode,setDepositMode]=useState<'standard'|'percent'|'amount'>('standard');
+  const [depositPercent,setDepositPercent]=useState('');
+  const [depositIncludesInterest,setDepositIncludesInterest]=useState(false);
+  const ratePercent=depositMode==='standard'?String(config?.defaultDepositPct??30):depositPercent;
+  const percentDeposit=depositMode==='amount'?undefined:{percent:ratePercent,includeInterest:depositIncludesInterest};
+  const depositBasis=depositMode==='amount'?'Fixed agreed amount':ratePercent+'% of '+(depositIncludesInterest?'net + interest':'net price');
+  const [financeCharge,setFinanceCharge]=useState('');
+  const [overrideCompanyInterest,setOverrideCompanyInterest]=useState(false);
+  const canUseSettings=canUseCompanyInterest(lines,months);
+  const useAgreed=!canUseSettings || overrideCompanyInterest;
+  let appliedInterest='';
+  const [amounts,setAmounts]=useState<string[]>(Array.from({length:6},()=> ''));
+  const [downloadError,setDownloadError]=useState('');
+  const [downloading,setDownloading]=useState(false);
+  let quote: MixedQuote|undefined;
+  let error='';
+  try {
+    appliedInterest=resolveMixedInterest({lines,months,cash:mode==='cash',useAgreed,agreed:financeCharge,config});
+    quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode,months,deposit,percentDeposit,financeCharge:appliedInterest,amounts});
+  } catch (e) { error=e instanceof Error?e.message:'Could not calculate this quotation.'; }
+  const clientRows=quoteClientRows(boundClient);
+  async function getReviewedBytes(review: MixedQuote, person: QuoteClientInput, template: EstateKey, snapshot: MixedQuoteSnapshot) {
+    if(!config)throw new Error('Quotation Template Settings are not ready.');
+    const settingsKey=[config.quoteCompanyName,config.quoteSiteName,config.quoteDocTypeText,config.quoteFooterAddress,config.quoteNotesText,config.quoteLandNoteText,config.quoteAccentColor,config.quoteLogoImage,profile?.name,profile?.signatureData];
+    const key=scope+'|'+JSON.stringify([snapshot,settingsKey,depositBasis]);
+    if(originalRef.current?.key===key)return originalRef.current.bytes;
+    const [{buildMixedQuotationPdf},logo]=await Promise.all([
+      import('../lib/mixedQuotationPdf'),
+      config.quoteLogoImage || loadImageAsDataUri('/trulander-logo.png'),
+    ]);
+    if(!logo)throw new Error('The quotation logo could not load.');
+    const bytes=buildMixedQuotationPdf(review,person,template,{config,logo,preparedBy:profile?.name??'',signature:profile?.signatureData??null,depositBasis}).output('arraybuffer');
+    if(attachScope.current===scope)originalRef.current={key,bytes};
+    return bytes;
+  }
+  async function saveProposal(){
+    if(!canAttach||!target||downloading||saveGuard.current||attachStatus==='saved')return;
+    if(pendingAttach && (pendingAttach.scope!==scope||pendingAttach.leadId!==target.id))return;
+    if(!pendingAttach&&!quote)return;
+    saveGuard.current=true;
+    try{
+      setAttachStatus('saving');
+      let active=pendingAttach;
+      if(!active&&quote){
+        const snapshot=makeMixedSnapshot(quote,boundClient,estate);
+        const original=await prepareMixedQuoteOriginal(await getReviewedBytes(quote,boundClient,estate,snapshot));
+        if(attachScope.current!==scope)return;
+        active={id:crypto.randomUUID(),leadId:target.id,scope,snapshot,original};
+        setPendingAttach(active);
+      }
+      if(!active)return;
+      await attachMixedQuoteProposal(active.id,active.leadId,active.snapshot,active.original);
+      if(attachScope.current===active.scope){setAttachStatus('saved');setPendingAttach(null);}
+    }catch{
+      if(attachScope.current===scope)setAttachStatus('failed');
+    }finally{saveGuard.current=false;}
+  }
+  function patch(id:number, changes:Partial<QuoteLineInput> & {preset?:string}){
+    setLines(items=>items.map(item=>item.id===id?{...item,...changes}:item));
+    setDownloadError('');
+  }
+  function changeSize(id:number, value:string){
+    if(value==='custom'){patch(id,{preset:value,label:'',unitPrice:'',discountPerPlot:''});return;}
+    if(value==='full'){
+      if(config)patch(id,{preset:value,label:'70 × 100 ft',unitPrice:String(config.fullPrice),discountPerPlot:String(config.fullDiscount)});
+      return;
+    }
+    const size=CASH_PLOT_SIZES[value as keyof typeof CASH_PLOT_SIZES];
+    if(size)patch(id,{preset:value,label:size.label,unitPrice:String(size.unitPrice),discountPerPlot:''});
+  }
+  function changeTerm(term: number){
+    setMonths(term);
+    setFinanceCharge('');
+    setAmounts(previous=>Array.from({length:term},(_,i)=>previous[i]??''));
+  }
+  async function download(){
+    if(!quote||!boundClient.name.trim()||downloading||(leadId&&!target))return;
+    setDownloading(true);setDownloadError('');
+    try{
+      const snapshot=makeMixedSnapshot(quote,boundClient,estate);
+      const bytes=await getReviewedBytes(quote,boundClient,estate,snapshot);
+      if(attachScope.current!==scope)return;
+      const file=boundClient.name.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70)||'Client';
+      saveOriginalQuoteDownload(bytes,'Quotation-'+estate+'-'+file+'.pdf');
+    }catch{setDownloadError('Could not prepare the PDF. Try again.');}
+    finally{setDownloading(false);}
+  }
+  return <main className="mx-auto grid w-full max-w-6xl gap-5 px-3 py-4 sm:px-6">
+    <header>
+      <Link href="/dashboard/quotation" className="text-sm font-medium text-primary">Back to Standard Quotation</Link>
+      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Quotation</p>
+      <h1 className="text-2xl font-semibold sm:text-3xl">Build a custom quotation</h1>
+      <p className="mt-1 text-sm text-muted-foreground">Combine plot sizes and set a schedule that matches the client’s agreement.</p>
+    </header>
+
+    {leadId&&<div className={sectionClass}>
+      {target?<p className="text-sm">Client record: <strong>{target.name}</strong> · {target.agent==='company'?'Company Leads':'Pipeline'}</p>:<p role="status" className="text-sm">{leadQuery.isError||leadQuery.isFetchedAfterMount?'Could not verify this client record. Open the quotation from its Pipeline page.':'Verifying the client record…'}</p>}
+      {target&&!canAttach&&<p className="text-sm text-muted-foreground">You can draft a quotation, but you can’t attach it to this client record.</p>}
+    </div>}
+    <fieldset disabled={downloading||attachStatus==='saving'||attachStatus==='saved'||(!!pendingAttach&&pendingAttach.scope===scope)} className="grid min-w-0 gap-5 border-0 p-0">
+    <section className={sectionClass} aria-labelledby="quote-client">
+      <h2 id="quote-client" className="mb-3 font-semibold">Estate and client</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">Estate template<select className={fieldClass} value={estate} onChange={e=>setEstate(e.target.value as EstateKey)}>{ESTATE_KEYS.map(key=><option key={key} value={key}>{ESTATES[key].name}</option>)}</select></label>
+        <label className="text-sm">Client name<input className={fieldClass} maxLength={120} value={boundClient.name} readOnly={Boolean(leadId)} onChange={e=>setClient({...client,name:e.target.value})}/></label>
+        <label className="text-sm">Phone (optional)<input type="tel" className={fieldClass} maxLength={40} value={client.contact} onChange={e=>setClient({...client,contact:e.target.value})}/></label>
+        <label className="text-sm">Email (optional)<input type="email" className={fieldClass} maxLength={160} value={client.email} onChange={e=>setClient({...client,email:e.target.value})}/></label>
+        <label className="text-sm sm:col-span-2">Address (optional)<input className={fieldClass} maxLength={220} value={client.address} onChange={e=>setClient({...client,address:e.target.value})}/></label>
+      </div>
+    </section>
+
+    <section className={sectionClass} aria-labelledby="quote-plots">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="quote-plots" className="font-semibold">Plots and discounts</h2>
+        <button type="button" className={actionClass} disabled={lines.length>=40} onClick={()=>{setLines([...lines,newLine(sequence)]);setSequence(sequence+1);}}>Add plot line</button>
+      </div>
+      <div className="grid gap-3">
+        {lines.map((line,i)=><fieldset key={line.id} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2 lg:grid-cols-4">
+          <legend className="px-2 text-xs font-semibold text-muted-foreground">Plot line {i+1}</legend>
+          <label className="text-sm">Size<select className={fieldClass} value={line.preset} onChange={e=>changeSize(line.id,e.target.value)}>
+            <option value="custom">Custom dimensions</option>
+            <option value="full" disabled={!config}>70 × 100 ft · standard</option>
+            {Object.entries(CASH_PLOT_SIZES).map(([key,size])=><option key={key} value={key}>{size.label}</option>)}
+          </select></label>
+          <label className="text-sm">Quantity<input inputMode="numeric" className={fieldClass} value={line.quantity} onChange={e=>patch(line.id,{quantity:e.target.value})}/></label>
+          <label className="text-sm">Unit price (GHS)<input inputMode="decimal" className={fieldClass} value={line.unitPrice} onChange={e=>patch(line.id,{unitPrice:e.target.value})}/></label>
+          <label className="text-sm">Discount per plot (GHS)<input inputMode="decimal" className={fieldClass} value={line.discountPerPlot} placeholder="0.00" onChange={e=>patch(line.id,{discountPerPlot:e.target.value})}/></label>
+          {line.preset==='custom'&&<label className="text-sm sm:col-span-2">Plot dimensions or description<input className={fieldClass} placeholder="e.g. 170 × 70 ft" value={line.label} maxLength={80} onChange={e=>patch(line.id,{label:e.target.value})}/></label>}
+          {lines.length>1&&<button type="button" className={actionClass+' w-fit self-end'} onClick={()=>setLines(lines.filter(x=>x.id!==line.id))}>Remove plot line</button>}
+        </fieldset>)}
+      </div>
+    </section>
+
+    <section className={sectionClass} aria-labelledby="quote-schedule">
+      <h2 id="quote-schedule" className="mb-3 font-semibold">Payment schedule</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">Payment method<select className={fieldClass} value={mode} onChange={e=>setMode(e.target.value as ScheduleInput['mode'])}>
+          <option value="cash">Cash payment</option><option value="equal">Equal monthly installments</option><option value="manual">Custom monthly installments</option>
+        </select></label>
+        {mode!=='cash'&&<>
+          <label className="text-sm">Payment term<select className={fieldClass} value={months} onChange={e=>changeTerm(Number(e.target.value))}>{Array.from({length:36},(_,i)=><option key={i} value={i+1}>{i+1} {i===0?'month':'months'}</option>)}</select></label>
+          <label className="text-sm">Deposit method<select className={fieldClass} value={depositMode} onChange={e=>setDepositMode(e.target.value as typeof depositMode)}><option value="standard">Standard deposit ({config?.defaultDepositPct??30}%)</option><option value="percent">Agreed percentage</option><option value="amount">Agreed amount</option></select></label>
+          {depositMode==='amount'?<label className="text-sm">Initial deposit (GHS)<input className={fieldClass} inputMode="decimal" value={deposit} onChange={e=>setDeposit(e.target.value)} placeholder="0.00"/></label>:<>
+            {depositMode==='percent'&&<label className="text-sm">Deposit percent (%)<input className={fieldClass} inputMode="decimal" value={depositPercent} onChange={e=>setDepositPercent(e.target.value)}/></label>}
+            <label className="text-sm">Calculate deposit on<select className={fieldClass} value={depositIncludesInterest?'with':'without'} onChange={e=>setDepositIncludesInterest(e.target.value==='with')}><option value="without">Net price before interest</option><option value="with">Net price plus interest</option></select></label>
+          </>}
+          {canUseSettings&&<label className="text-sm">Interest source<select className={fieldClass} value={useAgreed?'agreed':'settings'} onChange={e=>setOverrideCompanyInterest(e.target.value==='agreed')}><option value="settings">Quotation Settings (standard full plots)</option><option value="agreed">Agreed total interest</option></select></label>}
+          {!useAgreed?<p className="self-end text-sm">Interest from settings: <strong>{appliedInterest?'GHS '+appliedInterest:'Unavailable'}</strong></p>:<label className="text-sm">Agreed total interest (GHS)<input className={fieldClass} inputMode="decimal" value={financeCharge} onChange={e=>setFinanceCharge(e.target.value)} placeholder="Enter amount or 0" aria-required="true"/></label>}
+          {!canUseSettings&&<p className="text-sm text-muted-foreground sm:col-span-2">For these plot sizes or this term, enter the total interest agreed with the client. No rate is applied automatically.</p>}
+
+        </>}
+      </div>
+      {mode==='manual'&&<div className="mt-4 grid gap-3 sm:grid-cols-3">{amounts.map((value,i)=><label className="text-sm" key={i}>Month {i+1} amount (GHS)<input className={fieldClass} inputMode="decimal" value={value} onChange={e=>setAmounts(items=>items.map((m,j)=>i===j?e.target.value:m))}/></label>)}</div>}
+    </section>
+
+    </fieldset>
+    <section className={sectionClass} aria-labelledby="quote-review">
+      <h2 id="quote-review" className="mb-3 font-semibold">Review quotation</h2>
+      {clientRows.length>0&&<dl className="mb-3 grid gap-1 text-sm">{clientRows.map(([label,value])=><div key={label}><dt className="inline font-medium">{label}: </dt><dd className="inline break-words">{value}</dd></div>)}</dl>}
+      {error&&<p role="status" className="mb-4 text-sm text-destructive">{error}</p>}
+      {quote&&<>
+        <ul className="grid gap-2 text-sm">{quote.lines.map((item,i)=><li className="rounded-lg border p-3" key={i}>
+          <p className="font-semibold">{item.label} <span className="text-muted-foreground">· Qty {item.quantity}</span></p>
+          <p>{cedis(item.unitPrice)} per plot{item.discountPerPlot>BigInt(0)?' · Discount '+cedis(item.discountPerPlot)+' per plot':''}</p>
+          <p className="font-semibold">{cedis(item.net)} line total</p>
+        </li>)}</ul>
+        <div className="my-3 text-sm">
+          {quote.discount>BigInt(0)&&<p>Total discount: {cedis(quote.discount)}</p>}
+          {quote.financeCharge>BigInt(0)&&<p>Total interest: {cedis(quote.financeCharge)}</p>}
+          <p className="text-lg font-semibold">Final payable: {cedis(quote.grandTotal)}</p>
+          {quote.months>0&&<p>Deposit: {cedis(quote.deposit)} · Balance: {cedis(quote.grandTotal-quote.deposit)}</p>}
+        </div>
+        {quote.months>0&&<table className="my-4 w-full text-left text-sm"><thead><tr className="border-b"><th>Month</th><th>Payment</th><th>Balance</th></tr></thead><tbody>{quote.installments.map(row=><tr key={row.month} className="border-b"><td className="py-1.5">{row.month}</td><td>{cedis(row.amount)}</td><td>{cedis(row.remaining)}</td></tr>)}</tbody></table>}
+      </>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={primaryClass} disabled={!config||!quote||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
+        {canAttach&&<button type="button" className={actionClass} disabled={!config||(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
+          {attachStatus==='saving'?'Saving proposal…':attachStatus==='failed'?'Retry saving this proposal':attachStatus==='saved'?'Proposal saved':'Save as Pipeline proposal'}
+        </button>}
+        {target&&<Link className={actionClass} href={'/dashboard/'+(workspace==='company'?'company-leads':'pipeline')+'/'+target.id+'?tab=contract'}>Back to client</Link>}
+      </div>
+      {attachStatus==='failed'&&<p role="alert" className="mt-2 text-sm text-destructive">Couldn’t confirm the save. Retry uses the same proposal and won’t create a second copy.</p>}
+      {attachStatus==='saved'&&<p role="status" className="mt-2 text-sm">Saved to the client record. The deal balance is unchanged.</p>}
+      {downloadError&&<p role="alert" className="mt-2 text-sm text-destructive">{downloadError}</p>}
+    </section>
+  </main>;
+}

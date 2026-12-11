@@ -268,6 +268,7 @@ export function TechnicalQuotationScreen() {
           >
             {downloadPdf.isPending ? 'Generating…' : !hasAnyPlot ? 'Add at least one plot' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download PDF</span>)}
           </button>
+            {downloadPdf.isError && <p role="alert" className="text-sm text-destructive">{downloadPdf.error.message}</p>}
         </>
       )}
         </>
