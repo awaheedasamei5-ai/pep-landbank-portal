@@ -6,7 +6,7 @@ import {
 } from "../src/lib/palmstead/home-drilldown.ts";
 
 test("Home figures lead to the live route names and preserve each filter",()=>{
-  assert.equal(homeMetricHref("leads"),"/dashboard/pipeline");
+  assert.equal(homeMetricHref("leads"),"/dashboard/pipeline?view=register");
   assert.equal(homeMetricHref("fully-paid"),"/dashboard/pipeline?balance=fully-paid");
   assert.equal(homeMetricHref("outstanding"),"/dashboard/pipeline?balance=outstanding");
   assert.equal(homeMetricHref("complaints"),"/dashboard/default/insights?metric=complaints");
