@@ -6,7 +6,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { NEWS_VIDEO_BUCKET, NEWS_VIDEO_LINK_SECONDS } from "@/lib/company-news-video";
 
-export function CompanyNewsVideoPlayer({ id, poster }: {id:string;poster?:string}) {
+export function CompanyNewsVideoPlayer({ id, poster, onPlayRequested }: {id:string;poster?:string;onPlayRequested?:()=>void}) {
   const key=useAuthStore(s=>s.profile?.key);
   const [src,setSrc]=useState<string>();
   const [transcript,setTranscript]=useState<string>();
@@ -15,6 +15,7 @@ export function CompanyNewsVideoPlayer({ id, poster }: {id:string;poster?:string
   const open=useRef(0);
   useEffect(()=>{return()=>{open.current++}},[key,id]);
   async function openVideo(playback: boolean){
+    if(playback)onPlayRequested?.();
     const generation=++open.current;
     setBusy(true);setError("");if(playback)setSrc(undefined);
     try{

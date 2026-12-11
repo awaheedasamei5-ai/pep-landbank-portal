@@ -34,14 +34,14 @@ function NewsSlide({post,renderReader,preview,onOpen}:{post:FeaturedArticle;rend
     <Dialog onOpenChange={onOpen}>
       <DialogTrigger asChild>
         <button type="button" aria-label={"Read " + post.headline}
-          className={"group grid w-full h-full overflow-hidden rounded-[20px] border border-border/80 bg-card text-left shadow-sm outline-none motion-safe:transition-[background-color,border-color,box-shadow] motion-safe:duration-300 hover:border-primary/45 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring "+desktop}>
-          <div className="relative flex h-[clamp(7.5rem,33vw,10rem)] items-center justify-center overflow-hidden bg-gradient-to-br from-primary/10 via-muted to-muted text-primary sm:h-full sm:min-h-[8.75rem]">
+          className={"group grid w-full h-full overflow-hidden rounded-[20px] border border-border/80 bg-gradient-to-br from-primary/10 via-card to-card text-left shadow-sm outline-none motion-safe:transition-[background-color,border-color,box-shadow] motion-safe:duration-300 hover:border-primary/45 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring "+desktop}>
+          <div className="relative flex h-[clamp(7.5rem,33vw,10rem)] items-center justify-center overflow-hidden bg-gradient-to-br from-primary/25 via-primary/10 to-muted text-primary sm:h-full sm:min-h-[8.75rem]">
             {post.artwork ? <img src={post.artwork.thumbnail} alt={post.artwork.alt} loading="lazy" decoding="async"
                 onLoad={event=>{
                   const img=event.currentTarget;
                   const ratio=img.naturalWidth/Math.max(1,img.naturalHeight);
                   setShape(ratio>1.2?"landscape":ratio<.84?"portrait":"square");
-                }} className="absolute inset-0 size-full object-contain" />
+                }} className="absolute inset-0 size-full object-cover object-center" />
               : <div className="flex flex-col items-center gap-2 text-muted-foreground" aria-hidden="true">
                   {post.hasVideo ? <Play className="size-10 stroke-1"/> : <Newspaper className="size-12 stroke-1"/>}
                 </div>}
@@ -140,7 +140,8 @@ export function CompanyNewsFeature({ posts, renderReader }: { posts: readonly Fe
   return (
     <section ref={section} aria-labelledby="featured-company-news"
       className="min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500"
-      onMouseEnter={()=>setInteracting(true)} onMouseLeave={()=>setInteracting(false)}
+      onPointerMove={event=>{if(event.pointerType==="mouse")setInteracting(true);}}
+      onPointerLeave={()=>setInteracting(false)}
       onFocus={e=>{if(e.target.matches(":focus-visible"))setPaused(true);}}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="featured-company-news" className="text-base font-semibold tracking-tight">Company News</h2>
