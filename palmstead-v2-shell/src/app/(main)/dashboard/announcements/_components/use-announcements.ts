@@ -38,14 +38,11 @@ export interface Announcement {
   title: string;
   body: string;
   category: string;
-  imageB64: string | null;
   hasPrivateImage: boolean;
   hasVideo: boolean;
   hasPdf: boolean;
   active: boolean;
   featureOnHome: boolean;
-  createdBy: string;
-  createdAt: string;
   publishAt: string;
   audience: AnnouncementAudience;
   expiresAt: string | null;
@@ -56,7 +53,7 @@ export interface Announcement {
 async function fetchAnnouncements(staffKey: string | undefined): Promise<Announcement[]> {
   const sb = requireSupabase();
   const [annRes, readsRes] = await Promise.all([
-    sb.from("announcements").select("id,title,body,category,image_b64,company_news_image_attached,company_news_video_attached,company_news_pdf_attached,feature_on_home,active,created_by,created_at,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
+    sb.from("announcements").select("id,title,body,category,company_news_image_attached,company_news_video_attached,company_news_pdf_attached,feature_on_home,active,publish_at,audience,expires_at").order("publish_at", { ascending: false }),
     sb.from("announcement_reads").select("announcement_id,staff_key"),
   ]);
   if (annRes.error) throw annRes.error;
@@ -75,14 +72,11 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
     title: string;
     body: string;
     category: string;
-    image_b64: string | null;
     company_news_image_attached: boolean;
     company_news_video_attached: boolean;
     company_news_pdf_attached: boolean;
     active: boolean;
     feature_on_home: boolean;
-    created_by: string;
-    created_at: string;
     publish_at: string;
     audience: AnnouncementAudience;
     expires_at: string | null;
@@ -92,14 +86,11 @@ async function fetchAnnouncements(staffKey: string | undefined): Promise<Announc
       title: a.title,
       body: a.body,
       category: a.category,
-      imageB64: a.image_b64,
       hasPrivateImage: a.company_news_image_attached===true,
       hasVideo: a.company_news_video_attached===true,
       hasPdf: a.company_news_pdf_attached===true,
       active: a.active,
       featureOnHome: a.feature_on_home === true,
-      createdBy: a.created_by,
-      createdAt: a.created_at,
       publishAt: a.publish_at,
       audience: a.audience,
       expiresAt: a.expires_at,
