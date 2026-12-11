@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
 import { formatDistanceToNow } from "date-fns";
+import { Temporal } from "temporal-polyfill";
 import { CalendarClock, Megaphone, MessageCircle, Plus, Users, X } from "lucide-react";
 
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -33,6 +34,19 @@ import {
   useMarkAnnouncementRead,
   useRetractAnnouncement,
 } from "./use-announcements";
+
+const GHANA_ZONE="Africa/Accra";
+const ghanaScheduleDisplay=new Intl.DateTimeFormat("en-GH",{
+  timeZone:GHANA_ZONE,dateStyle:"medium",timeStyle:"short",hourCycle:"h23",
+});
+
+function parseGhanaSchedule(value:string):Date|null{
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(value))return null;
+  try {
+    const when=Temporal.PlainDateTime.from(value).toZonedDateTime(GHANA_ZONE,{disambiguation:"reject"});
+    return new Date(when.epochMilliseconds);
+  }catch{return null;}
+}
 
 const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(ANNOUNCEMENT_CATEGORIES.map((c) => [c.value, c.label]));
 
@@ -160,6 +174,19 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
   const [audience, setAudience] = useState<AnnouncementAudience>("staff");
   const [publishAt, setPublishAt] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
+  const publication=parseGhanaSchedule(publishAt);
+  const expiration=parseGhanaSchedule(expiresAt);
+  const publicationMs=publication?.getTime();
+  const [scheduleClock,setScheduleClock]=useState(()=>Date.now());
+  useEffect(()=>{
+    if(publicationMs===undefined)return;
+    const refresh=()=>setScheduleClock(Date.now());
+    const delay=publicationMs-Date.now();
+    const timer=delay>0?window.setTimeout(refresh,Math.min(delay+20,2_147_000_000)):undefined;
+    document.addEventListener("visibilitychange",refresh);
+    return()=>{if(timer!==undefined)window.clearTimeout(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[publicationMs,scheduleClock]);
+
   const [featureOnHome, setFeatureOnHome] = useState(false);
   const [homeSummary, setHomeSummary] = useState("");
   const [artwork,setArtwork] = useState<DraftNewsImage|null>(null);
@@ -248,9 +275,9 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
       if (video && !transcript.trim()) { setError("Add a transcript before publishing the video."); return; }
       if (artwork && !artworkAlt.trim()) { setError("Describe the artwork before publishing."); return; }
       if (!title.trim() || !body.trim()) { setError("Enter a title and message."); return; }
-      const publishTime = publishAt ? new Date(publishAt) : new Date();
-      const expiryTime = expiresAt ? new Date(expiresAt) : null;
-      if (!Number.isFinite(+publishTime) || (expiryTime && !Number.isFinite(+expiryTime))) { setError("Enter a valid date and time."); return; }
+      const publishTime = publishAt ? publication : new Date();
+      const expiryTime = expiration;
+      if (!publishTime || (expiresAt && !expiryTime)) { setError("Enter a valid Ghana date and time."); return; }
       if (expiryTime && expiryTime <= publishTime) { setError("Expiry must be after the publication time."); return; }
       submission.current = {
         requestId: crypto.randomUUID(), title: title.trim(), body: body.trim(), category, audience,
@@ -320,8 +347,8 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
           </Select>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><label htmlFor="announcement-publish" className="mb-1 block text-sm font-medium">Publish at</label><Input id="announcement-publish" type="datetime-local" value={publishAt} onChange={(e) => setPublishAt(e.target.value)} /><p className="mt-1 text-xs text-muted-foreground">Leave blank to publish now.</p></div>
-          <div><label htmlFor="announcement-expiry" className="mb-1 block text-sm font-medium">Expires at</label><Input id="announcement-expiry" type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} /><p className="mt-1 text-xs text-muted-foreground">Optional; the post stays available until then.</p></div>
+          <div><label htmlFor="announcement-publish" className="mb-1 block text-sm font-medium">Publish at (Ghana time)</label><Input id="announcement-publish" type="datetime-local" value={publishAt} onChange={(e) => {setScheduleClock(Date.now());setPublishAt(e.target.value);}} /><p className="mt-1 text-xs text-muted-foreground">{publication?`Ghana: ${ghanaScheduleDisplay.format(publication)}`:"Leave blank to publish now."}</p></div>
+          <div><label htmlFor="announcement-expiry" className="mb-1 block text-sm font-medium">Expires at (Ghana time)</label><Input id="announcement-expiry" type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} /><p className="mt-1 text-xs text-muted-foreground">{expiration?`Ghana: ${ghanaScheduleDisplay.format(expiration)}`:"Optional; the post stays available until then."}</p></div>
         </div>
         <div className="grid gap-2 rounded-lg border p-3">
           <label className="flex items-center gap-2 text-sm font-medium">
@@ -396,7 +423,7 @@ function ComposeForm({ onDone }: { onDone: () => void }) {
         <div className="flex justify-end gap-2">
           {!unconfirmed && <Button type="button" variant="ghost" disabled={createAnnouncement.isPending} onClick={onDone}>Cancel</Button>}
           <SubmitButton type="button" disabled={imagePending||videoPending||cropPending||Boolean(cropError)||Boolean(imageError)||Boolean(videoError)||pdfPending||Boolean(pdfError)} loading={createAnnouncement.isPending} onClick={submit} className="ml-auto">
-            {unconfirmed ? "Retry publication" : publishAt && new Date(publishAt).getTime() > Date.now() ? "Schedule update" : "Publish update"}
+            {unconfirmed ? "Retry publication" : publicationMs!==undefined && publicationMs>scheduleClock ? "Schedule update" : "Publish update"}
           </SubmitButton>
         </div>
       </CardContent>
