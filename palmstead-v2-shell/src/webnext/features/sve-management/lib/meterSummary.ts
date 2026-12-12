@@ -5,7 +5,7 @@ export type Summary = { status: "withheld" } |
   { status: "published"; category: keyof typeof categories; responseBand: keyof typeof bands };
 export type Meter = { status: "off" } | { status: "setup" } | { month: string; status: "collecting" } | (Summary & { month: string });
 export type ManagementMeter = { status: "off" } | { status: "collecting"; month: string } |
-  { status: "ready"; month: string | null; publicationEnabled: boolean; staff: ({ staffKey: string; name: string } & Summary)[] };
+  { status: "ready"; month: string | null; monthClosed: boolean; publicationEnabled: boolean; staff: ({ staffKey: string; name: string } & Summary)[] };
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Could not verify the satisfaction report.");
@@ -38,15 +38,21 @@ export function parseManagementMeter(value: unknown): ManagementMeter {
   if (row.status === "collecting") return { status: "collecting", month: monthOf(row.month) };
   if (row.status !== "ready" || typeof row.publicationEnabled !== "boolean" || !Array.isArray(row.staff)) throw new Error("Could not verify Staff feedback.");
   const month = row.month === null && !row.publicationEnabled ? null : monthOf(row.month);
+  // The deployed setup-only RPC has no monthClosed field. That is
+  // missing evidence, not proof that the rating period has closed.
+  const monthClosed = row.monthClosed === true;
+  if (monthClosed && (!row.publicationEnabled || !month)) throw new Error("Could not verify the reporting period.");
   const used = new Set<string>();
   const staff = row.staff.map((value: unknown) => {
     const entry = object(value);
     if (typeof entry.staffKey !== "string" || !entry.staffKey.trim() || used.has(entry.staffKey) ||
         typeof entry.name !== "string" || !entry.name.trim()) throw new Error("Could not verify a Staff entry.");
     used.add(entry.staffKey);
-    return { staffKey: entry.staffKey, name: entry.name, ...summary(entry) };
+    const result = summary(entry);
+    if (result.status === "published" && !monthClosed) throw new Error("Could not verify a closed period.");
+    return { staffKey: entry.staffKey, name: entry.name, ...result };
   });
-  return { status: "ready", month, publicationEnabled: row.publicationEnabled, staff };
+  return { status: "ready", month, monthClosed, publicationEnabled: row.publicationEnabled, staff };
 }
 export const displayMonth = (date: string) => new Intl.DateTimeFormat("en-GH", {
   month: "long", year: "numeric", timeZone: "Africa/Accra",
