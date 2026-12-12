@@ -154,13 +154,24 @@ export function BankReconciliationPanel() {
     if (!statement.source_object_path) return;
     setDownloadingSource(true); setError("");
     try {
-      const result = await requireSupabase().storage.from("finance-bank-statements").download(statement.source_object_path);
-      if (result.error || !result.data) throw result.error ?? new Error("Source file is unavailable.");
-      const digest = await crypto.subtle.digest("SHA-256", await result.data.arrayBuffer());
+      const sb = requireSupabase();
+      const session = await sb.auth.getSession();
+      const token = session.data.session?.access_token;
+      if (session.error || !token) throw new Error("Please sign in again.");
+      const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/finance-bank-source?statementId=${encodeURIComponent(statement.id)}`, {
+        headers: { Authorization: `Bearer ${token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "" },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const failure = await response.json() as { error?: string };
+        throw new Error(failure.error ?? "Source file is unavailable.");
+      }
+      const source = await response.blob();
+      const digest = await crypto.subtle.digest("SHA-256", await source.arrayBuffer());
       const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
       if (hash !== statement.source_sha256)
         throw new Error("The archived CSV no longer matches its import checksum. Ask Finance to investigate before using it.");
-      const url = URL.createObjectURL(result.data);
+      const url = URL.createObjectURL(source);
       const link = document.createElement("a");
       link.href = url;
       link.download = statement.source_name;
@@ -222,5 +233,4 @@ export function BankReconciliationPanel() {
       })}</CardContent></Card>}
   </div>;
 }
-
 
