@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { friendlyErrorObj } from '../../../shared/lib/friendlyError';
 import type { NewAllocationRequest } from '../../../types/domain';
 
 // Same real gate as Plot Inventory (alloc_sel/alloc_upd RLS, confirmed live).
@@ -38,7 +39,14 @@ export function useCreateAllocationRequest() {
   return useMutation({
     mutationFn: async (input: NewAllocationRequest) => {
       const ds = getDataSource(demoMode);
-      const request = await ds.allocationRequests.create(agentKey, agentName, input);
+      const request = await ds.allocationRequests.create(agentKey, agentName, input).catch((error: unknown) => {
+        const failure = error as { code?: string; message?: string } | null;
+        if (failure?.code === '23505' && failure.message === 'This client already has an active allocation request.') {
+          void queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
+          throw friendlyErrorObj('This client already has an active allocation request.');
+        }
+        throw error;
+      });
       const managers = await ds.staff.list().catch(() => []);
       const toManagers = managers.filter((m) => m.role === 'manager' && m.key !== agentKey);
       const body = `${agentName} requested plot allocation for ${request.clientName}. Review it in Palmstead.`;

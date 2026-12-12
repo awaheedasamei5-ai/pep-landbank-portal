@@ -151,18 +151,11 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
   const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
 
   const eligibility = selectedLead && config ? computeAllocationEligibility(config, selectedLead) : null;
-  // Real bug this closes: a lead could end up with a stray open request
-  // sitting alongside one that was already Allocated (found live --
-  // Damaris Odai had a stale Pending row from before her plots were even
-  // assigned), showing the same client as "still needs a suggestion"
-  // forever. Block a second request outright once any request for this
-  // lead is already Allocated.
-  const alreadyAllocated = selectedLead ? (allRequests ?? []).some((r) => r.leadId === selectedLead.id && r.status === 'Allocated') : false;
+  const existing = (allRequests ?? []).find((r) => r.leadId === selectedLead?.id && r.status !== 'Cancelled');
 
-  async function submit() {
-    if (!selectedLead || !eligibility?.complete || alreadyAllocated) return;
-    await create.mutateAsync({ leadId: selectedLead.id });
-    onDone();
+  function submit() {
+    if (!selectedLead || !eligibility?.complete || existing || create.isPending) return;
+    create.mutate({ leadId: selectedLead.id }, { onSuccess: onDone });
   }
 
   return (
@@ -188,7 +181,10 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
         <>
           <div className={styles.selectedLead}>
             <div className={styles.pickerName}>{selectedLead.name}</div>
-            <button type="button" className={styles.changeBtn} onClick={() => setSelectedLead(null)}>
+            <button type="button" className={styles.changeBtn} disabled={create.isPending} onClick={() => {
+              create.reset();
+              setSelectedLead(null);
+            }}>
               Change
             </button>
           </div>
@@ -197,8 +193,15 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
               GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)} ({config?.allocationThresholdPct}% target) paid — GHS {formatPipelineAmount(eligibility.remaining)} more needed before this client is eligible for allocation.
             </p>
           )}
-          {alreadyAllocated && <p className={styles.noMatch}>{selectedLead.name} already has an allocated plot — check Already allocated below instead of sending a new request.</p>}
-          <button type="button" className={styles.submitBtn} disabled={!eligibility?.complete || alreadyAllocated || create.isPending} onClick={submit}>
+          {existing && !create.isError && (
+            <p className={styles.noMatch}>
+              {existing.status === 'Allocated'
+                ? `${selectedLead.name} already has an allocated plot. Check Already allocated below.`
+                : 'This client already has an active allocation request.'}
+            </p>
+          )}
+          {create.isError && <p role="alert" className={styles.errorMsg}>{friendlyError(create.error, 'Failed to request allocation')}</p>}
+          <button type="button" className={styles.submitBtn} disabled={!eligibility?.complete || !!existing || create.isPending} onClick={submit}>
             {create.isPending ? 'Sending…' : 'Send request'}
           </button>
         </>
