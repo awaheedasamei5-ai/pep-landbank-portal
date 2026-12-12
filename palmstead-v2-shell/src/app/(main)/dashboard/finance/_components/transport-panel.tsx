@@ -18,6 +18,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { payoutFridays, splitTransportTarget, type TransportWeek } from "./transport-split";
 import { TransportSettlementPanel } from "./transport-settlement-panel";
 import { buildTransportCsv, previousTransportMonth } from "./transport-export";
+import type { TransportPayee } from "./transport-instruction";
 import type { TransportPdfInput, TransportPdfRow } from "./transport-pdf";
 
 type Staff = { id: string; agent_key: string; name: string };
@@ -315,6 +316,21 @@ export function TransportPanel() {
       setNotice(`Could not create the transport CSV: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  async function downloadPaymentPreparation() {
+    try {
+      if (!access.data || activeRun?.status !== "approved" || !transport.data) return;
+      const { report } = await prepareManagerReport();
+      const result = await requireSupabase().from("payroll_staff")
+        .select("profile_key,bank_name,bank_account_number").eq("active", true);
+      if (result.error) throw result.error;
+      const byKey = new Map((result.data ?? []).map((payee) => [payee.profile_key, payee as TransportPayee]));
+      const payees = Object.fromEntries(transport.data.staff.map((staff) => [staff.id, byKey.get(staff.agent_key)]));
+      const { buildTransportInstructionPdf } = await import("./transport-instruction-pdf");
+      buildTransportInstructionPdf(report, payees).save(`Transportation-payment-preparation-${month}.pdf`);
+    } catch (error) {
+      setNotice(`Could not create the payment preparation PDF: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   if (access.isLoading) return <p role="status">Checking transportation access…</p>;
   if (access.error) return <p role="alert">Transportation access could not be checked. Try reloading this page.</p>;
@@ -362,6 +378,7 @@ export function TransportPanel() {
       {priorMonth && <p className="text-muted-foreground text-sm">Compared with {priorMonth} for the current roster: {money(previousPlanned)} across {previousConfigured}/{rows.length} targets. Change in planned total: {planned >= previousPlanned ? "+" : "−"}{money(Math.abs(planned - previousPlanned))}.</p>}
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={runQuery.isLoading || !!runQuery.error || !dates.length} onClick={downloadReport}><Download data-icon="inline-start" /> Download transport report</Button>
         <Button variant="outline" disabled={runQuery.isLoading || !!runQuery.error || !dates.length} onClick={downloadCsv}><Download data-icon="inline-start" /> Export CSV</Button>
+        {activeRun?.status === "approved" && <Button variant="outline" onClick={downloadPaymentPreparation}><Download data-icon="inline-start" /> Payment preparation PDF</Button>}
         <span className="self-center text-muted-foreground text-xs">Exports distinguish planning from an approved schedule and recorded payments. Neither is a bank receipt.</span></div>
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5" /> Schedule review</CardTitle>
         <CardDescription>Save a draft, submit it, then have another authorized finance reviewer approve it. Approval issues the schedule; payment remains a separate future step.</CardDescription></CardHeader>
@@ -470,4 +487,3 @@ export function TransportPanel() {
     </Dialog>
   </section>;
 }
-
