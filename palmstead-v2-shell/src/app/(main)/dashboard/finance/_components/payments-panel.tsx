@@ -1184,6 +1184,9 @@ export function PaymentsPanel() {
                       {manager && p.status === "voided" && voidedReceiptSms.data?.get(p.id) === "cancelled" && (
                         <div className="mt-1 text-xs text-muted-foreground">Receipt SMS: Cancelled</div>
                       )}
+                      {manager && p.status === "voided" && voidedReceiptSms.data?.get(p.id) === "needs_review" && (
+                        <div className="mt-1 text-xs text-muted-foreground">Receipt SMS: Needs review</div>
+                      )}
                       {correctionLinks?.get(p.id) && (
                         <div className="mt-1 text-xs text-muted-foreground">{correctionLinks.get(p.id)}</div>
                       )}
