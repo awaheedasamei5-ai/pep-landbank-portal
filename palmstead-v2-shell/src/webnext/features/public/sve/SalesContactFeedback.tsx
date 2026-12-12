@@ -1,12 +1,13 @@
 "use client";
 
+import type { ReactNode } from "react";
 import type { SveSalesContact, SveSalesFeedback } from '../../../types/domain';
 import { StarRating } from './StarRating';
 import styles from './SveFeedbackScreen.module.css';
 
 export function SalesContactFeedback({
-  contact, value, onChange,
-}: { contact: SveSalesContact; value: SveSalesFeedback | null; onChange: (value: SveSalesFeedback | null) => void }) {
+  contact, value, onChange, verification,
+}: { contact: SveSalesContact; value: SveSalesFeedback | null; onChange: (value: SveSalesFeedback | null) => void; verification?: ReactNode }) {
   const confirmed = value?.version === contact.version;
   return (
     <section className={styles.card} aria-labelledby="sve-sales-title">
@@ -26,6 +27,7 @@ export function SalesContactFeedback({
             <p id="sve-sales-rating" className={styles.label}>How would you rate your interaction with your sales contact?</p>
             <StarRating labelledBy="sve-sales-rating" value={value.rating} onChange={(rating) => onChange({ ...value, rating })} />
           </div>
+          {verification}
           <div className={styles.field}>
             <label htmlFor="sve-sales-remarks" className={styles.label}>Anything you’d like management to know? (Optional)</label>
             <textarea id="sve-sales-remarks" className={styles.textarea} value={value.remarks} maxLength={1000}

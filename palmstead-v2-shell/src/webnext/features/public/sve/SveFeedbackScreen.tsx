@@ -9,6 +9,7 @@ import type { SiteVisitInvite, SveSalesFeedback, SveSubmitResult } from '../../.
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { NpsScale } from './NpsScale';
 import { StarRating } from './StarRating';
+import { CustomerVerificationCode, sveCustomerCodeEnabled, type SveCustomerProof } from './CustomerVerificationCode';
 import { SalesContactFeedback } from './SalesContactFeedback';
 import { FEEDBACK_VISIT_SITES, feedbackSiteSelection } from '../../../shared/lib/sveEstate';
 import styles from './SveFeedbackScreen.module.css';
@@ -69,6 +70,7 @@ function SveFeedbackForm({ token }: { token?: string }) {
     window.addEventListener('hashchange', readFragment);
     return () => window.removeEventListener('hashchange', readFragment);
   }, []);
+  const [customerProof, setCustomerProof] = useState<{ revision: number; version: string; proof: SveCustomerProof } | null>(null);
   const [salesDraft, setSalesDraft] = useState<SveSalesFeedback | null>(null);
   const salesLookup = useQuery({
     queryKey: ['sveSalesContact', token, salesLink.revision],
@@ -209,7 +211,9 @@ function SveFeedbackForm({ token }: { token?: string }) {
         improvementSuggestions: improvementSuggestions || undefined,
         purchaseIntent: purchaseIntent || undefined,
         additionalComments: additionalComments || undefined,
-      }, salesCapability);
+      }, salesCapability, salesFeedback && customerProof?.revision === salesLink.revision &&
+        customerProof.version === salesFeedback.version && Date.now() - customerProof.proof.confirmedAt < 14 * 60_000
+        ? customerProof.proof.client : undefined);
       if (result === 'sales_contact_changed' || result === 'invalid_sales_feedback') {
         nextFocus.current = true;
         setReviewing(false);
@@ -358,7 +362,14 @@ function SveFeedbackForm({ token }: { token?: string }) {
               </div>
             </div>
 
-            {salesContact && <SalesContactFeedback contact={salesContact} value={salesFeedback ?? null} onChange={setSalesDraft} />}
+            {salesContact && <SalesContactFeedback contact={salesContact} value={salesFeedback ?? null}
+              onChange={(value) => { setSalesDraft(value); if (!value) setCustomerProof(null); }}
+              verification={sveCustomerCodeEnabled && token && salesCapability && (
+                <CustomerVerificationCode key={salesLink.revision + ":" + salesContact.version} token={token} capability={salesCapability}
+                  version={salesContact.version} alreadyAccepted={customerProof?.revision === salesLink.revision &&
+                    customerProof.version === salesContact.version && Date.now() - customerProof.proof.confirmedAt < 14 * 60_000} onProof={(proof) => setCustomerProof(proof
+                    ? { revision: salesLink.revision, version: salesContact.version, proof } : null)} />
+              )} />}
             {salesDraft && !salesFeedback && (
               <div className={styles.card}>
                 <p role="status">This sales feedback link has changed. You can still send your visit feedback.</p>

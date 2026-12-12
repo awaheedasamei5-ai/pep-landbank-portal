@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from './client';
 import type { SiteVisitInvite, SveSalesContact, SveSubmissionInput, SveSubmitResult } from '../types/domain';
 
@@ -41,7 +42,7 @@ export async function getSiteVisitInvite(token: string): Promise<SiteVisitInvite
   };
 }
 
-export async function submitSiteVisitExperience(token: string, input: SveSubmissionInput, salesCapability: string | null = null): Promise<SveSubmitResult> {
+export async function submitSiteVisitExperience(token: string, input: SveSubmissionInput, salesCapability: string | null = null, customerClient?: SupabaseClient): Promise<SveSubmitResult> {
   const client = getSupabaseClient();
   if (!client) throw new Error('This form is not available right now -- please try again later.');
   const legacyPayload = {
@@ -71,7 +72,7 @@ export async function submitSiteVisitExperience(token: string, input: SveSubmiss
   // Keep legacy invites on the original RPC. Never silently retry the
   // rated path through the legacy RPC: that would discard the answer.
   const { data, error } = feedback
-    ? await client.rpc('submit_site_visit_experience_with_sales_feedback', {
+    ? await (customerClient ?? client).rpc('submit_site_visit_experience_with_sales_feedback', {
         ...legacyPayload,
         p_sales_capability: salesCapability,
         p_sales_contact_version: feedback.version,
