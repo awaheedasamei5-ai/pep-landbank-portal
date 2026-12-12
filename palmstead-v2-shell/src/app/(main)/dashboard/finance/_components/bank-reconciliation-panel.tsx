@@ -13,7 +13,7 @@ import { parseBankStatement, type BankStatementImportLine } from "@/lib/finance/
 type Vault = { id: string; name: string; code: string; kind: string; active: boolean };
 type Statement = {
   id: string; vault_id: string; period_start: string; period_end: string;
-  opening_balance: number; closing_balance: number; source_name: string;
+  opening_balance: number; closing_balance: number; source_name: string; source_sha256: string;
   source_object_path: string | null; imported_at: string;
 };
 type BankLine = {
@@ -60,7 +60,7 @@ export function BankReconciliationPanel() {
       const sb = requireSupabase();
       const [vaults, statements, status] = await Promise.all([
         sb.from("finance_vaults").select("id,name,code,kind,active").eq("kind", "bank").eq("active", true).order("name"),
-        sb.from("finance_bank_statements").select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,source_object_path,imported_at").order("imported_at", { ascending: false }).limit(100),
+        sb.from("finance_bank_statements").select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,source_sha256,source_object_path,imported_at").order("imported_at", { ascending: false }).limit(100),
         sb.rpc("finance_bank_statement_status"),
       ]);
       for (const result of [vaults, statements, status]) if (result.error) throw result.error;
@@ -156,6 +156,10 @@ export function BankReconciliationPanel() {
     try {
       const result = await requireSupabase().storage.from("finance-bank-statements").download(statement.source_object_path);
       if (result.error || !result.data) throw result.error ?? new Error("Source file is unavailable.");
+      const digest = await crypto.subtle.digest("SHA-256", await result.data.arrayBuffer());
+      const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (hash !== statement.source_sha256)
+        throw new Error("The archived CSV no longer matches its import checksum. Ask Finance to investigate before using it.");
       const url = URL.createObjectURL(result.data);
       const link = document.createElement("a");
       link.href = url;
