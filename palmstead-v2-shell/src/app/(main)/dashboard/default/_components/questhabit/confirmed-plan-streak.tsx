@@ -5,6 +5,8 @@ import { Flame } from "lucide-react";
 
 import { requireSupabase } from "@/lib/supabase.client";
 
+import { EmberCompanionPreview } from "./ember-companion-preview";
+
 export const confirmedPlanStreakKey = (staffKey: string, day: string) => ["staff-confirmed-plan-streak", staffKey, day] as const;
 
 type PlanStreak = { run: number; start: string | null; latest: string | null };
@@ -73,6 +75,7 @@ export function ConfirmedPlanStreak({ staffKey, day }: { staffKey: string; day: 
         </p>
       ) : <p role="status" className="muted text-xs">Checking your confirmed plans…</p>}
       <p className="muted text-xs">Recorded holidays, weekends and approved leave are skipped. This tracks plan submissions, not task completion or points.</p>
+      <EmberCompanionPreview />
     </section>
   );
 }
