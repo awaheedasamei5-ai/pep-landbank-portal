@@ -675,7 +675,10 @@ export function mapComplaintRow(r: Record<string, unknown>): Complaint {
 }
 
 export function mapContractRequestRow(r: Record<string, unknown>): ContractRequest {
+  const estate = r.contract_request_estates;
+  const key = estate && typeof estate === "object" && "estate_key" in estate ? estate.estate_key : null;
   return {
+    requestedEstate: key === "royal-palm" || key === "nova-royal" ? key : null,
     id: r.id as string,
     leadId: r.lead_id as string,
     clientName: r.client_name as string,

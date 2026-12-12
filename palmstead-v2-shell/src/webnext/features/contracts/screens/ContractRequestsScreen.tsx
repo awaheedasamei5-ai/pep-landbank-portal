@@ -10,6 +10,8 @@ import { TableEmpty } from "@/components/table-empty";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ESTATES, ESTATE_KEYS, type EstateKey } from "../../../shared/lib/estates";
+import { friendlyError } from "../../../shared/lib/friendlyError";
 import { PageHeader } from "@/components/page-header";
 import { useLeads } from "../../pipeline/hooks/useLeads";
 import { useContractRequests, useCreateContractRequest, useCanFulfilContracts, useFulfilContractRequest } from "../hooks/useContractRequests";
@@ -22,7 +24,7 @@ import type { Lead, ContractRequest } from "../../../types/domain";
 // rebuild of web-next's ContractRequestsScreen -- same request/fulfil
 // workflow, real Table instead of CSS-module rows.
 export function ContractRequestsScreen() {
-  const { data: requests, isLoading } = useContractRequests();
+  const { data: requests, isLoading, isError, refetch } = useContractRequests();
   const canFulfil = useCanFulfilContracts();
   const [showForm, setShowForm] = useState(false);
 
@@ -35,7 +37,7 @@ export function ContractRequestsScreen() {
     <div>
       <PageHeader
         title="Contract requests"
-        description={`${requests?.length ?? 0} total`}
+        description={requests ? `${requests.length} total` : undefined}
         action={
           <div className="flex flex-wrap gap-2">
             {canFulfil && (
@@ -80,6 +82,13 @@ export function ContractRequestsScreen() {
             <TableBody>
               {isLoading ? (
                 <TableEmpty colSpan={5} message="Loading…" />
+              ) : isError ? (
+                <TableRow><TableCell colSpan={5}>
+                  <div role="alert" className="flex flex-wrap items-center gap-2">
+                    Could not load contract requests.
+                    <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Retry</Button>
+                  </div>
+                </TableCell></TableRow>
               ) : sorted.length === 0 ? (
                 <TableEmpty colSpan={5} message="No contract requests yet." />
               ) : (
@@ -99,14 +108,14 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
   const [query, setQuery] = useState("");
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [note, setNote] = useState("");
+  const [estate, setEstate] = useState<EstateKey | "">("");
 
   const q = query.trim().toLowerCase();
   const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
 
   async function submit() {
-    if (!selectedLead) return;
-    await create.mutateAsync({ leadId: selectedLead.id, clientName: selectedLead.name, note: note || undefined });
-    onDone();
+    if (!selectedLead || create.isPending) return;
+    create.mutate({ leadId: selectedLead.id, requestedEstate: estate || null, note: note || undefined }, { onSuccess: onDone });
   }
 
   if (!selectedLead) {
@@ -120,11 +129,11 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
                 key={l.id}
                 type="button"
                 className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-muted/60"
-                onClick={() => setSelectedLead(l)}
+                onClick={() => { setSelectedLead(l); setEstate(""); create.reset(); }}
               >
                 <span className="font-medium">{l.name}</span>
                 <span className="text-xs text-muted-foreground">
-                  {l.contact} · {l.plotType}
+                  {l.clientNo ? `${l.clientNo} · ` : ""}{l.contact} · {l.plotType}
                 </span>
               </button>
             ))}
@@ -138,12 +147,24 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between rounded-md border px-3 py-2">
-        <span className="font-medium">{selectedLead.name}</span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedLead(null)}>
+        <span className="font-medium">{selectedLead.name}{selectedLead.clientNo ? ` · ${selectedLead.clientNo}` : ""}</span>
+        <Button type="button" variant="ghost" size="sm" disabled={create.isPending} onClick={() => { setSelectedLead(null); setNote(""); setEstate(""); create.reset(); }}>
           Change
         </Button>
       </div>
-      <Textarea placeholder="Note for whoever drafts this (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+      <div className="grid max-w-sm gap-2">
+        <label htmlFor="request-estate" className="text-sm font-medium">Requested estate</label>
+        <select id="request-estate" aria-describedby="request-estate-help"
+          className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={estate}
+          disabled={create.isPending}
+          onChange={(event) => setEstate(ESTATE_KEYS.find((key) => key === event.target.value) ?? "")}>
+          <option value="">Not specified</option>
+          {ESTATE_KEYS.map((key) => <option key={key} value={key}>{ESTATES[key].name}</option>)}
+        </select>
+        <p id="request-estate-help" className="text-xs text-muted-foreground">The estate is confirmed separately when the contract is issued.</p>
+      </div>
+      <Textarea disabled={create.isPending} placeholder="Note for whoever drafts this (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+      {create.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(create.error, "Could not save the contract request")}</p>}
       <Button type="button" disabled={create.isPending} onClick={submit}>
         {create.isPending ? "Sending…" : "Send request"}
       </Button>
@@ -171,6 +192,9 @@ function RequestRow({ request, canFulfil }: { request: ContractRequest; canFulfi
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{initials(request.clientName)}</span>
             <div>
               <div className="font-medium">{request.clientName}</div>
+              <div className="whitespace-normal text-xs text-muted-foreground">
+                Requested estate: {request.requestedEstate ? ESTATES[request.requestedEstate].name : "Not specified"}
+              </div>
               {request.note && <div className="text-xs text-muted-foreground">{request.note}</div>}
             </div>
           </div>

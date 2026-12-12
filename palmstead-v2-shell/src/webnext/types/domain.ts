@@ -1797,6 +1797,7 @@ export interface ComplaintUpdate {
 // own contract) -- dormant in this staff-only first cut, same treatment
 // Complaints gave its unused source/sentiment columns.
 export interface ContractRequest {
+  requestedEstate?: import("../shared/lib/estates").EstateKey | null;
   id: string;
   leadId: string;
   clientName: string;
@@ -1815,7 +1816,7 @@ export interface ContractRequest {
 
 export interface NewContractRequest {
   leadId: string;
-  clientName: string;
+  requestedEstate?: import("../shared/lib/estates").EstateKey | null;
   note?: string;
 }
 

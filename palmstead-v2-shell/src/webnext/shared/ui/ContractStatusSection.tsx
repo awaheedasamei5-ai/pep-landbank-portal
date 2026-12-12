@@ -29,14 +29,16 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const [sentInfo, setSentInfo] = useState<string | null>(null);
   const contractsQuery = useContracts();
   const { data: contracts } = contractsQuery;
-  const { data: requests } = useContractRequests();
+  const requestsQuery = useContractRequests();
+  const { data: requests } = requestsQuery;
   const createRequest = useCreateContractRequest();
   const canFulfil = useCanFulfilContracts();
   const sendContract = useSendContractToClient();
   const { data: completenessNote } = useKycCompletenessSummary(lead);
 
   const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id && !c.voidedAt);
-  const existingRequest = (requests ?? []).find((r) => r.leadId === lead.id);
+  const clientRequests = (requests ?? []).filter((request) => request.leadId === lead.id);
+  const existingRequest = clientRequests.find((request) => request.status === "pending") ?? clientRequests[0];
   const kycComplete = !!(lead.kyc?.idType && lead.kyc?.idNumber && lead.kyc?.contactName);
 
   async function generateAndSend() {
@@ -100,15 +102,21 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
         {completenessNote && <p className="rounded-md border border-dashed bg-muted/40 p-3 text-sm text-muted-foreground">{completenessNote}</p>}
 
         {existingRequest && (
-          <Badge variant={existingRequest.status === "fulfilled" ? "default" : "outline"}>
-            {existingRequest.status === "fulfilled" ? "Fulfilled — contract in progress" : "Request pending with Management"}
-          </Badge>
+          <div className="space-y-1">
+            <Badge variant={existingRequest.status === "fulfilled" ? "default" : "outline"}>
+              {existingRequest.status === "fulfilled" ? "Fulfilled — contract in progress" : "Request pending with Management"}
+            </Badge>
+            <p className="text-xs text-muted-foreground">
+              Requested estate: {existingRequest.requestedEstate ? ESTATES[existingRequest.requestedEstate].name : "Not specified"}
+            </p>
+          </div>
         )}
 
         {canFulfil && contractsQuery.isError && <p role="alert" className="text-sm">Could not check issued contracts. <button type="button" className="underline" onClick={() => void contractsQuery.refetch()}>Retry</button></p>}
-        {canFulfil && <div className="grid max-w-sm gap-2">
-          <label className="text-sm font-medium" htmlFor="pipeline-contract-estate">Enclave for this contract</label>
-          <select id="pipeline-contract-estate" value={contractSite} disabled={sendContract.isPending} aria-required="true"
+        {requestsQuery.isError && <p role="alert" className="text-sm">Could not check contract requests. <button type="button" className="underline" onClick={() => void requestsQuery.refetch()}>Retry</button></p>}
+        {(canFulfil || !existingRequest) && <div className="grid max-w-sm gap-2">
+          <label className="text-sm font-medium" htmlFor="pipeline-contract-estate">{existingRequest ? "Confirm the estate for issue" : "Enclave for this contract"}</label>
+          <select id="pipeline-contract-estate" value={contractSite} disabled={sendContract.isPending || createRequest.isPending}
             aria-describedby="pipeline-contract-estate-help" className="w-full rounded-md border bg-background px-3 py-2 text-sm"
             onChange={(event) => {
               const site = ESTATE_KEYS.find(key => key === event.target.value);
@@ -118,7 +126,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             <option value="">Choose the contract estate</option>
             {ESTATE_KEYS.map(site => <option key={site} value={site}>{ESTATES[site].name}</option>)}
           </select>
-          <p id="pipeline-contract-estate-help" className="text-xs text-muted-foreground">Use the estate and terms agreed for the sale. This shortcut uses the client’s current Pipeline deal, not a Mixed quotation proposal.</p>
+          <p id="pipeline-contract-estate-help" className="text-xs text-muted-foreground">For a request, this records the preferred estate. To issue a contract, confirm the estate and terms agreed for the sale.</p>
         </div>}
 
         <div className="flex flex-wrap gap-2">
@@ -126,9 +134,9 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             <Button
               type="button"
               variant="outline"
-              disabled={!kycComplete || createRequest.isPending}
+              disabled={!kycComplete || !requestsQuery.isSuccess || !contractsQuery.isSuccess || createRequest.isPending || sendContract.isPending}
               title={kycComplete ? undefined : "Fill in the client's KYC details first"}
-              onClick={() => createRequest.mutate({ leadId: lead.id, clientName: lead.name })}
+              onClick={() => createRequest.mutate({ leadId: lead.id, requestedEstate: contractSite || null }, { onSuccess: () => setEstateChoice(null) })}
             >
               {createRequest.isPending ? "Requesting…" : "Request contract"}
             </Button>
@@ -137,7 +145,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           {canFulfil && (
             <Button
               type="button"
-              disabled={!kycComplete || !contractSite || !contractsQuery.isSuccess || sendContract.isPending}
+              disabled={!kycComplete || !contractSite || !contractsQuery.isSuccess || sendContract.isPending || createRequest.isPending}
               title={kycComplete ? undefined : "Fill in the client's KYC details first"}
               onClick={generateAndSend}
             >
@@ -147,6 +155,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           )}
         </div>
 
+        {createRequest.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(createRequest.error, "Could not save the contract request")}</p>}
         {sentInfo && <p className="text-sm text-muted-foreground">{sentInfo}</p>}
         {sendError && <p className="text-sm text-destructive">{sendError}</p>}
       </CardContent>

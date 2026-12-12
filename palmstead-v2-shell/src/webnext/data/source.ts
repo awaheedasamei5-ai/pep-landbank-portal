@@ -833,8 +833,8 @@ export interface DataSource {
   // fulfil() is manager/elizabeth-only (contract_requests_upd), matching
   // the special-key pattern Plot Inventory already uses for elias/emmanuel.
   contractRequests: {
-    list(viewerKey: string, viewerRole: string): Promise<ContractRequest[]>;
-    create(agentKey: string, agentName: string, input: NewContractRequest): Promise<ContractRequest>;
+    list(viewerKey: string, viewerRole: string, includeEstate?: boolean): Promise<ContractRequest[]>;
+    create(input: NewContractRequest): Promise<void>;
     fulfil(id: string): Promise<ContractRequest>;
     // docs/plans/29-company-leads-full-system-blueprint.md Phase F --
     // records which real generation satisfied this request (also marks it
@@ -3226,33 +3226,23 @@ function createLiveDataSource(): DataSource {
       },
     },
     contractRequests: {
-      async list() {
-        // Unfiltered on purpose -- contract_requests_sel RLS already scopes
-        // this correctly per real session (own requests, or every request
-        // for manager/elizabeth). viewerKey/viewerRole are unused here,
-        // kept only so the interface matches demo mode's explicit scoping.
+      async list(_viewerKey, _viewerRole, includeEstate = false) {
+        // Both the queue and its optional estate details are scoped by RLS.
         const { data, error } = await requireClient()
           .from("contract_requests")
-          .select("*")
-          .order("created_at", { ascending: false });
+          .select(includeEstate ? "*, contract_request_estates(estate_key)" : "*")
+          .order("created_at", { ascending: false })
+          .overrideTypes<Record<string, unknown>[], { merge: false }>();
         if (error) throw error;
         return (data ?? []).map(mapContractRequestRow);
       },
-      async create(agentKey, agentName, input) {
-        const { data, error } = await requireClient()
-          .from("contract_requests")
-          .insert({
-            lead_id: input.leadId,
-            client_name: input.clientName,
-            requested_by: agentKey,
-            requested_by_name: agentName,
-            note: input.note ?? null,
-            source: "staff",
-          })
-          .select()
-          .single();
+      async create(input) {
+        const { error } = await requireClient().rpc("create_staff_contract_request", {
+          p_lead_id: input.leadId,
+          p_note: input.note ?? null,
+          p_requested_estate: input.requestedEstate ?? null,
+        });
         if (error) throw error;
-        return mapContractRequestRow(data);
       },
       async fulfil(id) {
         const { data, error } = await requireClient()
