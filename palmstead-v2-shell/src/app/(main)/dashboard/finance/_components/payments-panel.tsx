@@ -1,5 +1,6 @@
 "use client";
 
+import { usePaymentCorrectionLinks } from "@/webnext/features/payments/hooks/usePaymentCorrectionLinks";
 import { describePaymentStatus } from "@/webnext/features/payments/lib/paymentStatus";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -774,6 +775,10 @@ export function PaymentsPanel() {
   const { data: canManage, isLoading: loadingPermission } = permission;
   const ledger = usePayments();
   const manager = profile?.active && profile.role === "manager";
+  const { data: correctionLinks } = usePaymentCorrectionLinks(
+    manager ? profile.key : undefined,
+    (ledger.data ?? []).map((payment) => payment.id),
+  );
   const queue = usePendingApprovalQueue(manager && permission.isSuccess ? profile.key : null, canManage === true);
   const payments = ledger.data;
   const approve = useApprovePayment();
@@ -1147,6 +1152,9 @@ export function PaymentsPanel() {
                       )}
                       {p.status === "voided" && p.voidReason && (
                         <div className="mt-1 text-xs text-muted-foreground">{p.voidReason}</div>
+                      )}
+                      {correctionLinks?.get(p.id) && (
+                        <div className="mt-1 text-xs text-muted-foreground">{correctionLinks.get(p.id)}</div>
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">

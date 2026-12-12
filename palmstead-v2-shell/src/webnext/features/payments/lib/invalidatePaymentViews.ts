@@ -18,7 +18,7 @@ export function invalidatePaymentLinkedPipeline(qc: QueryClient): Promise<void> 
 /** Cash evidence and aggregates are separate queries from the lead balance. */
 export function invalidatePaymentEvidence(qc: QueryClient): Promise<void> {
   return Promise.all([
-    invalidatePrefixes(qc, ['payments', 'finance-overview', 'finance-lead-search', 'report-payments']),
+    invalidatePrefixes(qc, ['payments', 'finance-overview', 'finance-lead-search', 'report-payments', 'payment-correction-links']),
     qc.invalidateQueries({
       queryKey: ['homeInsight'],
       predicate: (query) => ['leads', 'outstanding', 'fully-paid'].includes(String(query.queryKey[1])),

@@ -42,6 +42,12 @@ test('Pipeline payment history keeps all labels but offers receipts and credits 
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
   }, {
     describePaymentStatus, useCanLogPayments: () => false, useDownloadReceipt: () => ({}),
+    useSessionStore: pick => pick({ profile: { role: 'manager', key: 'fixture-manager' }, demoMode: false }),
+    usePaymentCorrectionLinks: (key, ids) => {
+      assert.equal(key, 'fixture-manager');
+      assert.equal(ids.join(','), 'payment');
+      return { data: new Map([['payment', 'Replaced by RCT-REPLACEMENT']]) };
+    },
     useIssueReceiptLink: () => ({}), useState: () => [null, () => {}],
     styles: new Proxy({}, { get: (_, key) => key }),
     Download: 'download-icon', Link2: 'link-icon', Check: 'check-icon',
@@ -52,9 +58,11 @@ test('Pipeline payment history keeps all labels but offers receipts and credits 
   }
   for (const [status, label] of pairs) {
     const elements = descendants(PaymentHistorySection({ lead: { id: 'fixture' }, payments: [
-      { id: 'payment', status, date: '2026-12-01', amount: 25, receiptNumber: 'fixture-receipt' },
+      { id: 'payment', status, date: '2026-12-01', amount: 25, receiptNumber: 'fixture-receipt', voidReason: 'Fixture duplicate transfer' },
     ] }));
     assert.ok(elements.some(el => el.props.children === label));
+    assert.ok(elements.some(el => el.props.children === 'Replaced by RCT-REPLACEMENT'));
+    assert.equal(elements.some(el => Array.isArray(el.props.children) && el.props.children.join('') === 'Void reason: Fixture duplicate transfer'), status === 'voided');
     assert.equal(elements.filter(el => el.type === 'button').map(el => el.props.title).length,
       status === 'approved' ? 2 : 0);
     const amount = elements.find(el => el.props.className?.startsWith('historyAmt'));
