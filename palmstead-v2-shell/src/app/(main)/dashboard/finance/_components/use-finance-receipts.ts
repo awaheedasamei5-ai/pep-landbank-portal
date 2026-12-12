@@ -74,6 +74,35 @@ export function useReceiptSmsStatus(paymentId: string | null, managerKey: string
   });
 }
 
+export function useVoidedReceiptSmsStatus(managerKey: string | null, paymentIds: string[]) {
+  const ids = [...new Set(paymentIds)].sort();
+  return useQuery({
+    queryKey: ["finance-voided-receipt-sms-status", managerKey, ids],
+    queryFn: managerKey && ids.length
+      ? async ({ signal }) => {
+          const statuses = new Map<string, string>();
+          // Limit each request's URL length even when the full ledger is voided.
+          for (let offset = 0; offset < ids.length; offset += 100) {
+            const { data, error } = await requireSupabase()
+              .from("finance_receipt_sms_outbox")
+              .select("payment_id,status")
+              .in("payment_id", ids.slice(offset, offset + 100))
+              .in("status", ["cancelled", "sending"])
+              .abortSignal(signal);
+            if (error) throw error;
+            for (const row of data ?? []) statuses.set(row.payment_id, row.status);
+          }
+          return statuses;
+        }
+      : skipToken,
+    retry: false,
+    refetchInterval: ({ state }) => {
+      // A void can commit while a worker already owns the attempt.
+      return state.data && [...state.data.values()].includes("sending") ? 10_000 : false;
+    },
+  });
+}
+
 // Always re-fetched fresh (not reused from a stale selectedLead/list row)
 // so the receipt's "paid to date" / "balance remaining" reflects the
 // lead's real amt_paid right after approve_payment() updated it.

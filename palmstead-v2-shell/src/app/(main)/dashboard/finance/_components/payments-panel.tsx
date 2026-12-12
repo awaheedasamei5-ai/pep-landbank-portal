@@ -35,6 +35,7 @@ import { uniquePendingApprovalRows } from "./pending-approval-pagination";
 import { checkReceiptText, type ReceiptCheck } from "./receipt-check";
 import { readReceiptText } from "./receipt-reader";
 import { ReceiptModal } from "./receipt-modal";
+import { useVoidedReceiptSmsStatus } from "./use-finance-receipts";
 import {
   downloadClientPaymentProof,
   type LeadOption,
@@ -781,6 +782,12 @@ export function PaymentsPanel() {
   );
   const queue = usePendingApprovalQueue(manager && permission.isSuccess ? profile.key : null, canManage === true);
   const payments = ledger.data;
+  const voidedReceiptSms = useVoidedReceiptSmsStatus(
+    manager ? profile.key : null,
+    manager && ledger.isSuccess
+      ? ledger.data.filter((payment) => payment.status === "voided").map((payment) => payment.id)
+      : [],
+  );
   const approve = useApprovePayment();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [correction, setCorrection] = useState<{ payment: Payment; mode: "edit" | "void" } | null>(null);
@@ -1137,6 +1144,11 @@ export function PaymentsPanel() {
       {showRecords && (
         <Card>
           <CardContent className="p-0">
+            {manager && voidedReceiptSms.isError && (
+              <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
+                Receipt SMS status for voided payments is temporarily unavailable.
+              </p>
+            )}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -1168,6 +1180,9 @@ export function PaymentsPanel() {
                       )}
                       {p.status === "voided" && p.voidReason && (
                         <div className="mt-1 text-xs text-muted-foreground">{p.voidReason}</div>
+                      )}
+                      {manager && p.status === "voided" && voidedReceiptSms.data?.get(p.id) === "cancelled" && (
+                        <div className="mt-1 text-xs text-muted-foreground">Receipt SMS: Cancelled</div>
                       )}
                       {correctionLinks?.get(p.id) && (
                         <div className="mt-1 text-xs text-muted-foreground">{correctionLinks.get(p.id)}</div>
