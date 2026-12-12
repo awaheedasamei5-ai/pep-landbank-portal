@@ -17,6 +17,8 @@ import { describeHomeCollectionChange } from "../reference-period";
 import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
 import { HomeMissionsOperations, useHomeMissionsViewer } from "../home-missions-operations";
+import { StaffSatisfaction } from "./staff-satisfaction";
+import { staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
 import { HomeCallShortcut } from "../home-call-shortcut";
 import { HomeCompanyNews } from "../home-company-news";
 import { BannerOverview } from "../banner-overview";
@@ -140,6 +142,8 @@ export function OrbynHome() {
         <ReferencePeriodPicker/>
       </PageHeader>
       {missionStaff&&<HomeMissionsOperations key={missionStaff} staffKey={missionStaff} questHabit/>}
+      {staffSatisfactionEnabled&&profile?.key&&profile.role==="agent"&&profile.active===true&&
+        <StaffSatisfaction key={`satisfaction:${profile.key}`} staffKey={profile.key}/>}
       <HomeCompanyNews/>
       <OverviewStats manager={manager}/>
       <div className="grid gap-4 lg:grid-cols-3">
@@ -147,7 +151,7 @@ export function OrbynHome() {
         <PipelinePanel manager={manager}/>
       </div>
       <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2"><WorkspaceHome missionsInHeader={!!missionStaff}/></section>
-      <HomeCallShortcut viewer={profile}/>
+      {!missionStaff&&<HomeCallShortcut viewer={profile}/>}
       {profile?.key && profile.active===true && <BannerOverview/>}
     </div>
   </main>;

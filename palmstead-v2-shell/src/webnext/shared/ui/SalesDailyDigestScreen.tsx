@@ -5,7 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, RefreshCw } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, Download, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -249,6 +249,13 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
             for 90 days; the message itself contains no client details.
           </p>
         </div>
+        {profile.active === true && (
+          <Button asChild size="sm" variant="outline" className="self-start">
+            <Link href={`${base}/plan-streaks`}>
+              <ClipboardCheck /> Confirmed plan streaks
+            </Link>
+          </Button>
+        )}
         <Card>
           <CardHeader>
             <CardTitle>Delivery schedule</CardTitle>
