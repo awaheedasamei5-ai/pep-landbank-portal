@@ -421,3 +421,9 @@
 .qh-staff-missions .qh-call-activity{margin-top:10px;flex-wrap:wrap;}
 .qh-staff-missions .qh-call-activity .quest-body{flex:1;min-width:120px;}
 .qh-staff-missions .qh-call-activity .qh-inline{padding-inline:4px;}
+
+.qh-staff-missions .qh-plan-streak { padding: clamp(12px,1.6vw,18px); }
+.qh-staff-missions .qh-plan-streak::before { display: none; }
+.qh-staff-missions .qh-plan-streak:hover { transform: none; }
+.qh-staff-missions .qh-plan-streak .profile-row { margin-bottom: 6px; }
+.qh-staff-missions .qh-plan-streak .big-avatar { width: 40px; height: 40px; flex: none; }

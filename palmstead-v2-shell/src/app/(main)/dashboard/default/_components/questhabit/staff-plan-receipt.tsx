@@ -1,11 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { requireSupabase } from "@/lib/supabase.client";
+
+import { confirmedPlanStreakKey } from "./confirmed-plan-streak";
 
 const messages = {
   no_tasks: "There are no tasks to submit. Add your tasks in Operations Tracker.",
@@ -50,6 +52,8 @@ function parse(value:unknown):Preview {
 }
 
 export function StaffPlanReceipt({staffKey,day}:{staffKey:string;day:string}){
+  const queryClient=useQueryClient();
+  const refreshStreak=()=>queryClient.invalidateQueries({queryKey:confirmedPlanStreakKey(staffKey,day),exact:true});
   const [open,setOpen]=useState(false);
   const [saving,setSaving]=useState(false);
   const [notice,setNotice]=useState("");
@@ -75,19 +79,21 @@ export function StaffPlanReceipt({staffKey,day}:{staffKey:string;day:string}){
       const {data,error}=await requireSupabase().rpc("submit_staff_plan_receipt",{p_day:view.day,p_revision:view.revision});
       if(error||typeof data?.status!=="string")throw Error("Could not confirm submission");
       const result=await query.refetch();
+      if(data.status==="submitted"||result.data?.status==="submitted")void refreshStreak();
       if(data.status==="plan_changed")setNotice("Your list changed. Review the updated tasks and submit again.");
       else if(data.status==="submitted"&&result.data?.status!=="submitted")setNotice("Submission saved, but the receipt couldn’t be refreshed. Retry to check it.");
       else if(data.status!=="submitted")setNotice("No new plan was saved. Check the latest status.");
     }catch{
       setNotice("The save wasn’t confirmed. Checking for an existing receipt before you try again.");
-      await query.refetch();
+      const result=await query.refetch();
+      if(result.data?.status==="submitted")void refreshStreak();
     }finally{inFlight.current=false;setSaving(false);}
   }
   return <Dialog open={open} onOpenChange={next=>{if(!next&&inFlight.current)return;setNotice("");setOpen(next);}}>
     <DialogTrigger asChild><Button size="sm" variant="outline">Review and submit plan</Button></DialogTrigger>
     <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
       <DialogTitle>Today’s work plan</DialogTitle>
-      <DialogDescription>Save a copy of today’s Operations task times. It won’t change your tasks or award streak points.</DialogDescription>
+      <DialogDescription>Save a copy of today’s Operations task times. It adds to your confirmed plan record without changing tasks or awarding completion points.</DialogDescription>
       {notice&&<p role="status" className="text-muted-foreground">{notice}</p>}
       {query.isFetching?<p role="status">Checking today’s plan…</p>:query.isError||query.isPaused
         ? <div role="alert">Couldn’t verify the plan. <Button size="sm" variant="ghost" onClick={()=>void query.refetch()}>Retry</Button></div>
