@@ -12,23 +12,36 @@ function parseCsv(source: string): string[][] {
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let closedQuote = false;
   for (let i = 0; i < source.length; i++) {
     const char = source[i];
     if (char === '"') {
       if (quoted && source[i + 1] === '"') {
         cell += '"';
         i++;
-      } else quoted = !quoted;
+      } else if (quoted) {
+        quoted = false;
+        closedQuote = true;
+      } else if (!cell && !closedQuote) {
+        quoted = true;
+      } else {
+        throw new Error("The CSV has a misplaced quotation mark.");
+      }
     } else if (char === "," && !quoted) {
       row.push(cell);
       cell = "";
+      closedQuote = false;
     } else if ((char === "\n" || char === "\r") && !quoted) {
       if (char === "\r" && source[i + 1] === "\n") i++;
       row.push(cell);
       if (row.some((value) => value.trim())) rows.push(row);
       row = [];
       cell = "";
-    } else cell += char;
+      closedQuote = false;
+    } else {
+      if (closedQuote) throw new Error("The CSV has text after a quoted field.");
+      cell += char;
+    }
   }
   if (quoted) throw new Error("The CSV has an unfinished quoted field.");
   row.push(cell);
@@ -55,7 +68,8 @@ export function parseBankStatement(source: string): BankStatementImportLine[] {
       reference.length > 200 ||
       !/^-?\d{1,15}\.\d{2}$/.test(amount) ||
       Number(amount) === 0
-    ) throw new Error(`Check CSV row ${index + 2}. Dates must be YYYY-MM-DD; signed amounts need two decimals.`);
+    )
+      throw new Error(`Check CSV row ${index + 2}. Dates must be YYYY-MM-DD; signed amounts need two decimals.`);
     return { date, description, reference, amount };
   });
 }
