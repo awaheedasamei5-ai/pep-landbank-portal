@@ -151,11 +151,11 @@ export function OrbynHome() {
       </PageHeader>
       <HomeCompanyNews/>
       <OverviewStats manager={manager}/>
+      {missionStaff&&<HomeMissionsOperations key={missionStaff} staffKey={missionStaff} questHabit satisfaction={satisfaction}/>}
       <div className="grid gap-4 lg:grid-cols-3">
         <RevenuePanel/>
         <PipelinePanel manager={manager}/>
       </div>
-      {missionStaff&&<HomeMissionsOperations key={missionStaff} staffKey={missionStaff} questHabit satisfaction={satisfaction}/>}
       <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2">
         <WorkspaceHome missionsInHeader={!!missionStaff}/>
         {!missionStaff&&satisfaction}
