@@ -5,10 +5,19 @@ import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader } from '@/components/page-header';
+import { useSessionStore } from '../../../auth/useSessionStore';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
 import { AttendanceRecordsTable } from '../components/AttendanceRecordsTable';
 
 export function AttendanceRecordsScreen() {
+  const profile = useSessionStore((state) => state.profile);
+  if (profile?.role !== 'manager' || !profile.active) {
+    return <p role="status">Only active Management accounts can open this Attendance page.</p>;
+  }
+  return <ManagementBody key={profile.key} />;
+}
+
+function ManagementBody() {
   const mgmt = useAttendanceManagement();
 
   return (

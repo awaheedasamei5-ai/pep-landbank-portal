@@ -23,6 +23,14 @@ import { AttendanceSuggestions } from '../components/AttendanceSuggestions';
 // (/management/records, /management/exceptions, /management/settings),
 // same treatment Leave's Management screens already got.
 export function AttendanceManagementScreen() {
+  const profile = useSessionStore((state) => state.profile);
+  if (profile?.role !== 'manager' || !profile.active) {
+    return <p role="status">Only active Management accounts can open this Attendance page.</p>;
+  }
+  return <ManagementBody key={profile.key} />;
+}
+
+function ManagementBody() {
   const mgmt = useAttendanceManagement();
   const profile = useSessionStore((state) => state.profile);
   const demoMode = useSessionStore((state) => state.demoMode);
