@@ -1476,6 +1476,10 @@ export interface ManagerOverview {
 // broad SELECT policy. See data/sveClient.ts, not data/source.ts --
 // this never goes through the demo/live DataSource seam because a
 // public visitor has no session/profile for demoMode to key off of.
+// Opaque, invitation-bound revision; not a staff ID or directory lookup.
+export interface SveSalesContact { displayName: string; version: string }
+export interface SveSalesFeedback { version: string; rating: number; remarks: string }
+
 export interface SiteVisitInvite {
   inviteId: string;
   clientName: string | null;
@@ -1485,9 +1489,10 @@ export interface SiteVisitInvite {
   alreadySubmitted: boolean;
 }
 
-export type SveSubmitResult = "ok" | "already_submitted" | "not_found";
+export type SveSubmitResult = "ok" | "already_submitted" | "not_found" | "sales_contact_changed" | "invalid_sales_feedback";
 
 export interface SveSubmissionInput {
+  salesFeedback?: SveSalesFeedback;
   fullName: string;
   phone: string;
   siteVisited?: string;

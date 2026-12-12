@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Link2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getSiteVisitInvite, submitSiteVisitExperience } from '../../../data/sveClient';
-import type { SiteVisitInvite, SveSubmitResult } from '../../../types/domain';
+import { getSiteVisitInvite, getSveSalesContact, submitSiteVisitExperience, sveSalesCapabilityPattern, sveSalesIntakeEnabled } from '../../../data/sveClient';
+import type { SiteVisitInvite, SveSalesFeedback, SveSubmitResult } from '../../../types/domain';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { NpsScale } from './NpsScale';
 import { StarRating } from './StarRating';
+import { SalesContactFeedback } from './SalesContactFeedback';
 import { FEEDBACK_VISIT_SITES, feedbackSiteSelection } from '../../../shared/lib/sveEstate';
 import styles from './SveFeedbackScreen.module.css';
 
@@ -54,6 +55,33 @@ function SveFeedbackForm({ token }: { token?: string }) {
     retry: false,
   });
   const queryClient = useQueryClient();
+  const [salesLink, setSalesLink] = useState<{ capability: string | null; revision: number }>({ capability: null, revision: 0 });
+  const salesCapability = salesLink.capability;
+  useEffect(() => {
+    if (!sveSalesIntakeEnabled) return;
+    function readFragment() {
+      const cap = new URLSearchParams(window.location.hash.slice(1)).get('sales');
+      const capability = cap && sveSalesCapabilityPattern.test(cap) ? cap : null;
+      setSalesLink((previous) => previous.capability === capability
+        ? previous : { capability, revision: previous.revision + 1 });
+    }
+    readFragment();
+    window.addEventListener('hashchange', readFragment);
+    return () => window.removeEventListener('hashchange', readFragment);
+  }, []);
+  const [salesDraft, setSalesDraft] = useState<SveSalesFeedback | null>(null);
+  const salesLookup = useQuery({
+    queryKey: ['sveSalesContact', token, salesLink.revision],
+    queryFn: async () => {
+      if (!token || !salesCapability) return null;
+      return getSveSalesContact(token, salesCapability);
+    },
+    enabled: !!token && !!salesCapability && !!invite && !invite.alreadySubmitted,
+    retry: false,
+    gcTime: 0,
+  });
+  const salesContact = salesCapability ? salesLookup.data ?? undefined : undefined;
+  const salesFeedback = salesContact && salesDraft?.version === salesContact.version ? salesDraft : undefined;
   const [submitResult, setSubmitResult] = useState<SveSubmitResult | null>(null);
   const submittingRef = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -135,6 +163,8 @@ function SveFeedbackForm({ token }: { token?: string }) {
     if (npsScore == null) return 'your recommendation score';
     if (!improvementSuggestions.trim()) return 'what we could improve';
     if (!purchaseIntent) return 'your purchase readiness';
+    if (salesDraft && !salesFeedback) return 'your sales contact again, or remove that optional answer';
+    if (salesFeedback && !salesFeedback.rating) return 'a sales contact rating, or leave the optional section unchecked';
     return null;
   }
 
@@ -163,6 +193,7 @@ function SveFeedbackForm({ token }: { token?: string }) {
     setSubmitting(true);
     try {
       const result = await submitSiteVisitExperience(token, {
+        salesFeedback,
         fullName: fullName.trim(),
         phone: phone.trim(),
         siteVisited: (siteVisited === 'Other' ? siteVisitedOther.trim() : siteVisited) || undefined,
@@ -178,7 +209,16 @@ function SveFeedbackForm({ token }: { token?: string }) {
         improvementSuggestions: improvementSuggestions || undefined,
         purchaseIntent: purchaseIntent || undefined,
         additionalComments: additionalComments || undefined,
-      });
+      }, salesCapability);
+      if (result === 'sales_contact_changed' || result === 'invalid_sales_feedback') {
+        nextFocus.current = true;
+        setReviewing(false);
+        setValidationErr(result === 'sales_contact_changed'
+          ? 'This sales feedback link has changed. You can remove the optional answer and still send your visit feedback.'
+          : 'Check the rating and remarks in your optional sales feedback.');
+        await salesLookup.refetch();
+        return;
+      }
       if (result !== 'ok' && result !== 'already_submitted' && result !== 'not_found') {
         throw new Error('We could not confirm your submission. Please try again.');
       }
@@ -318,6 +358,13 @@ function SveFeedbackForm({ token }: { token?: string }) {
               </div>
             </div>
 
+            {salesContact && <SalesContactFeedback contact={salesContact} value={salesFeedback ?? null} onChange={setSalesDraft} />}
+            {salesDraft && !salesFeedback && (
+              <div className={styles.card}>
+                <p role="status">This sales feedback link has changed. You can still send your visit feedback.</p>
+                <button type="button" className={styles.editAnswersBtn} onClick={() => setSalesDraft(null)}>Remove sales feedback</button>
+              </div>
+            )}
             <div className={styles.card}>
               <div className={styles.sectionTitle}>The site itself</div>
               <div className={styles.field}>
@@ -387,6 +434,7 @@ function SveFeedbackForm({ token }: { token?: string }) {
 
         {screen === 'review' && (
           <ReviewScreen
+            salesReview={salesFeedback && salesContact ? { name: salesContact.displayName, ...salesFeedback } : undefined}
             fullName={fullName}
             phone={phone}
             siteVisited={siteVisited === 'Other' ? siteVisitedOther : siteVisited}
@@ -419,6 +467,7 @@ function SveFeedbackForm({ token }: { token?: string }) {
 // with all state intact (nothing is cleared); `onConfirm` is the one and
 // only real submit call in this whole flow.
 function ReviewScreen({
+  salesReview,
   fullName,
   phone,
   siteVisited,
@@ -439,6 +488,7 @@ function ReviewScreen({
   onEdit,
   onConfirm,
 }: {
+  salesReview?: { name: string; rating: number; remarks: string };
   fullName: string;
   phone: string;
   siteVisited: string;
@@ -476,6 +526,12 @@ function ReviewScreen({
         <ReviewRow label="Handling rating" value={stars(relationshipRating)} />
         <ReviewRow label="Handling feedback" value={handlingFeedback} />
       </div>
+      {salesReview && <section className={styles.card} aria-label="Your sales contact">
+        <h2 className={styles.sectionTitle}>Your sales contact</h2>
+        <ReviewRow label="Sales contact" value={salesReview.name} />
+        <ReviewRow label="Sales contact rating" value={`${salesReview.rating} / 5`} />
+        {salesReview.remarks.trim() && <ReviewRow label="Remarks" value={salesReview.remarks.trim()} />}
+      </section>}
       <div className={styles.card}>
         <div className={styles.sectionTitle}>The site itself</div>
         <ReviewRow label="Matched expectations?" value={siteDescriptionRating} />

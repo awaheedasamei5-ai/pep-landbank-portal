@@ -40,6 +40,8 @@ import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
+import { sveSalesIntakeEnabled } from '../../../data/sveClient';
+import { SveSalesContactEditor } from '../components/SveSalesContactEditor';
 import styles from './SveManagementScreen.module.css';
 
 function initials(name: string): string {
@@ -136,6 +138,8 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
   const [selectedReportDate, setSelectedReportDate] = useState<string | null>(null);
   const [smsFailedId, setSmsFailedId] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<{ id: string; message: string } | null>(null);
+  const canConfirmSalesContact = sveSalesIntakeEnabled && profile?.active === true && profile.role === 'manager' && !demoMode;
+  const [salesInviteId, setSalesInviteId] = useState<string | null>(null);
   const [markingVisitId, setMarkingVisitId] = useState<string | null>(null);
   const [outcomeNotice, setOutcomeNotice] = useState<{ id: string; message: string; warning: boolean } | null>(null);
   const feedbackPeriod = usePeriodFilter();
@@ -331,9 +335,16 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
                   {!canMark && !siteVisit.deletedAt && <span className={styles.meta}>Attendance opens on the visit day.</span>}
                   <SiteVisitRouteLink prefetch={false} className={styles.copyBtn} href={`/dashboard/site-visits/${siteVisit.id}`}>Open visit record</SiteVisitRouteLink>
                   {invite && !submission && <button type="button" className={styles.copyBtn} onClick={() => copyLink(invite.token, siteVisit.id)}>{copiedId === siteVisit.id ? 'Copied!' : 'Copy feedback link'}</button>}
+                  {canConfirmSalesContact && invite && !submission && eligibility.allowed && (
+                    <button type="button" className={styles.copyBtn} aria-expanded={salesInviteId === invite.id}
+                      onClick={() => setSalesInviteId((previous) => previous === invite.id ? null : invite.id)}>Confirm sales contact</button>
+                  )}
                   {invite && !submission && eligibility.allowed && <button type="button" className={styles.copyBtn} disabled={sendInvite.isPending} onClick={() => sendInviteFor(siteVisit.id)}>{sendInvite.isPending ? 'Sending…' : 'Resend feedback SMS'}</button>}
                   {submission && <button type="button" className={styles.copyBtn} onClick={() => { downloadSubmission.reset(); setExpanded(isOpen ? null : siteVisit.id); }} aria-expanded={isOpen}>{isOpen ? 'Hide feedback' : 'View client feedback'}</button>}
                 </div>
+                {canConfirmSalesContact && invite && !submission && eligibility.allowed && salesInviteId === invite.id && (
+                  <SveSalesContactEditor key={invite.id} inviteId={invite.id} legacyToken={invite.token} onClose={() => setSalesInviteId(null)} />
+                )}
                 {manualCopyId === siteVisit.id && invite && !submission && (
                   <label className={styles.manualCopy}>
                     Copy this feedback link manually

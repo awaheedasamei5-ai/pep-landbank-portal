@@ -1,5 +1,5 @@
 import { getSupabaseClient } from './client';
-import type { SiteVisitInvite, SveSubmissionInput, SveSubmitResult } from '../types/domain';
+import type { SiteVisitInvite, SveSalesContact, SveSubmissionInput, SveSubmitResult } from '../types/domain';
 
 // Deliberately separate from data/source.ts's DataSource seam -- a public
 // visitor filling out this form has no session/profile, so there's no
@@ -9,6 +9,20 @@ import type { SiteVisitInvite, SveSubmissionInput, SveSubmitResult } from '../ty
 // staging and production -- see the SiteVisitInvite type's comment in
 // types/domain.ts for why a direct table query/insert isn't possible
 // here (RLS is closed to anon; the RPCs are the only sanctioned path).
+
+export const sveSalesIntakeEnabled = process.env.NEXT_PUBLIC_SVE_SALES_FEEDBACK === 'true';
+export const sveSalesCapabilityPattern = /^[a-f0-9]{64}$/;
+const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export async function getSveSalesContact(token: string, capability: string): Promise<SveSalesContact | null> {
+  const client = getSupabaseClient();
+  if (!client || !sveSalesIntakeEnabled || !sveSalesCapabilityPattern.test(capability)) return null;
+  const { data, error } = await client.rpc('get_sve_sales_contact', { p_token: token, p_capability: capability });
+  if (error) throw error;
+  if (!data || typeof data.displayName !== 'string' || !data.displayName.trim() || data.displayName.length > 120
+    || typeof data.version !== 'string' || !uuidPattern.test(data.version)) return null;
+  return { displayName: data.displayName, version: data.version };
+}
 
 export async function getSiteVisitInvite(token: string): Promise<SiteVisitInvite | null> {
   const client = getSupabaseClient();
@@ -27,10 +41,10 @@ export async function getSiteVisitInvite(token: string): Promise<SiteVisitInvite
   };
 }
 
-export async function submitSiteVisitExperience(token: string, input: SveSubmissionInput): Promise<SveSubmitResult> {
+export async function submitSiteVisitExperience(token: string, input: SveSubmissionInput, salesCapability: string | null = null): Promise<SveSubmitResult> {
   const client = getSupabaseClient();
   if (!client) throw new Error('This form is not available right now -- please try again later.');
-  const { data, error } = await client.rpc('submit_site_visit_experience', {
+  const legacyPayload = {
     p_token: token,
     p_full_name: input.fullName,
     p_phone: input.phone,
@@ -47,7 +61,25 @@ export async function submitSiteVisitExperience(token: string, input: SveSubmiss
     p_improvement_suggestions: input.improvementSuggestions ?? null,
     p_purchase_intent: input.purchaseIntent ?? null,
     p_additional_comments: input.additionalComments ?? null,
-  });
+  };
+  const feedback = input.salesFeedback;
+  if (feedback && (!Number.isInteger(feedback.rating) || feedback.rating < 1 || feedback.rating > 5
+    || !uuidPattern.test(feedback.version) || feedback.remarks.length > 1000
+    || !sveSalesIntakeEnabled || !salesCapability || !sveSalesCapabilityPattern.test(salesCapability))) {
+    throw new Error('Check your sales contact feedback before continuing.');
+  }
+  // Keep legacy invites on the original RPC. Never silently retry the
+  // rated path through the legacy RPC: that would discard the answer.
+  const { data, error } = feedback
+    ? await client.rpc('submit_site_visit_experience_with_sales_feedback', {
+        ...legacyPayload,
+        p_sales_capability: salesCapability,
+        p_sales_contact_version: feedback.version,
+        p_sales_rating: feedback.rating,
+        p_sales_remarks: feedback.remarks.trim() || null,
+      })
+    : await client.rpc('submit_site_visit_experience', legacyPayload);
+  if (error?.code === '23505' && error.message === 'sve_confirmed_invite_already_submitted') return 'already_submitted';
   if (error) throw error;
   return data as SveSubmitResult;
 }
