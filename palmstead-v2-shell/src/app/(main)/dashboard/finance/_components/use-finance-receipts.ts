@@ -87,7 +87,7 @@ export function useVoidedReceiptSmsStatus(managerKey: string | null, paymentIds:
               .from("finance_receipt_sms_outbox")
               .select("payment_id,status")
               .in("payment_id", ids.slice(offset, offset + 100))
-              .in("status", ["cancelled", "sending"])
+              .in("status", ["cancelled", "needs_review", "sending"])
               .abortSignal(signal);
             if (error) throw error;
             for (const row of data ?? []) statuses.set(row.payment_id, row.status);
