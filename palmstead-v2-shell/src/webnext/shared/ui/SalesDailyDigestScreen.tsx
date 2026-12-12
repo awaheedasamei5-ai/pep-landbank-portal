@@ -18,6 +18,8 @@ import { getSupabaseClient } from "../../data/client";
 import { type DigestDelivery, type DigestRun, digestTotals } from "../lib/salesDailyDigest";
 import { buildSalesDailyDigestPdf } from "../lib/salesDailyDigestPdf";
 
+import { WorkdayDeadlineSettings } from "./WorkdayDeadlineSettings";
+
 const base = "/dashboard/pipeline/daily-reports";
 const money = (value: number) =>
   `GHS ${value.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -101,9 +103,9 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [morning, setMorning] = useState("08:00");
-  const [evening, setEvening] = useState("18:00");
-  const [editingTimes, setEditingTimes] = useState(false);
+  const [morning, setMorning] = useState<string | null>(null);
+  const [evening, setEvening] = useState<string | null>(null);
+  const editingTimes = morning !== null || evening !== null;
   const runs = useQuery({
     queryKey: ["salesDailyDigestRuns", profile?.key],
     queryFn: loadRuns,
@@ -131,9 +133,9 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     if (!client) return;
     setError(null);
     setBusy(true);
-    const start = editingTimes ? morning : settings.data?.morning_time.slice(0, 5) || morning;
-    const end = editingTimes ? evening : settings.data?.evening_time.slice(0, 5) || evening;
-    if (start >= end) {
+    const start = morning ?? settings.data?.morning_time.slice(0, 5) ?? "";
+    const end = evening ?? settings.data?.evening_time.slice(0, 5) ?? "";
+    if (!settings.data || !start || !end || start >= end) {
       setError("Morning must be earlier than evening.");
       setBusy(false);
       return;
@@ -149,7 +151,8 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
       .eq("singleton", true);
     if (saveError) setError(saveError.message);
     else {
-      setEditingTimes(false);
+      setMorning(null);
+      setEvening(null);
       await queryClient.invalidateQueries({ queryKey: ["salesDailyDigestSettings", profile?.key] });
     }
     setBusy(false);
@@ -241,10 +244,9 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
                   id="digest-morning-time"
                   type="time"
                   className="mt-1"
-                  value={editingTimes ? morning : settings.data?.morning_time.slice(0, 5) || morning}
+                  value={morning ?? settings.data?.morning_time.slice(0, 5) ?? ""}
                   onChange={(event) => {
                     setMorning(event.target.value);
-                    setEditingTimes(true);
                   }}
                 />
               </label>
@@ -254,10 +256,9 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
                   id="digest-evening-time"
                   type="time"
                   className="mt-1"
-                  value={editingTimes ? evening : settings.data?.evening_time.slice(0, 5) || evening}
+                  value={evening ?? settings.data?.evening_time.slice(0, 5) ?? ""}
                   onChange={(event) => {
                     setEvening(event.target.value);
-                    setEditingTimes(true);
                   }}
                 />
               </label>
@@ -266,20 +267,21 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
               <Switch
                 id="digest-enabled"
                 checked={!!settings.data?.enabled}
-                disabled={busy || (!settings.data?.enabled && !validPhone(profile?.phone))}
+                disabled={busy || !settings.data || (!settings.data?.enabled && !validPhone(profile?.phone))}
                 onCheckedChange={(checked) => saveSettings(checked)}
               />
               <label htmlFor="digest-enabled" className="text-sm">
                 Automatic twice-daily SMS reports
               </label>
               {editingTimes && (
-                <Button size="sm" onClick={() => saveSettings(!!settings.data?.enabled)} disabled={busy}>
+                <Button size="sm" onClick={() => saveSettings(!!settings.data?.enabled)} disabled={busy || !settings.data}>
                   Save times
                 </Button>
               )}
             </div>
           </CardContent>
         </Card>
+        <WorkdayDeadlineSettings key={profile?.key} />
         <Card>
           <CardHeader>
             <CardTitle>Saved reports</CardTitle>
