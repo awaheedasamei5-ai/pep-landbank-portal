@@ -439,7 +439,17 @@ export function useVoidClientPayment() {
       const { error } = await requireSupabase().rpc(procedure, {
         p_payment_id: input.id, p_reason: input.reason,
       });
-      if (error) throw error;
+      if (error) {
+        // PostgREST returns a plain object. Surface only the known allocation
+        // refusals in the dialog and leave unexpected backend errors generic.
+        const block = input.allocationCorrection
+          ? { code: "22023", message: "Exactly one unassigned pending allocation is required. Review the allocation first." }
+          : { code: "23514", message: "This payment affects an active plot allocation. Resolve the allocation first." };
+        if (error.code === block.code && error.message === block.message) {
+          throw new Error(block.message);
+        }
+        throw error;
+      }
     },
     onSuccess: (_, input) => {
       void invalidateClientPaymentEffects(qc);
