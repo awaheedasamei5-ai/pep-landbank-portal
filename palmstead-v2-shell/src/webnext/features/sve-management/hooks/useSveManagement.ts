@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { feedbackVisitInviteMessage } from '../../../shared/lib/sveEstate';
+import { sameDayReportEstates } from '../lib/dayReportEstate';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { mapSiteVisitRow, mapSveSubmissionRow } from '../../../data/mappers';
+import { resolveSveReportLink } from '../../../data/sveReportClient';
 import { getSupabaseClient } from '../../../data/client';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
@@ -24,15 +27,6 @@ import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
 import type { SiteVisit, SveDayReport, SveDayReportEntry, SveDayReportPatch, SveSubmissionRecord } from '../../../types/domain';
-
-// {token} substitution against a DB-editable sms_templates.body_template
-// (Outgoing SMS app, docs/plans/47) -- a fallback is used if the row is
-// ever missing or unreachable (e.g. demo mode) so the real SVE invite SMS
-// never breaks.
-function renderSveTemplate(template: string | null | undefined, fallback: string, vars: Record<string, string>): string {
-  const base = template && template.trim() ? template : fallback;
-  return base.replace(/\{(\w+)\}/g, (_match, key) => (key in vars ? vars[key] : `{${key}}`));
-}
 
 async function loadReportAttendance(report: SveDayReport, demoMode: boolean): Promise<Record<string, SveReportAttendance>> {
   const ids = report.entries.map((entry) => entry.siteVisitId).filter(Boolean);
@@ -209,11 +203,11 @@ export function useSendSveInvite() {
           const client = getSupabaseClient();
           if (!client) throw new Error('Site visits are unavailable.');
           const { data, error } = await client.from('site_visits')
-            .select('name,contact,attended,deleted_at,visit_date')
+            .select('name,contact,site,attended,deleted_at,visit_date')
             .eq('id', siteVisitId).maybeSingle();
           if (error) throw error;
           return data ? {
-            name: data.name as string, contact: data.contact as string,
+            name: data.name as string, contact: data.contact as string, site: data.site as string | null,
             attended: data.attended as boolean | null,
             deletedAt: data.deleted_at as string | null,
             visitDate: data.visit_date as string,
@@ -240,13 +234,8 @@ export function useSendSveInvite() {
       let smsSent = false;
       if (clientContact) {
         const link = `${APP_ORIGIN}/visit-feedback/${invite.token}`;
-        const firstName = clientName ? clientName.split(' ')[0] : 'there';
         const template = await sveFeedbackThankYouTemplate();
-        const msg = renderSveTemplate(
-          template,
-          `Hi {firstName}, thank you for honoring our invitation for a site visit to Royal Palm Enclave! We'd love your feedback -- please share your experience here: {link}`,
-          { firstName, link },
-        );
+        const msg = feedbackVisitInviteMessage(clientName, visit.site, link, template);
         smsSent = await getDataSource(demoMode)
           .sms.send(clientContact, msg, 'site_visit_experience_invite', profile?.key ?? null)
           .catch(() => false);
@@ -360,8 +349,14 @@ export function useSendSveDayReport() {
   const queryClient = useQueryClient();
   const logDownload = useLogDownload();
   return useMutation({
-    mutationFn: async (report: SveDayReport) => {
+    mutationFn: async (saved: SveDayReport) => {
       const ds = getDataSource(demoMode);
+      const report = demoMode ? saved : await ds.sve.getOrCreateDayReport(saved.visitDate);
+      if (report.id !== saved.id || report.status !== 'draft') throw new Error('This report is no longer a draft. Refresh to open the latest report.');
+      if (!demoMode && !sameDayReportEstates(saved.entries, report.entries)) {
+        await queryClient.invalidateQueries({ queryKey: ['sveDayReport', saved.visitDate] });
+        throw new Error('The bookings or their estates changed. Review the updated report before publishing.');
+      }
       let logo: string | null = null;
       try {
         // Real user rule (2026-09-11): "the green logo featuring the
@@ -404,6 +399,63 @@ export function useSendSveDayReport() {
       queryClient.invalidateQueries({ queryKey: ['sveDayReports'] });
     },
   });
+}
+
+// Re-send is a separate path: verify the existing archive and its exact
+// publication link. Never enter the draft save, PDF builder or upload flow.
+export function useResendPublishedSveDayReport() {
+  const profile = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const pending = useRef(false);
+  const mutation = useMutation({
+    mutationFn: async (reportId: string) => {
+      if (demoMode || !profile?.key || profile.active !== true) throw new Error('Sign in to re-send a published report.');
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Report access could not be verified.');
+      const checks = await Promise.all([
+        client.rpc('has_permission', { p_key: 'site_visit_experience.view_reports' }),
+        client.rpc('has_permission', { p_key: 'site_visit_experience.manage_reports' }),
+      ]);
+      if (checks.some(check => check.error || check.data !== true)) throw new Error('You do not have permission to re-send this report.');
+      const { data: report, error: reportError } = await client.from('sve_day_reports')
+        .select('id,visit_date,report_pdf_path').eq('id', reportId).eq('status', 'sent').maybeSingle();
+      if (reportError || !report?.report_pdf_path) throw new Error('Could not verify the original published PDF. Nothing was sent.');
+      const { data: publishedLink, error: linkError } = await client.from('sve_report_links')
+        .select('token').eq('day_report_id', report.id).eq('storage_path', report.report_pdf_path)
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      const token = publishedLink?.token as string | undefined;
+      if (linkError || !token || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) throw new Error('The original published link is unavailable. Nothing was sent.');
+      const verified = await resolveSveReportLink(token).catch(() => null);
+      if (!verified?.url || verified.notFound) throw new Error('The original published link could not be opened. Nothing was sent.');
+
+      const ds = getDataSource(false);
+      const managers = (await ds.staff.list()).filter(member => member.active === true && member.role === 'manager' && member.key !== profile.key);
+      const keys = [...new Set(managers.map(member => member.key).filter(Boolean))];
+      const phones = new Set(managers.flatMap(({ phone }) => {
+        const value = phone?.replace(/[()\s-]/g, '') ?? '';
+        if (/^0[0-9]{9}$/.test(value)) return ['+233' + value.slice(1)];
+        if (/^233[0-9]{9}$/.test(value)) return ['+' + value];
+        return /^\+[1-9][0-9]{7,14}$/.test(value) ? [value] : [];
+      }));
+      const link = `${APP_ORIGIN}/sve-report/${token}`;
+      const body = `Original Site Visit Experience report (${report.visit_date}): ${link}`;
+      const notificationSent = keys.length > 0 && await ds.notifications
+        .notify(profile.key, profile.name, keys, body, 'sve_report_ready', 'sve_day_report', report.id)
+        .then(() => true, () => false);
+      const results = await Promise.all([...phones].map(phone =>
+        ds.sms.send(phone, body, 'sve_report_ready', profile.key).catch(() => false)));
+      return { managerCount: keys.length, notificationSent, smsAttempted: phones.size, smsSent: results.filter(Boolean).length };
+    },
+    onSettled: () => { pending.current = false; },
+  });
+  return {
+    ...mutation,
+    confirmResend(reportId: string) {
+      if (pending.current) return;
+      pending.current = true;
+      mutation.mutate(reportId);
+    },
+  };
 }
 
 // Draft previews are generated from current data. Published reports download

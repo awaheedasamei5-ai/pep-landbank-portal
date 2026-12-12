@@ -8,7 +8,7 @@ import { mapSiteVisitRow } from '../../../data/mappers';
 import { isMatchingSavedVisit } from '../lib/bookingOutcome';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
-import { visitEstateName } from '../../../shared/lib/estates';
+import { bookingTransportMessage } from '../lib/bookingTransportMessage';
 import { fmtLongDate } from '../../site-visit-auth/lib/siteVisitAuthLogic';
 import { isoPlusDays, today } from '../../../shared/lib/format';
 import type { NewSiteVisit, PlotType } from '../../../types/domain';
@@ -134,12 +134,10 @@ export function useCreateSiteVisit() {
         throw new Error('The response did not include the saved site visit.');
       }
       if (input.contact) {
-        const whenPart = `${fmtLongDate(rec.visitDate)}${rec.visitTime ? ' (' + rec.visitTime + ')' : ''}`;
-        const pickupPart = rec.pickup ? ` We'll pick you up at ${rec.pickup}.` : '';
         ds.sms
           .send(
             input.contact,
-            `Hi ${input.name || ''}, your site visit request${visitEstateName(rec.site) ? ' to ' + visitEstateName(rec.site) : ''} has been received for ${whenPart}.${pickupPart} We'll confirm shortly. - PEP Landbank`,
+            bookingTransportMessage(rec, fmtLongDate(rec.visitDate), 'request'),
             'site_visit_requested',
             agentKey || null
           )
@@ -247,7 +245,7 @@ export function useRescheduleSiteVisit() {
       if (updated.contact) {
         void ds.sms.send(
           updated.contact,
-          `Hi ${updated.name}, your site visit${visitEstateName(updated.site) ? ' to ' + visitEstateName(updated.site) : ''} has been moved to ${fmtLongDate(updated.visitDate)}${updated.visitTime ? ' at ' + updated.visitTime : ''}. Please contact us if this date does not work for you. - PEP Landbank`,
+          bookingTransportMessage(updated, fmtLongDate(updated.visitDate), 'reschedule'),
           'site_visit_rescheduled_client',
           profile?.key ?? null,
         ).catch(() => false);

@@ -85,7 +85,7 @@ export function buildSveExecutiveReportPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(210, 226, 225);
-    doc.text('ROYAL PALM ENCLAVE  /  INTERNAL REPORT', titleX, cover ? 24 : 20);
+    doc.text('SITE VISITS  /  INTERNAL REPORT', titleX, cover ? 24 : 20);
     if (cover) {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(18);
@@ -295,13 +295,14 @@ export function buildSveExecutiveReportPdf(
     doc.text(clean(entry.clientName), LEFT, y + 3);
     y += 9;
     pair('Attendance', outcomeLabel(attendanceByVisitId[entry.siteVisitId] ?? 'unconfirmed'), 'Contact', entry.clientContact);
+    if (entry.bookedEstate !== undefined) paragraph('Booked estate', entry.bookedEstate ?? 'Not confirmed');
     const survey = entry.submissionId ? submissionsById[entry.submissionId] : null;
     if (!survey) {
       paragraph('Client form', entry.submissionId ? 'A submission is recorded, but the original answers are not available to this account.' : 'No client feedback form was submitted. No answers have been inferred.');
     } else {
       paragraph('Source and timestamp', `Original client form ${survey.id}  •  Submitted ${timeLabel(survey.createdAt)}. The answers below are recorded as supplied by the client.`);
       pair('Client name', survey.fullName, 'Phone number', survey.phone);
-      pair('Site visited', survey.siteVisited, 'Visit date', survey.visitDate);
+      pair('Site visited (client answer)', survey.siteVisited, 'Visit date', survey.visitDate);
       pair('Journey', survey.journeyRating, 'Site manager / agent named', survey.siteManagerName);
       pair('Relationship / handling', survey.relationshipRating == null ? 'Not recorded' : `${survey.relationshipRating} / 5`, 'Overall experience', survey.overallRating == null ? 'Not recorded' : `${survey.overallRating} / 5`);
       pair('Recommendation', survey.npsScore == null ? 'Not recorded' : `${survey.npsScore} / 10`, 'Purchase intent', survey.purchaseIntent);

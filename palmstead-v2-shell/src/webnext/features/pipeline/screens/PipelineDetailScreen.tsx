@@ -886,6 +886,7 @@ export function AllocationEligibilitySection({ lead, config }: { lead: Lead; con
   return (
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>Allocation</h2>
+      {error && <p role="alert" className={styles.warnText}>{error}</p>}
       {!existing && cancelled && <p className={styles.helpText}>A previous allocation request was cancelled.</p>}
       {existing ? (
         <p className={styles.helpText}>
@@ -903,7 +904,6 @@ export function AllocationEligibilitySection({ lead, config }: { lead: Lead; con
           <p className={styles.helpText}>
             {config.allocationThresholdPct}% payment threshold met (GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)}) — eligible to request allocation.
           </p>
-          {error && <p className={styles.warnText}>{error}</p>}
           <button type="button" className={styles.btn} disabled={create.isPending} onClick={request}>
             {create.isPending ? 'Requesting…' : 'Request Allocation'}
           </button>

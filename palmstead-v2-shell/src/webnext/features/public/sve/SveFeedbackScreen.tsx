@@ -9,6 +9,7 @@ import type { SiteVisitInvite, SveSubmitResult } from '../../../types/domain';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { NpsScale } from './NpsScale';
 import { StarRating } from './StarRating';
+import { FEEDBACK_VISIT_SITES, feedbackSiteSelection } from '../../../shared/lib/sveEstate';
 import styles from './SveFeedbackScreen.module.css';
 
 // Real user ask (2026-09-12): "this zip file contains screenshots that
@@ -22,7 +23,6 @@ import styles from './SveFeedbackScreen.module.css';
 const JOURNEY_OPTIONS = ['Excellent — smooth and comfortable', 'Good', 'Average', 'Poor — had issues'];
 const SITE_DESC_OPTIONS = ['Exceeded expectations', 'Met expectations', 'Below expectations'];
 const PURCHASE_INTENT_OPTIONS = ["Yes, I'm ready to proceed", 'Yes, but I need more time/information', 'Not at this time', 'Undecided'];
-const SITE_OPTIONS = ['Royal Palm Enclave (Tsopoli)', 'Other'];
 
 type Screen = 'loading' | 'not_found' | 'already_submitted' | 'form' | 'review' | 'thanks' | 'unavailable';
 
@@ -93,8 +93,9 @@ function SveFeedbackForm({ token }: { token?: string }) {
   // "adjusting state when a prop changes" pattern used elsewhere).
   if (invite && loadedInviteToken !== token) {
     setLoadedInviteToken(token ?? null);
-    setSiteVisited(invite.site && SITE_OPTIONS.includes(invite.site) ? invite.site : invite.site ? 'Other' : SITE_OPTIONS[0]);
-    setSiteVisitedOther(invite.site && !SITE_OPTIONS.includes(invite.site) ? invite.site : '');
+    const site = feedbackSiteSelection(invite.site);
+    setSiteVisited(site.selected);
+    setSiteVisitedOther(site.other);
     setVisitDate(invite.visitDate ?? '');
   }
 
@@ -275,7 +276,7 @@ function SveFeedbackForm({ token }: { token?: string }) {
               <div className={styles.field}>
                 <label className={styles.label}>Which site did you visit?</label>
                 <div className={styles.pillGroup}>
-                  {SITE_OPTIONS.map((opt) => (
+                  {FEEDBACK_VISIT_SITES.map((opt) => (
                     <button key={opt} type="button" className={`${styles.pillOption} ${siteVisited === opt ? styles.pillOptionActive : ''}`} aria-pressed={siteVisited === opt} onClick={() => setSiteVisited(opt)}>
                       {opt}
                     </button>

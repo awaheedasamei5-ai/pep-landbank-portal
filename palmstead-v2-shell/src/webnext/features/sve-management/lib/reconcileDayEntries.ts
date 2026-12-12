@@ -1,6 +1,8 @@
 import type { SiteVisit, SveDayReportEntry } from '../../../types/domain';
 
-type VisitIdentity = Pick<SiteVisit, 'id' | 'name' | 'contact'>;
+import { bookedDayReportEstate } from './dayReportEstate.ts';
+
+type VisitIdentity = Pick<SiteVisit, 'id' | 'name' | 'contact' | 'site'>;
 
 // A draft is a working view of the current bookings. Preserve the manager's
 // work, but take names, contact details and new survey submissions from the
@@ -16,6 +18,7 @@ export function reconcileDayEntries(
     const submissionId = submissionByVisitId[visit.id] ?? null;
     return {
       siteVisitId: visit.id,
+      bookedEstate: bookedDayReportEstate(visit.site),
       clientName: visit.name,
       clientContact: visit.contact,
       submissionId,
