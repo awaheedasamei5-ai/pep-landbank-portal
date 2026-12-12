@@ -33,7 +33,7 @@ const resolution = registerHooks({
     }
   },
 });
-const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useLogPayment, PaymentProofAttachmentError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
+const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useVoidClientPayment, useLogPayment, PaymentProofAttachmentError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
 const keys = {
@@ -87,7 +87,7 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPay
         assert.equal(name, unpostedRpc);
         assert.equal(body.p_payment_id, 'fictional-payment');
         mutations.push(name);
-        if (fail) return { error: new Error('not posted in fixture') };
+        if (fail) return { error: fail === true ? new Error('not posted in fixture') : fail };
         return { error: null };
       }
       assert.equal(name, voidedPaymentId ? 'finance_approve_corrected_client_payment' : 'approve_payment');
@@ -273,4 +273,27 @@ test('an incomplete or potentially posted payment event still refreshes financia
   const payment = e.subscriptions.find(x => x.filter.table === 'payments');
   payment.callback({ eventType: 'UPDATE', old: { id: 'known' }, new: { lead_id: 'fictional', status: 'pending' } });
   await assertFresh(e);
+});
+
+for (const [allocationCorrection, procedure, code, message] of [
+  [false, 'finance_void_client_payment', '23514', 'This payment affects an active plot allocation. Resolve the allocation first.'],
+  [true, 'finance_void_payment_for_allocation_correction', '22023', 'Exactly one unassigned pending allocation is required. Review the allocation first.'],
+]) test(procedure + ' surfaces a known allocation refusal without refreshing unchanged records', async t => {
+  const env = environment(t, { unpostedRpc: procedure, fail: { code, message } });
+  await assert.rejects(
+    useVoidClientPayment().mutate({ id: 'fictional-payment', reason: 'Synthetic correction reason', allocationCorrection }),
+    error => error instanceof Error && error.message === message,
+  );
+  assert.deepEqual(env.mutations, [procedure]);
+  assert.deepEqual(env.needed, []);
+});
+
+test('an unrelated database check failure keeps the generic dialog fallback', async t => {
+  const failure = { code: '23514', message: 'Unexpected synthetic database detail' };
+  const env = environment(t, { unpostedRpc: 'finance_void_client_payment', fail: failure });
+  await assert.rejects(
+    useVoidClientPayment().mutate({ id: 'fictional-payment', reason: 'Synthetic correction reason' }),
+    error => error === failure && !(error instanceof Error),
+  );
+  assert.deepEqual(env.needed, []);
 });
