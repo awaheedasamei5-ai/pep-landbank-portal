@@ -10,9 +10,9 @@ import "./home.css";
 export type MissionTask = {id:string;title:string;status:"open"|"done"};
 export type MissionDay = {total:number;done:number;tasks:MissionTask[]};
 const schedule = "/dashboard/operations?view=schedule";
-export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,retry,retryUpcoming,loggedCalls}:{
+export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,retry,retryUpcoming,loggedCalls,deadline,deadlineError,retryDeadline}:{
   day:string;view?:MissionDay;unavailable:boolean;upcoming?:number;upcomingError:boolean;
-  retry:()=>void;retryUpcoming:()=>void;loggedCalls?:ReactNode;
+  retry:()=>void;retryUpcoming:()=>void;loggedCalls?:ReactNode;deadline?:string;deadlineError?:boolean;retryDeadline?:()=>void;
 }) {
   const pct=view?.total?Math.round(100*view.done/view.total):0;
   const label=new Intl.DateTimeFormat("en-GH",{weekday:"long",day:"numeric",month:"short",timeZone:"Africa/Accra"})
@@ -35,6 +35,9 @@ export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,
         </div>}
         {upcomingError?<p className="muted text-xs" role="status">Upcoming tasks unavailable. <button type="button" className="qh-inline" onClick={retryUpcoming}>Retry upcoming</button></p>:
           <p className="muted text-xs">{upcoming===undefined?"Checking upcoming tasks…":upcoming===0?"No open tasks in the next 6 days":`${upcoming} open ${upcoming===1?"task":"tasks"} in the next 6 days`}</p>}
+        {deadlineError
+          ? <p className="muted text-xs" role="status">Plan cutoff unavailable. <button type="button" className="qh-inline" onClick={retryDeadline}>Retry cutoff</button></p>
+          : deadline && <p className="muted text-xs">Workday plan cutoff: <strong>{deadline}</strong> Ghana time</p>}
         <div className="qh-actions"><Link className="button" href={schedule} prefetch={false}>
           <CalendarDays size={15} aria-hidden="true"/>{view?.total===0?"Plan today":"Open My Schedule"}
         </Link></div>

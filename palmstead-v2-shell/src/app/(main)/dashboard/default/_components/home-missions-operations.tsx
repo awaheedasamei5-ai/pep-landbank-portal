@@ -51,6 +51,19 @@ function useMissionsDay(){
 
 export function HomeMissionsOperations({staffKey,questHabit=false}:{staffKey:string;questHabit?:boolean}){
   const day=useMissionsDay();
+  const deadline=useQuery({
+    queryKey:["home-staff-plan-deadline",staffKey,day],
+    enabled:questHabit,
+    retry:false,
+    staleTime:60_000,
+    queryFn:async ({signal})=>{
+      const {data,error}=await requireSupabase().rpc("read_staff_plan_deadline").abortSignal(signal);
+      if(error||data?.day!==day||typeof data?.cutoff!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.cutoff))
+        throw new Error("The plan deadline could not be verified.");
+      const [hours,minutes]=data.cutoff.split(":").map(Number);
+      return `${hours%12||12}:${String(minutes).padStart(2,"0")} ${hours<12?"a.m.":"p.m."}`;
+    }
+  });
   const q=useQuery({
     queryKey:["myTodos","home-missions-operations",staffKey,day,questHabit?"named":"counts"],
     retry:false,
@@ -86,7 +99,9 @@ export function HomeMissionsOperations({staffKey,questHabit=false}:{staffKey:str
   ]:[];
   if(questHabit) return <QuestHabitMissions day={day} view={view} unavailable={q.isError||q.isPaused}
     upcoming={upcoming.isSuccess&&!upcoming.isPaused?upcoming.data:undefined} upcomingError={upcoming.isError||upcoming.isPaused}
-    retry={()=>void q.refetch()} retryUpcoming={()=>void upcoming.refetch()}/>;
+    retry={()=>void q.refetch()} retryUpcoming={()=>void upcoming.refetch()}
+    deadline={deadline.isSuccess&&!deadline.isPaused?deadline.data:undefined}
+    deadlineError={deadline.isError||deadline.isPaused} retryDeadline={()=>void deadline.refetch()}/>;
   return <Card aria-labelledby="home-missions-title" className="min-w-0 gap-3 border-primary/20">
     <CardHeader className="bg-primary/5">
       <CardTitle id="home-missions-title">Today’s Missions</CardTitle>
