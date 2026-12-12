@@ -1,5 +1,49 @@
 # Accounting reconciliation — implementation plan
 
+## Match correction phase — 12 December 2026
+
+The verified CSV intake is live on V2. The source file, parsed rows and checksum
+are consistent; the QA bank vault and statement were removed after role and
+download checks. The old browser import overloads have been revoked. The next
+boundary is the accuracy of the link between a bank row and a posted book row.
+
+The current match RPC writes the selected book-line ID directly onto the bank
+row. It has no correction action or durable decision history. Its candidate
+query also offers a book row whose journal was subsequently reversed. ERPNext's
+bank reconciliation flow treats clearance as separate from posting and requires
+the bank and book difference to be explained; Odoo likewise supports undoing a
+reconciliation so it can be corrected. Palmstead must keep the earlier decision
+visible rather than deleting or silently overwriting it.
+
+1. Add an append-only match-event table with statement line, book line, action,
+   actor, server timestamp and a required reason for corrections. Backfill an
+   event for any existing match using its stored actor and time. Ordinary
+   Finance readers may read events; only guarded server functions may write.
+2. Replace the match RPC so it checks the same bank vault, signed amount and
+   permitted date window under row locks, rejects a reversed journal or a
+   journal that itself reverses another, and records the match event atomically.
+   Candidate suggestions apply the same reversal rule. A bank row can still be
+   linked to only one active book row.
+3. Add a guarded unmatch RPC for Management or Finance Head. It requires a
+   specific written reason, locks the bank row, clears the active link and
+   appends an unmatch event with the former book-line ID. A Finance Operator
+   may match but cannot undo. Repeated or stale corrections fail visibly.
+4. In the statement detail, show the active match, a correction action and
+   the dated decision trail. Keep correction controls out of the Staff view.
+   Use a compact list and dialog that work in mobile and dark theme.
+5. Verify the migration in a rolled-back V2 transaction with a synthetic
+   vault, statement and ledger row; exercise exact match, duplicate match,
+   reversed journal, Staff/Operator denial, correction and rematch. Check
+   local type/build, exact preview, Management and Staff screens, then release
+   through `rebuild` only. Do not leave QA financial rows behind.
+
+Closing and the PDF are the following phase. A close must require a verified
+source, no unresolved rows or active reversed matches, opening-plus-movement
+arithmetic, and a distinct reviewer or an explicit Management exception.
+Its report must label book versus statement balances, show uncleared book
+entries and every match/correction event, and include reviewer/time/source
+checksum before anyone can call a period reconciled.
+
 ## Current V2 boundary (11 December 2026)
 
 The live V2 vault ledger has `finance_vaults`, immutable `finance_vault_journals`, and balanced `finance_vault_lines`. The guarded `finance_list_vault_balances()` RPC reports book balances. There are currently **zero vaults, journals, lines, and active finance-role assignments**. No statement, imported bank transaction, bank matching, or period-close table exists. Client collections and legacy expenses have not been migrated into this ledger; neither may be assumed to be bank cash. V1 has no recoverable bank-reconciliation feature to port.
@@ -89,5 +133,6 @@ The next code change replaces browser-supplied rows and hash with a Supabase Edg
 Rollout order: apply the additive `20261212080000_finance_bank_verified_import.sql` V2 migration; deploy the JWT-protected `finance-bank-import` Edge Function; build the exact new branch preview; test denied Staff and anonymous calls, malformed source, successful synthetic file upload/import/download, duplicate and role denial, and unchanged book balance; merge to `rebuild` and verify production alias; **then** apply `20261211233000_finance_bank_source_required.sql` to revoke both old browser-callable import functions. Do not revoke either old RPC before production serves the new function. This still is not bank authentication or reconciliation sign-off: it proves the stored bytes and imported rows agree, not that the bank issued the file.
 
 Current checks: V2 migration applied and read back (`authenticated` cannot execute; `service_role` can). The JWT-protected Edge Function is ACTIVE. A rollback-only V2 database check rejected an ordinary Staff actor and a Management import with no stored source. Seven isolated parser/function tests passed, including source-byte hash and row derivation while ignoring forged browser rows. The exact V2 feature-branch cloud build is READY at commit `b193260637ce4b17d2f8ae9c06716cadc855dec1`. A real Storage upload/import/download remains unverified because V2 has no bank vault and browser access was unavailable; neither the PR nor the old-import revocation is released to production yet.
+
 
 
