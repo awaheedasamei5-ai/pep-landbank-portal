@@ -40,6 +40,7 @@ import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
+import { staffSatisfactionEnabled } from '../lib/meterSummary';
 import styles from './SveManagementScreen.module.css';
 
 function initials(name: string): string {
@@ -277,6 +278,9 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
       <nav className={styles.tabRow} aria-label="Site visit experience pages">
         <SiteVisitRouteLink className={`${styles.tabBtn} ${tab === 'feedback' ? styles.tabBtnOn : ''}`} aria-current={tab === 'feedback' ? 'page' : undefined} href="/dashboard/site-visits/experience">Client feedback</SiteVisitRouteLink>
         {canViewReports && <SiteVisitRouteLink className={`${styles.tabBtn} ${tab === 'reports' ? styles.tabBtnOn : ''}`} aria-current={tab === 'reports' ? 'page' : undefined} href="/dashboard/site-visits/experience/reports">Day reports</SiteVisitRouteLink>}
+        {staffSatisfactionEnabled && profile?.active === true && profile.role === 'manager' && !demoMode && (
+          <SiteVisitRouteLink className={styles.tabBtn} href="/dashboard/site-visits/experience/staff-satisfaction">Staff Satisfaction</SiteVisitRouteLink>
+        )}
         <SiteVisitRouteLink className={`${styles.tabBtn} ${tab === 'conversion' ? styles.tabBtnOn : ''}`} aria-current={tab === 'conversion' ? 'page' : undefined} href="/dashboard/site-visits/experience/performance">Performance</SiteVisitRouteLink>
       </nav>
 
