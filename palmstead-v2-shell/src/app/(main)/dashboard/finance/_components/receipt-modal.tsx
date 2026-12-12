@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { Check, Copy, Download, Loader2 } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
 import type { Payment } from "./use-finance-payments";
-import { useDownloadEditorialReceipt, useDownloadReceipt, useIssueReceiptLink, useReceiptConfig, useReceiptLeadInfo } from "./use-finance-receipts";
+import { useDownloadEditorialReceipt, useDownloadReceipt, useIssueReceiptLink, useReceiptConfig, useReceiptLeadInfo, useReceiptSmsStatus } from "./use-finance-receipts";
 
 // Real post-approval receipt flow (matches V1's real offerSendReceipt(),
 // index.html:18800) -- shown right after a payment is approved (either
@@ -28,8 +29,20 @@ function money(n: number): string {
   return `GHS ${n.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+const receiptSmsLabels = new Map([
+  ["queued", "Queued"],
+  ["sending", "Sending"],
+  ["failed", "Failed"],
+  ["needs_review", "Needs review"],
+  ["accepted", "Provider accepted"],
+  ["blocked", "Blocked"],
+  ["cancelled", "Cancelled"],
+]);
+
 export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: { payment: Payment | null; open: boolean; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const profile = useAuthStore((s) => s.profile);
+  const managerKey = profile?.active && profile.role === "manager" ? profile.key : null;
+  const receiptSms = useReceiptSmsStatus(open && payment?.status === "approved" ? payment.id : null, managerKey);
   const { data: config } = useReceiptConfig();
   const { data: lead } = useReceiptLeadInfo(payment?.leadId ?? null);
   const download = useDownloadReceipt(config, profile?.signatureData, profile?.name);
@@ -39,6 +52,14 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
   const [copied, setCopied] = useState(false);
 
   if (!payment) return null;
+
+  let smsLabel = "Unavailable";
+  if (receiptSms.isPending) {
+    smsLabel = "Checking status…";
+  } else if (receiptSms.isSuccess) {
+    smsLabel = receiptSms.data == null ? "No SMS recorded" : (receiptSmsLabels.get(receiptSms.data) ?? "Unavailable");
+  }
+  const smsVariant = smsLabel === "Failed" || smsLabel === "Needs review" ? "destructive" : "outline";
 
   const waMessage = `Hi ${payment.leadName}, thank you for your payment of ${money(payment.amount)} towards your plot at Royal Palm Enclave.${shareUrl ? ` Your receipt: ${shareUrl}` : " It's saved to your Palmstead payment history."}`;
   const waHref = lead?.contact ? `https://wa.me/${waNumberFromPhone(lead.contact)}?text=${encodeURIComponent(waMessage)}` : null;
@@ -65,6 +86,17 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
           <br />
           This approved payment is already in the client’s history. Download or share its receipt below.
         </p>
+        {managerKey && payment.status === "approved" && (
+          <div className="space-y-1 rounded-md border px-3 py-2 text-sm" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>Receipt SMS</span>
+              <Badge variant={smsVariant}>{smsLabel}</Badge>
+            </div>
+            {smsLabel === "Provider accepted" && (
+              <p className="text-xs text-muted-foreground">Delivery to the client’s phone is unconfirmed.</p>
+            )}
+          </div>
+        )}
         <div className="flex flex-col gap-2">
           <Button
             onClick={() => download.mutate({ payment: payment as Payment, lead: lead ?? null })}

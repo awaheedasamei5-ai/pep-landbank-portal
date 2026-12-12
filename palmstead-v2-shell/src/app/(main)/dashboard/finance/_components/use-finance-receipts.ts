@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
 import { readReceiptApprovalHistory, receiptBalanceSnapshot } from "@/webnext/features/payments/lib/receiptApprovalSnapshot";
@@ -52,6 +52,26 @@ async function fetchReceiptConfig(): Promise<Config> {
 
 export function useReceiptConfig() {
   return useQuery({ queryKey: ["receipt-config"], queryFn: fetchReceiptConfig });
+}
+
+export function useReceiptSmsStatus(paymentId: string | null, managerKey: string | null) {
+  return useQuery({
+    queryKey: ["finance-receipt-sms-status", managerKey, paymentId],
+    queryFn: managerKey && paymentId
+      ? async () => {
+          const { data, error } = await requireSupabase()
+            .from("finance_receipt_sms_outbox")
+            .select("status")
+            .eq("payment_id", paymentId)
+            .maybeSingle<{ status: string }>();
+          if (error) throw error;
+          return data?.status ?? null;
+        }
+      : skipToken,
+    retry: false,
+    refetchInterval: ({ state }) =>
+      state.data === "queued" || state.data === "sending" ? 10_000 : false,
+  });
 }
 
 // Always re-fetched fresh (not reused from a stale selectedLead/list row)
