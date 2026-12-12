@@ -305,6 +305,7 @@ export interface Payment {
   contractTotalAtApproval?: number | null;
   approvalSnapshotIsLegacy?: boolean;
   receiptNumber?: string | null;
+  voidReason?: string | null;
   // Real column receipt_proof_path (new this session) -- the storage path
   // of a photo the logging agent attaches as proof, so a manager can
   // visually compare it against the typed amount before approving. Path

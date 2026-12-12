@@ -138,6 +138,7 @@ export function mapPaymentRow(r: Record<string, unknown>): Payment {
     approvalSnapshotIsLegacy:
       r.approval_snapshot_is_legacy == null ? r.status === "approved" : Boolean(r.approval_snapshot_is_legacy),
     receiptNumber: (r.receipt_number as string) ?? null,
+    voidReason: (r.void_reason as string) ?? null,
     receiptProofPath: (r.receipt_proof_path as string) ?? null,
     referenceNumber: (r.reference_number as string) ?? null,
     correctionReason: (r.correction_reason as string) ?? null,

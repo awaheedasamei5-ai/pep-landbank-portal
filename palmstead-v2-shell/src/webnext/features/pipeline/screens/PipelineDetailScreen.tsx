@@ -1,6 +1,7 @@
 "use client";
 
 import { describePaymentStatus } from '../../payments/lib/paymentStatus';
+import { usePaymentCorrectionLinks } from '../../payments/hooks/usePaymentCorrectionLinks';
 
 import { useId, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
@@ -331,6 +332,12 @@ export function ClientSection({
 // rendering this from the same spot it always has. Icons swapped from
 // emoji to lucide-react as part of this move.
 export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments: Payment[] }) {
+  const session = useSessionStore((s) => s.profile);
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const { data: correctionLinks } = usePaymentCorrectionLinks(
+    !demoMode && session?.role === 'manager' ? session.key : undefined,
+    payments.map((payment) => payment.id),
+  );
   const canLog = useCanLogPayments();
   const downloadReceipt = useDownloadReceipt();
   const issueLink = useIssueReceiptLink();
@@ -363,6 +370,8 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
                 <div className={styles.historyMain}>
                   <div className={styles.historyDate}>{p.date}</div>
                   <span className={`${styles.statusPill} ${styles[`status_${status}`]}`}>{label}</span>
+                  {status === 'voided' && p.voidReason && <p className={styles.readLabel}>Void reason: {p.voidReason}</p>}
+                  {correctionLinks?.get(p.id) && <p className={styles.readLabel}>{correctionLinks.get(p.id)}</p>}
                 </div>
                 <div className={styles.historyRight}>
                   {isApproved && (
