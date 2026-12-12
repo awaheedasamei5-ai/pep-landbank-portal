@@ -1,5 +1,6 @@
 "use client";
 
+import { feedbackVisitNoShowMessage } from '../../../shared/lib/sveEstate';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Sparkles, Star } from 'lucide-react';
@@ -18,6 +19,7 @@ import {
   useGenerateClientFeedback,
   usePolishManagerNarrative,
   useSaveSveDayReport,
+  useResendPublishedSveDayReport,
   useSendSveDayReport,
   useSendSveInvite,
   useSetSiteVisitAttendance,
@@ -208,8 +210,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
           warning: smsSent === false,
         });
       } else if (siteVisit.attended !== false) {
-        const firstName = siteVisit.name.trim().split(/\s+/)[0] || 'there';
-        const message = `Hello ${firstName}, we're sorry you couldn't join the Royal Palm Enclave site visit today. We would be happy to arrange another date that suits you. Please contact your Trulander representative if you would like us to reschedule your visit. Thank you.`;
+        const message = feedbackVisitNoShowMessage(siteVisit.name, siteVisit.site);
         const client = demoMode ? null : getSupabaseClient();
         if (!demoMode && !client) throw new Error('The SMS service is unavailable. Attendance was saved; contact the client directly.');
         let recipient: string | null = siteVisit.contact;
@@ -600,6 +601,9 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
 }) {
   const { data: dayReports, isLoading: reportsLoading, isError: reportsError, refetch: retryReports } = useSveDayReportsList();
   const download = useDownloadSveDayReportPdf();
+  const resend = useResendPublishedSveDayReport();
+  const [resendId, setResendId] = useState<string | null>(null);
+  const demoMode = useSessionStore((s) => s.demoMode);
   const daysPeriod = usePeriodFilter();
   const sentPeriod = usePeriodFilter();
   const [listView, setListView] = useState<'work' | 'published'>('work');
@@ -686,6 +690,10 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
             </div>
             <div className={styles.dayReportActions}>
               {canManage && <button type="button" className={styles.viewBtn} onClick={() => onSelectDate(r.visitDate)}>Review</button>}
+              {canManage && !demoMode && <button type="button" className={styles.copyBtn} disabled={resend.isPending} onClick={() => {
+                resend.reset();
+                setResendId(r.id);
+              }}>Re-send original link</button>}
               <button type="button" className={styles.copyBtn} disabled={download.isPending} onClick={() => download.mutate(r)}>
                 {download.isPending ? 'Preparing…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download</span>)}
               </button>
@@ -693,6 +701,18 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
         </div>
       ))}</div>
       {download.error && <p role="alert" className={styles.reportError}>{friendlyError(download.error, 'Could not download the published PDF')}</p>}
+      {canManage && resendId && <section className={styles.card} aria-label="Re-send original report">
+        <p>Share the existing report link for {fmtLongDate(sentReports.find(r => r.id === resendId)?.visitDate ?? '')} with active managers. The original PDF won’t change.</p>
+        {!resend.data && <button type="button" className={styles.viewBtn} disabled={resend.isPending} onClick={() => resend.confirmResend(resendId)}>
+          {resend.isPending ? 'Re-sending…' : 'Confirm re-send'}
+        </button>}
+        <button type="button" className={styles.copyBtn} disabled={resend.isPending} onClick={() => setResendId(null)}>{resend.data ? 'Close' : 'Cancel'}</button>
+        {resend.error && <p role="alert">{friendlyError(resend.error, 'Re-send could not be confirmed.')}</p>}
+        {resend.data && <p role="status">
+          Original link: {resend.data.notificationSent ? `in-app sent to ${resend.data.managerCount}` : 'no in-app delivery confirmed'}.
+          {' '}SMS: {resend.data.smsSent} of {resend.data.smsAttempted} accepted by the provider.
+        </p>}
+      </section>}
       {sentReports.length === 0 && <p className={styles.emptyMsg}>No sent reports in this range.</p>}
       </section>}
     </>
@@ -711,7 +731,7 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
 // already follows.
 function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: () => void }) {
   const profile = useSessionStore((s) => s.profile);
-  const { data: report, isLoading } = useSveDayReport(visitDate);
+  const { data: report, isLoading, isError: reportReadFailed, isFetching: refreshingReport, refetch: retryReport } = useSveDayReport(visitDate);
   const { data: visits } = useSveVisits();
   const saveDayReport = useSaveSveDayReport();
   const sendReport = useSendSveDayReport();
@@ -734,7 +754,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
   // so it doesn't cost an extra render on every report update.
   const [loadedUpdatedAt, setLoadedUpdatedAt] = useState<string | null>(null);
   const [loadedEntryVersion, setLoadedEntryVersion] = useState('');
-  const entryVersion = report?.entries.map((entry) => `${entry.siteVisitId}:${entry.submissionId ?? ''}:${entry.clientName}:${entry.clientContact}`).join('|') ?? '';
+  const entryVersion = report?.entries.map((entry) => `${entry.siteVisitId}:${entry.submissionId ?? ''}:${entry.clientName}:${entry.clientContact}:${entry.bookedEstate ?? ''}`).join('|') ?? '';
   if (report && (report.updatedAt !== loadedUpdatedAt || entryVersion !== loadedEntryVersion)) {
     setLoadedEntryVersion(entryVersion);
     if (report.updatedAt !== loadedUpdatedAt) {
@@ -766,7 +786,10 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
         <button type="button" className={styles.copyBtn} onClick={onClose}>
           <ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports
         </button>
-        <p className={styles.emptyMsg}>Loading…</p>
+        {reportReadFailed ? <>
+          <p className={styles.reportError} role="alert">Could not verify the full Day Report. Please retry.</p>
+          <button type="button" className={styles.copyBtn} disabled={refreshingReport} onClick={() => void retryReport()}>Retry Day Report</button>
+        </> : <p className={styles.emptyMsg}>Loading…</p>}
       </div>
     );
   }
@@ -864,7 +887,8 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
     { entries, siteSummary, dayReview },
     Object.fromEntries(entries.map((entry) => [entry.siteVisitId, attendedFor(entry.siteVisitId) === true ? 'attended' : attendedFor(entry.siteVisitId) === false ? 'no-show' : 'unconfirmed'])),
   );
-  const canSubmit = publishBlocker === null;
+  const isPublished = report.status === 'sent';
+  const canSubmit = !isPublished && publishBlocker === null && !reportReadFailed && !refreshingReport;
 
   return (
     <div className={styles.card}>
@@ -892,11 +916,15 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
       </nav>
 
       <div className={styles.detail}>
+        {reportReadFailed && <>
+          <p className={styles.reportError} role="alert">Could not verify the latest bookings. Your unsaved edits are still here.</p>
+          <button type="button" className={styles.copyBtn} disabled={refreshingReport} onClick={() => void retryReport()}>Retry Day Report</button>
+        </>}
         {error && <p className={styles.reportError}>{error}</p>}
         {savedNote && <p className={styles.reportSentNote}>{savedNote}</p>}
         <div className={styles.editorSaveBar}>
-          <span>Changes stay on this page until you save the draft.</span>
-          <button type="button" className={styles.reportCancelBtn} disabled={busy} onClick={saveDraft}>{saveDayReport.isPending ? 'Saving…' : 'Save draft'}</button>
+          <span>{isPublished ? 'This report is published. Download the original PDF from Review & publish.' : 'Changes stay on this page until you save the draft.'}</span>
+          {!isPublished && <button type="button" className={styles.reportCancelBtn} disabled={busy || reportReadFailed || refreshingReport} onClick={saveDraft}>{saveDayReport.isPending ? 'Saving…' : 'Save draft'}</button>}
         </div>
 
         {editorSection === 'summary' && <section aria-label="Visit overview">
@@ -998,6 +1026,7 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
           <div key={entry.siteVisitId} className={styles.clientCard}>
             <div className={styles.name}>{entry.clientName}</div>
             <div className={styles.meta}>{entry.clientContact}</div>
+            {entry.bookedEstate !== undefined && <div className={styles.meta}>Booked estate: {entry.bookedEstate ?? 'Not confirmed'}</div>}
 
             <p className={styles.reportHint}>Attendance: {attendedFor(entry.siteVisitId) === true ? 'Attended' : attendedFor(entry.siteVisitId) === false ? 'Did not attend' : 'Not confirmed'}. Change this in Client feedback.</p>
 
@@ -1090,16 +1119,16 @@ function DayReportEditor({ visitDate, onClose }: { visitDate: string; onClose: (
         </section>}
 
         {editorSection === 'publish' && <section aria-label="Review and publish report">
-        {!canSubmit && entries.length > 0 && (
+        {!isPublished && publishBlocker && entries.length > 0 && (
           <p className={styles.reportHint}>{publishBlocker} No-shows can have a rescheduling note instead of a visit assessment.</p>
         )}
         <div className={styles.reportActions} style={{ marginTop: 18 }}>
           <button type="button" className={styles.reportCancelBtn} disabled={downloadSaved.isPending} onClick={() => downloadSaved.mutate(report)}>
             {downloadSaved.isPending ? 'Preparing PDF…' : 'Download saved report PDF'}
           </button>
-          <button type="button" className={styles.reportSendBtn} disabled={busy || !canSubmit} onClick={submitReport}>
-            {sendReport.isPending ? 'Sending…' : report.status === 'sent' ? 'Re-send report' : 'Submit report'}
-          </button>
+          {!isPublished && <button type="button" className={styles.reportSendBtn} disabled={busy || !canSubmit} onClick={submitReport}>
+            {sendReport.isPending ? 'Sending…' : 'Submit report'}
+          </button>}
         </div>
         {downloadSaved.error && <p role="alert" className={styles.reportError}>Could not download the saved report PDF. Please try again.</p>}
         {delivery && (

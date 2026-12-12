@@ -1,3 +1,4 @@
+import { dayReportEstateHeading } from "../features/sve-management/lib/dayReportEstate";
 import { requireLeaveSelectionYear } from "../features/leave/lib/leaveDates";
 import { reconcileDayEntries } from "../features/sve-management/lib/reconcileDayEntries";
 import { joinSveFeedbackRecords, readAllSveRows, readSveConversionVisits } from "../features/sve-management/lib/sveVisitReadPlan";
@@ -5335,9 +5336,10 @@ function createLiveDataSource(): DataSource {
         // bookings, corrected contact details, cancellations and surveys.
         if (saved?.status === "sent") return linkAndAttachWeeklyVisitForm(client, saved);
 
-        const visitsRes = await client.from("site_visits").select("*").eq("visit_date", visitDate).is("deleted_at", null);
-        if (visitsRes.error) throw visitsRes.error;
-        const visits = (visitsRes.data ?? []).map(mapSiteVisitRow);
+        const visitRows = await readAllSveRows((from, to, count) => client.from("site_visits")
+          .select("*", count ? { count: "exact" } : undefined).eq("visit_date", visitDate).is("deleted_at", null)
+          .order("id").range(from, to));
+        const visits = visitRows.map(mapSiteVisitRow);
         const visitIds = visits.map((visit) => visit.id);
         const invitesRes = visitIds.length
           ? await client.from("site_visit_experience_invites").select("id,site_visit_id").in("site_visit_id", visitIds).order("created_at", { ascending: false })
@@ -5359,10 +5361,11 @@ function createLiveDataSource(): DataSource {
           if (submissionId) submissionByVisit[invite.site_visit_id] = submissionId;
         }
         const entries = reconcileDayEntries(saved?.entries ?? [], visits, submissionByVisit);
-        if (saved) return linkAndAttachWeeklyVisitForm(client, { ...saved, entries });
+        const site = dayReportEstateHeading(entries);
+        if (saved) return linkAndAttachWeeklyVisitForm(client, { ...saved, site, entries });
         const ins = await client
           .from("sve_day_reports")
-          .insert({ visit_date: visitDate, site: visits[0]?.site ?? "Royal Palm Enclave", entries })
+          .insert({ visit_date: visitDate, site, entries })
           .select()
           .single();
         if (ins.error) {
@@ -5371,20 +5374,27 @@ function createLiveDataSource(): DataSource {
           // out, just fall back to whichever row won the insert race.
           const retry = await client.from("sve_day_reports").select("*").eq("visit_date", visitDate).maybeSingle();
           if (retry.error || !retry.data) throw retry.error ?? ins.error;
-          return linkAndAttachWeeklyVisitForm(client, mapSveDayReportRow(retry.data));
+          const winner = mapSveDayReportRow(retry.data);
+          if (winner.status === "sent") return linkAndAttachWeeklyVisitForm(client, winner);
+          return linkAndAttachWeeklyVisitForm(client, {
+            ...winner, site, entries: reconcileDayEntries(winner.entries, visits, submissionByVisit),
+          });
         }
         return linkAndAttachWeeklyVisitForm(client, mapSveDayReportRow(ins.data));
       },
       async saveDayReport(id, patch) {
         const client = requireClient();
         const dbPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-        if ("entries" in patch) dbPatch.entries = patch.entries;
+        if (patch.entries) {
+          dbPatch.entries = patch.entries;
+          if (patch.entries.every(entry => entry.bookedEstate !== undefined)) dbPatch.site = dayReportEstateHeading(patch.entries);
+        }
         if ("siteSummary" in patch) dbPatch.site_summary = patch.siteSummary;
         if ("siteSummaryAi" in patch) dbPatch.site_summary_ai = patch.siteSummaryAi;
         if ("dayReview" in patch) dbPatch.day_review = patch.dayReview;
         if ("preparedBy" in patch) dbPatch.prepared_by = patch.preparedBy;
         if ("preparedByName" in patch) dbPatch.prepared_by_name = patch.preparedByName;
-        const { data, error } = await client.from("sve_day_reports").update(dbPatch).eq("id", id).select().single();
+        const { data, error } = await client.from("sve_day_reports").update(dbPatch).eq("id", id).eq("status", "draft").select().single();
         if (error) throw error;
         return linkAndAttachWeeklyVisitForm(client, mapSveDayReportRow(data));
       },

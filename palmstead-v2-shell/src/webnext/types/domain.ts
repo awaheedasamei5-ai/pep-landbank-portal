@@ -1625,6 +1625,8 @@ export type SveReviewAnswers = Partial<Record<(typeof SVE_REVIEW_QUESTIONS)[numb
 // of what happened on site, not tied to one client.
 export interface SveDayReportEntry {
   siteVisitId: string;
+  /** Canonical booked estate; absent on historical snapshots. */
+  bookedEstate?: string | null;
   clientName: string;
   clientContact: string;
   submissionId: string | null;
