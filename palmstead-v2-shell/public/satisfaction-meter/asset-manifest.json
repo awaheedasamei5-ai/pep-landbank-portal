@@ -1,0 +1,158 @@
+[
+  {
+    "id": "waiting",
+    "officialName": "Hourglass not done",
+    "appearance": "Hourglass with sand still running; no facial expression or implied score",
+    "license": "MIT",
+    "originalStill": {
+      "file": "waiting-official-3d.png",
+      "sha256": "ab4183328a0ec7a0440a6fb48113fdb9145f51235e960c7f17097ebb9f13af97",
+      "gitBlobSha1": "46d5575a87ecccdbdbecd0e86b7faf92db1af1b0",
+      "bytes": 34124,
+      "url": "https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Hourglass%20not%20done/3D/hourglass_not_done_3d.png"
+    },
+    "originalAnimation": {
+      "file": "waiting-official-animated.png",
+      "sha256": "4c826c592fb15ee565dd94977c91d3612f69bf3b06742e8a41eaac8ed81990cb",
+      "lfsPointerGitBlobSha1": "1f6904b1ab1552d16b69e23ac1b7db71f89fff38",
+      "bytes": 1907887,
+      "frames": 72,
+      "url": "https://github.com/microsoft/fluentui-emoji-animated/blob/daa0365c09795789ed2bc6e8b228c97736cb6669/assets/Hourglass%20not%20done/animated/hourglass_not_done_animated.png"
+    },
+    "still": {
+      "file": "waiting-still.webp",
+      "bytes": 9700,
+      "sha256": "965239ce74bd0fd8a1322a55b8f2a1baa92ca2f63c31482bc2e8ab1a450cb0c3"
+    },
+    "animation": {
+      "file": "waiting-motion.webp",
+      "bytes": 102292,
+      "sha256": "e185faeee6e4348c44c669eec258afbe77c21638a9442393dae65114d4e2c512",
+      "frames": 36,
+      "durationMs": 3024,
+      "loop": 1,
+      "frameStride": 2
+    },
+    "pixels": [
+      128,
+      128
+    ]
+  },
+  {
+    "id": "needs-attention",
+    "officialName": "Disappointed face",
+    "appearance": "Soft downcast eyes and a small frown",
+    "license": "MIT",
+    "originalStill": {
+      "file": "needs-attention-official-3d.png",
+      "sha256": "5906087403a9abb8938f9e524c7df20727c7314ccb077a9ec7ab46bbd7e26fa8",
+      "gitBlobSha1": "6a53d5f0f4718b730d88ac1d3612643a8d1ea260",
+      "bytes": 37749,
+      "url": "https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Disappointed%20face/3D/disappointed_face_3d.png"
+    },
+    "originalAnimation": {
+      "file": "needs-attention-official-animated.png",
+      "sha256": "3acdb9c03b3c2ec854fb6a0c5d481365ddb9a924a39d30697c13f3b361a76e47",
+      "lfsPointerGitBlobSha1": "b82a8d15363b6bf699d386c3b1f9161866b80fdd",
+      "bytes": 3088262,
+      "frames": 91,
+      "url": "https://github.com/microsoft/fluentui-emoji-animated/blob/daa0365c09795789ed2bc6e8b228c97736cb6669/assets/Disappointed%20face/animated/disappointed_face_animated.png"
+    },
+    "still": {
+      "file": "needs-attention-still.webp",
+      "bytes": 11882,
+      "sha256": "17bbb958884db7844c0b28190ccae19c93026b2a409d7986367c0457914f78ac"
+    },
+    "animation": {
+      "file": "needs-attention-motion.webp",
+      "bytes": 112762,
+      "sha256": "0aa884b7b15f7ad1b3b618a6e2c060077f8dfff9e224d0e1c635c566b2f43670",
+      "frames": 31,
+      "durationMs": 3822,
+      "loop": 1,
+      "frameStride": 3
+    },
+    "pixels": [
+      128,
+      128
+    ]
+  },
+  {
+    "id": "mixed",
+    "officialName": "Neutral face",
+    "appearance": "Open eyes and a level, straight mouth",
+    "license": "MIT",
+    "originalStill": {
+      "file": "mixed-official-3d.png",
+      "sha256": "94e84241cbbf2a5fcceda4c32b0e5a02ea537453791b2bfdadfb99e6891baf9b",
+      "gitBlobSha1": "18ae666e5bb936a7ab4adb128a8731021ae13590",
+      "bytes": 36807,
+      "url": "https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Neutral%20face/3D/neutral_face_3d.png"
+    },
+    "originalAnimation": {
+      "file": "mixed-official-animated.png",
+      "sha256": "b527f90841c09b84287de76ca03f962d10651f5772a7f83b38e20a1cc4932faa",
+      "lfsPointerGitBlobSha1": "5dc544c369340ad7f76adcf815611a45ef44b456",
+      "bytes": 1139036,
+      "frames": 37,
+      "url": "https://github.com/microsoft/fluentui-emoji-animated/blob/daa0365c09795789ed2bc6e8b228c97736cb6669/assets/Neutral%20face/animated/neutral_face_animated.png"
+    },
+    "still": {
+      "file": "mixed-still.webp",
+      "bytes": 11880,
+      "sha256": "b70a0f572adc9cad3c2230dfbfab6b1638eeb18cd83c336a9efad1e33176efdb"
+    },
+    "animation": {
+      "file": "mixed-motion.webp",
+      "bytes": 106560,
+      "sha256": "0f42fe435f1b4b487ba555dc63b89c53edf7c6012c13ba0c708e0b311f05748a",
+      "frames": 37,
+      "durationMs": 1554,
+      "loop": 1,
+      "frameStride": 1
+    },
+    "pixels": [
+      128,
+      128
+    ]
+  },
+  {
+    "id": "positive",
+    "officialName": "Smiling face with smiling eyes",
+    "appearance": "Closed smiling eyes, warm blush and a gentle smile",
+    "license": "MIT",
+    "originalStill": {
+      "file": "positive-official-3d.png",
+      "sha256": "73dce77bd423b2531809763025d20faca40d2391fd12dc1fc88a986872d8214a",
+      "gitBlobSha1": "a304792471601c1de8acece7acdabd0883fa0572",
+      "bytes": 39826,
+      "url": "https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Smiling%20face%20with%20smiling%20eyes/3D/smiling_face_with_smiling_eyes_3d.png"
+    },
+    "originalAnimation": {
+      "file": "positive-official-animated.png",
+      "sha256": "f0a46178e04dc014db83c3c9f1aa824d88935053f7a8dddabeefc8bdb84e35da",
+      "lfsPointerGitBlobSha1": "1bf0df0c9fa38c5e8477d9d1f05bf8dc99a8ca1e",
+      "bytes": 2536145,
+      "frames": 72,
+      "url": "https://github.com/microsoft/fluentui-emoji-animated/blob/daa0365c09795789ed2bc6e8b228c97736cb6669/assets/Smiling%20face%20with%20smiling%20eyes/animated/smiling_face_with_smiling_eyes_animated.png"
+    },
+    "still": {
+      "file": "positive-still.webp",
+      "bytes": 12388,
+      "sha256": "77956a65a9f751a48d10901876d3f470284e243d9119b89badade05110ee2b8b"
+    },
+    "animation": {
+      "file": "positive-motion.webp",
+      "bytes": 142100,
+      "sha256": "fc246a1f50481b9323d469766cca6245c93fdc9d6992eb7c8fb856b0d421ff50",
+      "frames": 36,
+      "durationMs": 3024,
+      "loop": 1,
+      "frameStride": 2
+    },
+    "pixels": [
+      128,
+      128
+    ]
+  }
+]

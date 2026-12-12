@@ -1,5 +1,6 @@
 "use client";
 
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Flame } from "lucide-react";
 
@@ -52,28 +53,19 @@ export function ConfirmedPlanStreak({ staffKey, day }: { staffKey: string; day: 
   });
   const view = query.isSuccess && !query.isPaused ? query.data : undefined;
   return (
-    <section className="card qh-plan-streak mt-3" aria-labelledby="confirmed-plan-streak-title">
-      <div className="profile-row">
-        <span className="big-avatar" aria-hidden="true"><Flame className="green" size={22} /></span>
-        <div className="min-w-0">
-          <p className="eyebrow">My consistency</p>
-          <h3 id="confirmed-plan-streak-title">Confirmed plan streak</h3>
-        </div>
-      </div>
-      {view ? view.run > 0 && view.start && view.latest ? (
-        <>
-          <p className="text-sm"><strong>{view.run} {view.run === 1 ? "workday" : "workdays"}</strong> in your latest verified run</p>
-          <p className="muted text-xs">
-            {view.start === view.latest ? formatDay(view.latest) : `${formatDay(view.start)} to ${formatDay(view.latest)}`} · Ghana time
-          </p>
-        </>
-      ) : <p className="muted text-sm">Submit an eligible workday plan to start your record.</p>
-      : query.isError || query.isPaused ? (
-        <p role="status" className="muted text-xs">Could not verify your streak.{" "}
-          <button type="button" className="qh-inline" onClick={() => void query.refetch()}>Retry streak</button>
-        </p>
-      ) : <p role="status" className="muted text-xs">Checking your confirmed plans…</p>}
-      <p className="muted text-xs">Recorded holidays, weekends and approved leave are skipped. This tracks plan submissions, not task completion or points.</p>
-    </section>
+    <div className="min-w-0 border-t border-border/60 pt-1"><Popover>
+      <PopoverTrigger className="flex min-h-9 max-w-full items-center gap-1.5 rounded-sm text-xs font-medium text-amber-900 hover:underline focus-visible:outline-2 dark:text-amber-200">
+        <Flame size={14} aria-hidden="true" className="shrink-0"/><span className="min-w-0 truncate">Plan streak</span>
+        {view&&view.run>0&&<span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 font-semibold tabular-nums dark:bg-amber-950">{view.run}d</span>}
+      </PopoverTrigger>
+      <PopoverContent align="start" className="max-w-[calc(100vw-2rem)] gap-1 p-3 text-xs text-muted-foreground motion-reduce:animate-none" aria-label="Confirmed plan streak details">
+        <p className="font-semibold text-foreground">Confirmed plan streak</p>
+        {view&&view.run>0&&view.start&&view.latest?
+          <p>{view.run} workdays in latest verified run · {formatDay(view.start)} to {formatDay(view.latest)}</p>:
+          query.isError||query.isPaused?<p role="status">Couldn’t verify the streak. <button className="underline" type="button" onClick={()=>void query.refetch()}>Retry streak</button></p>:
+          <p>{view?"Submit an eligible workday plan to start.":"Checking confirmed plans…"}</p>}
+        <p>Tracks submitted plans, not completed work. Weekends, recorded holidays and approved leave are skipped.</p>
+      </PopoverContent>
+    </Popover></div>
   );
 }

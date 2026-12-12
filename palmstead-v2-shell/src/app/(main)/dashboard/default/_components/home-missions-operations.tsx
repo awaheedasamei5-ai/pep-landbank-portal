@@ -15,7 +15,6 @@ import { useAuthStore } from "@/stores/auth/auth-store";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { QuestHabitMissions, type MissionTask } from "./questhabit/missions";
 import { ConfirmedPlanStreak } from "./questhabit/confirmed-plan-streak";
-import { PersonalCallMission } from "./questhabit/personal-call-mission";
 import { StaffPlanReceipt } from "./questhabit/staff-plan-receipt";
 export function useHomeMissionsViewer(){
   const profile=useAuthStore(s=>s.profile);
@@ -26,7 +25,7 @@ export function useHomeMissionsViewer(){
 }
 
 const MAX_DAY_TASKS=200;
-function useMissionsDay(){
+export function useMissionsDay(){
   const [day,setDay]=useState(homeGhanaDay);
   useEffect(()=>{
     let timer:number|undefined;
@@ -52,7 +51,7 @@ function useMissionsDay(){
   return day;
 }
 
-export function HomeMissionsOperations({staffKey,questHabit=false}:{staffKey:string;questHabit?:boolean}){
+export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:{staffKey:string;questHabit?:boolean;satisfaction?:React.ReactNode}){
   const day=useMissionsDay();
   const deadline=useQuery({
     queryKey:["home-staff-plan-deadline",staffKey,day],
@@ -106,7 +105,7 @@ export function HomeMissionsOperations({staffKey,questHabit=false}:{staffKey:str
     deadline={deadline.isSuccess&&!deadline.isPaused?deadline.data:undefined}
     deadlineError={deadline.isError||deadline.isPaused} retryDeadline={()=>void deadline.refetch()}
     planStreak={<ConfirmedPlanStreak staffKey={staffKey} day={day} />}
-    loggedCalls={<PersonalCallMission staffKey={staffKey} day={day} />}
+    satisfaction={satisfaction}
     submitPlan={<StaffPlanReceipt key={staffKey+":"+day} staffKey={staffKey} day={day} />}/>;
   return <Card aria-labelledby="home-missions-title" className="min-w-0 gap-3 border-primary/20">
     <CardHeader className="bg-primary/5">

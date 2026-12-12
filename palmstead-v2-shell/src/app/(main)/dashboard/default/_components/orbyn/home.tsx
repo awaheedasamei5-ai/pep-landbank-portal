@@ -16,10 +16,11 @@ import { useReferenceCollections } from "../use-reference-collections";
 import { describeHomeCollectionChange } from "../reference-period";
 import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
-import { HomeMissionsOperations, useHomeMissionsViewer } from "../home-missions-operations";
+import { HomeMissionsOperations, useHomeMissionsViewer, useMissionsDay } from "../home-missions-operations";
 import { StaffSatisfaction } from "./staff-satisfaction";
 import { staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
-import { HomeCallShortcut } from "../home-call-shortcut";
+import { PersonalCallMission } from "../questhabit/personal-call-mission";
+import { isWorkspaceEnabled } from "@/webnext/shared/lib/scopedEngagementRead";
 import { HomeCompanyNews } from "../home-company-news";
 import { BannerOverview } from "../banner-overview";
 import { PageHeader } from "./page-header";
@@ -130,6 +131,10 @@ export function OrbynHome() {
   const profile=useAuthStore(s=>s.profile);
   const manager=profile?.role==="manager"&&profile.active===true;
   const missionStaff=useHomeMissionsViewer();
+  const day=useMissionsDay();
+  const canOpenCalls=profile?.active===true&&isWorkspaceEnabled("staff",profile);
+  const satisfaction=staffSatisfactionEnabled&&profile?.key&&profile.role==="agent"&&profile.active===true
+    ?<StaffSatisfaction key={`satisfaction:${profile.key}`} staffKey={profile.key}/>:undefined;
   const first=profile?.name?.trim().split(/\s+/)[0]||"there";
   return <main className={styles.home} data-palmstead-single-home data-orbyn-home="preview">
     <header className={styles.toolbar}>
@@ -139,19 +144,22 @@ export function OrbynHome() {
     </header>
     <div className="space-y-6">
       <PageHeader title={`Welcome back, ${first} 👋`} description="Your pipeline, approved collections and upcoming work.">
-        <ReferencePeriodPicker/>
+        <div className="ml-auto flex flex-col items-end gap-1.5 [&_[data-slot=button]]:h-9">
+          <ReferencePeriodPicker/>
+          {canOpenCalls&&profile?.key&&<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>}
+        </div>
       </PageHeader>
-      {missionStaff&&<HomeMissionsOperations key={missionStaff} staffKey={missionStaff} questHabit/>}
-      {staffSatisfactionEnabled&&profile?.key&&profile.role==="agent"&&profile.active===true&&
-        <StaffSatisfaction key={`satisfaction:${profile.key}`} staffKey={profile.key}/>}
       <HomeCompanyNews/>
       <OverviewStats manager={manager}/>
       <div className="grid gap-4 lg:grid-cols-3">
         <RevenuePanel/>
         <PipelinePanel manager={manager}/>
       </div>
-      <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2"><WorkspaceHome missionsInHeader={!!missionStaff}/></section>
-      {!missionStaff&&<HomeCallShortcut viewer={profile}/>}
+      {missionStaff&&<HomeMissionsOperations key={missionStaff} staffKey={missionStaff} questHabit satisfaction={satisfaction}/>}
+      <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2">
+        <WorkspaceHome missionsInHeader={!!missionStaff}/>
+        {!missionStaff&&satisfaction}
+      </section>
       {profile?.key && profile.active===true && <BannerOverview/>}
     </div>
   </main>;

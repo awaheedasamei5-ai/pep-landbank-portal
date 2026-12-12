@@ -1,12 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import dynamic from "next/dynamic";
 import { MessageSquareHeart } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card,CardContent,CardHeader,CardTitle } from "@/components/ui/card";
 import { requireSupabase } from "@/lib/supabase.client";
+import { bands,categories,displayMonth,parseMeter,staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
 
-import { bands, categories, displayMonth, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
+const Dial=dynamic(()=>import("./satisfaction-dial").then(m=>m.SatisfactionDial),{ssr:false});
+const artwork={needs_attention:"needs-attention",mixed:"mixed",positive:"positive"} as const;
 
 export function StaffSatisfaction({ staffKey }: { staffKey: string }) {
   const meter = useQuery({
@@ -22,34 +24,33 @@ export function StaffSatisfaction({ staffKey }: { staffKey: string }) {
   });
   const view = meter.isSuccess && !meter.isPaused ? meter.data : null;
   if (!staffSatisfactionEnabled || view?.status === "off") return null;
-  return (
-    <Card role="region" aria-labelledby="staff-satisfaction-heading" className="min-w-0">
-      <CardHeader>
-        <CardTitle id="staff-satisfaction-heading" className="flex items-center gap-2">
-          <MessageSquareHeart className="size-4 text-primary" aria-hidden="true" />
-          Customer Satisfaction
-        </CardTitle>
-        <CardDescription>{view && "month" in view ? displayMonth(view.month) : "Verified customer feedback"}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-2 min-w-0">
-        {view?.status === "published" ? (
-          <>
-            <p className="text-2xl font-semibold tracking-tight text-foreground">{categories[view.category]}</p>
-            <p className="text-sm text-muted-foreground">{bands[view.responseBand]} verified customer responses</p>
-          </>
-        ) : view?.status === "setup" ? (
-          <p className="text-sm text-muted-foreground">Scores aren’t live yet. Verified feedback will appear here once reporting is enabled.</p>
-        ) : view?.status === "collecting" ? (
-          <p className="text-sm text-muted-foreground">The first report will appear after the month closes and enough feedback is verified.</p>
-        ) : view?.status === "withheld" ? (
-          <p className="text-sm text-muted-foreground">Not enough verified feedback to show a score.</p>
-        ) : meter.isError || meter.isPaused ? (
-          <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            Could not check customer feedback.
-            <Button type="button" size="sm" variant="outline" onClick={() => void meter.refetch()}>Retry feedback</Button>
-          </div>
-        ) : <p role="status" className="text-sm text-muted-foreground">Checking feedback…</p>}
-      </CardContent>
-    </Card>
-  );
+  const reported=view?.status==="published"?view:undefined;
+  const art=reported?artwork[reported.category]:"waiting";
+  const state=reported?categories[reported.category]:
+    view?.status==="setup"?"Reporting not enabled":
+    view?.status==="collecting"?"Awaiting verified feedback":
+    view?.status==="withheld"?"Not enough verified feedback":
+    meter.isError||meter.isPaused?"Feedback unavailable":"Checking feedback…";
+  return <Card role="region" aria-labelledby="staff-satisfaction-heading" className="min-w-0 gap-1 border-emerald-200 bg-emerald-50/70 py-0 shadow-none dark:border-emerald-800/60 dark:bg-emerald-950/40">
+    <CardHeader className="px-3 pt-3 sm:px-4">
+      <CardTitle id="staff-satisfaction-heading" className="flex items-center gap-1.5 text-sm leading-tight font-semibold">
+        <MessageSquareHeart className="size-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+        Customer Satisfaction
+      </CardTitle>
+    </CardHeader>
+    <CardContent className="flex min-w-0 flex-col items-center px-2 pt-1 pb-3 text-center sm:px-3">
+      <div className="relative h-[4.7rem] w-full max-w-[10rem]">
+        <Dial category={reported?.category} />
+        <picture className="absolute inset-x-0 bottom-1 flex justify-center" aria-hidden="true">
+          <source media="(prefers-reduced-motion: reduce)" srcSet={"/satisfaction-meter/"+art+"-still.webp"}/>
+          {/* biome-ignore lint/performance/noImgElement: static/animated local variants */}
+          <img src={"/satisfaction-meter/"+art+"-motion.webp"} width={42} height={42} loading="lazy" decoding="async" alt="" className="size-10 object-contain" />
+        </picture>
+      </div>
+      <p className="text-xs leading-tight font-semibold text-emerald-950 dark:text-emerald-50" role="status">{state}</p>
+      {reported?<p className="mt-1 text-[11px] leading-tight text-emerald-900/85 dark:text-emerald-100/85">{bands[reported.responseBand]} verified · {displayMonth(reported.month)}</p>:
+        meter.isError||meter.isPaused?<button type="button" className="min-h-9 text-xs underline" onClick={()=>void meter.refetch()}>Retry feedback</button>:
+        view?.status==="collecting"?<p className="mt-1 text-[11px] leading-tight text-emerald-900/80 dark:text-emerald-100/80">Scores appear after the period closes.</p>:null}
+    </CardContent>
+  </Card>;
 }
