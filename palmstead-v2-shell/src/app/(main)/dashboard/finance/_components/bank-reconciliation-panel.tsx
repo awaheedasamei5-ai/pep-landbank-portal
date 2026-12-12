@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { parseBankStatement, type BankStatementImportLine } from "@/lib/finance/bank-statement-csv";
 
 type Vault = { id: string; name: string; code: string; kind: string; active: boolean };
 type Statement = {
@@ -21,47 +22,6 @@ type BankLine = {
 };
 type StatementStatus = { statement_id: string; total_rows: number; unresolved_rows: number };
 type MatchCandidate = { id: string; posted_at: string; evidence_reference: string };
-type ImportLine = { date: string; description: string; reference: string; amount: string };
-const columns = ["date", "description", "reference", "amount"];
-
-function parseCsv(source: string): string[][] {
-  const rows: string[][] = []; let row: string[] = []; let cell = ""; let quoted = false;
-  for (let i = 0; i < source.length; i++) {
-    const char = source[i];
-    if (char === '"') {
-      if (quoted && source[i + 1] === '"') { cell += '"'; i++; }
-      else quoted = !quoted;
-    } else if (char === "," && !quoted) { row.push(cell); cell = ""; }
-    else if ((char === "\n" || char === "\r") && !quoted) {
-      if (char === "\r" && source[i + 1] === "\n") i++;
-      row.push(cell); if (row.some((value) => value.trim())) rows.push(row);
-      row = []; cell = "";
-    } else cell += char;
-  }
-  if (quoted) throw new Error("The CSV has an unfinished quoted field.");
-  row.push(cell); if (row.some((value) => value.trim())) rows.push(row);
-  return rows;
-}
-
-function parseStatement(source: string): ImportLine[] {
-  const rows = parseCsv(source.replace(/^\uFEFF/, ""));
-  const header = rows.shift()?.map((value) => value.trim().toLowerCase());
-  if (!header || header.length !== columns.length || columns.some((name, index) => header[index] !== name))
-    throw new Error("Use the CSV columns Date, Description, Reference, Amount in that order.");
-  if (!rows.length || rows.length > 500) throw new Error("A statement needs 1–500 transaction rows.");
-  return rows.map((row, index) => {
-    const [date, description, reference, amount] = row.map((value) => value.trim());
-    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
-    if (row.length !== 4 || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-      || !parsedDate || Number.isNaN(parsedDate.getTime())
-      || parsedDate.toISOString().slice(0, 10) !== date || description.length < 2
-      || description.length > 500 || reference.length > 200
-      || !/^-?\d{1,15}\.\d{2}$/.test(amount) || Number(amount) === 0)
-      throw new Error(`Check CSV row ${index + 2}. Dates must be YYYY-MM-DD; signed amounts need two decimals.`);
-    return { date, description, reference, amount };
-  });
-}
-
 function cents(value: string | number) { return Math.round(Number(value) * 100); }
 function money(value: number) {
   return new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(value);
@@ -75,7 +35,7 @@ export function BankReconciliationPanel() {
   const [start, setStart] = useState(""); const [end, setEnd] = useState("");
   const [opening, setOpening] = useState(""); const [closing, setClosing] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<ImportLine[]>([]);
+  const [preview, setPreview] = useState<BankStatementImportLine[]>([]);
   const [error, setError] = useState("");
   const [candidate, setCandidate] = useState<Record<string, string>>({});
   const [activeLineId, setActiveLineId] = useState("");
@@ -140,27 +100,35 @@ export function BankReconciliationPanel() {
         throw new Error("Every transaction date must fall within the statement period.");
       if (cents(opening) + preview.reduce((sum, line) => sum + cents(line.amount), 0) !== cents(closing))
         throw new Error("Opening balance plus CSV transactions must equal closing balance.");
-      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-      const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
       const sb = requireSupabase();
-      const user = await sb.auth.getUser();
-      if (user.error || !user.data.user) throw new Error("Please sign in again.");
-      const path = `${user.data.user.id}/${crypto.randomUUID()}.csv`;
+      const session = await sb.auth.getSession();
+      const token = session.data.session?.access_token;
+      const actor = session.data.session?.user.id;
+      if (session.error || !token || !actor) throw new Error("Please sign in again.");
+      const path = `${actor}/${crypto.randomUUID()}.csv`;
       const upload = await sb.storage.from("finance-bank-statements").upload(path, file, {
         contentType: "text/csv", upsert: false,
       });
       if (upload.error) throw upload.error;
-      const result = await sb.rpc("finance_import_bank_statement", {
-        p_vault_id: vaultId, p_period_start: start, p_period_end: end,
-        p_opening_balance: opening, p_closing_balance: closing,
-        p_source_name: file.name, p_source_sha256: hash, p_source_object_path: path, p_lines: preview,
-      });
-      if (result.error) {
+      try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/finance-bank-import`, {
+          method: "POST", headers: { Authorization: `Bearer ${token}`,
+            apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", "Content-Type": "application/json" },
+          body: JSON.stringify({ vaultId, periodStart: start, periodEnd: end,
+            openingBalance: opening, closingBalance: closing, sourceName: file.name, sourceObjectPath: path }),
+        });
+        const result = await response.json() as { statementId?: string; error?: string };
+        if (!response.ok || !result.statementId) throw new Error(result.error ?? "Statement import failed.");
+        return result.statementId;
+      } catch (cause) {
+        const confirmed = await sb.from("finance_bank_statements")
+          .select("id").eq("source_object_path", path).maybeSingle();
+        if (confirmed.data?.id) return confirmed.data.id;
+        if (confirmed.error) throw new Error("The import result is uncertain. Check the statement register before retrying.");
         const cleanup = await sb.storage.from("finance-bank-statements").remove([path]);
-        if (cleanup.error) throw new Error(`${result.error.message} The private upload also needs cleanup: ${cleanup.error.message}`);
-        throw result.error;
+        if (cleanup.error) throw new Error(`The import failed. The private upload also needs cleanup: ${cleanup.error.message}`);
+        throw cause;
       }
-      return result.data as string;
     },
     onSuccess: async (id) => {
       setError(""); setFile(null); setPreview([]); setStatementId(id);
@@ -229,7 +197,7 @@ export function BankReconciliationPanel() {
             const next = event.target.files?.[0] ?? null; setFile(null); setPreview([]); setError("");
             if (!next) return;
             if (next.size > 500_000) { setError("Choose a CSV smaller than 500 KB."); return; }
-            try { const parsed = parseStatement(await next.text()); setFile(next); setPreview(parsed); }
+            try { const parsed = parseBankStatement(await next.text()); setFile(next); setPreview(parsed); }
             catch (cause) { setError(cause instanceof Error ? cause.message : "Could not read CSV."); }
           }} /></div>
           {preview.length > 0 && <p className="text-xs text-muted-foreground sm:col-span-2">{preview.length} rows · net movement {money(preview.reduce((sum, row) => sum + Number(row.amount), 0))}</p>}
