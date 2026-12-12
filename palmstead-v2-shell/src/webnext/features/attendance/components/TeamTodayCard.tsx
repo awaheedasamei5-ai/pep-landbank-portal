@@ -31,15 +31,18 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
   const lateCount = records.filter((r) => r.lateReason).length;
   const offSiteCount = records.filter((r) => r.isOffSiteIn || r.isOffSiteOut).length;
 
+  const unverifiedCount = records.filter((r) => r.signInLocationStatus === 'unverified' || r.signOutLocationStatus === 'unverified').length;
+
   return (
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>Team today</CardTitle>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Badge variant="outline">{signedIn} in</Badge>
             {lateCount > 0 && <Badge variant="destructive">{lateCount} late</Badge>}
             {offSiteCount > 0 && <Badge variant="secondary">{offSiteCount} off-site</Badge>}
+            {unverifiedCount > 0 && <Badge variant="outline">{unverifiedCount} location unverified</Badge>}
             {approvedLeave.length > 0 && <Badge variant="secondary">{approvedLeave.length} on approved leave</Badge>}
           </div>
         </div>
@@ -70,6 +73,7 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
                     {rec.signOutAt && ` — ${timeStr(rec.signOutAt)}`}
                     {rec.lateReason && ' · Late'}
                     {(rec.isOffSiteIn || rec.isOffSiteOut) && ' · Off-site'}
+                    {(rec.signInLocationStatus==='unverified'||rec.signOutLocationStatus==='unverified')&&' · Location unverified'}
                   </div>
                   {(rec.signInReason || rec.lateReason) && <div className="mt-1 text-xs text-muted-foreground italic">{rec.signInReason || rec.lateReason}</div>}
                 </div>

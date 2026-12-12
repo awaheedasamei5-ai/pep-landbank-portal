@@ -522,6 +522,8 @@ export function mapAttendanceRow(r: Record<string, unknown>): AttendanceRecord {
     lateReason: (r.late_reason as string) ?? null,
     signInReason: (r.sign_in_reason as string) ?? null,
     signOutReason: (r.sign_out_reason as string) ?? null,
+    signInLocationStatus:r.sign_in_location_status==='inside'||r.sign_in_location_status==='outside'||r.sign_in_location_status==='unverified'?r.sign_in_location_status:null,
+    signOutLocationStatus:r.sign_out_location_status==='inside'||r.sign_out_location_status==='outside'||r.sign_out_location_status==='unverified'?r.sign_out_location_status:null,
     isOffSiteIn: r.is_off_site_in == null ? null : !!r.is_off_site_in,
     isOffSiteOut: r.is_off_site_out == null ? null : !!r.is_off_site_out,
     signInPhoto: (r.sign_in_photo as string) ?? null,

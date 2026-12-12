@@ -26,6 +26,8 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
   const mode: 'in' | 'out' = today?.signInAt && !today?.signOutAt ? 'out' : 'in';
   const [offSiteReason, setOffSiteReason] = useState('');
   const [lateReason, setLateReason] = useState('');
+  const [submissionError,setSubmissionError]=useState('');
+  const [serverNeedsReason,setServerNeedsReason]=useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [fallbackPhoto, setFallbackPhoto] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -43,7 +45,7 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs exactly once, when today's record has finished loading
   }, [isLoadingToday]);
 
-  const isOffSite = !!location && !location.isAtOffice;
+  const isOffSite = location?.officeStatus==='outside'||serverNeedsReason;
   const isLate = mode === 'in' && computeLateness(currentTime, policy ?? null);
   const hasPhoto = !!stream || !!fallbackPhoto;
   const reasonSatisfied = (!isOffSite || offSiteReason.trim().length > 0) && (!isLate || lateReason.trim().length > 0);
@@ -54,7 +56,8 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
   }
 
   async function handleSubmit() {
-    if (status !== 'idle' || !location) return;
+    if (status !== 'idle' || !location || !reasonSatisfied) return;
+    setSubmissionError('');
     let selfieData: string | null = null;
     if (stream && canvasRef.current) selfieData = takeSelfie(canvasRef.current);
     else if (fallbackPhoto) selfieData = fallbackPhoto;
@@ -67,13 +70,17 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
       if (mode === 'out' && today) {
         await signOut(today, { lat: location.lat, lng: location.lng, accuracy: location.accuracy, isOffSite, offSiteReason });
       } else {
-        await signIn({ lat: location.lat, lng: location.lng, accuracy: location.accuracy, isOffSite, offSiteReason: isOffSite ? offSiteReason : lateReason, photoDataUri: selfieData });
+        await signIn({ lat: location.lat, lng: location.lng, accuracy: location.accuracy, isOffSite, offSiteReason, lateReason, photoDataUri: selfieData });
       }
       setTimeout(() => {
         stopCamera();
         onFinish();
       }, 1500);
-    } catch {
+    } catch (error) {
+      if(error&&typeof error==='object'&&'code' in error&&error.code==='P3001'){
+        setServerNeedsReason(true);
+        setSubmissionError('The server found this punch is outside the office area. Add a reason, or retry the location.');
+      }else setSubmissionError('Could not confirm the save. Check today’s Attendance record before retrying.');
       setStatus('idle');
     }
   }
@@ -111,10 +118,11 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
           onTakePhoto={handleTakePhoto}
           photoLoading={cameraLoading}
         >
-          <LocationDisplay location={location} isLocating={isLocating} error={locationError} onRetry={() => detectLocation(true)} />
+          <LocationDisplay location={location} isLocating={isLocating} error={locationError} onRetry={() => { setServerNeedsReason(false);setSubmissionError('');void detectLocation(true); }} />
         </CameraFeed>
       </div>
 
+      {submissionError&&<p role="alert" className="mx-auto max-w-xl px-4 py-2 text-sm text-destructive">{submissionError}</p>}
       <AttendanceActions
         mode={mode}
         isOffSite={isOffSite}

@@ -3,7 +3,7 @@
 import { useState, useCallback } from 'react';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { matchOfficeLocation } from '../lib/attendanceGeo';
+import { classifyOfficePosition, type OfficePosition } from '../lib/attendanceGeo';
 
 // Adapted from the approved OSS foundation (mimnets/OpenHRApp's real
 // src/hooks/attendance/useGeoLocation.ts) -- real, hard-won error
@@ -37,7 +37,7 @@ export interface AttendanceLocation {
   lat: number;
   lng: number;
   accuracy: number;
-  isAtOffice: boolean;
+  officeStatus: OfficePosition['status'];
   officeName: string | null;
 }
 
@@ -50,6 +50,7 @@ export function useGeoLocation() {
   const detectLocation = useCallback(async (force = false) => {
     setIsLocating(true);
     setError(null);
+    setLocation(null);
     try {
       if (!navigator.geolocation) {
         setError('Geolocation is not supported by this browser. Please use Chrome, Safari, or Firefox.');
@@ -69,19 +70,14 @@ export function useGeoLocation() {
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       const accuracy = pos.coords.accuracy;
-      let isAtOffice = false;
-      let officeName: string | null = null;
+      let match:OfficePosition={status:"unverified",office:null};
       try {
         const offices = await getDataSource(demoMode).officeLocations.list();
-        const match = matchOfficeLocation(lat, lng, offices);
-        isAtOffice = match.isAtOffice;
-        officeName = match.matchedOffice?.name ?? null;
+        match = classifyOfficePosition(lat,lng,accuracy,offices);
       } catch {
-        // No office locations configured yet, or the lookup failed --
-        // treat as off-site (safer default: ask for a reason) rather
-        // than silently assuming "at the office".
+        // Failed office settings and missing coverage aren't proof of off-site.
       }
-      setLocation({ lat, lng, accuracy, isAtOffice, officeName });
+      setLocation({ lat, lng, accuracy, officeStatus:match.status, officeName:match.office?.name??null });
     } catch (err) {
       setError(getLocationErrorMessage(err as GeolocationPositionError));
     } finally {

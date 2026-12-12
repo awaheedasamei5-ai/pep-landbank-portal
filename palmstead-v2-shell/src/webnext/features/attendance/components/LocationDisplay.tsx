@@ -64,8 +64,8 @@ export function LocationDisplay({ location, isLocating, error, onRetry }: { loca
   if (location && !error) {
     return (
       <button type="button" onClick={onRetry} className="pointer-events-auto mt-3 flex items-center gap-1.5 rounded-xl bg-black/60 px-3 py-1.5 backdrop-blur-md">
-        <MapPin size={10} className={location.isAtOffice ? 'text-emerald-400' : 'text-rose-400'} />
-        <span className="text-[8px] font-semibold uppercase tracking-wider text-white">{location.isAtOffice ? location.officeName || 'At the office' : 'Off-site'}</span>
+        <MapPin size={14} aria-hidden="true" className={location.officeStatus==='inside' ? 'text-emerald-400' : location.officeStatus==='outside' ? 'text-rose-400' : 'text-amber-300'} />
+        <span className="text-xs font-semibold text-white">{location.officeStatus==='inside' ? location.officeName || 'In office' : location.officeStatus==='outside'?'Outside office area':'Location unverified · Tap to retry'}</span>
       </button>
     );
   }

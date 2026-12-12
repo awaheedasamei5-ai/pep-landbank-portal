@@ -47,7 +47,7 @@ export function AttendanceRecordsTable({
 }) {
   const [search, setSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LATE' | 'ON_TIME' | 'OFF_SITE'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LATE' | 'ON_TIME' | 'OFF_SITE' | 'UNVERIFIED'>('ALL');
   const [selected, setSelected] = useState<AttendanceRecord | null>(null);
   const [editIn, setEditIn] = useState('');
   const [editOut, setEditOut] = useState('');
@@ -79,6 +79,7 @@ export function AttendanceRecordsTable({
     if (statusFilter === 'LATE') list = list.filter((r) => !!r.lateReason);
     else if (statusFilter === 'ON_TIME') list = list.filter((r) => !!r.signInAt && !r.lateReason);
     else if (statusFilter === 'OFF_SITE') list = list.filter((r) => r.isOffSiteIn || r.isOffSiteOut);
+    else if (statusFilter === 'UNVERIFIED') list = list.filter((r) => r.signInLocationStatus === 'unverified' || r.signOutLocationStatus === 'unverified');
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((r) => (r.staffName ?? r.staffKey).toLowerCase().includes(q) || r.workDate.includes(q));
@@ -150,7 +151,7 @@ export function AttendanceRecordsTable({
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-          <SelectTrigger className="w-40">
+          <SelectTrigger className="min-w-40" aria-label="Attendance status">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -158,6 +159,7 @@ export function AttendanceRecordsTable({
             <SelectItem value="LATE">Late</SelectItem>
             <SelectItem value="ON_TIME">On time</SelectItem>
             <SelectItem value="OFF_SITE">Off-site</SelectItem>
+            <SelectItem value="UNVERIFIED">Location unverified</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -190,6 +192,7 @@ export function AttendanceRecordsTable({
                   <div className="flex gap-1">
                     {rec.lateReason && <Badge variant="destructive">Late</Badge>}
                     {(rec.isOffSiteIn || rec.isOffSiteOut) && <Badge variant="secondary">Off-site</Badge>}
+                    {(rec.signInLocationStatus==='unverified'||rec.signOutLocationStatus==='unverified')&&<Badge variant="outline">Location unverified</Badge>}
                   </div>
                 </TableCell>
               </TableRow>

@@ -1317,6 +1317,8 @@ export interface AttendanceRecord {
   lateReason: string | null;
   signInReason: string | null;
   signOutReason: string | null;
+  signInLocationStatus?: 'inside' | 'outside' | 'unverified' | null;
+  signOutLocationStatus?: 'inside' | 'outside' | 'unverified' | null;
   isOffSiteIn: boolean | null;
   isOffSiteOut: boolean | null;
   signInPhoto: string | null;
