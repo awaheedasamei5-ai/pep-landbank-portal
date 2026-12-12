@@ -10,9 +10,9 @@ import "./home.css";
 export type MissionTask = {id:string;title:string;status:"open"|"done"};
 export type MissionDay = {total:number;done:number;tasks:MissionTask[]};
 const schedule = "/dashboard/operations?view=schedule";
-export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,retry,retryUpcoming,loggedCalls,deadline,deadlineError,retryDeadline}:{
+export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,retry,retryUpcoming,loggedCalls,deadline,deadlineError,retryDeadline,submitPlan}:{
   day:string;view?:MissionDay;unavailable:boolean;upcoming?:number;upcomingError:boolean;
-  retry:()=>void;retryUpcoming:()=>void;loggedCalls?:ReactNode;deadline?:string;deadlineError?:boolean;retryDeadline?:()=>void;
+  retry:()=>void;retryUpcoming:()=>void;loggedCalls?:ReactNode;deadline?:string;deadlineError?:boolean;retryDeadline?:()=>void;submitPlan?:ReactNode;
 }) {
   const pct=view?.total?Math.round(100*view.done/view.total):0;
   const label=new Intl.DateTimeFormat("en-GH",{weekday:"long",day:"numeric",month:"short",timeZone:"Africa/Accra"})
@@ -40,7 +40,7 @@ export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,
           : deadline && <p className="muted text-xs">Workday plan cutoff: <strong>{deadline}</strong> Ghana time</p>}
         <div className="qh-actions"><Link className="button" href={schedule} prefetch={false}>
           <CalendarDays size={15} aria-hidden="true"/>{view?.total===0?"Plan today":"Open My Schedule"}
-        </Link></div>
+        </Link>{submitPlan}</div>
       </div>
       <div className="card">
         <p className="eyebrow">Daily quests</p><h3>My scheduled tasks</h3>
