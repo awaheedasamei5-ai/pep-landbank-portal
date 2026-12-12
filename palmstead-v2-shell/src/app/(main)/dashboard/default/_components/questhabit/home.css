@@ -1,0 +1,423 @@
+/* Adapted from QuestHabit, MIT. See LICENSE. Only these upstream styles are mounted in the Staff Home section. */
+@font-face{font-family:"QuestHabit DM Sans";src:url("/fonts/questhabit/DM-Sans.woff") format("woff");font-weight:100 1000;font-style:normal;font-display:swap}
+@font-face{font-family:"QuestHabit Space Grotesk";src:url("/fonts/questhabit/Space-Grotesk.woff") format("woff");font-weight:300 700;font-style:normal;font-display:swap}
+
+.qh-staff-missions {
+  --bg-base: #06120e;
+  --bg-gradient:
+    radial-gradient(circle at 85% -15%, rgba(16, 185, 129, 0.32) 0%, transparent 45%),
+    radial-gradient(circle at 10% 85%, rgba(52, 211, 153, 0.20) 0%, transparent 42%),
+    radial-gradient(circle at 50% 50%, rgba(5, 150, 105, 0.14) 0%, transparent 55%),
+    #06120e;
+  --bg-sidebar: rgba(9, 23, 19, 0.82);
+  --border-sidebar: rgba(16, 185, 129, 0.15);
+
+  /* Glassmorphism Card System */
+  --glass-blur: blur(20px) saturate(180%);
+  --glass-bg: linear-gradient(135deg, rgba(14, 34, 27, 0.74) 0%, rgba(8, 22, 17, 0.64) 100%);
+  --glass-border: rgba(16, 185, 129, 0.20);
+  --glass-border-hover: rgba(52, 211, 153, 0.55);
+  --glass-specular: inset 0 1px 1px 0 rgba(110, 231, 183, 0.25), inset 0 0 12px 0 rgba(16, 185, 129, 0.10);
+  --glass-specular-hover: inset 0 1px 2px 0 rgba(167, 243, 208, 0.40), inset 0 0 20px 0 rgba(16, 185, 129, 0.25);
+  --glass-shadow: 0 16px 42px -10px rgba(0, 0, 0, 0.55), 0 4px 14px -2px rgba(0, 0, 0, 0.35);
+  --glass-shadow-hover: 0 24px 54px -8px rgba(0, 0, 0, 0.68), 0 0 32px -4px rgba(16, 185, 129, 0.35);
+  --glass-surface-bg: rgba(16, 36, 30, 0.56);
+  --glass-surface-hover: rgba(22, 48, 40, 0.74);
+  --glass-shimmer: rgba(110, 231, 183, 0.15);
+
+  --bg-card: var(--glass-bg);
+  --border-card: var(--glass-border);
+  --border-card-hover: var(--glass-border-hover);
+  --card-shadow: var(--glass-shadow);
+
+  --bg-surface: var(--glass-surface-bg);
+  --bg-surface-hover: var(--glass-surface-hover);
+  --border-subtle: rgba(16, 185, 129, 0.14);
+
+  --bg-input: rgba(8, 22, 19, 0.85);
+  --border-input: rgba(16, 185, 129, 0.26);
+  --border-input-focus: #10b981;
+  --focus-ring: #34d399;
+  --focus-shadow: rgba(16, 185, 129, 0.38);
+
+  --text-main: #ecfdf5;
+  --text-heading: #f0fdf4;
+  --text-muted: #9cd5c4;
+  --text-label: #d1fae5;
+  --accent-text: #6ee7b7;
+
+  --accent-primary: #10b981;
+  --accent-secondary: #34d399;
+  --accent-gradient: linear-gradient(135deg, #059669, #0d9488);
+  --button-shadow: 0 8px 22px rgba(5, 150, 105, 0.38);
+
+  --button-ghost-bg: rgba(16, 185, 129, 0.10);
+  --button-ghost-border: rgba(16, 185, 129, 0.24);
+  --button-ghost-text: #ecfdf5;
+  --button-ghost-hover: rgba(16, 185, 129, 0.20);
+
+  --button-danger-bg: rgba(251, 113, 133, 0.18);
+  --button-danger-text: #fb7185;
+  --button-danger-border: rgba(251, 113, 133, 0.32);
+  --button-danger-hover: rgba(251, 113, 133, 0.28);
+
+  --stat-green: #34d399;
+  --stat-gold: #fbbf24;
+  --stat-cyan: #2dd4bf;
+
+  --pill-bg: rgba(16, 185, 129, 0.18);
+  --pill-color: #6ee7b7;
+
+  --avatar-bg: rgba(16, 185, 129, 0.22);
+  --progress-bg: rgba(16, 185, 129, 0.16);
+
+  --check-border: rgba(16, 185, 129, 0.30);
+  --check-color: #9cd5c4;
+  --check-active-bg: rgba(52, 211, 153, 0.22);
+  --check-active-color: #34d399;
+  --check-active-border: rgba(52, 211, 153, 0.65);
+
+  --weekday-bg: rgba(8, 22, 19, 0.85);
+  --weekday-border: rgba(16, 185, 129, 0.26);
+  --weekday-color: #9cd5c4;
+  --weekday-hover-bg: rgba(18, 40, 34, 0.9);
+  --weekday-selected-border: #34d399;
+
+  --modal-bg: rgba(12, 29, 24, 0.88);
+  --modal-backdrop: rgba(3, 8, 6, 0.82);
+  --modal-shadow: 0 28px 90px rgba(0, 0, 0, 0.75);
+
+  --toast-bg: rgba(16, 40, 33, 0.88);
+  --toast-border: rgba(16, 185, 129, 0.55);
+  --toast-text: #ecfdf5;
+
+  --cal-cell-bg: var(--glass-surface-bg);
+  --cal-cell-border: rgba(16, 185, 129, 0.14);
+  --cal-cell-today-border: #10b981;
+  --cal-cell-today-bg: rgba(16, 185, 129, 0.18);
+
+  --profile-card-bg: linear-gradient(135deg, rgba(16, 51, 39, 0.75) 0%, rgba(9, 26, 21, 0.65) 70%);
+  --profile-glow: rgba(16, 185, 129, 0.25);
+
+  --mobile-nav-bg: rgba(9, 23, 19, 0.90);
+  --mobile-nav-border: rgba(16, 185, 129, 0.18);
+
+  --nav-link-color: #9cd5c4;
+  --nav-link-hover-color: #f0fdf4;
+  --nav-link-hover-bg: rgba(16, 185, 129, 0.18);
+  --nav-link-active-color: #ffffff;
+  --nav-link-active-bg: rgba(16, 185, 129, 0.24);
+  --nav-link-active-bar: #34d399;
+
+  --theme-card-bg: var(--glass-surface-bg);
+  --theme-card-border: rgba(16, 185, 129, 0.22);
+}
+
+.qh-staff-missions .small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.qh-staff-missions .bar {
+  height: 8px;
+  background: var(--progress-bg);
+  border-radius: 99px;
+  overflow: hidden;
+  transition: background 0.3s ease;
+}
+
+.qh-staff-missions .bar > span {
+  height: 100%;
+  display: block;
+  border-radius: inherit;
+  background: var(--accent-gradient);
+  transition: width 0.45s ease;
+}
+
+.qh-staff-missions .muted {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.qh-staff-missions .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.qh-staff-missions .grid {
+  display: grid;
+  gap: 17px;
+}
+
+.qh-staff-missions .two {
+  grid-template-columns: 1.45fr 1fr;
+}
+.qh-staff-missions .card {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 22px;
+  padding: 21px;
+  box-shadow: var(--glass-shadow), var(--glass-specular);
+  color: var(--text-main);
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.32s cubic-bezier(0.25, 1, 0.35, 1),
+    box-shadow 0.32s cubic-bezier(0.25, 1, 0.35, 1),
+    border-color 0.28s ease,
+    background 0.3s ease;
+}
+.qh-staff-missions .card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 75%;
+  height: 100%;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    var(--glass-shimmer) 50%,
+    transparent 80%
+  );
+  transform: skewX(-20deg);
+  transition: left 0.75s ease-out;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.qh-staff-missions .card:hover {
+  transform: translateY(-4px) scale(1.006);
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--glass-shadow-hover), var(--glass-specular-hover);
+}
+
+.qh-staff-missions .card:hover::before {
+  left: 140%;
+}
+
+.qh-staff-missions .green {
+  color: var(--stat-green);
+}
+
+.qh-staff-missions .cyan {
+  color: var(--stat-cyan);
+}
+
+.qh-staff-missions .profile-card {
+  background: var(--profile-card-bg);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--glass-border);
+}
+
+.qh-staff-missions .profile-card:after {
+  content: "";
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: var(--profile-glow);
+  filter: blur(12px);
+  right: -70px;
+  top: -70px;
+  pointer-events: none;
+}
+
+.qh-staff-missions .profile-row {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  position: relative;
+  z-index: 2;
+}
+
+.qh-staff-missions .big-avatar {
+  width: 72px;
+  height: 72px;
+  font-size: 40px;
+  border-radius: 22px;
+  background: var(--avatar-bg);
+  color: var(--text-heading);
+  display: grid;
+  place-items: center;
+  box-shadow: var(--glass-specular);
+}
+
+.qh-staff-missions .quest-list {
+  display: grid;
+  gap: 10px;
+}
+
+.qh-staff-missions .quest {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px;
+  background: var(--glass-surface-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--glass-specular);
+  transition:
+    transform 0.28s cubic-bezier(0.25, 1, 0.35, 1),
+    box-shadow 0.28s ease,
+    border-color 0.22s ease,
+    background 0.25s ease;
+}
+
+.qh-staff-missions .quest:hover {
+  transform: translateY(-2px) translateX(2px);
+  border-color: var(--glass-border-hover);
+  background: var(--glass-surface-hover);
+  box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.22), var(--glass-specular-hover);
+}
+
+.qh-staff-missions .quest.done {
+  opacity: 0.58;
+}
+
+.qh-staff-missions .quest.done .quest-title {
+  text-decoration: line-through;
+}
+
+.qh-staff-missions .quest-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--avatar-bg);
+  font-size: 20px;
+}
+
+.qh-staff-missions .quest-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.qh-staff-missions .quest-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-heading);
+}
+
+.qh-staff-missions .quest-desc {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.qh-staff-missions .pill {
+  border-radius: 99px;
+  padding: 4px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--pill-color);
+  background: var(--pill-bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.qh-staff-missions .pill.green {
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--stat-green);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.qh-staff-missions .button {
+  border: 0;
+  border-radius: 12px;
+  padding: 11px 15px;
+  color: #ffffff;
+  background: var(--accent-gradient);
+  font-weight: 700;
+  font-size: 13px;
+  box-shadow: var(--button-shadow);
+  transition: all 0.25s cubic-bezier(0.25, 1, 0.35, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.qh-staff-missions .button:hover {
+  filter: brightness(1.08);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -4px rgba(139, 92, 246, 0.45);
+}
+
+.qh-staff-missions .button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.qh-staff-missions .button.ghost {
+  background: var(--button-ghost-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--button-ghost-border);
+  color: var(--button-ghost-text);
+  box-shadow: var(--glass-specular);
+}
+
+.qh-staff-missions .button.ghost:hover {
+  background: var(--button-ghost-hover);
+  color: var(--text-heading);
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--glass-specular-hover);
+  transform: translateY(-2px);
+}
+
+.qh-staff-missions .button.danger {
+  background: var(--button-danger-bg);
+  color: var(--button-danger-text);
+  border: 1px solid var(--button-danger-border);
+  box-shadow: none;
+}
+
+.qh-staff-missions .button.danger:hover {
+  background: var(--button-danger-hover);
+  transform: translateY(-2px);
+}
+
+.qh-staff-missions .button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--focus-shadow);
+}
+/* PALMSTEAD layout adapter: retain the upstream cards inside our smaller overview. */
+.qh-staff-missions { font-family:"QuestHabit DM Sans",sans-serif; font-synthesis:none; min-width:0; color:var(--text-main); padding:clamp(12px,2vw,20px); border-radius:24px; background:var(--bg-gradient); border:1px solid var(--glass-border); }
+.qh-staff-missions h2, .qh-staff-missions h3 { font-family:"QuestHabit Space Grotesk",sans-serif; font-weight:650; overflow-wrap:anywhere; }
+.qh-staff-missions .qh-heading {display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px 16px;margin-bottom:12px;}
+.qh-staff-missions .qh-heading h2 {font-size:1.28rem;}
+.qh-staff-missions .qh-main {grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:12px;}
+.qh-staff-missions .qh-main .card{padding:clamp(12px,1.6vw,18px);box-shadow:var(--glass-specular);}
+.qh-staff-missions .qh-summary .profile-row {gap:12px;}
+.qh-staff-missions .qh-summary .big-avatar {width:44px;height:44px;font-size:20px;flex:none;}
+.qh-staff-missions .qh-summary strong {font-size:1.55rem;}
+.qh-staff-missions .bar {margin:10px 0 7px;}
+.qh-staff-missions .qh-actions {display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:8px;}
+.qh-staff-missions .button {display:inline-flex;min-height:40px;padding:8px 12px;align-items:center;gap:5px;text-decoration:none;}
+.qh-staff-missions .quest-list{margin-top:8px;gap:6px;}
+.qh-staff-missions .quest {display:flex;gap:8px;min-height:42px;padding:6px 8px;text-decoration:none;}
+.qh-staff-missions .quest-title{font-size:.82rem;overflow-wrap:anywhere;}
+.qh-staff-missions .quest-icon{width:28px;height:28px;border-radius:8px;flex:none;}
+.qh-staff-missions .quest .pill{font-size:10px;white-space:nowrap;}
+.qh-staff-missions .qh-inline {text-decoration:underline;text-underline-offset:3px;min-height:32px;}
+.qh-staff-missions a:focus-visible,.qh-staff-missions button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px;}
+@media(max-width:720px){.qh-staff-missions .qh-main{grid-template-columns:minmax(0,1fr)}.qh-staff-missions .qh-summary .big-avatar{width:38px;height:38px}}
+@media(prefers-reduced-motion:reduce){.qh-staff-missions,.qh-staff-missions *,.qh-staff-missions *::before,.qh-staff-missions *::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important;}}
+
+.qh-staff-missions .qh-call-activity{margin-top:10px;flex-wrap:wrap;}
+.qh-staff-missions .qh-call-activity .quest-body{flex:1;min-width:120px;}
+.qh-staff-missions .qh-call-activity .qh-inline{padding-inline:4px;}

@@ -16,6 +16,7 @@ import { useReferenceCollections } from "../use-reference-collections";
 import { describeHomeCollectionChange } from "../reference-period";
 import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
+import { HomeMissionsOperations, useHomeMissionsViewer } from "../home-missions-operations";
 import { HomeCallShortcut } from "../home-call-shortcut";
 import { HomeCompanyNews } from "../home-company-news";
 import { BannerOverview } from "../banner-overview";
@@ -126,6 +127,7 @@ function PipelinePanel({manager}:{manager:boolean}) {
 export function OrbynHome() {
   const profile=useAuthStore(s=>s.profile);
   const manager=profile?.role==="manager"&&profile.active===true;
+  const missionStaff=useHomeMissionsViewer();
   const first=profile?.name?.trim().split(/\s+/)[0]||"there";
   return <main className={styles.home} data-palmstead-single-home data-orbyn-home="preview">
     <header className={styles.toolbar}>
@@ -137,13 +139,14 @@ export function OrbynHome() {
       <PageHeader title={`Welcome back, ${first} 👋`} description="Your pipeline, approved collections and upcoming work.">
         <ReferencePeriodPicker/>
       </PageHeader>
+      {missionStaff&&<HomeMissionsOperations key={missionStaff} staffKey={missionStaff} questHabit/>}
       <HomeCompanyNews/>
       <OverviewStats manager={manager}/>
       <div className="grid gap-4 lg:grid-cols-3">
         <RevenuePanel/>
         <PipelinePanel manager={manager}/>
       </div>
-      <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2"><WorkspaceHome/></section>
+      <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2"><WorkspaceHome missionsInHeader={!!missionStaff}/></section>
       <HomeCallShortcut viewer={profile}/>
       {profile?.key && profile.active===true && <BannerOverview/>}
     </div>

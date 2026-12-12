@@ -10,6 +10,18 @@ import { Card,CardContent,CardDescription,CardHeader,CardTitle } from "@/compone
 import { Button } from "@/components/ui/button";
 import { MilestoneList, type UserMilestone } from "@/components/adoption/milestone-list";
 
+import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
+import { useAuthStore } from "@/stores/auth/auth-store";
+import { useSessionStore } from "@/webnext/auth/useSessionStore";
+import { QuestHabitMissions, type MissionTask } from "./questhabit/missions";
+export function useHomeMissionsViewer(){
+  const profile=useAuthStore(s=>s.profile);
+  const demo=useSessionStore(s=>s.demoMode);
+  const access=useNavigationAccess(profile?.key,profile?.role==="manager"&&profile.active===true);
+  return !demo && profile?.role==="agent" && profile.active===true && access.isSuccess && !access.isPaused &&
+    access.data?.["operations.todos.view"]===true ? profile.key : undefined;
+}
+
 const MAX_DAY_TASKS=200;
 function useMissionsDay(){
   const [day,setDay]=useState(homeGhanaDay);
@@ -37,19 +49,26 @@ function useMissionsDay(){
   return day;
 }
 
-export function HomeMissionsOperations({staffKey}:{staffKey:string}){
+export function HomeMissionsOperations({staffKey,questHabit=false}:{staffKey:string;questHabit?:boolean}){
   const day=useMissionsDay();
   const q=useQuery({
-    queryKey:["myTodos","home-missions-operations",staffKey,day],
+    queryKey:["myTodos","home-missions-operations",staffKey,day,questHabit?"named":"counts"],
     retry:false,
     queryFn:async ({signal})=>{
-      const {error,data,count}=await requireSupabase().from("op_todos")
-        .select("id,status,assigned_to,item_date",{count:"exact"}).eq("assigned_to",staffKey).eq("item_date",day)
+      const rows=requireSupabase().from("op_todos");
+      const selection=questHabit?rows.select("id,status,assigned_to,item_date,title",{count:"exact"}):
+        rows.select("id,status,assigned_to,item_date",{count:"exact"});
+      const {error,data,count}=await selection.eq("assigned_to",staffKey).eq("item_date",day)
         .in("status",["open","done"]).order("id").range(0,MAX_DAY_TASKS-1).abortSignal(signal);
       if(error||!Array.isArray(data)||count!==data.length||
         data.some(row=>typeof row.id!=="string"||row.assigned_to!==staffKey||row.item_date!==day||!["open","done"].includes(row.status))||
         new Set(data.map(row=>row.id)).size!==data.length)throw new Error("Today’s tasks could not be verified.");
-      return {total:data.length,done:data.filter(row=>row.status==="done").length};
+      const tasks:MissionTask[]=questHabit?data.map<MissionTask>(row=>({
+        id:row.id,
+        title:"title" in row&&typeof row.title==="string"&&row.title.trim()?row.title.trim():"Untitled task",
+        status:row.status==="done"?"done":"open",
+      })).sort((a,b)=>Number(a.status==="done")-Number(b.status==="done")).slice(0,3):[];
+      return {total:data.length,done:data.filter(row=>row.status==="done").length,tasks};
     }
   });
   const start=Date.parse(day+"T00:00:00Z");
@@ -65,6 +84,9 @@ export function HomeMissionsOperations({staffKey}:{staffKey:string}){
     {id:"plan",name:"Today’s schedule",description:view.total?view.total+" scheduled today":"No tasks scheduled for today",achievedAt:view.total?day:null,trigger:"metric"},
     {id:"complete",name:"Task status",description:view.done+" of "+view.total+" marked done",achievedAt:view.total>0&&view.total===view.done?day:null,trigger:"metric"},
   ]:[];
+  if(questHabit) return <QuestHabitMissions day={day} view={view} unavailable={q.isError||q.isPaused}
+    upcoming={upcoming.isSuccess&&!upcoming.isPaused?upcoming.data:undefined} upcomingError={upcoming.isError||upcoming.isPaused}
+    retry={()=>void q.refetch()} retryUpcoming={()=>void upcoming.refetch()}/>;
   return <Card aria-labelledby="home-missions-title" className="min-w-0 gap-3 border-primary/20">
     <CardHeader className="bg-primary/5">
       <CardTitle id="home-missions-title">Today’s Missions</CardTitle>

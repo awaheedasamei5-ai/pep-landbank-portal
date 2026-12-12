@@ -21,7 +21,7 @@ function nextWeek(start:string) {
   return date.toISOString().slice(0,10);
 }
 
-export function WorkspaceHome() {
+export function WorkspaceHome({missionsInHeader=false}:{missionsInHeader?:boolean}={}) {
   const profile=useAuthStore(s=>s.profile);
   const isManager=profile?.role==="manager" && profile.active===true;
   const access=useNavigationAccess(profile?.key,isManager);
@@ -58,7 +58,7 @@ export function WorkspaceHome() {
     { ready:canViewSchedule&&!showMissions, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
     { ready:!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
   ];
-  return <>{showMissions&&profile?.key&&<HomeMissionsOperations staffKey={profile.key}/>} {tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
+  return <>{showMissions&&!missionsInHeader&&profile?.key&&<HomeMissionsOperations staffKey={profile.key}/>} {tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
     <Card key={id} aria-labelledby={`home-service-${id}`} className="min-w-0 gap-0 border pt-0 shadow-none">
       <CardHeader className="border-b border-blue-100/80 bg-linear-to-r from-blue-50 to-blue-50/30 px-4 pt-2.5 [.border-b]:pb-2.5 dark:border-blue-400/15 dark:from-blue-500/15 dark:to-blue-500/5">
         <CardTitle id={`home-service-${id}`} className="flex items-center gap-2 text-sm font-medium">
