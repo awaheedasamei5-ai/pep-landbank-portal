@@ -14,6 +14,7 @@ import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { QuestHabitMissions, type MissionTask } from "./questhabit/missions";
+import { ConfirmedPlanStreak } from "./questhabit/confirmed-plan-streak";
 import { StaffPlanReceipt } from "./questhabit/staff-plan-receipt";
 export function useHomeMissionsViewer(){
   const profile=useAuthStore(s=>s.profile);
@@ -103,6 +104,7 @@ export function HomeMissionsOperations({staffKey,questHabit=false}:{staffKey:str
     retry={()=>void q.refetch()} retryUpcoming={()=>void upcoming.refetch()}
     deadline={deadline.isSuccess&&!deadline.isPaused?deadline.data:undefined}
     deadlineError={deadline.isError||deadline.isPaused} retryDeadline={()=>void deadline.refetch()}
+    planStreak={<ConfirmedPlanStreak staffKey={staffKey} day={day} />}
     submitPlan={<StaffPlanReceipt key={staffKey+":"+day} staffKey={staffKey} day={day} />}/>;
   return <Card aria-labelledby="home-missions-title" className="min-w-0 gap-3 border-primary/20">
     <CardHeader className="bg-primary/5">

@@ -10,9 +10,9 @@ import "./home.css";
 export type MissionTask = {id:string;title:string;status:"open"|"done"};
 export type MissionDay = {total:number;done:number;tasks:MissionTask[]};
 const schedule = "/dashboard/operations?view=schedule";
-export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,retry,retryUpcoming,loggedCalls,deadline,deadlineError,retryDeadline,submitPlan}:{
+export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,retry,retryUpcoming,loggedCalls,deadline,deadlineError,retryDeadline,submitPlan,planStreak}:{
   day:string;view?:MissionDay;unavailable:boolean;upcoming?:number;upcomingError:boolean;
-  retry:()=>void;retryUpcoming:()=>void;loggedCalls?:ReactNode;deadline?:string;deadlineError?:boolean;retryDeadline?:()=>void;submitPlan?:ReactNode;
+  retry:()=>void;retryUpcoming:()=>void;loggedCalls?:ReactNode;deadline?:string;deadlineError?:boolean;retryDeadline?:()=>void;submitPlan?:ReactNode;planStreak?:ReactNode;
 }) {
   const pct=view?.total?Math.round(100*view.done/view.total):0;
   const label=new Intl.DateTimeFormat("en-GH",{weekday:"long",day:"numeric",month:"short",timeZone:"Africa/Accra"})
@@ -59,6 +59,7 @@ export function QuestHabitMissions({day,view,unavailable,upcoming,upcomingError,
           </Link>}</>}
       </div>
     </div>
+    {planStreak}
     {loggedCalls}
   </section>;
 }
