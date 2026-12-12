@@ -335,16 +335,25 @@ Deno.serve(async (request: Request) => {
           if (!apiKey) {
             outcome = { status: "failed", providerReference: null, error: "SMS provider is not configured on the server.", providerStatus: null };
           } else {
-            try {
-              const response = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
-                method: "POST",
-                headers: { "api-key": apiKey, "Content-Type": "application/json" },
-                body: JSON.stringify({ sender: "Palmstead", message, recipients: [phone] }),
-                signal: AbortSignal.timeout(12_000),
-              });
-              outcome = classifyProvider(response.status, await response.json().catch(() => null), phone);
-            } catch {
-              outcome = { status: "needs_review", providerReference: null, error: "SMS outcome is uncertain. Check provider history before retrying.", providerStatus: { stage: "provider_timeout" } };
+            // PDF storage can finish after the payment has been voided.
+            const { data: currentPayment, error: recheckError } = await supabase
+              .from("payments").select("status").eq("id", row.payment_id).maybeSingle();
+            if (recheckError) {
+              outcome = { status: "queued", providerReference: null, error: "Payment approval could not be rechecked before sending; a retry is queued.", providerStatus: { stage: "payment_recheck" } };
+            } else if (currentPayment?.status !== "approved") {
+              outcome = { status: "blocked", providerReference: null, error: "The payment is no longer approved. No SMS was submitted on this attempt.", providerStatus: null };
+            } else {
+              try {
+                const response = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
+                  method: "POST",
+                  headers: { "api-key": apiKey, "Content-Type": "application/json" },
+                  body: JSON.stringify({ sender: "Palmstead", message, recipients: [phone] }),
+                  signal: AbortSignal.timeout(12_000),
+                });
+                outcome = classifyProvider(response.status, await response.json().catch(() => null), phone);
+              } catch {
+                outcome = { status: "needs_review", providerReference: null, error: "SMS outcome is uncertain. Check provider history before retrying.", providerStatus: { stage: "provider_timeout" } };
+              }
             }
           }
         }
