@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Link2, Receipt } from 'lucide-react';
@@ -9,19 +10,49 @@ import styles from './ReceiptDownloadScreen.module.css';
 // Public, unauthenticated -- the link a client or staff member gets after
 // a payment is approved (see PaymentsPanel's post-approve/log flow). Same
 // shape as SveReportDownloadScreen (no session, no demoMode): just a
-// signed Storage URL to open. The signed URL itself expires in 5 minutes
-// (see get-receipt's createSignedUrl call), so this re-resolves on every
-// load rather than caching one long-term.
+// signed Storage URL to open. Resolve again on each click because a tab
+// can stay open longer than the URL's five-minute lifetime.
 export function ReceiptDownloadScreen() {
   const { token } = useParams<{ token: string }>();
-  const { data, isLoading, isError } = useQuery({
+  const [opening, setOpening] = useState(false);
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['receiptLink', token],
     queryFn: () => resolveReceiptLink(token as string),
     enabled: !!token,
     retry: false,
+    refetchOnWindowFocus: false,
   });
 
   const state = !token ? 'not_found' : isLoading ? 'loading' : isError ? 'unavailable' : data?.notFound ? 'not_found' : data?.url ? 'ready' : 'unavailable';
+
+  async function openReceipt() {
+    if (!token || opening) return;
+    // Open synchronously so browsers can associate the new tab with the click.
+    const tab = window.open('about:blank', '_blank');
+    if (tab) {
+      tab.opener = null;
+      tab.document.title = 'Preparing your receipt';
+      tab.document.body.textContent = 'Preparing your receipt…';
+    }
+    setOpening(true);
+    try {
+      const result = await refetch();
+      const url = result.isSuccess ? result.data?.url : null;
+      if (!url) {
+        tab?.close();
+      } else if (!tab?.closed) {
+        const target = tab?.document ?? document;
+        const download = target.createElement('a');
+        download.href = url;
+        download.rel = 'noreferrer';
+        target.body.append(download);
+        download.click();
+        download.remove();
+      }
+    } finally {
+      setOpening(false);
+    }
+  }
 
   return (
     <div className={styles.page}>
@@ -29,7 +60,7 @@ export function ReceiptDownloadScreen() {
         <div className={styles.heroTitle}>Payment Receipt</div>
         <div className={styles.heroSub}>Trulander JSF — Royal Palm Enclave</div>
       </div>
-      <div className={styles.body}>
+      <div className={styles.body} aria-live="polite">
         {state === 'loading' && (
           <div className={`${styles.card} ${styles.centerState}`}>
             <p className={styles.centerSub}>Preparing your receipt…</p>
@@ -57,9 +88,9 @@ export function ReceiptDownloadScreen() {
             <div className={styles.centerIcon}><Receipt className="mx-auto size-8" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>Your receipt is ready</div>
             <p className={styles.centerSub}>Tap below to view or download the PDF.</p>
-            <a className={styles.downloadBtn} href={data.url} target="_blank" rel="noreferrer">
-              View receipt
-            </a>
+            <button type="button" className={styles.downloadBtn} disabled={opening} onClick={() => void openReceipt()}>
+              {opening ? 'Preparing your receipt…' : 'View receipt'}
+            </button>
           </div>
         )}
       </div>
