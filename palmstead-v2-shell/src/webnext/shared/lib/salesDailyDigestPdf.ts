@@ -3,7 +3,7 @@ import autoTable from "jspdf-autotable";
 
 import { loadImageAsDataUri } from "./image";
 import { PDF_INK, pdfAccentStatRow, pdfBrandedHeader, pdfReportFooter, pdfSectionTitle } from "./pdfReport";
-import { type DigestItem, type DigestRun, type DigestStaff, digestTotals } from "./salesDailyDigest";
+import { type DigestItem, type DigestRun, type DigestStaff, capturedPlanTotals, digestTotals } from "./salesDailyDigest";
 
 const text = (item: DigestItem, field: string) => String(item[field] ?? "—");
 const ghanaStamp = (item: DigestItem, field: string) => {
@@ -92,6 +92,20 @@ export async function buildSalesDailyDigestPdf(run: DigestRun, author: string, l
     },
     ...(run.kind === "evening" ? [{ label: "OPEN TODAY", value: String(total.tasksOpenToday) }] : []),
   ]);
+  const planTotals = capturedPlanTotals(run);
+  if (planTotals.status !== "legacy") {
+    y = pdfSectionTitle(doc, y + 4, doc.internal.pageSize.getWidth(), "Confirmed plan submissions");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...PDF_INK);
+    doc.text(
+      planTotals.status === "captured"
+        ? `Plans submitted: ${planTotals.submitted_plans}  |  Tasks in submitted plans: ${planTotals.tasks_in_submitted_plans}`
+        : "Submission totals are unavailable in this saved report.",
+      12, y,
+    );
+    y += 3;
+  }
   y = pdfSectionTitle(
     doc,
     y + 10,

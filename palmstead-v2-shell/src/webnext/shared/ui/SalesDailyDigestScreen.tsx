@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 import { useSessionStore } from "../../auth/useSessionStore";
 import { getSupabaseClient } from "../../data/client";
-import { type DigestDelivery, type DigestRun, digestTotals } from "../lib/salesDailyDigest";
+import { type DigestDelivery, type DigestRun, capturedPlanTotals, digestTotals } from "../lib/salesDailyDigest";
 import { buildSalesDailyDigestPdf } from "../lib/salesDailyDigestPdf";
 
 import { WorkdayDeadlineSettings } from "./WorkdayDeadlineSettings";
@@ -145,12 +145,17 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     enabled: profile?.role === "manager" && profile.active !== false && !!runId,
   });
   const run = detail.data;
+  const savedPlanTotals = capturedPlanTotals(run);
   const receipts = useQuery({
     queryKey: ["morningReportPlanReceipts", run?.id, profile?.key],
     queryFn: ({signal}) => loadPlanReceiptSummary(run?.id ?? "",signal),
-    enabled: profile?.role === "manager" && profile.active === true && !!run?.id && run.kind === "morning",
+    enabled: profile?.role === "manager" && profile.active === true && !!run?.id && run.kind === "morning" && savedPlanTotals.status === "legacy",
     retry: false,
   });
+
+  const planCounts = savedPlanTotals.status === "captured"
+    ? savedPlanTotals
+    : receipts.data?.status === "available" ? receipts.data : null;
 
   async function saveSettings(enabled: boolean) {
     const client = getSupabaseClient();
@@ -405,17 +410,19 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
             <CardDescription>Receipts submitted by the report capture time. Scheduled tasks are counted separately.</CardDescription>
           </CardHeader>
           <CardContent>
-            {receipts.isError || receipts.isPaused ? (
+            {savedPlanTotals.status === "unavailable" ? (
+              <p role="status" className="text-sm text-muted-foreground">Submission totals are unavailable in this saved report.</p>
+            ) : planCounts ? (
+              <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <p><strong className="mr-2 text-2xl tabular-nums">{planCounts.submitted_plans}</strong>plans submitted</p>
+                <p><strong className="mr-2 text-2xl tabular-nums">{planCounts.tasks_in_submitted_plans}</strong>tasks in submitted plans</p>
+              </div>
+            ) : receipts.isError || receipts.isPaused ? (
               <p role="status" className="text-sm text-muted-foreground">Couldn’t verify the submission count.{" "}
                 <Button size="sm" variant="outline" onClick={() => void receipts.refetch()}>Retry submission count</Button>
               </p>
             ) : receipts.data?.status === "not_captured" ? (
               <p className="text-sm text-muted-foreground">This report predates plan submission tracking.</p>
-            ) : receipts.data?.status === "available" ? (
-              <div className="flex flex-wrap gap-x-8 gap-y-3">
-                <p><strong className="mr-2 text-2xl tabular-nums">{receipts.data.submitted_plans}</strong>plans submitted</p>
-                <p><strong className="mr-2 text-2xl tabular-nums">{receipts.data.tasks_in_submitted_plans}</strong>tasks in submitted plans</p>
-              </div>
             ) : <p role="status" className="text-sm text-muted-foreground">Checking saved plan receipts…</p>}
           </CardContent>
         </Card>

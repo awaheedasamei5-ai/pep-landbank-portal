@@ -31,6 +31,7 @@ export interface DigestSnapshot {
   timezone: string;
   generatedAt: string;
   staff: DigestStaff[];
+  confirmedPlanSubmissions?: unknown;
 }
 
 export interface DigestRun {
@@ -39,6 +40,23 @@ export interface DigestRun {
   kind: DigestKind;
   generated_at: string;
   snapshot: DigestSnapshot;
+}
+
+export type CapturedPlanTotals =
+  | { status: "legacy" | "unavailable" }
+  | { status: "captured"; submitted_plans: number; tasks_in_submitted_plans: number };
+
+/** Used by both dashboard and PDFs. Do not recompute a captured figure. */
+export function capturedPlanTotals(run: DigestRun | null | undefined): CapturedPlanTotals {
+  if (run?.kind !== "morning" || !Object.hasOwn(run.snapshot, "confirmedPlanSubmissions")) return { status: "legacy" };
+  const value = run.snapshot.confirmedPlanSubmissions;
+  if (!value || typeof value !== "object") return { status: "unavailable" };
+  const { version, submitted_plans, tasks_in_submitted_plans } = value as Record<string, unknown>;
+  if (version !== 1 || typeof submitted_plans !== "number" || typeof tasks_in_submitted_plans !== "number" ||
+      !Number.isSafeInteger(submitted_plans) || !Number.isSafeInteger(tasks_in_submitted_plans) ||
+      submitted_plans < 0 || tasks_in_submitted_plans < submitted_plans ||
+      (submitted_plans === 0 && tasks_in_submitted_plans !== 0)) return { status: "unavailable" };
+  return { status: "captured", submitted_plans, tasks_in_submitted_plans };
 }
 
 export interface DigestDelivery {
