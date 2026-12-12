@@ -16,6 +16,7 @@ import { useReferenceCollections } from "../use-reference-collections";
 import { describeHomeCollectionChange } from "../reference-period";
 import { canOverlayCollections } from "./collection-comparison";
 import { WorkspaceHome } from "../workspace-home";
+import { HomeCallShortcut } from "../home-call-shortcut";
 import { HomeCompanyNews } from "../home-company-news";
 import { BannerOverview } from "../banner-overview";
 import { PageHeader } from "./page-header";
@@ -143,6 +144,7 @@ export function OrbynHome() {
         <PipelinePanel manager={manager}/>
       </div>
       <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2"><WorkspaceHome/></section>
+      <HomeCallShortcut viewer={profile}/>
       {profile?.key && profile.active===true && <BannerOverview/>}
     </div>
   </main>;
