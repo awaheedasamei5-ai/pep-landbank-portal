@@ -30,18 +30,15 @@ export function useContractRequests() {
     enabled: !!profile,
     // Live mode ignores the args (RLS scopes it for real); demo mode needs
     // them explicitly since there's no RLS to fall back on.
-    queryFn: () => getDataSource(demoMode).contractRequests.list(viewerKey, profile?.role ?? 'agent'),
+    queryFn: () => getDataSource(demoMode).contractRequests.list(viewerKey, profile?.role ?? 'agent', true),
   });
 }
 
 export function useCreateContractRequest() {
-  const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  const agentKey = profile?.key ?? '';
-  const agentName = profile?.name ?? '';
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: NewContractRequest) => getDataSource(demoMode).contractRequests.create(agentKey, agentName, input),
+    mutationFn: (input: NewContractRequest) => getDataSource(demoMode).contractRequests.create(input),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['contractRequests'] }),
   });
 }
