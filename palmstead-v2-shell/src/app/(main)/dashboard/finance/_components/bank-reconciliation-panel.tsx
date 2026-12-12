@@ -193,14 +193,16 @@ export function BankReconciliationPanel() {
           <div className="space-y-1"><Label htmlFor="statement-end">Period end</Label><Input id="statement-end" type="date" value={end} onChange={(event) => setEnd(event.target.value)} /></div>
           <div className="space-y-1"><Label htmlFor="statement-opening">Opening balance (GHS)</Label><Input id="statement-opening" inputMode="decimal" placeholder="0.00" value={opening} onChange={(event) => setOpening(event.target.value)} /></div>
           <div className="space-y-1"><Label htmlFor="statement-closing">Closing balance (GHS)</Label><Input id="statement-closing" inputMode="decimal" placeholder="0.00" value={closing} onChange={(event) => setClosing(event.target.value)} /></div>
-          <div className="space-y-1 sm:col-span-2"><Label htmlFor="statement-file">Bank CSV</Label><Input id="statement-file" type="file" accept=".csv,text/csv" disabled={!access.data?.canMatch} onChange={async (event) => {
-            const next = event.target.files?.[0] ?? null; setFile(null); setPreview([]); setError("");
+          <div className="space-y-1 sm:col-span-2"><Label htmlFor="statement-file">Bank CSV</Label><Input id="statement-file" type="file" accept=".csv,text/csv" disabled={!access.data?.canMatch || importStatement.isPending} onChange={async (event) => {
+            const next = event.target.files?.[0] ?? null;
+            event.currentTarget.value = "";
+            setFile(null); setPreview([]); setError("");
             if (!next) return;
             if (next.size > 500_000) { setError("Choose a CSV smaller than 500 KB."); return; }
             try { const parsed = parseBankStatement(await next.text()); setFile(next); setPreview(parsed); }
             catch (cause) { setError(cause instanceof Error ? cause.message : "Could not read CSV."); }
           }} /></div>
-          {preview.length > 0 && <p className="text-xs text-muted-foreground sm:col-span-2">{preview.length} rows · net movement {money(preview.reduce((sum, row) => sum + Number(row.amount), 0))}</p>}
+          {preview.length > 0 && <p className="text-xs text-muted-foreground sm:col-span-2">{file?.name} · {preview.length} rows · net movement {money(preview.reduce((sum, row) => sum + Number(row.amount), 0))}</p>}
           <Button className="sm:col-span-2" disabled={!access.data?.canMatch || importStatement.isPending || !file || !vaultId || !preview.length} onClick={() => importStatement.mutate()}>Import statement</Button>
           {!access.data?.canMatch && <p className="text-xs text-muted-foreground sm:col-span-2">Only Management or an assigned Finance operator can import and match.</p>}
         </CardContent></Card>
