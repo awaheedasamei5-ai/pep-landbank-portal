@@ -38,10 +38,13 @@ export function StaffSatisfactionReport() {
           <Card>
             <CardHeader>
               <CardTitle>{view.month ? displayMonth(view.month) : "Active staff"}</CardTitle>
-              <CardDescription>{view.month ? "Closed Ghana calendar month · reviewed customer responses only" : "No published customer ratings"}</CardDescription>
+              <CardDescription>{view.month ? view.monthClosed ? "Closed Ghana calendar month · reviewed customer responses only" : "This reporting period is not closed" : "No published customer ratings"}</CardDescription>
             </CardHeader>
             <CardContent>
-              {!view.publicationEnabled && <p className="mb-3 text-sm text-muted-foreground">Scoring is not live. Individual ratings and rankings are not shown.</p>}
+              {!view.publicationEnabled && <p className="mb-3 text-sm text-muted-foreground">Verified sales-contact scores are not available yet. Ordinary visit reviews are kept separate.</p>}
+              {view.publicationEnabled && !view.monthClosed && (
+                <p className="mb-3 text-sm text-muted-foreground">The first summaries will appear after the month closes, if enough verified feedback is available. No individual ratings or rankings are shown.</p>
+              )}
               {view.staff.length === 0 ? <p className="text-sm text-muted-foreground">No active staff to show.</p> : (
                 <ul aria-label="Staff satisfaction summaries" className="divide-y">
                   {view.staff.map((row) => (
@@ -53,7 +56,7 @@ export function StaffSatisfactionReport() {
                         <span className="text-sm"><strong className="font-medium">{categories[row.category]}</strong>
                           <span className="block text-muted-foreground">{bands[row.responseBand]} verified responses</span>
                         </span>
-                      ) : <span className="text-sm text-muted-foreground">Not enough verified feedback to show a score.</span>}
+                      ) : <span className="text-sm text-muted-foreground">{view.monthClosed ? "Not enough verified feedback to show a score." : "No published summary."}</span>}
                     </li>
                   ))}
                 </ul>
