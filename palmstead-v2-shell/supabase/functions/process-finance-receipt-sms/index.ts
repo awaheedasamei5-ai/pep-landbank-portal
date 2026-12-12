@@ -288,6 +288,7 @@ Deno.serve(async (request: Request) => {
   let blocked = 0;
   let needsReview = 0;
   let retryQueued = 0;
+  let cancelled = 0;
   let persistenceErrors = 0;
   const outboxRows = (rows ?? []) as OutboxRow[];
   for (const row of outboxRows) {
@@ -363,6 +364,19 @@ Deno.serve(async (request: Request) => {
     if (outcome.status === "queued" && row.attempt_count >= 5) {
       outcome = { status: "failed", providerReference: null, error: "SMS or receipt generation failed after five attempts.", providerStatus: outcome.providerStatus };
     }
+    if (outcome.status === "queued") {
+      const { data: status, error } = await supabase.rpc("finalize_finance_receipt_sms_retry", {
+        p_outbox_id: row.id,
+        p_payment_id: row.payment_id,
+        p_attempt_count: row.attempt_count,
+        p_last_error: outcome.error,
+        p_provider_status: outcome.providerStatus,
+      });
+      if (error) persistenceErrors += 1;
+      else if (status === "queued") retryQueued += 1;
+      else if (status === "cancelled") cancelled += 1;
+      continue;
+    }
     const now = new Date().toISOString();
     const delayMs = Math.min(2 ** row.attempt_count * 60_000, 21_600_000);
     const { error: updateError } = await supabase.from("finance_receipt_sms_outbox").update({
@@ -398,11 +412,10 @@ Deno.serve(async (request: Request) => {
       });
       if (receiptLogError) persistenceErrors += 1;
     } else if (outcome.status === "needs_review") needsReview += 1;
-    else if (outcome.status === "queued") retryQueued += 1;
     else if (outcome.status === "blocked") blocked += 1;
     else failed += 1;
   }
 
-  return Response.json({ claimed: outboxRows.length, providerAccepted: accepted, failed, blocked, needsReview, retryQueued, persistenceErrors }, { status: persistenceErrors ? 503 : 200 });
+  return Response.json({ claimed: outboxRows.length, providerAccepted: accepted, failed, blocked, needsReview, retryQueued, cancelled, persistenceErrors }, { status: persistenceErrors ? 503 : 200 });
 });
 
