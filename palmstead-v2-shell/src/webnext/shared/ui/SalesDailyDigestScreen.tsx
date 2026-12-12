@@ -84,6 +84,24 @@ async function loadDeliveries(runId: string): Promise<DigestDelivery[]> {
   return (data ?? []) as DigestDelivery[];
 }
 
+type PlanReceiptSummary = { status: "not_captured" } | {
+  status: "available";
+  submitted_plans: number;
+  tasks_in_submitted_plans: number;
+};
+
+async function loadPlanReceiptSummary(runId: string, signal: AbortSignal): Promise<PlanReceiptSummary> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("The plan submission summary is unavailable.");
+  const { data, error } = await client.rpc("read_morning_report_plan_receipts", { p_run: runId }).abortSignal(signal);
+  if (error || !data) throw error ?? new Error("The plan submission summary is unavailable.");
+  if (data.status === "not_captured") return { status: "not_captured" };
+  if (data.status !== "available" || !Number.isSafeInteger(data.submitted_plans) || data.submitted_plans < 0 ||
+      !Number.isSafeInteger(data.tasks_in_submitted_plans) || data.tasks_in_submitted_plans < data.submitted_plans)
+    throw new Error("The plan submission summary could not be verified.");
+  return data;
+}
+
 type DigestSettings = { singleton: boolean; enabled: boolean; morning_time: string; evening_time: string };
 async function loadSettings(): Promise<DigestSettings> {
   const client = getSupabaseClient();
@@ -127,6 +145,12 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
     enabled: profile?.role === "manager" && profile.active !== false && !!runId,
   });
   const run = detail.data;
+  const receipts = useQuery({
+    queryKey: ["morningReportPlanReceipts", run?.id, profile?.key],
+    queryFn: ({signal}) => loadPlanReceiptSummary(run?.id ?? "",signal),
+    enabled: profile?.role === "manager" && profile.active === true && !!run?.id && run.kind === "morning",
+    retry: false,
+  });
 
   async function saveSettings(enabled: boolean) {
     const client = getSupabaseClient();
@@ -374,6 +398,28 @@ export function SalesDailyDigestScreen({ runId }: { runId?: string }) {
           </Card>
         ))}
       </div>
+      {morningRun && (
+        <Card role="region" aria-labelledby="morning-report-confirmed-plans">
+          <CardHeader>
+            <CardTitle id="morning-report-confirmed-plans">Confirmed plan submissions</CardTitle>
+            <CardDescription>Receipts submitted by the report capture time. Scheduled tasks are counted separately.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {receipts.isError || receipts.isPaused ? (
+              <p role="status" className="text-sm text-muted-foreground">Couldn’t verify the submission count.{" "}
+                <Button size="sm" variant="outline" onClick={() => void receipts.refetch()}>Retry submission count</Button>
+              </p>
+            ) : receipts.data?.status === "not_captured" ? (
+              <p className="text-sm text-muted-foreground">This report predates plan submission tracking.</p>
+            ) : receipts.data?.status === "available" ? (
+              <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <p><strong className="mr-2 text-2xl tabular-nums">{receipts.data.submitted_plans}</strong>plans submitted</p>
+                <p><strong className="mr-2 text-2xl tabular-nums">{receipts.data.tasks_in_submitted_plans}</strong>tasks in submitted plans</p>
+              </div>
+            ) : <p role="status" className="text-sm text-muted-foreground">Checking saved plan receipts…</p>}
+          </CardContent>
+        </Card>
+      )}
       {!morningRun && (
         <Card>
           <CardHeader>
