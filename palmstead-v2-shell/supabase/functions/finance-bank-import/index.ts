@@ -64,7 +64,7 @@ Deno.serve(async (request: Request) => {
 
     const objectPath = sourceObjectPath.split("/").map(encodeURIComponent).join("/");
     const sourceResponse = await fetch(`${url}/storage/v1/object/authenticated/finance-bank-statements/${objectPath}`, {
-      headers: userHeaders,
+      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Cache-Control": "no-store" },
     });
     if (!sourceResponse.ok) return reply({ error: "The private source CSV could not be read." }, 400);
     const bytes = new Uint8Array(await sourceResponse.arrayBuffer());
@@ -92,4 +92,3 @@ Deno.serve(async (request: Request) => {
     return reply({ error: "Bank import is temporarily unavailable. Check the statement register before retrying." }, 503);
   }
 });
-

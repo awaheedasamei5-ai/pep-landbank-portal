@@ -48,7 +48,10 @@ test("derives rows and SHA from the archived source bytes, ignoring browser rows
     const destination = String(url);
     if (destination.endsWith("/auth/v1/user")) return Response.json({ id: actor });
     if (destination.endsWith("/rpc/finance_bank_can_import")) return Response.json(true);
-    if (destination.includes("/storage/v1/object/authenticated/")) return new Response(csv);
+    if (destination.includes("/storage/v1/object/authenticated/")) {
+      assert.equal(init.headers.Authorization, "Bearer service-qa");
+      return new Response(csv);
+    }
     if (destination.endsWith("/rpc/finance_import_bank_statement_verified")) {
       imported = JSON.parse(init.body);
       return Response.json("44444444-4444-4444-8444-444444444444");
@@ -76,4 +79,3 @@ test("rejects a wrong document before calling the privileged importer", async ()
   try { assert.equal((await handler(request())).status, 400); }
   finally { globalThis.fetch = originalFetch; }
 });
-
