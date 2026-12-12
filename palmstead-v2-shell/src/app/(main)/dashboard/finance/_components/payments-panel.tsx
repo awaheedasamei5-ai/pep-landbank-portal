@@ -839,7 +839,7 @@ export function PaymentsPanel() {
   );
   const allocationOptions = useAllocationCorrectionOptions(manager && canManage ? profile.key : undefined, correctionLeadIds);
   const [replacementFor, setReplacementFor] = useState<Record<string, string>>({});
-  const [approvalError, setApprovalError] = useState("");
+  const [approvalError, setApprovalError] = useState<{ paymentId: string; message: string } | null>(null);
   const queueFailed = queue.isError || !uniquePendingApprovalRows(pendingQueue);
   const queueUsable = permission.isSuccess && !permission.isPaused && queue.isSuccess && !queueFailed && !queue.isPaused && !queueRestarting;
   const canActOnQueue = queueUsable && !queue.isFetching && !permission.isFetching;
@@ -981,13 +981,21 @@ export function PaymentsPanel() {
             )}
             {queueUsable && pendingQueue.length === 0 && <p role="status">No pending payments were returned.</p>}
             {queueUsable && pendingQueue.length > 0 && <p role="status">{pendingQueue.length} pending payment{pendingQueue.length === 1 ? "" : "s"} shown.</p>}
-            {queueUsable && approvalError && <p role="alert" className="text-sm text-destructive">{approvalError}</p>}
             {queueUsable && allocationOptions.isError && (
               <p role="alert" className="text-sm text-destructive">Payment correction links could not be checked.</p>
             )}
             {queueUsable && pendingQueue.map((p) => {
               const options = allocationOptions.data?.filter((option) => option.lead_id === p.leadId) ?? [];
               const replacementId = replacementFor[p.id] ?? "";
+              const hasMatchedProof = !!p.receiptProofPath && p.proofReviewStatus === "matched";
+              let proofStatus = "Proof marked as matched";
+              if (!p.receiptProofPath) {
+                proofStatus = "Proof missing. Open Inspect proof to attach the original, then verify settlement.";
+              } else if (p.proofReviewStatus === "rejected") {
+                proofStatus = "Proof review found a mismatch. Open Inspect proof to attach corrected evidence and verify settlement.";
+              } else if (!hasMatchedProof) {
+                proofStatus = "Awaiting proof verification. Open the original in Inspect proof, confirm settlement and select Confirm matched.";
+              }
               return (
                 <fieldset
                   key={p.id}
@@ -999,7 +1007,10 @@ export function PaymentsPanel() {
                     <div className="text-muted-foreground text-xs">
                       {money(p.amount)} · {p.paymentMethod ?? "—"} · paid {p.paymentDate} · logged for {p.agentKey}
                     </div>
-                    <div className="text-xs">{p.receiptProofPath ? `Proof: ${p.proofReviewStatus.replace("_", " ")}` : "Proof missing — approval blocked"}</div>
+                    <div id={`pending-proof-${p.id}`} className="text-xs">{proofStatus}</div>
+                    {approvalError?.paymentId === p.id && (
+                      <p role="alert" className="mt-1 text-sm text-destructive">{approvalError.message}</p>
+                    )}
                     <div id={`pending-id-${p.id}`} className="break-all text-muted-foreground text-xs">Payment ID: {p.id}{!p.createdAt && " · Entry time not recorded"}</div>
                     {(options.length > 0 || replacementId) && (
                       <label className="mt-2 grid gap-1 text-xs">
@@ -1024,22 +1035,27 @@ export function PaymentsPanel() {
                     <Button size="sm" variant="outline" onClick={() => setEvidencePayment(p)}>Inspect proof</Button>
                     <Button
                       size="sm"
+                      aria-describedby={`pending-proof-${p.id}`}
                       onClick={async (event) => {
-                        if (!canActOnQueue || approve.isPending) return;
+                        if (!canActOnQueue || approve.isPending || !hasMatchedProof) return;
                         const trigger = event.currentTarget;
-                        setApprovalError("");
+                        setApprovalError(null);
                         try {
                           const snapshot = await approve.mutateAsync(replacementId
                             ? { paymentId: p.id, voidedPaymentId: replacementId } : p.id);
                           receiptTrigger.current = trigger;
                           setReceiptPayment({ ...p, status: "approved", ...snapshot });
                         } catch (failure) {
-                          setApprovalError(
-                            failure instanceof Error ? failure.message : "The payment could not be approved.",
-                          );
+                          const issue = failure as { code?: string; message?: string } | null;
+                          let message = failure instanceof Error ? failure.message : "The payment could not be approved.";
+                          if (issue?.code === "22023"
+                            && issue.message === "Management must review the attached original proof and confirm settlement before approval.") {
+                            message = "Approval blocked until proof is verified. Open Inspect proof. Attach the original if needed, open it and confirm settlement with the bank or mobile-money account. Select Confirm matched before retrying.";
+                          }
+                          setApprovalError({ paymentId: p.id, message });
                         }
                       }}
-                      disabled={approve.isPending || !canActOnQueue || p.proofReviewStatus !== "matched"
+                      disabled={approve.isPending || !canActOnQueue || !hasMatchedProof
                         || Boolean(replacementId && (allocationOptions.isFetching || allocationOptions.isError
                           || !options.some((option) => option.payment_id === replacementId)))}
                     >
