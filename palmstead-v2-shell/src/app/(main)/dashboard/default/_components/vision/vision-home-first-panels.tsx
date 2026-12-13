@@ -12,6 +12,7 @@ import { bands, categories, displayMonth, parseManagementMeter, parseMeter, staf
 import { readVisionLeadPeriod, readVisionReceived, visionMonthWindows } from "./first-row-data";
 import { previousHomeDateScope,type HomeDateScope } from "./reference-period";
 import { formatVisionKpiComparison, visionComparisonPeriodLabel } from "./vision-kpi-comparison";
+import { FullyPaidVerificationError, readVisionFullyPaid } from "./vision-fully-paid";
 import styles from "./vision-home-layout.module.css";
 import emotion from "./vision-satisfaction.module.css";
 
@@ -21,7 +22,7 @@ const cash = (value:number) => `GH₵ ${amount.format(value)}`;
 const whole = new Intl.NumberFormat("en-GH");
 
 function Stat({ label,value,hint,icon:Icon,href,trend,explanation }: {label:string;value:string;hint:string;icon:LucideIcon;href?:string;trend?:number;explanation?:string}) {
-  const contents=<><div><p className={styles.subtle}>{label}</p><p className={styles.metricValue}>{value}</p><p className={styles.kpiHint} title={explanation} data-direction={trend===undefined?"none":trend<0?"down":trend>0?"up":"none"}>{hint}</p></div><span className={styles.iconTile}><Icon size={21} aria-hidden="true"/></span></>;
+  const contents=<><div><p className={styles.subtle}>{label}</p><p className={styles.metricValue} data-long-value={value.length>15?"true":undefined}>{value}</p><p className={styles.kpiHint} title={explanation} data-direction={trend===undefined?"none":trend<0?"down":trend>0?"up":"none"}>{hint}</p></div><span className={styles.iconTile}><Icon size={21} aria-hidden="true"/></span></>;
   return href?<Link href={href} className={`${styles.surface} ${styles.stat} ${styles.statLink}`}>{contents}</Link>:<div className={`${styles.surface} ${styles.stat}`}>{contents}</div>;
 }
 
@@ -40,6 +41,18 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   const received=useQuery(periodReceived(current));
   const priorReceived=useQuery(periodReceived(previous));
   const rollup=ready&&!summary.isError&&!summary.isPaused?summary.data:undefined;
+  const paidCandidates=rollup?.fullyPaidCandidates;
+  const fullyPaidReceipts=useQuery({
+    queryKey:["vision-home-fully-paid-receipts",viewer.role,viewer.staffKey,paidCandidates] as const,
+    enabled:ready&&Boolean(paidCandidates?.length),retry:false,staleTime:60_000,
+    queryFn:({signal})=>readVisionFullyPaid(requireSupabase(),viewer,paidCandidates??[],signal),
+  });
+  const fullyPaidAmount=paidCandidates?.length===0?0:
+    paidCandidates&&fullyPaidReceipts.isSuccess&&!fullyPaidReceipts.isPaused?fullyPaidReceipts.data:undefined;
+  const fullyPaidHint=fullyPaidAmount!==undefined?"Approved receipts · paid-in-full clients":
+    fullyPaidReceipts.error instanceof FullyPaidVerificationError&&fullyPaidReceipts.error.reason==="reconciliation"?"Pending reconciliation":
+    summary.isError||summary.isPaused||fullyPaidReceipts.isError||fullyPaidReceipts.isPaused?"Amount unavailable":
+    "Checking approved receipts…";
   const count=created.isSuccess&&!created.isPaused?created.data:undefined;
   const priorCount=priorCreated.isSuccess&&!priorCreated.isPaused?priorCreated.data:undefined;
   const payment=received.isSuccess&&!received.isPaused?received.data:undefined;
@@ -59,7 +72,7 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   const paymentExplanation="Compares approved, non-voided payments recorded for the selected Ghana reporting dates.";
   return [
     <Stat label={reporting?"Leads added":viewer.role==="manager"?"Total Leads":"My Leads"} value={reporting?(count===undefined?"—":whole.format(count)):(rollup?whole.format(rollup.totalLeads):"—")} hint={reporting?leadHint:leadChange?"Added · "+leadHint:"Current pipeline"} trend={leadChange?.percent} explanation={leadExplanation} icon={Users} href={homeMetricHref("leads")}/>,
-    <Stat label="Fully Paid" value={rollup?whole.format(rollup.fullyPaidCount):"—"} hint="Current · No historical comparison" explanation={historicalUnavailable} icon={Banknote} href={homeMetricHref("fully-paid")}/>,
+    <Stat label="Fully Paid" value={fullyPaidAmount===undefined?"—":cash(fullyPaidAmount)} hint={fullyPaidHint} explanation="Net approved, non-voided receipts for current paid-in-full clients. This is not a monthly collections figure." icon={Banknote} href={homeMetricHref("fully-paid")}/>,
     <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Current · No historical comparison" explanation={historicalUnavailable} icon={Hourglass} href={homeMetricHref("outstanding")}/>,
     <Stat label="Payments Received" value={payment===undefined?"—":cash(payment)} hint={paymentHint} trend={paymentChange?.percent} explanation={paymentExplanation} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
   ] as const;

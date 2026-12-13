@@ -14,7 +14,7 @@ import { useNavigationAccess } from "@/lib/permissions/use-navigation-access";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { QuestHabitMissions, type MissionTask } from "./questhabit/missions";
-import { ConfirmedPlanStreak } from "./questhabit/confirmed-plan-streak";
+import { OperationStreak } from "./questhabit/confirmed-plan-streak";
 import { StaffPlanReceipt } from "./questhabit/staff-plan-receipt";
 export function useHomeMissionsViewer(){
   const profile=useAuthStore(s=>s.profile);
@@ -82,8 +82,8 @@ export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:
         id:row.id,
         title:"title" in row&&typeof row.title==="string"&&row.title.trim()?row.title.trim():"Untitled task",
         status:row.status==="done"?"done":"open",
-        start:"start_time" in row&&typeof row.start_time==="string"?row.start_time.slice(0,5):null,
-        end:"end_time" in row&&typeof row.end_time==="string"?row.end_time.slice(0,5):null,
+        start:"start_time" in row&&typeof row.start_time==="string"?row.start_time:null,
+        end:"end_time" in row&&typeof row.end_time==="string"?row.end_time:null,
       })).sort((a,b)=>(a.start??"99:99").localeCompare(b.start??"99:99")||a.id.localeCompare(b.id)):[];
       return {total:data.length,done:data.filter(row=>row.status==="done").length,tasks};
     }
@@ -106,7 +106,7 @@ export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:
     retry={()=>void q.refetch()} retryUpcoming={()=>void upcoming.refetch()}
     deadline={deadline.isSuccess&&!deadline.isPaused?deadline.data:undefined}
     deadlineError={deadline.isError||deadline.isPaused} retryDeadline={()=>void deadline.refetch()}
-    planStreak={<ConfirmedPlanStreak staffKey={staffKey} day={day} />}
+    planStreak={<OperationStreak staffKey={staffKey} day={day} today={view} unavailable={q.isError||q.isPaused} />}
     satisfaction={satisfaction}
     submitPlan={<StaffPlanReceipt key={staffKey+":"+day} staffKey={staffKey} day={day} />}/>;
   return <Card aria-labelledby="home-missions-title" className="min-w-0 gap-3 border-primary/20">

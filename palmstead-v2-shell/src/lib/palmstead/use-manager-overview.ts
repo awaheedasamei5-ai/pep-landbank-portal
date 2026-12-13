@@ -25,7 +25,7 @@ export interface ManagerOverview {
   collectedTrend: number[];
 }
 
-type LeadRow = { agent_key: string; grand_total: number | null; amt_paid: number | null; stage: string };
+type LeadRow = { id: string; agent_key: string; grand_total: number | null; amt_paid: number | null; stage: string };
 type StaffRow = { agent_key: string; name: string };
 
 function useOverviewScope() {
@@ -34,6 +34,7 @@ function useOverviewScope() {
 }
 
 function collectLeads(leads: LeadRow[]) {
+  const fullyPaidCandidates: { id: string; total: number; recordedPaid: number }[] = [];
   let pipelineValue = 0, collected = 0, outstanding = 0, fullyPaidCount = 0;
   const stages = new Map<string, number>();
   const byAgent = new Map<string, { key: string; leadCount: number; value: number }>();
@@ -43,7 +44,10 @@ function collectLeads(leads: LeadRow[]) {
     pipelineValue += value;
     collected += paid;
     outstanding += Math.max(value - paid, 0);
-    if (matchesPipelineBalance("fully-paid", value, paid)) fullyPaidCount += 1;
+    if (matchesPipelineBalance("fully-paid", value, paid)) {
+      fullyPaidCount += 1;
+      fullyPaidCandidates.push({ id: lead.id, total: value, recordedPaid: paid });
+    }
     stages.set(lead.stage, (stages.get(lead.stage) ?? 0) + 1);
     const current = byAgent.get(lead.agent_key);
     if (current) {
@@ -59,6 +63,7 @@ function collectLeads(leads: LeadRow[]) {
     collected,
     outstanding,
     fullyPaidCount,
+    fullyPaidCandidates: fullyPaidCandidates.sort((a, b) => String(a.id).localeCompare(String(b.id))),
     stageFunnel: STAGES.map((stage) => ({ stage, count: stages.get(stage) ?? 0 })),
     byAgent: [...byAgent.values()].sort((a, b) => b.value - a.value),
   };
@@ -81,7 +86,7 @@ export function useOverviewLeads() {
     queryKey: ["homeOverview", staffKey, isManager, "leads"],
     enabled: Boolean(staffKey),
     queryFn: async () => {
-      const query = requireSupabase().from("leads").select("agent_key,grand_total,amt_paid,stage", { count: "exact" }).is("deleted_at", null);
+      const query = requireSupabase().from("leads").select("id,agent_key,grand_total,amt_paid,stage", { count: "exact" }).is("deleted_at", null);
       return collectLeads(completeHomeRows<LeadRow>(await (isManager ? query : query.eq("agent_key", staffKey!))));
     },
   });

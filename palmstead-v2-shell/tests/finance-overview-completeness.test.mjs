@@ -5,6 +5,7 @@ const slot = Symbol.for("palmstead.overview.fixtures");
 const dataUrl = code => ({url: "data:text/javascript," + encodeURIComponent(code), shortCircuit: true});
 const hooks = registerHooks({resolve(name, context, next) {
   if (context.parentURL?.endsWith("/use-finance-overview.ts")) {
+    if (name === "./finance-overview-spending") return next(`${name}.ts`, context);
     if (name === "@tanstack/react-query") return dataUrl("export const useQuery = options => options;");
     if (name === "@/lib/supabase.client") return dataUrl("export const requireSupabase = () => globalThis[Symbol.for('palmstead.overview.fixtures')];");
     if (name === "@/lib/palmstead/format") {
@@ -39,6 +40,7 @@ for (const [title, variation, owner] of cases) test(title, async t => {
       eq(key, value) {scoped.push([table,key,value]);return this;},
       async abortSignal(signal) {
         assert.equal(signal,controller.signal);
+        if (table === "finance_request_retirements") return {count:0,data:[],error:null};
         return {count:1,data:[fixture[table]],error:null,...((table==="payments" || title==="verified empty") ? variation : null)};
       },
     };

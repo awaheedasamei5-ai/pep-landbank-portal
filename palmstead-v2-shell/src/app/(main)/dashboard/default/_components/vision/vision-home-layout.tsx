@@ -9,9 +9,11 @@ import header from "./vision-header.module.css";
 type HomeMetric = readonly [ReactNode, ReactNode, ReactNode, ReactNode];
 type Slots = {
   motionPaused?: boolean;
-  headerActions: ReactNode;
+  headerSearch: ReactNode;
+  headerUtilities: ReactNode;
   sidebarToggle?: ReactNode;
-  headerShortcuts?: ReactNode;
+  headerCall?: ReactNode;
+  headerMonth: ReactNode;
   news?: ReactNode;
   metrics: HomeMetric;
   welcome: ReactNode;
@@ -25,29 +27,30 @@ type Slots = {
   supportingPanels?: ReactNode;
 };
 
-export function VisionHomeLayout({motionPaused,headerActions,sidebarToggle,headerShortcuts,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
+export function VisionHomeLayout({motionPaused,headerSearch,headerUtilities,sidebarToggle,headerCall,headerMonth,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
   return <main className={styles.canvas} data-vision-motion-paused={motionPaused||undefined} aria-labelledby="vision-dashboard-title">
-    <header className={header.layout} data-vision-dashboard-header>
-      <p className={header.crumb}>Pages / Dashboard</p>
+    <header className={header.layout} data-vision-dashboard-header data-with-call={!!headerCall||undefined}>
       <h1 className={header.title} id="vision-dashboard-title">Dashboard</h1>
-      <div className={header.actionSlot} data-has-opener={!!sidebarToggle||undefined}>
-        {sidebarToggle}<div className={styles.navActions}>{headerActions}</div>
-      </div>
-      <div className={header.shortcutSlot}>{headerShortcuts}</div>
+      <p className={header.crumb}>Pages / Dashboard</p>
+      {sidebarToggle&&<div className={header.openerSlot}>{sidebarToggle}</div>}
+      <div className={header.searchSlot}>{headerSearch}</div>
+      <div className={header.utilitySlot}>{headerUtilities}</div>
+      {headerCall&&<div className={header.callSlot}>{headerCall}</div>}
+      <div className={header.periodSlot}>{headerMonth}</div>
     </header>
     <div className={top.container}>
       <div className={top.deck}>
-        <div className={top.newsSlot}>{news}</div>
+        <div className={top.welcomeSlot}>{welcome}</div>
         <section className={`${styles.metrics} ${top.metrics}`} aria-label="Pipeline and payment summary">
           {metrics.map((metric,index)=><div key={index} className={styles.metric}>{metric}</div>)}
         </section>
       </div>
+      <section className={top.secondary} aria-label="Company News, customer satisfaction and pipeline">
+        <div className={top.newsSlot}>{news}</div>
+        <div className={top.satisfactionSlot}>{satisfaction}</div>
+        <div className={top.pipelineSlot}>{pipeline}</div>
+      </section>
     </div>
-    <section className={styles.spotlights} aria-label="Welcome, customer satisfaction and pipeline">
-      <div className={styles.welcome}>{welcome}</div>
-      <div className={styles.satisfaction}>{satisfaction}</div>
-      <div className={styles.pipeline}>{pipeline}</div>
-    </section>
     <section className={styles.trends} aria-label="Sales and team activity">
       <div className={styles.sales}>{sales}</div>
       <div className={styles.activity}>{activeUsers}</div>

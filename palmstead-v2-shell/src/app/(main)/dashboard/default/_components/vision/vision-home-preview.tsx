@@ -50,8 +50,10 @@ export function VisionHomePreview() {
   return <VisionHomeLayout
     motionPaused={motionPaused}
     sidebarToggle={showSidebarFallback&&<SidebarTrigger data-vision-sidebar-open="" aria-label="Open sidebar" aria-expanded={isMobile?openMobile:open} title="Open sidebar" onClick={focusOpenedSidebar}/> }
-    headerActions={<><button type="button" className={styles.navSearch} aria-label="Search" onClick={()=>window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={16} aria-hidden="true"/><span>Search</span></button><div className={styles.navUtilities}><AnnouncementsBell/><ThemeSwitcher/><div className={styles.navAccount}><AccountSwitcher/></div></div></>}
-    headerShortcuts={<div className={styles.shortcuts} data-with-call={showCall||undefined}>{showCall&&profile?.key&&<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>}<VisionMonthControl today={day} selected={reporting?requested:""} onChange={selectMonth}/></div>}
+    headerSearch={<button type="button" className={styles.navSearch} aria-label="Search" onClick={()=>window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={16} aria-hidden="true"/><span>Search</span></button>}
+    headerUtilities={<div className={styles.navUtilities}><AnnouncementsBell/><ThemeSwitcher/><div className={styles.navAccount}><AccountSwitcher/></div></div>}
+    headerCall={showCall&&profile?.key?<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>:undefined}
+    headerMonth={<VisionMonthControl today={day} selected={reporting?requested:""} onChange={selectMonth}/>}
     news={<HomeCompanyNews mode="vision" motionPaused={motionPaused}/>}
     metrics={metrics}
     welcome={<VisionWelcome name={profile?.name?.trim()||"PALMSTEAD"}/>}
