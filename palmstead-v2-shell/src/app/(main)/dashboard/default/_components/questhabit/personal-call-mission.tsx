@@ -18,8 +18,8 @@ export function PersonalCallMission({ staffKey, day }: { staffKey: string; day: 
   const label = count===null ? "Open Call Log" : `Open Call Log, ${count} ${count===1?"call":"calls"} logged today`;
   return <Link href="/dashboard/pipeline/calls" prefetch={false} aria-label={label}
     title={count===null?"Client follow-ups":`${count} staff-entered calls logged today`}
-    className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-xl border bg-card text-violet-700 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-violet-200 dark:hover:bg-violet-900/20">
-    <Phone size={17} aria-hidden="true" />
-    {count!==null&&<span aria-hidden="true" className="absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full bg-violet-700 px-1 text-[10px] leading-4 font-semibold text-white tabular-nums">{count>99?"99+":count}</span>}
+    className="inline-flex h-11 min-w-0 w-full items-center justify-between gap-2 rounded-full border border-blue-700 bg-blue-700 px-[.72rem] text-[.8rem] font-medium text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-blue-400/35 dark:bg-blue-700 dark:hover:bg-blue-600">
+    <span className="inline-flex items-center gap-2"><Phone size={15} aria-hidden="true" />Call</span>
+    <span aria-hidden="true" className="min-w-6 rounded-full bg-white/20 px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums">{count===null?"—":count>99?"99+":count}</span>
   </Link>;
 }

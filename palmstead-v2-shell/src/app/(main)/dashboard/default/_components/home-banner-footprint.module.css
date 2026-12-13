@@ -59,3 +59,6 @@
 .selection p { margin:0; font-size:.72rem; color:var(--muted-foreground); }
 
 .mapNoPins { position:absolute; z-index:450; inset:auto 4.6rem 1.7rem .6rem; margin:0; padding:.4rem .55rem; background:var(--card); border:1px solid var(--border); border-radius:.38rem; font-size:.74rem; }
+
+.metricAction { display:inline-flex; min-block-size:44px; align-items:center; gap:.35rem; padding-inline:.18rem; cursor:pointer; color:var(--primary); }
+.metricAction:hover { text-decoration:underline; text-underline-offset:.2em; }

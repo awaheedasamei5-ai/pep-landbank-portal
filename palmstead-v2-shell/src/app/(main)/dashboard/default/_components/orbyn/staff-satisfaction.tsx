@@ -37,7 +37,7 @@ export function StaffSatisfaction({ staffKey }: { staffKey: string }) {
   const view = meter.isSuccess && !meter.isPaused ? meter.data : null;
   if (!staffSatisfactionEnabled || view?.status === "off") return null;
   const reported=view?.status==="published"?view:undefined;
-  const art=reported?artwork[reported.category]:"mixed"; // Fluent Neutral face; no rating is implied without a selected band.
+  const art=reported?artwork[reported.category]:"no-score"; // Fluent Face without mouth; no rating is implied without a selected band.
   const state=reported?categories[reported.category]:
     view?.status==="setup"?"Reporting not enabled":
     view?.status==="collecting"?"No score yet":

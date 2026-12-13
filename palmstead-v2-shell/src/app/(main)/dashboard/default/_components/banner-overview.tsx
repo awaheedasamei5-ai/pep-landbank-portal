@@ -68,9 +68,8 @@ export function BannerOverview() {
     { title: "Need attention", value: all.filter((b) => matchesFilter(b, "attention")).length },
   ];
 
-  function toggleView(next: "map" | "register") {
-    setView((current) => (current === next ? null : next));
-    if (next !== "map" || view === "map" || mapModule.status !== "idle") return;
+  function loadMap() {
+    if (mapModule.status === "loading" || mapModule.status === "ready") return;
     // Neither Home’s summary nor the register needs the interactive map bundle.
     setMapModule({ status: "loading" });
     void import("./home-banner-mini-map").then(({ HomeBannerMiniMap }) => {
@@ -78,9 +77,22 @@ export function BannerOverview() {
     }).catch(() => setMapModule({ status: "failed" }));
   }
 
+  function toggleView(next: "map" | "register") {
+    setView((current) => current === next ? null : next);
+    if (next === "map" && view !== "map") loadMap();
+  }
+
+  function openFilteredMap(next: Filter) {
+    setSearch("");
+    setArea("");
+    selectCondition(next);
+    setView("map");
+    loadMap();
+  }
+
   return (
     <section aria-labelledby="home-banner-title" className={footprint.section} aria-busy={banners.isLoading}>
-      <Card className="min-w-0 gap-2">
+      <Card className="min-h-48 min-w-0 gap-2">
         <header className={footprint.header}>
           <div className={footprint.heading}>
             <span className={footprint.headingIcon}><MapPinned size={17} aria-hidden="true" /></span>
@@ -91,9 +103,13 @@ export function BannerOverview() {
         <CardContent className={footprint.content}>
           <div className={footprint.overview}>
             <dl className={footprint.figures} aria-label="Banner coverage at a glance">
-              {summary.map(({ title, value }) => (
-                <div key={title}><dt>{title}</dt><dd>{banners.isLoading ? "…" : hasVerifiedView ? value : "—"}</dd></div>
-              ))}
+              {summary.map(({ title, value }) => {
+                const preset = title === "Need attention" ? "attention" : (title === "Mapped" || title === "Areas") ? "all" : null;
+                return <div key={title}><dt>{title}</dt><dd>{preset && savedLocations > 0 && hasVerifiedView
+                  ? <button className={footprint.metricAction} type="button" aria-label={`${title}: ${value}, show on map`} aria-controls="home-banner-details"
+                      onClick={() => openFilteredMap(preset)}>{value}<ArrowUpRight size={13} aria-hidden="true"/></button>
+                  : banners.isLoading ? "…" : hasVerifiedView ? value : "—"}</dd></div>;
+              })}
             </dl>
             {hasVerifiedView && all.length > 0 && <div className={footprint.actions}>
               <Button type="button" variant={view === "map" ? "secondary" : "outline"} size="sm"
@@ -139,6 +155,7 @@ export function BannerOverview() {
                   </label>
                 </div>
 
+                {view === "map" && filter === "attention" && <p className={footprint.state}>Showing mapped banners needing attention. Use Browse banners to include records without pins.</p>}
                 {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} /> : (
                   <div className={footprint.mapFrame}>
                     <p role="status" className={footprint.state}>

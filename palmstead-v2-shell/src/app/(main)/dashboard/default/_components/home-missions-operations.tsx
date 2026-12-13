@@ -71,7 +71,7 @@ export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:
     retry:false,
     queryFn:async ({signal})=>{
       const rows=requireSupabase().from("op_todos");
-      const selection=questHabit?rows.select("id,status,assigned_to,item_date,title",{count:"exact"}):
+      const selection=questHabit?rows.select("id,status,assigned_to,item_date,title,start_time,end_time",{count:"exact"}):
         rows.select("id,status,assigned_to,item_date",{count:"exact"});
       const {error,data,count}=await selection.eq("assigned_to",staffKey).eq("item_date",day)
         .in("status",["open","done"]).order("id").range(0,MAX_DAY_TASKS-1).abortSignal(signal);
@@ -82,7 +82,9 @@ export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:
         id:row.id,
         title:"title" in row&&typeof row.title==="string"&&row.title.trim()?row.title.trim():"Untitled task",
         status:row.status==="done"?"done":"open",
-      })).sort((a,b)=>Number(a.status==="done")-Number(b.status==="done")).slice(0,3):[];
+        start:"start_time" in row&&typeof row.start_time==="string"?row.start_time.slice(0,5):null,
+        end:"end_time" in row&&typeof row.end_time==="string"?row.end_time.slice(0,5):null,
+      })).sort((a,b)=>(a.start??"99:99").localeCompare(b.start??"99:99")||a.id.localeCompare(b.id)):[];
       return {total:data.length,done:data.filter(row=>row.status==="done").length,tasks};
     }
   });
@@ -99,7 +101,7 @@ export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:
     {id:"plan",name:"Today’s schedule",description:view.total?view.total+" scheduled today":"No tasks scheduled for today",achievedAt:view.total?day:null,trigger:"metric"},
     {id:"complete",name:"Task status",description:view.done+" of "+view.total+" marked done",achievedAt:view.total>0&&view.total===view.done?day:null,trigger:"metric"},
   ]:[];
-  if(questHabit) return <QuestHabitMissions day={day} view={view} unavailable={q.isError||q.isPaused}
+  if(questHabit) return <QuestHabitMissions key={`${staffKey}:${day}`} day={day} view={view} unavailable={q.isError||q.isPaused}
     upcoming={upcoming.isSuccess&&!upcoming.isPaused?upcoming.data:undefined} upcomingError={upcoming.isError||upcoming.isPaused}
     retry={()=>void q.refetch()} retryUpcoming={()=>void upcoming.refetch()}
     deadline={deadline.isSuccess&&!deadline.isPaused?deadline.data:undefined}

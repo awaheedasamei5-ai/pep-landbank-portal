@@ -130,7 +130,7 @@ const tasks = [1,2,3,4].map((n,i)=>({
         const calls=page.getByRole("link",{name:/Open Call Log/});
         await expect(calls).toHaveCount(1);
         const callBox=await calls.boundingBox();
-        assert.ok(callBox && callBox.width<=45 && callBox.height>=43);
+        assert.ok(callBox && callBox.width>=80 && callBox.height>=43);
         await expect(page.getByRole("heading",{name:"Client follow-ups"})).toHaveCount(0);
         if(denied) {await expect(missions).toHaveCount(0);continue;}
         await expect(missions.getByRole("region",{name:"Today’s focus"})).toBeVisible();
@@ -165,7 +165,7 @@ const tasks = [1,2,3,4].map((n,i)=>({
         await expect(page.getByText(/Tracks submitted plans/)).toBeVisible();
         await page.keyboard.press("Escape");
         if(i===0||i===3)await missions.screenshot({path:`/tmp/palm-compact-operations-${i===0?"mobile":"desktop"}.png`});
-        const suffix=i===0?"mixed-motion.webp":i===3?"positive-still.webp":"mixed-motion.webp";
+        const suffix=i===0?"no-score-motion.webp":i===3?"positive-still.webp":"no-score-motion.webp";
         await meter.scrollIntoViewIfNeeded();
         const arc=meter.locator("[data-satisfaction-dial]");
         await expect(arc.locator(".recharts-pie-sector")).toHaveCount(3);

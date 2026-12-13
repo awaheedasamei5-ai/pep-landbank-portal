@@ -25,3 +25,19 @@ export async function readHomeUpcomingVisitCount(client: SupabaseClient, scope: 
   }
   return count;
 }
+
+export function homeUpcomingVisitRowsKey(scope: VisitCountScope, demoMode: boolean) {
+  return ["weekSiteVisits", "home-upcoming-rows", scope.agentKey, scope.allVisible, scope.start, scope.until, demoMode] as const;
+}
+
+export async function readHomeUpcomingVisitRows(client: SupabaseClient, scope: VisitCountScope, signal: AbortSignal) {
+  if (!scope.agentKey || typeof scope.allVisible !== "boolean") throw new Error("Site visit scope is not available.");
+  let query = client.from("site_visits").select("id,name,site,visit_date,visit_time")
+    .is("deleted_at", null).is("attended", null).gte("visit_date", scope.start).lte("visit_date", scope.until)
+    .or("status.is.null,status.not.ilike.cancelled");
+  if (!scope.allVisible) query = query.eq("agent_key", scope.agentKey);
+  const { data, error } = await query.order("visit_date").order("visit_time").order("id").limit(7).abortSignal(signal);
+  if (error || !Array.isArray(data) || data.length > 7) throw new Error("Upcoming bookings could not be verified.");
+  return data.map((row) => ({ id: String(row.id), name: String(row.name ?? "Client not named"),
+    site: String(row.site ?? ""), date: String(row.visit_date), time: typeof row.visit_time === "string" ? row.visit_time.slice(0,5) : "" }));
+}

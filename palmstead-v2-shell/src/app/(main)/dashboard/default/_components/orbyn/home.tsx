@@ -34,7 +34,7 @@ const shortNumber = new Intl.NumberFormat("en-GH",{notation:"compact",maximumFra
 const dayFormat = new Intl.DateTimeFormat("en-GH",{month:"short",day:"numeric",timeZone:"Africa/Accra"});
 const monthFormat = new Intl.DateTimeFormat("en-GH",{month:"short",timeZone:"Africa/Accra"});
 const rangeFormat = new Intl.DateTimeFormat("en-GH",{day:"numeric",month:"short",year:"numeric",timeZone:"Africa/Accra"});
-const stages: Record<string,string> = {"1":"New","2A":"Site visit","2B":"Reserved","3":"Documents","4":"Closed",Lost:"Lost"};
+const stages: Record<string,string> = {"1":"New","2A":"Site visit stage","2B":"Reserved","3":"Documents","4":"Closed",Lost:"Lost"};
 const chartColors = [1,2,3,4,5,6,7,8].map(i=>`var(--chart-${i})`);
 function date(value:string) {return new Date(value+"T00:00:00Z");}
 function label(value:string) {
@@ -144,7 +144,7 @@ export function OrbynHome() {
     </header>
     <div className="space-y-6">
       <PageHeader title={`Welcome back, ${first} 👋`} description="Your pipeline, approved collections and upcoming work.">
-        <div className="ml-auto flex flex-col items-end gap-1.5 [&_[data-slot=button]]:h-9">
+        <div className="ml-auto grid min-w-0 max-w-full justify-items-stretch gap-1.5">
           <ReferencePeriodPicker/>
           {canOpenCalls&&profile?.key&&<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>}
         </div>
@@ -156,11 +156,11 @@ export function OrbynHome() {
         <RevenuePanel/>
         <PipelinePanel manager={manager}/>
       </div>
-      <section aria-label="Schedule and site visits" className="grid gap-4 sm:grid-cols-2">
-        <WorkspaceHome missionsInHeader={!!missionStaff}/>
-        {!missionStaff&&satisfaction}
+      {!missionStaff && <div className="grid items-start gap-4 sm:grid-cols-2"><WorkspaceHome missionsInHeader placement="schedule"/>{satisfaction}</div>}
+      <section aria-label="Field operations" className="grid items-start gap-4 sm:grid-cols-2">
+        <WorkspaceHome missionsInHeader placement="visits"/>
+        {profile?.key && profile.active===true && <BannerOverview/>}
       </section>
-      {profile?.key && profile.active===true && <BannerOverview/>}
     </div>
   </main>;
 }

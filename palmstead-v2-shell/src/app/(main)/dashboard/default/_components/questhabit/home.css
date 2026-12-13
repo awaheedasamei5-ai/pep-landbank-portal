@@ -496,3 +496,13 @@
   font-size: .715rem;
   line-height: 1.1;
 }
+
+/* Ruled notebook for real My Schedule rows; it expands within the Home grid. */
+.qh-notebook { border-radius:.65rem; border:1px solid var(--border); background:var(--card); }
+.qh-notebook ul { list-style:none; margin:0; padding:0; }
+.qh-notebook li { border-bottom:1px solid var(--border); }
+.qh-notebook li:last-child { border-bottom:0; }
+.qh-notebook-line { min-height:44px; display:flex; gap:.55rem; align-items:center; padding:.35rem .55rem; font-size:.78rem; position:relative; }
+.qh-notebook-line::before { content:""; position:absolute; inset-block:0; inset-inline-start:1.85rem; border-inline-start:1px solid color-mix(in srgb,var(--destructive) 22%,transparent); pointer-events:none; }
+.qh-notebook-line:hover { background:color-mix(in srgb,var(--muted) 65%,transparent); }
+.qh-notebook-line:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
