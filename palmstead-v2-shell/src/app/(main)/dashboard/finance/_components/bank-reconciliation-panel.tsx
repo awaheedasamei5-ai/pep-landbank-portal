@@ -27,8 +27,7 @@ type BankLine = {
 };
 type StatementStatus = { statement_id: string; total_rows: number; unresolved_rows: number };
 type MatchCandidate = { id: string; posted_at: string; evidence_reference: string };
-type MatchEvent = { id: string; statement_line_id: string; vault_line_id: string;
-  action: "matched" | "unmatched"; reason: string | null; acted_by: string; acted_at: string };
+type BatchCandidate = MatchCandidate & { amount: number };
 function cents(value: string | number) { return Math.round(Number(value) * 100); }
 function money(value: number) {
   return new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(value);
@@ -48,6 +47,8 @@ export function BankReconciliationPanel() {
   const [error, setError] = useState("");
   const [candidate, setCandidate] = useState<Record<string, string>>({});
   const [activeLineId, setActiveLineId] = useState("");
+  const [batchLineId, setBatchLineId] = useState("");
+  const [batchSelected, setBatchSelected] = useState<string[]>([]);
   const [reviewLineId, setReviewLineId] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [closeReason, setCloseReason] = useState("");
@@ -121,31 +122,21 @@ export function BankReconciliationPanel() {
       return (result.data ?? []) as MatchCandidate[];
     },
   });
-  const lines = statementLines.data ?? [];
-  const reviewLine = lines.find((line) => line.id === reviewLineId);
-  const review = useQuery({
-    queryKey: ["finance-bank-match-review", reviewLineId],
-    enabled: access.data?.allowed === true && Boolean(reviewLine),
+  const batchCandidates = useQuery({
+    queryKey: ["finance-bank-batch-candidates", batchLineId],
+    enabled: access.data?.allowed === true && Boolean(batchLineId),
     queryFn: async () => {
-      const sb = requireSupabase();
-      const events = await sb.from("finance_bank_match_events")
-        .select("id,statement_line_id,vault_line_id,action,reason,acted_by,acted_at")
-        .eq("statement_line_id", reviewLineId).order("acted_at", { ascending: false }).limit(100);
-      if (events.error) throw events.error;
-      const history = (events.data ?? []) as MatchEvent[];
-      const actors = [...new Set(history.map((event) => event.acted_by))];
-      const names = actors.length ? await sb.from("profiles").select("id,name").in("id", actors) : null;
-      if (names?.error) throw names.error;
-      const bookId = reviewLine?.matched_vault_line_id;
-      const book = bookId ? await sb.from("finance_vault_lines").select("journal_id").eq("id", bookId).single() : null;
-      if (book?.error) throw book.error;
-      const journal = book?.data?.journal_id ? await sb.from("finance_vault_journals")
-        .select("evidence_reference,posted_at,reversal_of").eq("id", book.data.journal_id).single() : null;
-      if (journal?.error) throw journal.error;
-      return { history, names: Object.fromEntries((names?.data ?? []).map((person) => [person.id, person.name])),
-        book: journal?.data ?? null };
+      const result = await requireSupabase().rpc("finance_bank_batch_candidates", {
+        p_statement_line_id: batchLineId,
+      });
+      if (result.error) throw result.error;
+      return (result.data ?? []) as BatchCandidate[];
     },
   });
+  const lines = statementLines.data ?? [];
+  const reviewLine = lines.find((line) => line.id === reviewLineId);
+  const reviewReportLine = report.data?.lines.find((line) => line.id === reviewLineId);
+  const reviewEvents = report.data?.match_events.filter((event) => event.row_number === reviewLine?.row_number) ?? [];
   const unresolved = register.data?.status.find((item) => item.statement_id === statementId)?.unresolved_rows ?? 0;
   const isClosed = report.data?.closed === true;
   const metrics = report.data?.metrics;
@@ -223,13 +214,33 @@ export function BankReconciliationPanel() {
     onSuccess: async () => { setError(""); setActiveLineId(""); await Promise.all([
       qc.invalidateQueries({ queryKey: ["finance-bank-register"] }),
       qc.invalidateQueries({ queryKey: ["finance-bank-lines"] }),
-      qc.invalidateQueries({ queryKey: ["finance-bank-match-review"] }),
       qc.invalidateQueries({ queryKey: ["finance-bank-report"] })]); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "The match failed."),
   });
+  const matchBatch = useMutation({
+    mutationFn: async (lineId: string) => {
+      if (batchSelected.length < 2) throw new Error("Choose at least two recorded movements.");
+      const result = await requireSupabase().rpc("finance_match_bank_statement_batch", {
+        p_statement_line_id: lineId, p_vault_line_ids: batchSelected,
+      });
+      if (result.error) throw result.error;
+    },
+    onSuccess: async () => {
+      setError(""); setBatchLineId(""); setBatchSelected([]);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["finance-bank-register"] }),
+        qc.invalidateQueries({ queryKey: ["finance-bank-lines"] }),
+        qc.invalidateQueries({ queryKey: ["finance-bank-candidates"] }),
+        qc.invalidateQueries({ queryKey: ["finance-bank-batch-candidates"] }),
+        qc.invalidateQueries({ queryKey: ["finance-bank-report"] }),
+      ]);
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : "The grouped match failed."),
+  });
   const unmatch = useMutation({
     mutationFn: async () => {
-      if (!access.data?.canCorrect || !reviewLine?.matched_vault_line_id)
+      if (!access.data?.canCorrect || !reviewLine
+        || (!reviewReportLine?.book_line_id && !reviewReportLine?.book_lines?.length))
         throw new Error("Management or Finance Head must approve this correction.");
       const result = await requireSupabase().rpc("finance_unmatch_bank_statement_line", {
         p_statement_line_id: reviewLine.id, p_reason: correctionReason.trim(),
@@ -239,8 +250,8 @@ export function BankReconciliationPanel() {
     onSuccess: async () => { setError(""); setCorrectionReason(""); await Promise.all([
       qc.invalidateQueries({ queryKey: ["finance-bank-register"] }),
       qc.invalidateQueries({ queryKey: ["finance-bank-lines"] }),
-      qc.invalidateQueries({ queryKey: ["finance-bank-match-review"] }),
       qc.invalidateQueries({ queryKey: ["finance-bank-candidates"] }),
+      qc.invalidateQueries({ queryKey: ["finance-bank-batch-candidates"] }),
       qc.invalidateQueries({ queryKey: ["finance-bank-report"] })]); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "Could not correct this match."),
   });
@@ -322,14 +333,14 @@ export function BankReconciliationPanel() {
         <CardContent className="space-y-2">
           <Label htmlFor="statement-filter-vault">Bank vault</Label>
           <select id="statement-filter-vault" value={filterVaultId} onChange={(event) => {
-            setFilterVaultId(event.target.value); setRegisterPage(0); setStatementId(""); setReviewLineId("");
+            setFilterVaultId(event.target.value); setRegisterPage(0); setStatementId(""); setReviewLineId(""); setActiveLineId(""); setBatchLineId(""); setBatchSelected([]);
           }} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
             <option value="">All bank vaults</option>
             {register.data?.vaults.map((vault) => <option key={vault.id} value={vault.id}>{vault.name} · {vault.code}</option>)}
           </select>
           {register.data?.statements.map((item) => {
           const count = register.data?.status.find((status) => status.statement_id === item.id)?.unresolved_rows ?? 0;
-          return <button key={item.id} type="button" onClick={() => { setStatementId(item.id); setActiveLineId(""); setReviewLineId(""); setCorrectionReason(""); setCloseReason(""); }} className={`w-full rounded-md border p-3 text-left text-sm hover:bg-muted ${statementId === item.id ? "border-primary" : ""}`}>
+          return <button key={item.id} type="button" onClick={() => { setStatementId(item.id); setActiveLineId(""); setBatchLineId(""); setBatchSelected([]); setReviewLineId(""); setCorrectionReason(""); setCloseReason(""); }} className={`w-full rounded-md border p-3 text-left text-sm hover:bg-muted ${statementId === item.id ? "border-primary" : ""}`}>
             <span className="font-medium">{register.data?.vaults.find((vault) => vault.id === item.vault_id)?.name ?? "Bank vault"}</span>
             <span className="block text-muted-foreground">{item.period_start} to {item.period_end} · {count} unresolved · {money(Number(item.closing_balance))} closing</span>
             <span className="block truncate text-xs text-muted-foreground">{item.source_name}</span>
@@ -338,8 +349,8 @@ export function BankReconciliationPanel() {
           {!register.isFetching && !register.data?.statements.length && <p className="text-sm text-muted-foreground">No bank statements in this selection.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
             <span>{register.data?.count ? `${registerPage * 20 + 1}–${Math.min((registerPage + 1) * 20, register.data.count)} of ${register.data.count}` : "0 statements"}</span>
-            <div className="flex gap-2"><Button size="sm" variant="outline" disabled={registerPage === 0 || register.isFetching} onClick={() => { setRegisterPage((page) => page - 1); setStatementId(""); }}>Previous</Button>
-              <Button size="sm" variant="outline" disabled={register.isFetching || (registerPage + 1) * 20 >= (register.data?.count ?? 0)} onClick={() => { setRegisterPage((page) => page + 1); setStatementId(""); }}>Next</Button></div>
+            <div className="flex gap-2"><Button size="sm" variant="outline" disabled={registerPage === 0 || register.isFetching} onClick={() => { setRegisterPage((page) => page - 1); setStatementId(""); setActiveLineId(""); setBatchLineId(""); setBatchSelected([]); setReviewLineId(""); }}>Previous</Button>
+              <Button size="sm" variant="outline" disabled={register.isFetching || (registerPage + 1) * 20 >= (register.data?.count ?? 0)} onClick={() => { setRegisterPage((page) => page + 1); setStatementId(""); setActiveLineId(""); setBatchLineId(""); setBatchSelected([]); setReviewLineId(""); }}>Next</Button></div>
           </div>
         </CardContent></Card>
       <Card><CardHeader><CardTitle className="text-base">Import CSV statement</CardTitle><CardDescription>Date,Description,Reference,Amount. Use negative amounts for withdrawals and two decimal places. The source CSV is kept in private storage for later review.</CardDescription></CardHeader>
@@ -400,37 +411,77 @@ export function BankReconciliationPanel() {
       <CardDescription>Statement closing {money(Number(selected.closing_balance))}. Matching requires the same bank vault and signed amount within 31 days of the recorded movement.</CardDescription></CardHeader>
       {selected.source_object_path ? <div className="px-6 pb-3"><Button size="sm" variant="outline" disabled={downloadingSource} onClick={() => downloadSource(selected)}>Download source CSV</Button></div> : <p className="px-6 pb-3 text-xs text-muted-foreground">This earlier import has no archived source file. Retrieve it from the bank before sign-off.</p>}
       <CardContent className="space-y-2">{statementLines.isLoading && <p className="text-sm text-muted-foreground">Loading statement rows…</p>}{lines.map((line) => {
+        const linked = report.data?.lines.find((item) => item.id === line.id);
+        const grouped = linked?.book_lines ?? [];
+        const alreadyMatched = Boolean(line.matched_vault_line_id || grouped.length);
+        const selectedCents = batchSelected.reduce((sum, id) => sum + cents(batchCandidates.data?.find((book) => book.id === id)?.amount ?? 0), 0);
         return <div key={line.id} className="grid gap-2 rounded-md border p-3 text-sm md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0"><p className="font-medium">{line.transaction_date} · {money(Number(line.amount))}</p><p className="break-words text-muted-foreground">{line.description} {line.reference && `· ${line.reference}`}</p></div>
-          <div className="flex flex-wrap items-center gap-2">{line.matched_vault_line_id ? <span className="text-xs text-emerald-700 dark:text-emerald-400">Matched</span> : access.data?.canMatch && report.isSuccess && !isClosed ? <div className="flex min-w-0 flex-wrap gap-2">{activeLineId !== line.id ? <Button size="sm" variant="outline" onClick={() => setActiveLineId(line.id)}>Find matches</Button> : <><select aria-label={`Book movement for statement row ${line.row_number}`} value={candidate[line.id] ?? ""} onChange={(event) => setCandidate((current) => ({ ...current, [line.id]: event.target.value }))} className="h-9 max-w-full rounded-md border bg-background px-2 text-xs"><option value="">{candidates.isLoading ? "Finding movements…" : "Choose recorded movement"}</option>{candidates.data?.map((book) => <option key={book.id} value={book.id}>{book.posted_at.slice(0, 10)} · {book.evidence_reference}</option>)}</select><Button size="sm" disabled={!candidate[line.id] || match.isPending} onClick={() => match.mutate(line.id)}>Match</Button>{candidates.isError && <span role="alert" className="text-xs text-destructive">{candidates.error.message}</span>}</>}</div> : <span className="text-xs text-muted-foreground">Unresolved</span>}
-            <Button size="sm" variant="ghost" onClick={() => { setReviewLineId(line.id); setCorrectionReason(""); }}>Review history</Button></div>
+          <div className="flex flex-wrap items-center gap-2">
+            {alreadyMatched ? <span className="text-xs text-emerald-700 dark:text-emerald-400">{grouped.length ? `Grouped · ${grouped.length} movements` : "Matched"}</span>
+              : access.data?.canMatch && report.isSuccess && !isClosed ? <>
+                <Button size="sm" variant="outline" onClick={() => { setActiveLineId(line.id); setBatchLineId(""); setBatchSelected([]); }}>Find exact match</Button>
+                <Button size="sm" variant="outline" onClick={() => { setBatchLineId(line.id); setActiveLineId(""); setBatchSelected([]); }}>Match several</Button>
+              </> : <span className="text-xs text-muted-foreground">Unresolved</span>}
+            <Button size="sm" variant="ghost" onClick={() => { setReviewLineId(line.id); setCorrectionReason(""); }}>Review history</Button>
+          </div>
+          {activeLineId === line.id && !alreadyMatched && <div className="flex flex-wrap items-center gap-2 md:col-span-2">
+            <select aria-label={`Book movement for statement row ${line.row_number}`} value={candidate[line.id] ?? ""}
+              onChange={(event) => setCandidate((current) => ({ ...current, [line.id]: event.target.value }))}
+              className="h-9 max-w-full rounded-md border bg-background px-2 text-xs">
+              <option value="">{candidates.isLoading ? "Finding movements…" : "Choose recorded movement"}</option>
+              {candidates.data?.map((book) => <option key={book.id} value={book.id}>{book.posted_at.slice(0, 10)} · {book.evidence_reference}</option>)}
+            </select>
+            <Button size="sm" disabled={!candidate[line.id] || match.isPending} onClick={() => match.mutate(line.id)}>Match</Button>
+            <Button size="sm" variant="ghost" onClick={() => setActiveLineId("")}>Cancel</Button>
+            {candidates.isError && <span role="alert" className="text-xs text-destructive">{candidates.error.message}</span>}
+          </div>}
+          {batchLineId === line.id && !alreadyMatched && <div className="space-y-3 rounded-md border bg-muted/30 p-3 md:col-span-2">
+            <p className="font-medium">Choose recorded movements that add up to {money(Number(line.amount))}</p>
+            <p className="text-xs text-muted-foreground">This only links existing book entries. It does not create or change a payment.</p>
+            {batchCandidates.isLoading && <p className="text-xs text-muted-foreground">Finding eligible movements…</p>}
+            {batchCandidates.isError && <p role="alert" className="text-xs text-destructive">{batchCandidates.error.message}</p>}
+            {batchCandidates.isSuccess && !batchCandidates.data.length && <p className="text-xs text-muted-foreground">No eligible movements found for this bank and date window.</p>}
+            <div className="max-h-64 space-y-1 overflow-y-auto">{batchCandidates.data?.map((book) => <label key={book.id} className="flex cursor-pointer items-start gap-2 rounded-md border bg-background p-2">
+              <input type="checkbox" className="mt-1" checked={batchSelected.includes(book.id)}
+                disabled={!batchSelected.includes(book.id) && batchSelected.length >= 20}
+                onChange={(event) => setBatchSelected((current) => event.target.checked ? [...current, book.id] : current.filter((id) => id !== book.id))} />
+              <span className="min-w-0 break-words">{book.posted_at.slice(0, 10)} · {book.evidence_reference}<span className="block font-medium">{money(Number(book.amount))}</span></span>
+            </label>)}</div>
+            <p className="tabular-nums">Selected {money(selectedCents / 100)} · remaining {money((cents(line.amount) - selectedCents) / 100)}</p>
+            <div className="flex flex-wrap gap-2"><Button size="sm" disabled={batchSelected.length < 2 || selectedCents !== cents(line.amount) || matchBatch.isPending}
+              onClick={() => matchBatch.mutate(line.id)}>Confirm grouped match</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setBatchLineId(""); setBatchSelected([]); }}>Cancel</Button></div>
+          </div>}
         </div>;
       })}</CardContent></Card>}
     {reviewLine && <Card><CardHeader><CardTitle className="text-base">Match review · row {reviewLine.row_number}</CardTitle>
       <CardDescription>{reviewLine.transaction_date} · {money(Number(reviewLine.amount))} · {reviewLine.description}</CardDescription></CardHeader>
       <CardContent className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-2 text-sm"><p className="font-medium">Current book movement</p>
-          {review.isLoading ? <p className="text-muted-foreground">Loading match history…</p> : review.isError ? <p role="alert" className="text-destructive">{review.error.message}</p> : reviewLine.matched_vault_line_id ?
-            <p className="break-words text-muted-foreground">{review.data?.book?.evidence_reference ?? "Recorded movement"} · {review.data?.book?.posted_at?.slice(0, 10) ?? "Date unavailable"}{review.data?.book?.reversal_of ? " · Reversed; investigate" : ""}</p> :
-            <p className="text-muted-foreground">No active match.</p>}
+        <div className="space-y-2 text-sm"><p className="font-medium">Current book movement{reviewReportLine?.book_lines?.length ? "s" : ""}</p>
+          {report.isLoading ? <p className="text-muted-foreground">Loading match history…</p> : report.isError ? <p role="alert" className="text-destructive">{report.error.message}</p>
+            : reviewReportLine?.book_lines?.length ? <ol className="space-y-1">{reviewReportLine.book_lines.map((book) =>
+              <li key={book.id} className="break-words rounded-md border p-2">{book.reference} · {book.date} · {money(Number(book.amount))}{book.reversed && " · Reversed; investigate"}</li>)}</ol>
+              : reviewReportLine?.book_line_id ? <p className="break-words text-muted-foreground">{reviewReportLine.book_reference ?? "Recorded movement"} · {reviewReportLine.book_date ?? "Date unavailable"}{reviewReportLine.reversed && " · Reversed; investigate"}</p>
+                : <p className="text-muted-foreground">No active match.</p>}
           <p className="font-medium">Dated history</p>
-          {!review.isLoading && !review.data?.history.length && <p className="text-muted-foreground">No match changes recorded.</p>}
-          <ol className="space-y-2">{review.data?.history.map((event) => <li key={event.id} className="rounded-md border p-2">
+          {report.isSuccess && !reviewEvents.length && <p className="text-muted-foreground">No match changes recorded.</p>}
+          <ol className="space-y-2">{reviewEvents.map((event, index) => <li key={`${event.at}-${event.book_line_id}-${index}`} className="rounded-md border p-2">
             <span className="font-medium">{event.action === "matched" ? "Matched" : "Match corrected"}</span>
-            <span className="block text-xs text-muted-foreground">{new Date(event.acted_at).toLocaleString("en-GH")} · {review.data?.names[event.acted_by] ?? "Finance user"}</span>
+            <span className="block text-xs text-muted-foreground">{new Date(event.at).toLocaleString("en-GH")} · {event.actor} · {event.book_reference}</span>
             {event.reason && <p className="mt-1 break-words">{event.reason}</p>}
           </li>)}</ol>
-          {review.data?.history.length === 100 && <p className="text-xs text-muted-foreground">Showing the latest 100 changes. Contact Finance for the full database audit.</p>}
         </div>
-        {reviewLine.matched_vault_line_id && access.data?.canCorrect && report.isSuccess && !isClosed && <div className="space-y-2">
+        {(reviewReportLine?.book_line_id || reviewReportLine?.book_lines?.length) && access.data?.canCorrect && report.isSuccess && !isClosed && <div className="space-y-2">
           <Label htmlFor="bank-match-correction">Reason for correcting this match</Label>
           <Textarea id="bank-match-correction" maxLength={500} value={correctionReason} onChange={(event) => setCorrectionReason(event.target.value)} placeholder="Explain which evidence was wrong and how Finance will resolve it." />
-          <p className="text-xs text-muted-foreground">The book movement and original match remain in the audit record. This returns the statement row to unresolved.</p>
+          <p className="text-xs text-muted-foreground">The original match and all linked movements remain in the audit record. This returns the statement row to unresolved.</p>
           <Button variant="outline" disabled={unmatch.isPending || correctionReason.trim().length < 12} onClick={() => unmatch.mutate()}>Remove incorrect match</Button>
         </div>}
       </CardContent></Card>}
   </div>;
 }
+
 
 
 

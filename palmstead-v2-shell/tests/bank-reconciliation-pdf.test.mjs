@@ -13,6 +13,11 @@ test("bank reconciliation PDF retains a long complete register across pages", ()
     matched_by: "Finance reviewer", book_line_id: `book-${index}`,
     book_reference: `BOOK-REFERENCE-${index + 1}`, book_date: "2026-11-15", reversed: false,
   }));
+  lines[0].book_line_id = null;
+  lines[0].book_lines = [
+    { id: "group-40", date: "2026-11-15", reference: "BOOK-GROUP-40", amount: 40, reversed: false },
+    { id: "group-60", date: "2026-11-15", reference: "BOOK-GROUP-60", amount: 60, reversed: false },
+  ];
   const report = {
     statement: { id: "statement-qa", period_start: "2026-11-01", period_end: "2026-11-30",
       opening_balance: 500, closing_balance: 5000, source_name: "November bank statement.csv",
@@ -40,8 +45,11 @@ test("bank reconciliation PDF retains a long complete register across pages", ()
   const raw = bytes.toString("latin1");
   assert.match(raw, /Bank reconciliation/);
   assert.match(raw, /BANK-REFERENCE-45/);
+  assert.match(raw, /BOOK-GROUP-40/);
+  assert.match(raw, /BOOK-GROUP-60/);
   assert.match(raw, /OUTSTANDING-150/);
   assert.match(raw, /Reviewed independent statement and vault ledger/);
   assert.match(raw, /\d+ \/ \d+/, "footer must number pages");
 });
+
 
