@@ -1369,14 +1369,14 @@ export interface DataSource {
   // allocate() is manager/elias/emmanuel-only in practice, gated client-
   // side (RLS also permits an agent's own-row UPDATE, for agent_seen
   // marking in the real app -- not built here).
-  // Real 3-stage workflow (confirmed live via the actual confirm_allocation/
-  // edit_allocated_plot/revert_allocation/delete_allocation RPCs, ported
+  // Real 3-stage workflow (confirmed live via the confirmation,
+  // revert_allocation, and delete_allocation RPCs, ported
   // verbatim to staging for this pass, which never had them before): a bare
   // status update from Pending straight to Allocated (the old shape of this
   // interface) never touched the real `plots` table at all -- a genuine
   // inventory-sync gap. suggest()/flag()/resolveFlag() stay plain table
   // writes (alloc_upd RLS has no WITH CHECK restricting these columns,
-  // matching referrals.linkLead's reasoning); confirm/revert/editPlot/
+  // matching referrals.linkLead's reasoning); confirm/revert/
   // remove all go through the SECURITY DEFINER RPCs since those are the
   // only path that also syncs `plots` atomically.
   allocationRequests: {
@@ -1386,7 +1386,6 @@ export interface DataSource {
     confirm(id: string, plotNumber: string, note: string | undefined, confirmedBy: string,
       evidence: { reviewId: string | null; photoPath: string }): Promise<AllocationRequest>;
     revert(id: string): Promise<AllocationRequest>;
-    editPlot(id: string, newPlotNumber: string): Promise<AllocationRequest>;
     remove(id: string): Promise<void>;
     flag(id: string, reason: string, flaggedBy: string): Promise<AllocationRequest>;
     resolveFlag(id: string): Promise<AllocationRequest>;
@@ -4638,20 +4637,6 @@ function createLiveDataSource(): DataSource {
       },
       async revert(id) {
         const { error } = await requireClient().rpc("revert_allocation", { p_allocation_id: id });
-        if (error) throw error;
-        const { data, error: selError } = await requireClient()
-          .from("allocation_requests")
-          .select("*")
-          .eq("id", id)
-          .single();
-        if (selError) throw selError;
-        return mapAllocationRequestRow(data);
-      },
-      async editPlot(id, newPlotNumber) {
-        const { error } = await requireClient().rpc("edit_allocated_plot", {
-          p_allocation_id: id,
-          p_new_plot_number: newPlotNumber,
-        });
         if (error) throw error;
         const { data, error: selError } = await requireClient()
           .from("allocation_requests")
