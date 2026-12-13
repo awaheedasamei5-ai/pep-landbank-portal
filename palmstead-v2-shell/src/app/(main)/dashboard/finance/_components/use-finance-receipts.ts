@@ -54,6 +54,16 @@ export function useReceiptConfig() {
   return useQuery({ queryKey: ["receipt-config"], queryFn: fetchReceiptConfig });
 }
 
+export const receiptSmsLabels = new Map([
+  ["queued", "Queued"],
+  ["sending", "Sending"],
+  ["failed", "Failed"],
+  ["needs_review", "Needs review"],
+  ["accepted", "Provider accepted"],
+  ["blocked", "Blocked"],
+  ["cancelled", "Cancelled"],
+]);
+
 export function useReceiptSmsStatus(paymentId: string | null, managerKey: string | null) {
   return useQuery({
     queryKey: ["finance-receipt-sms-status", managerKey, paymentId],
@@ -87,7 +97,7 @@ export function useVoidedReceiptSmsStatus(managerKey: string | null, paymentIds:
               .from("finance_receipt_sms_outbox")
               .select("payment_id,status")
               .in("payment_id", ids.slice(offset, offset + 100))
-              .in("status", ["cancelled", "needs_review", "sending"])
+              .in("status", ["accepted", "blocked", "cancelled", "failed", "needs_review", "sending"])
               .abortSignal(signal);
             if (error) throw error;
             for (const row of data ?? []) statuses.set(row.payment_id, row.status);
