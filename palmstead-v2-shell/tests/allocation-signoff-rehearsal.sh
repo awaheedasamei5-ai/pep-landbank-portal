@@ -111,5 +111,9 @@ SQL
 wait "$replacing_photo"
 "${pg[@]}" "${target[@]}" -c "update public.allocation_requests set auth_doc_photo_path='fixture/30000000-0000-4000-8000-000000000013.jpg' where id='30000000-0000-4000-8000-000000000013'"
 
+"${pg[@]}" "${target[@]}" -c 'begin' \
+  -f "$repo/supabase/migrations/20261213225635_retire_legacy_allocation_confirmation.sql" \
+  -f "$repo/tests/allocation-legacy-confirmation.pg.sql" -c 'rollback'
+
 "${pg[@]}" "${target[@]}" -f "$repo/tests/allocation-signoff-rpc.pg.sql"
 echo 'Production routine and existing trigger replay passed. Scoped code rollback preserved synthetic business results.'
