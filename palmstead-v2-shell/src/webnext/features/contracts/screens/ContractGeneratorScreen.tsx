@@ -19,6 +19,7 @@ import { computeLeadQuotationTotals } from "../../quotation/lib/quotationLogic";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { ghs } from "../../../shared/lib/format";
+import { GroupPurchaseForm } from "../components/GroupPurchaseForm";
 import { LeadKycDialog } from "../components/LeadKycDialog";
 import { ContractClauseEditor } from "../components/ContractClauseEditor";
 import { resolveContractFields, CONTRACT_FIELD_LABELS } from "../lib/contractFieldResolver";
@@ -73,6 +74,7 @@ function walkInFromSnapshot(fields: Record<string, string>, profileKey: string):
 // ContractGeneratorScreen.
 export function ContractGeneratorScreen() {
   const canGenerate = useCanFulfilContracts();
+  const [mode, setMode] = useState<"single" | "group">("single");
 
   if (!canGenerate) {
     return (
@@ -81,7 +83,13 @@ export function ContractGeneratorScreen() {
       </div>
     );
   }
-  return <ContractGeneratorInner />;
+  return <div>
+    <div className="mb-4 flex flex-wrap gap-2" aria-label="Purchase type" role="group">
+      <Button type="button" variant={mode === "single" ? "default" : "outline"} aria-pressed={mode === "single"} onClick={() => setMode("single")}>Single purchaser</Button>
+      <Button type="button" variant={mode === "group" ? "default" : "outline"} aria-pressed={mode === "group"} onClick={() => setMode("group")}>Group purchase</Button>
+    </div>
+    {mode === "group" ? <GroupPurchaseForm /> : <ContractGeneratorInner />}
+  </div>;
 }
 
 function ContractGeneratorInner() {
@@ -598,7 +606,7 @@ function SelectedLeadPreview({
             <SelectItem value="nova-royal">Nova Royal Enclave</SelectItem>
           </SelectContent>
         </Select>
-        <p id="contract-estate-help" className="text-xs text-muted-foreground">Choose the estate on the agreed sale. A site visit or quotation proposal does not determine the contract estate.</p>
+        <p id="contract-estate-help" className="text-xs text-muted-foreground">Choose the estate on the agreed sale. A site visit or quotation proposal does not determine the contract estate. Nova Royal uses its own approved estate record.</p>
       </div>
 
       <div className="space-y-1.5">
@@ -620,7 +628,7 @@ function SelectedLeadPreview({
         {contractSite && !siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
       </div>
 
-      {!selected && canEditLegalText && (
+      {!selected && canEditLegalText && contractSite !== "nova-royal" && (
         <div className="rounded-md border p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><p className="text-sm font-medium">Legal wording for this client</p><p className="text-xs text-muted-foreground">A temporary exception is saved in this client&apos;s PDF only. The company standard stays unchanged.</p></div>

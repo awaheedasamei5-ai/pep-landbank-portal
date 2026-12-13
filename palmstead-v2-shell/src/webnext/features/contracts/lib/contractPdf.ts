@@ -3,6 +3,10 @@ import { fmtLongDate } from '../../../shared/lib/format';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { computeLeadQuotationTotals, pricingFor } from '../../quotation/lib/quotationLogic';
 import type { Config, Lead } from '../../../types/domain';
+import { novaRoyalClauses, type NovaRoyalLandRecord } from './novaRoyalLegal';
+import { drawNovaRoyalCoverBenefits } from './novaRoyalCover';
+import { loadNovaRoyalContractRecord } from './readNovaRoyalContractRecord';
+import { groupRepresentative, validateGroupPurchase, type GroupPurchase, type GroupPurchaseInput } from './contractGroupPurchase';
 
 // Faithful port of index.html's Contract of Sale document (index.html:
 // 17794-18136) -- a long, multi-page legal contract, not just a summary:
@@ -398,24 +402,6 @@ export const CONTRACT_SITES: Record<ContractSite, string> = {
   'nova-royal': 'Nova Royal Enclave',
 };
 
-function wordingForSite(config: Config, site: ContractSite): Config {
-  if (site === 'royal-palm') return config;
-  const replaceName = (text: string) => text.replace(/Royal Palm Enclave/gi, CONTRACT_SITES[site]);
-  const revised = {
-    ...config,
-    contractPreamble: replaceName(config.contractPreamble),
-    contractDefinitions: replaceName(config.contractDefinitions),
-    contractTerms: replaceName(config.contractTerms),
-  };
-  if (!/Nova Royal Enclave/i.test(revised.contractPreamble)) {
-    throw new Error('The Nova Royal Enclave legal description is missing. Review the contract wording before issuing.');
-  }
-  if (/Royal Palm/i.test(`${revised.contractPreamble}\n${revised.contractDefinitions}\n${revised.contractTerms}`)) {
-    throw new Error('Review the Nova Royal Enclave legal wording: a Royal Palm reference remains.');
-  }
-  return revised;
-}
-
 export async function prepareStandardContractPdf(lead: Lead, config: Config, acresOverride?: number, site: ContractSite = 'royal-palm'): Promise<jsPDF> {
   let cover: string | null = null;
   try {
@@ -428,10 +414,32 @@ export async function prepareStandardContractPdf(lead: Lead, config: Config, acr
   // Client-facing contracts must carry the approved company mark.
   const wordmark = config.contractWordmarkImage || (await loadImageAsDataUri('/trulander-wordmark.png'));
   const fontBase64 = await loadContractFontBase64();
-  return buildContractOfSalePdf(lead, wordingForSite(config, site), cover, wordmark, acresOverride, fontBase64);
+  const novaRecord = site === 'nova-royal' ? await loadNovaRoyalContractRecord() : undefined;
+  return buildContractOfSalePdf(lead, config, cover, wordmark, acresOverride, fontBase64, novaRecord);
 }
 
-export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri: string | null, wordmarkDataUri: string | null, acresOverride?: number, fontBase64?: string): jsPDF {
+export async function prepareGroupContractPdf(input: GroupPurchaseInput, config: Config): Promise<jsPDF> {
+  const group = validateGroupPurchase(input);
+  const person = groupRepresentative(group);
+  const lead: Lead = {
+    id: '', agent: '', name: person.name, address: person.address, contact: group.contactPhone,
+    date: '', plotType: 'Full Plot', noPlots: group.groups.length, unitPrice: group.agreedPrice / group.groups.length,
+    paymentPlan: 'Full Payment', amtPaid: 0, grandTotal: group.agreedPrice, netTotal: group.agreedPrice,
+    discount: 0, stage: '2A',
+  };
+  const [cover, wordmark, font, novaRecord] = await Promise.all([
+    loadImageAsDataUri('/contract-cover-nova.jpg'),
+    config.contractWordmarkImage || loadImageAsDataUri('/trulander-wordmark.png'),
+    loadContractFontBase64(),
+    loadNovaRoyalContractRecord(),
+  ]);
+  return buildContractOfSalePdf(lead, config, cover, wordmark, group.totalAcres, font, novaRecord, group);
+}
+
+export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri: string | null, wordmarkDataUri: string | null, acresOverride?: number, fontBase64?: string, novaRecord?: NovaRoyalLandRecord, group?: GroupPurchase): jsPDF {
+  if (group && !novaRecord) throw new Error('Group purchase currently requires the Nova Royal legal record.');
+  if (novaRecord && !coverDataUri) throw new Error('The Nova Royal contract cover is required.');
+  const legal = novaRecord ? novaRoyalClauses(novaRecord, Boolean(group)) : config;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   if (fontBase64) {
     doc.addFileToVFS('SortsMillGoudy-Regular.ttf', fontBase64);
@@ -448,7 +456,9 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   const purchaserAddress = contractAddress(lead.kyc?.address || lead.address || lead.kyc?.location || '');
   const ceo = (config.contractCeoName || 'FRANK ADU PEPRAH').toUpperCase();
   const acres = acresOverride ?? contractAcres(lead);
-  if (!Number.isFinite(acres) || acres <= 0) throw new Error('Contract land size must be greater than zero acres.');
+  if (!Number.isFinite(acres) || acres <= 0 || (novaRecord && acres > 40.21)) {
+    throw new Error(novaRecord ? 'Enter a Nova Royal contract area between zero and 40.21 acres.' : 'Contract land size must be greater than zero acres.');
+  }
   // lead.noPlots is a full-plot-equivalent count -- a signed legal
   // contract needs to read "1 x Half Plot" for one half plot, not the
   // confusing "0.5 x Half Plot" (see previewGrandTotal's own comment in
@@ -461,8 +471,10 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   if (coverDataUri) {
     try {
       doc.addImage(coverDataUri, 'JPEG', 0, 0, pageW, pageH);
+      if (novaRecord) drawNovaRoyalCoverBenefits(doc);
     } catch {
-      // A malformed cover shouldn't block the rest of the document.
+      if (novaRecord) throw new Error('The Nova Royal contract cover could not be rendered.');
+      // Royal Palm retains its existing fallback.
     }
   }
 
@@ -487,6 +499,13 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   if (purchaserAddress) {
     setContractFont(doc, 'normal');
     centeredAddress(doc, '(' + purchaserAddress + ')', 139, 2, pageW - 28);
+  }
+  if (group) {
+    setContractFont(doc, 'normal');
+    doc.setFontSize(10.5);
+    doc.text('Representing the purchasers named in the Schedule.', pageW / 2, 152, { align: 'center' });
+    setContractFont(doc, 'bold');
+    doc.text('THE PURCHASERS', pageW / 2, 163, { align: 'center' });
   }
   if (!wordmarkDataUri) throw new Error('The company logo is required on the Contract of Sale title page.');
   try {
@@ -516,46 +535,73 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += 9;
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
-  const nameLabel = 'NAME OF CLIENT: ';
-  doc.text(nameLabel, 14, y);
-  const nameValueX = 14 + doc.getTextWidth(nameLabel) + 1;
-  fitContractName(doc, purchaserName, pageW - nameValueX - 14);
-  doc.text(purchaserName, nameValueX, y);
-  doc.setFontSize(10.5);
-  y += 10;
   const k = lead.kyc || {};
-  contractField(doc, 14, y, 86, 'NATIONALITY', k.nationality || '');
-  contractField(doc, 108, y, 86, 'OCCUPATION', k.occupation || '');
-  y += 10;
-  contractField(doc, 14, y, 86, 'DATE OF BIRTH', k.dob ? fmtLongDate(k.dob) : '');
-  contractField(doc, 108, y, 86, 'PHONE', lead.contact || '');
-  y += 12;
-  doc.text('ID TYPE:', 14, y);
-  contractCheckRow(doc, 34, y, pageW, ['Voters', 'Passport', 'Ghana Card', "Driver's License"], k.idType || '');
-  y += 9;
-  contractField(doc, 14, y, pageW - 28, 'ID NO.', k.idNumber || '');
-  y += 9;
-  contractField(doc, 14, y, pageW - 28, 'ADDRESS', purchaserAddress);
-  y += 9;
-  contractField(doc, 14, y, 86, 'EMAIL', k.email || '');
-  contractField(doc, 108, y, 86, 'LOCATION', k.location || '');
-  y += 10;
+  if (group) {
+    doc.setFontSize(9);
+    doc.text('PURCHASER NAME', 14, y);
+    doc.text('GHANA CARD NUMBER', 117, y);
+    y += 8;
+    for (const entry of group.groups) {
+      for (const person of entry.members) {
+        setContractFont(doc, 'normal'); doc.setFontSize(10);
+        const lines = doc.splitTextToSize(person.name, 95) as string[];
+        doc.text(lines, 14, y, { lineHeightFactor: 1.2 });
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        doc.text(person.ghanaCard, 117, y);
+        y += Math.max(5.4, lines.length * 4.25 + 1.15);
+      }
+    }
+    if (y > pageH - 70) throw new Error('The purchaser names do not fit the registration page. Shorten the group document by separating plots into contracts.');
+    y += 8;
+    setContractFont(doc, 'bold'); doc.setFontSize(11);
+    doc.text('II. REPRESENTATIVE CONTACT', 14, y);
+    y += 8;
+    if (group.contactPhone) { contractField(doc, 14, y, pageW - 28, 'Contact phone', group.contactPhone); y += 9; }
+    if (group.contactEmail) { contractField(doc, 14, y, pageW - 28, 'Contact email', group.contactEmail); y += 9; }
+    contractField(doc, 14, y, pageW - 28, 'Representative address', purchaserAddress);
+    y += 14;
+  } else {
+    const nameLabel = 'NAME OF CLIENT: ';
+    doc.text(nameLabel, 14, y);
+    const nameValueX = 14 + doc.getTextWidth(nameLabel) + 1;
+    fitContractName(doc, purchaserName, pageW - nameValueX - 14);
+    doc.text(purchaserName, nameValueX, y);
+    doc.setFontSize(10.5);
+    y += 10;
+    contractField(doc, 14, y, 86, 'NATIONALITY', k.nationality || '');
+    contractField(doc, 108, y, 86, 'OCCUPATION', k.occupation || '');
+    y += 10;
+    contractField(doc, 14, y, 86, 'DATE OF BIRTH', k.dob ? fmtLongDate(k.dob) : '');
+    contractField(doc, 108, y, 86, 'PHONE', lead.contact || '');
+    y += 12;
+    doc.text('ID TYPE:', 14, y);
+    contractCheckRow(doc, 34, y, pageW, ['Voters', 'Passport', 'Ghana Card', "Driver's License"], k.idType || '');
+    y += 9;
+    contractField(doc, 14, y, pageW - 28, 'ID NO.', k.idNumber || '');
+    y += 9;
+    contractField(doc, 14, y, pageW - 28, 'ADDRESS', purchaserAddress);
+    y += 9;
+    contractField(doc, 14, y, 86, 'EMAIL', k.email || '');
+    contractField(doc, 108, y, 86, 'LOCATION', k.location || '');
+    y += 10;
 
-  setContractFont(doc, 'bold');
-  doc.setFontSize(11);
-  doc.text('II. CONTACT PERSON', 14, y);
-  y += 9;
-  setContractFont(doc, 'normal');
-  doc.setFontSize(10.5);
-  contractField(doc, 14, y, pageW - 28, 'NAME', k.contactName || '');
-  y += 9;
-  contractField(doc, 14, y, 86, 'PHONE', k.contactPhone || '');
-  contractField(doc, 108, y, 86, 'EMAIL', k.contactEmail || '');
-  y += 9;
-  contractField(doc, 14, y, pageW - 28, 'ADDRESS', k.contactAddress || '');
-  y += 9;
-  contractField(doc, 14, y, pageW - 28, 'RELATION TO CLIENT', k.contactRelation || '');
-  y += 11;
+    setContractFont(doc, 'bold');
+    doc.setFontSize(11);
+    doc.text('II. CONTACT PERSON', 14, y);
+    y += 9;
+    setContractFont(doc, 'normal');
+    doc.setFontSize(10.5);
+    contractField(doc, 14, y, pageW - 28, 'NAME', k.contactName || '');
+    y += 9;
+    contractField(doc, 14, y, 86, 'PHONE', k.contactPhone || '');
+    contractField(doc, 108, y, 86, 'EMAIL', k.contactEmail || '');
+    y += 9;
+    contractField(doc, 14, y, pageW - 28, 'ADDRESS', k.contactAddress || '');
+    y += 9;
+    contractField(doc, 14, y, pageW - 28, 'RELATION TO CLIENT', k.contactRelation || '');
+    y += 11;
+
+  }
 
   setContractFont(doc, 'bold');
   doc.setFontSize(11);
@@ -563,7 +609,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += 11;
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
-  contractCheckRow(doc, 14, y, pageW, ['Residential', 'Commercial'], k.landUsage || '');
+  contractCheckRow(doc, 14, y, pageW, ['Residential', 'Commercial'], group ? 'Residential' : k.landUsage || '');
   y += 11;
   contractField(doc, 14, y, pageW - 28, 'If commercial indicate exact usage', k.landUsageDetail || '');
   y += 19;
@@ -607,13 +653,13 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
   doc.text('Payment Terms: Cash', 14, y);
-  contractCheckbox(doc, 52, y, '', false);
+  contractCheckbox(doc, 52, y, '', Boolean(group));
   doc.text('Credit', 60, y);
   contractCheckbox(doc, 73, y, '', false);
-  contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', qtyOfType + ' x ' + (lead.plotType || 'Full Plot'));
+  contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', group ? String(group.groups.length) : qtyOfType + ' x ' + (lead.plotType || 'Full Plot'));
   y += 10;
   contractField(doc, 14, y, 86, 'Agreed price GHS', contractMoney(t.grand).replace('GHS ', ''));
-  contractField(doc, 108, y, 86, 'Amount paid GHS', contractMoney(lead.amtPaid).replace('GHS ', ''));
+  contractField(doc, 108, y, 86, 'Amount paid GHS', group ? '' : contractMoney(lead.amtPaid).replace('GHS ', ''));
   y += 10;
   contractField(doc, 14, y, pageW - 28, 'Amount in words', '');
   y += 10;
@@ -660,15 +706,17 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     y,
     n,
     String(lead.name || '').toUpperCase() + ' of ' + (purchaserAddress || '…………………………………………..'),
-    ' herein called "the Purchaser", which expression shall, where the context so requires, include his legal heirs, successors, successors-in-interest, executors, legal representatives, and/or assigns) of the other part.',
+    group
+      ? ', acting personally and on behalf of the other purchasers named in the Schedule, herein called the Purchasers, which expression shall where the context so requires include their legal heirs, successors, successors-in-interest, executors, legal representatives and/or assigns, of the other part.'
+      : ' herein called "the Purchaser", which expression shall, where the context so requires, include his legal heirs, successors, successors-in-interest, executors, legal representatives, and/or assigns) of the other part.',
   ));
-  ({ y, n } = contractLeadBoldPara(doc, y, n, 'The Purchaser and the Vendor shall where the context so require be referred as "the Parties" and individually as "a party"', ''));
+  ({ y, n } = contractLeadBoldPara(doc, y, n, group ? 'The Purchasers and the Vendor are together referred to as the Parties and individually as a party.' : 'The Purchaser and the Vendor shall where the context so require be referred as "the Parties" and individually as "a party"', ''));
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
   doc.setTextColor(...CONTRACT_INK);
   doc.text('WHEREAS;', 14, y);
   y += 8;
-  ({ y, n } = contractBody(doc, y, n, (config.contractPreamble || '').replace('{ACRES}', String(acres))));
+  ({ y, n } = contractBody(doc, y, n, (legal.contractPreamble || '').replace('{ACRES}', String(acres))));
   ({ y, n } = contractLeadBoldPara(doc, y, n, 'NOW THEREFORE,', ' in consideration of the foregoing and the terms set forth in this Agreement, the receipt and sufficiency of which is hereby acknowledged, and intending to be legally bound hereby, the Parties agree as follows:'));
   assertReferencePage(n, 5, 'The opening clauses');
 
@@ -679,7 +727,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   // on height math, so it can never drift.
   n++;
   y = contractNewPage(doc, n);
-  ({ y, n } = contractBody(doc, y, n, config.contractDefinitions || ''));
+  ({ y, n } = contractBody(doc, y, n, legal.contractDefinitions || ''));
   assertReferencePage(n, 6, 'Definitions');
 
   // ---- 1.3 The Transaction (dynamic, computed from this lead) ----
@@ -690,7 +738,13 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   // Number clauses after selecting the payment-plan terms. An outright
   // contract has no monthly installment or monthly due date, and must not
   // leave a numbering gap where the installment clause was removed.
-  const transactionClauses = [
+  const transactionClauses = group ? [
+    `The consideration for the ${group.groups.length} ${group.groups.length === 1 ? "plot" : "plots"} listed in the Schedule, totaling ${acres} acres, more or less, is ${contractMoney(group.agreedPrice)}.`,
+    `The Purchasers agree to pay ${contractMoney(group.agreedPrice)} as full outright payment upon execution of this Agreement.`,
+    `All payments shall be made through the designated payment platforms in the name of ${vendorName} and shall be duly receipted.`,
+    'Upon receipt of the full consideration, the Vendor shall allocate the plots listed in the Schedule to the Purchasers.',
+    'Indentures shall be released to the Purchasers after final payment unless explicitly agreed.',
+  ] : [
     'The consideration for ' + acres + ' Acres of land (more or less) is hereby agreed at ' + (t.discountTotal > 0 ? 'a discounted amount of ' : '') + contractMoney(t.grand) + '.',
     planLabel === 'Outright'
       ? 'The Purchaser agrees to pay the full consideration of ' + contractMoney(t.grand) + ' on the execution of this contract.'
@@ -711,7 +765,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   // force-breaks onto page 8; Section 3 onward force-breaks onto page 9.
   // Split on the clause markers themselves so this stays correct even
   // after Management edits clause wording.
-  const termsChunks = splitClausesBeforeMarkers(config.contractTerms || '', ['2.2 ', '3. ']);
+  const termsChunks = splitClausesBeforeMarkers(legal.contractTerms || '', ['2.2 ', '3. ']);
   ({ y, n } = contractBody(doc, y, n, termsChunks[0] || ''));
   assertReferencePage(n, 7, 'The transaction and vendor warranties');
   if (termsChunks[1]) {
@@ -733,8 +787,9 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     setContractFont(doc, 'bold');
     doc.setFontSize(11);
     doc.setTextColor(...CONTRACT_INK);
-    doc.text('{SIGNATURE PAGE TO FOLLOW}', pageW / 2, y, { align: 'center' });
+    doc.text(group ? '{SCHEDULE AND SIGNATURES TO FOLLOW}' : '{SIGNATURE PAGE TO FOLLOW}', pageW / 2, y, { align: 'center' });
   }
+  if (group) n = drawGroupSchedule(doc, n, group);
 
   // ---- Signature page ----
   n++;
@@ -747,7 +802,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   doc.setFontSize(11);
   doc.setTextColor(...CONTRACT_INK);
   const vLines: string[] = doc.splitTextToSize('SIGNED AND DELIVERED ON BEHALF OF THE VENDOR:', colW);
-  const pLines: string[] = doc.splitTextToSize('SIGNED AND DELIVERED ON BEHALF OF THE PURCHASER:', colW);
+  const pLines: string[] = doc.splitTextToSize(group ? 'SIGNED AND DELIVERED FOR THE PURCHASERS:' : 'SIGNED AND DELIVERED ON BEHALF OF THE PURCHASER:', colW);
   doc.text(vLines, vendorX, 25.5);
   doc.text(pLines, purchaserX, 25.5);
   drawContractPartyName(doc, vendorName, vendorX, 39.5, colW);
@@ -764,6 +819,11 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     doc.text(lab + ' ' + dots, vendorX, rowY);
     doc.text(lab + ' ' + dots, purchaserX, rowY);
   });
+  if (group) {
+    setContractFont(doc, 'normal'); doc.setFontSize(9);
+    doc.text('For self and the purchasers named in the Schedule.', purchaserX, 97, { maxWidth: colW });
+    doc.setFontSize(11);
+  }
   setContractFont(doc, 'bold');
   doc.text('WITNESS:', witnessX, 109.3);
   doc.text('WITNESS:', purchaserX, 109.3);
@@ -776,11 +836,57 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     doc.text(lab + ' ' + dots, purchaserX, rowY);
   });
 
-  if (doc.getNumberOfPages() !== 10) {
+  if ((!group && doc.getNumberOfPages() !== 10) || (group && (n < 11 || n > 14 || doc.getNumberOfPages() !== n))) {
     throw new Error('The contract text no longer fits the required ten-page layout. Review the contract wording before generating it.');
   }
 
   return doc;
+}
+
+function drawGroupSchedule(doc: jsPDF, page: number, group: GroupPurchase): number {
+  const w = doc.internal.pageSize.getWidth();
+  const bottom = doc.internal.pageSize.getHeight() - 32;
+  let y = 0;
+  function start() {
+    y = contractNewPage(doc, ++page);
+    setContractFont(doc, 'bold'); doc.setFontSize(13);
+    doc.text('SCHEDULE: PURCHASERS AND PLOTS', w / 2, y, { align: 'center' });
+    setContractFont(doc, 'normal'); doc.setFontSize(10);
+    doc.text(`${group.groups.length} ${group.groups.length === 1 ? "plot" : "plots"}; total area ${group.totalAcres} acres, more or less`, w / 2, y + 8, { align: 'center' });
+    y += 19;
+    doc.setFillColor(235, 240, 247); doc.rect(14, y, w - 28, 10, 'F');
+    setContractFont(doc, 'bold'); doc.setFontSize(9.5);
+    doc.text('PURCHASERS / ADDRESS', 18, y + 6);
+    doc.text('GHANA CARD NUMBER', 111, y + 6);
+    doc.text('PLOT', 171, y + 6);
+    y += 10;
+  }
+  start();
+  for (const [i, row] of group.groups.entries()) {
+    setContractFont(doc, 'normal'); doc.setFontSize(10);
+    const names = row.members.map(member => doc.splitTextToSize(member.name, 88) as string[]);
+    doc.setFontSize(9);
+    const address = doc.splitTextToSize(row.address, 88) as string[];
+    const nameHeight = names.reduce((sum, lines) => sum + 4.3 * lines.length + 1, 0);
+    const height = 10 + nameHeight + 4 * address.length;
+    if (y + height > bottom) start();
+    if (i % 2) { doc.setFillColor(248, 250, 253); doc.rect(14, y, w - 28, height, 'F'); }
+    let inner = y + 6;
+    for (const [j, lines] of names.entries()) {
+      setContractFont(doc, 'normal'); doc.setFontSize(10);
+      lines.forEach((line, k) => doc.text(line, 18, inner + k * 4.3));
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+      doc.text(row.members[j].ghanaCard, 111, inner);
+      inner += 4.3 * lines.length + 1;
+    }
+    setContractFont(doc, 'normal'); doc.setFontSize(9);
+    address.forEach((line, k) => doc.text(line, 18, inner + 3 + 4 * k));
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    doc.text(row.plot, 171, y + 6);
+    doc.setDrawColor(197, 207, 224); doc.setLineWidth(0.22); doc.line(14, y + height, w - 14, y + height);
+    y += height;
+  }
+  return page;
 }
 
 export function contractFilename(clientName: string, site: ContractSite = 'royal-palm'): string {
