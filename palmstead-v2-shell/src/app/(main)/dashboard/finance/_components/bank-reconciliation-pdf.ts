@@ -13,7 +13,8 @@ export type BankStatementReport = {
   lines: { id: string; row_number: number; date: string; description: string; reference: string;
     amount: number; matched_at: string | null; matched_by: string | null;
     book_line_id: string | null; book_reference: string | null; book_date: string | null;
-    reversed: boolean }[];
+    reversed: boolean; book_lines?: { id: string; date: string; reference: string;
+      amount: number; reversed: boolean }[] }[];
   uncleared: { id: string; date: string; reference: string; kind: string; amount: number }[];
   match_events: { row_number: number; action: string; actor: string; at: string;
     reason: string | null; book_reference: string; book_line_id: string }[];
@@ -111,7 +112,9 @@ export function buildBankReconciliationPdf(report: BankStatementReport) {
       `${line.row_number} · ${line.date}`,
       `${line.reference || "No reference"}\n${line.description}`,
       money(line.amount),
-      line.book_line_id ? `${line.book_reference ?? "Book movement"}\n${line.book_date ?? ""} · ${line.matched_by ?? "Finance user"}\n${when(line.matched_at)}${line.reversed ? "\nREVERSED — INVALID" : ""}` : "UNRESOLVED",
+      line.book_lines?.length
+        ? `${line.book_lines.map((book, index) => `${index + 1}. ${book.reference} | ${book.date} | ${money(book.amount)}${book.reversed ? " | REVERSED - INVALID" : ""}`).join("\n")}\n${line.matched_by ?? "Finance user"} | ${when(line.matched_at)}`
+        : line.book_line_id ? `${line.book_reference ?? "Book movement"}\n${line.book_date ?? ""} · ${line.matched_by ?? "Finance user"}\n${when(line.matched_at)}${line.reversed ? "\nREVERSED — INVALID" : ""}` : "UNRESOLVED",
     ]), y, { 0: { cellWidth: 27 }, 2: { cellWidth: 33 }, 3: { cellWidth: 52 } });
 
   y = heading(pdf, "Uncleared posted book movements", y);
@@ -148,4 +151,5 @@ export function downloadBankReconciliationPdf(report: BankStatementReport) {
   const pdf = buildBankReconciliationPdf(report);
   pdf.save(`Bank reconciliation ${report.vault.code.replace(/[^A-Za-z0-9_-]/g, "_")} ${report.statement.period_end}.pdf`);
 }
+
 
