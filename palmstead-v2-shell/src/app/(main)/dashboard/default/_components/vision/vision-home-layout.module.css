@@ -157,3 +157,7 @@
   .spotlights > :nth-child(3) { animation-delay:90ms; }
 }
 @keyframes vision-panel-arrival { from {opacity:.84;transform:translateY(4px);} to {opacity:1;transform:translateY(0);} }
+.navTools { display:grid; justify-items:end; gap:6px; min-width:0; }
+.shortcuts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; gap:6px; }
+.periodShortcut { display:flex; gap:6px; align-items:center; justify-content:center; white-space:nowrap; min-height:44px; border-radius:999px; border:1px solid var(--border); background:var(--vision-inset); padding:0 10px; font-size:.8rem; }
+.periodShortcut:hover { border-color:var(--vision-blue); }

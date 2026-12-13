@@ -7,6 +7,7 @@ import styles from "./vision-home-layout.module.css";
 type HomeMetric = readonly [ReactNode, ReactNode, ReactNode, ReactNode];
 type Slots = {
   headerActions: ReactNode;
+  headerShortcuts?: ReactNode;
   news?: ReactNode;
   metrics: HomeMetric;
   welcome: ReactNode;
@@ -20,11 +21,11 @@ type Slots = {
   supportingPanels?: ReactNode;
 };
 
-export function VisionHomeLayout({headerActions,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
+export function VisionHomeLayout({headerActions,headerShortcuts,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
   return <main className={styles.canvas} aria-labelledby="vision-dashboard-title">
     <header className={styles.navbar}>
       <div><p className={styles.crumb}>Pages / Dashboard</p><h1 id="vision-dashboard-title">Dashboard</h1></div>
-      <div className={styles.navActions}>{headerActions}</div>
+      <div className={styles.navTools}><div className={styles.navActions}>{headerActions}</div>{headerShortcuts}</div>
     </header>
     {news}
     <section className={styles.metrics} aria-label="Pipeline and payment summary">

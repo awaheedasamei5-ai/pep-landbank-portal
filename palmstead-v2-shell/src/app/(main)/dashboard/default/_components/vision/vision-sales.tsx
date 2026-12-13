@@ -6,6 +6,7 @@ import { ArrowUpRight } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { requireSupabase } from "@/lib/supabase.client";
 import { DeferredRevenueChart } from "../orbyn/deferred-charts";
+import { readVisionPaymentRows } from "./vision-payment-pages";
 import { homeGhanaDay, sumHomeDateScope } from "./reference-period";
 import styles from "./vision-home-layout.module.css";
 
@@ -31,13 +32,9 @@ export function VisionSales({staffKey,manager}:{staffKey:string;manager:boolean}
     m.addEventListener("change",sync);
     return ()=>m.removeEventListener("change",sync);
   },[]);
-  const read=async({from,to}:typeof current,signal:AbortSignal)=>{
-    const q=requireSupabase().from("payments").select("payment_date,amount",{count:"exact"})
-      .eq("status","approved").is("voided_at",null).gte("payment_date",from).lte("payment_date",to);
-    if(!manager)q.eq("agent_key",staffKey);
-    const {data,count,error}=await q.abortSignal(signal);
-    if(error||!Array.isArray(data)||data.length!==count)throw new Error("Monthly sales could not be verified.");
-    return sumHomeDateScope({from,to},data).trend;
+  const read=async(period:typeof current,signal:AbortSignal)=>{
+    const rows=await readVisionPaymentRows(requireSupabase(),{active:!!staffKey,role:manager?"manager":"agent",staffKey},period,signal);
+    return sumHomeDateScope(period,rows).trend;
   };
   const base=["vision-home-sales",staffKey,manager] as const;
   const trend=useQuery({queryKey:[...base,current.from,current.to],enabled:!!staffKey,retry:false,queryFn:({signal})=>read(current,signal)});
