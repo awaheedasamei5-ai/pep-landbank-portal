@@ -112,7 +112,71 @@ begin
   end if;
 end $$;
 
--- Code rollback leaves the existing trigger, all records and their counts intact.
+-- A confirmed request keeps its signed attachment and must enter the server
+-- correction workflow to change its assignment. Routine flags still work.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',true);
+do $$
+declare
+  request_id constant uuid := '30000000-0000-4000-8000-000000000007';
+begin
+  begin
+    update public.allocation_requests set auth_doc_uploaded_by='different-uploader' where id=request_id;
+    raise exception 'Confirmed provenance must be locked';
+  exception when check_violation then
+    if sqlerrm <> 'Signed evidence is locked after allocation confirmation.' then raise; end if;
+  end;
+  begin
+    update public.allocation_requests set status='Pending', plot_number=null where id=request_id;
+    raise exception 'Confirmed assignment changes must use the correction workflow';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'Use the allocation correction workflow to change a confirmed allocation.' then raise; end if;
+  end;
+  update public.allocation_requests set flag_reason='Fixture flag' where id=request_id;
+  if not found then raise exception 'Routine flags must stay available'; end if;
+end $$;
+
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+do $$
+declare
+  request_id constant uuid := '30000000-0000-4000-8000-000000000007';
+  original_path text;
+begin
+  select auth_doc_photo_path into strict original_path from public.allocation_requests where id=request_id;
+  begin
+    update public.allocation_requests set auth_doc_photo_path=null where id=request_id;
+    raise exception 'Management edits must preserve confirmed evidence';
+  exception when check_violation then
+    if sqlerrm <> 'Signed evidence is locked after allocation confirmation.' then raise; end if;
+  end;
+  if (public.edit_allocated_plot(request_id, 'P14')->>'ok')::boolean is distinct from true then
+    raise exception 'The authorized plot correction must succeed';
+  end if;
+  if not exists (select 1 from public.allocation_requests where id=request_id
+                 and plot_number='P14' and auth_doc_photo_path=original_path) then
+    raise exception 'The authorized plot correction must preserve the signed attachment';
+  end if;
+  if (public.revert_allocation(request_id)->>'ok')::boolean is distinct from true then
+    raise exception 'The authorized reversal must succeed';
+  end if;
+  if not exists (select 1 from public.allocation_requests where id=request_id
+                 and status='Pending' and auth_doc_photo_path=original_path) then
+    raise exception 'The authorized reversal must preserve the attachment and reopen the workflow';
+  end if;
+end $$;
+rollback;
+
+-- Code rollback leaves the existing triggers, all records and their counts intact.
+drop trigger allocation_preserve_confirmed_evidence on public.allocation_requests;
+drop function app_allocation_private.preserve_confirmed_allocation_evidence();
+do $$
+begin
+  if not exists (select 1 from pg_trigger where tgrelid='public.allocation_requests'::regclass
+                 and tgname='allocation_require_signoff_evidence' and tgenabled='O') then
+    raise exception 'Evidence-lock rollback must preserve the confirmation guard';
+  end if;
+end $$;
 drop trigger allocation_require_signoff_evidence on public.allocation_requests;
 drop function app_allocation_private.require_signoff_evidence();
 do $$

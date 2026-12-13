@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 repo="$(realpath "$1")"
+# The captured catalog includes the confirmation, reassignment and reversal routines.
 audit_root="$(realpath "$2")"
 native="$(realpath "$3")"
 client="$(realpath "$4")"
@@ -47,7 +48,8 @@ fingerprint() { "${pg[@]}" -d "$1" -Atqc "$fingerprint_sql"; }
 [[ "$(fingerprint postgres)" == "$(fingerprint restored_signoff)" ]]
 echo 'Restored allocation, inventory, attachment and routine fingerprint matches baseline.'
 target=(-d restored_signoff)
-"${pg[@]}" "${target[@]}" -f "$repo/supabase/migrations/20261213150620_require_allocation_signoff_evidence.sql"
+"${pg[@]}" "${target[@]}" -f "$repo/supabase/migrations/20261213150620_require_allocation_signoff_evidence.sql" \
+  -f "$repo/supabase/migrations/20261213153110_preserve_confirmed_allocation_evidence.sql"
 "${pg[@]}" "${target[@]}" <<'SQL'
 set role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',false);
