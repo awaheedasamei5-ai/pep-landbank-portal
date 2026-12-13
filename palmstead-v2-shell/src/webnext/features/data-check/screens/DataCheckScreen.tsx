@@ -33,8 +33,10 @@ export function DataCheckScreen() {
     paymentReconciliation,
     reconciliationLoading,
     reconciliationError,
+    scanError,
+    retryScan,
   } = useDataCheck();
-  const { data: aiSummary } = useDataCheckSummary(issues, totalLeads, hygieneScore, isLoading);
+  const { data: aiSummary } = useDataCheckSummary(issues, totalLeads, hygieneScore, isLoading || Boolean(scanError));
 
   const scopeLabel = profile?.role === "manager" ? "the company" : "your pipeline";
   const flaggedCount = new Set(issues.map((i) => i.leadId)).size;
@@ -48,6 +50,13 @@ export function DataCheckScreen() {
         description={`Scans every lead in ${scopeLabel} for pricing/payment inconsistencies and record hygiene — automatically, every time you open this.`}
       />
 
+      {scanError && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-destructive">Data Check could not verify the complete scan. Review results are unavailable.</p>
+          <Button type="button" variant="outline" onClick={() => void retryScan()}>Retry Data Check</Button>
+        </div>
+      )}
+      {!scanError && !isLoading && (
       <div className="mb-4 grid gap-4 sm:grid-cols-2">
         <Card>
           <CardContent className="pt-6">
@@ -67,15 +76,16 @@ export function DataCheckScreen() {
           </CardContent>
         </Card>
       </div>
+      )}
 
-      {aiSummary && (
+      {aiSummary && !scanError && !isLoading && (
         <div className="mb-4 flex items-start gap-2 rounded-md border border-dashed bg-muted/40 p-3 text-sm">
           <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
           <span className="text-muted-foreground">{aiSummary}</span>
         </div>
       )}
 
-      {profile?.role === "manager" && (
+      {profile?.active && profile.role === "manager" && (
         <PaymentReconciliation
           items={paymentReconciliation}
           loading={reconciliationLoading}
@@ -95,7 +105,9 @@ export function DataCheckScreen() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? (
+              {scanError ? (
+                <TableEmpty colSpan={4} message="Scan results unavailable." />
+              ) : isLoading ? (
                 <TableEmpty colSpan={4} message="Scanning…" />
               ) : sorted.length === 0 ? (
                 <TableEmpty

@@ -1,3 +1,4 @@
+import { approvedEntriesByLead, comparePaidBalance } from "../../payments/lib/paymentBalanceEvidence";
 import type { Config, Lead, Payment, SiteVisit, Complaint, Referral, AllocationRequest } from '../../../types/domain';
 import { computeLeadQuotationTotals } from '../../quotation/lib/quotationLogic';
 import { getComplaintAging, getReferralAging, getAllocationAging } from '../../smart-insights/lib/smartInsightsLogic';
@@ -51,6 +52,7 @@ export function runDataIntegrityCheck(
   allocationRequests: AllocationRequest[] = [],
 ): DataIssue[] {
   const issues: DataIssue[] = [];
+  const entriesByLead = approvedEntriesByLead(payments);
   const leadById = new Map(leads.map((l) => [l.id, l]));
 
   leads.forEach((l) => {
@@ -74,9 +76,11 @@ export function runDataIntegrityCheck(
       push('Overpaid', 'danger', 'Paid more than the grand total on file.');
     }
 
-    const ledgerSum = payments.filter((p) => p.leadId === l.id && (p.status ?? 'approved') === 'approved').reduce((s, p) => s + p.amount, 0);
-    if (Math.abs(l.amtPaid - ledgerSum) > 1) {
-      push('Ledger mismatch', 'danger', "Amount paid doesn't match the sum of this client's approved payment entries — a correction may not have synced correctly.");
+    const evidence = comparePaidBalance(l.amtPaid, entriesByLead.get(l.id) ?? []);
+    if (evidence?.difference !== 0) {
+      push('Ledger mismatch', 'danger', evidence
+        ? "Amount paid differs from approved payment entries. Review the linked records."
+        : "The payment amounts could not be verified. Review the linked records.");
     }
 
     if (!l.noPlots) {
