@@ -31,7 +31,7 @@ export function VisionOperations({staffKey,active,manager,name,missions}:{staffK
         <tbody>{result.rows.map(row=>{const done=row.status==="done";return <tr key={row.id}>
           <th scope="row"><span className={styles.taskIdentity}>{done?<ClipboardCheck size={15} aria-hidden="true"/>:<CalendarClock size={15} aria-hidden="true"/>}{!manager?<Link href={`/dashboard/operations?view=schedule&todo=${encodeURIComponent(row.id)}&date=${day}`}>{row.title}</Link>:row.title}</span></th><td>{row.assigned_to_name||(row.assigned_to===staffKey?name:"Name unavailable")}</td>
           <td>{row.start_time?.slice(0,5)??"—"} – {row.end_time?.slice(0,5)??"—"}</td>
-          <td><span>{done?"100%":"0%"}</span><progress aria-label={row.title+" completion"} max={100} value={done?100:0}/></td>
+          <td>{done?<><span>100%</span><progress aria-label={row.title+" completion"} max={100} value={100}/></>:<span className={styles.subtle}>Progress not reported</span>}</td>
         </tr>;})}</tbody>
       </table></div>{result.count>result.rows.length&&<small>Showing {result.rows.length} of {result.count} tasks.</small>}</>}
     {allowed&&<Link href="/dashboard/operations?view=schedule" className={styles.welcomeLink}>Open My Schedule</Link>}

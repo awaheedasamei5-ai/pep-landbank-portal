@@ -6,6 +6,8 @@ import { CalendarDays, ChevronRight, Circle, ListTodo } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import "./home.css";
+import layout from "./plan-streak.module.css";
+import { operationDaySummary } from "./operation-streak-state";
 
 export type MissionTask = { id: string; title: string; status: "open" | "done"; start?: string | null; end?: string | null };
 export type MissionDay = { total: number; done: number; tasks: MissionTask[] };
@@ -24,7 +26,7 @@ function TaskMark({ done }:{done:boolean}) {
   useEffect(()=>{
     const justCompleted=done&&!prev.current;
     prev.current=done;
-    if(!justCompleted||matchMedia("(prefers-reduced-motion: reduce)").matches||!path.current?.animate) return;
+    if(!justCompleted||matchMedia("(prefers-reduced-motion: reduce)").matches||path.current?.closest("[data-vision-motion-paused]")||!path.current?.animate) return;
     const motion=path.current.animate([{strokeDashoffset:"1"},{strokeDashoffset:"0"}],{duration:200,easing:"ease-out"});
     return ()=>motion.cancel();
   },[done]);
@@ -37,29 +39,34 @@ export function QuestHabitMissions({ day, view, unavailable, upcoming, upcomingE
   const [expanded,setExpanded]=useState(false);
   const visible=expanded?view?.tasks??[]:view?.tasks.slice(0,3)??[];
   const hiddenCount=Math.max(0,(view?.tasks.length??0)-3);
-  const pct = view?.total ? Math.round(100 * view.done / view.total) : 0;
+  const summary = operationDaySummary(view);
+  const pct = summary?.total ? summary.complete ? 100 : Math.floor(100 * summary.done / summary.total) : 0;
   return <section className="space-y-2" aria-labelledby="home-missions-title">
     <h2 id="home-missions-title" className="text-base font-semibold">Today’s Missions</h2>
     <div className={`grid auto-rows-auto gap-2.5 sm:gap-4 ${satisfaction ? "grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(11rem,13.5rem)_minmax(0,1fr)]" : "sm:grid-cols-2"}`}>
+      <div className={layout.pair} data-with-streak={Boolean(planStreak) || undefined}>
       <Card role="region" aria-label="Today’s focus" className="qh-staff-missions qh-compact-focus min-w-0 gap-2 py-0 shadow-none">
-        <CardHeader className="px-3 pt-3 sm:px-4">
-          <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+        <CardHeader className={`${layout.focusHeader} px-3 pt-3 sm:px-4`}>
+          <CardTitle className={layout.focusTitle}>
             <CalendarDays className="size-4 shrink-0 text-violet-700 dark:text-violet-200" aria-hidden="true" />
             Today’s Focus
           </CardTitle>
+          {deadlineError ? <button type="button" className={layout.cutoff} onClick={retryDeadline}>Retry cutoff</button> :
+            deadline && <span className={layout.cutoff} aria-label={`Plan deadline: ${deadline} Ghana time`}>{deadline}</span>}
         </CardHeader>
-        <CardContent className="space-y-1 px-3 pb-3 sm:px-4">
-          {view ? <p className="leading-tight">
-            <strong className="text-xl tracking-tight tabular-nums sm:text-2xl">{view.done}/{view.total}</strong>
+        <CardContent className={`${layout.focusBody} px-3 pb-3 sm:px-4`}>
+          <div className="min-w-0 space-y-1">
+          {summary ? <p className="leading-tight">
+            <strong className="text-xl tracking-tight tabular-nums">{summary.done}/{summary.total}</strong>
             <span className="ml-1 text-xs text-muted-foreground">done</span>
-          </p> : <p className="text-xs text-muted-foreground" role="status">{unavailable?"Tasks unavailable":"Checking tasks…"}</p>}
-          {view&&view.total>0&&<div className="qh-compact-progress" role="progressbar" aria-label="Today's task progress" aria-valuemin={0} aria-valuemax={view.total} aria-valuenow={view.done}><span style={{ width: pct+"%" }}/></div>}
-          {deadlineError ? <button type="button" className="qh-inline text-xs" onClick={retryDeadline}>Retry cutoff</button> :
-            deadline&&<p className="text-xs text-muted-foreground">Plan by <strong className="font-semibold text-foreground">{deadline}</strong></p>}
-          <div className="qh-compact-submit">{submitPlan}</div>
-          {planStreak}
+          </p> : <p className="text-xs text-muted-foreground" role="status">{unavailable || view ? "Tasks unavailable" : "Checking tasks…"}</p>}
+          {summary&&<div className="qh-compact-progress" role={summary.total>0?"progressbar":undefined} aria-label={summary.total>0?"Today's task progress":undefined} aria-valuemin={summary.total>0?0:undefined} aria-valuemax={summary.total||undefined} aria-valuenow={summary.total>0?summary.done:undefined}><span className={layout.focusProgress} style={{ width: pct+"%" }}/></div>}
+          </div>
+          {submitPlan && <div className={layout.focusAction}>{submitPlan}</div>}
         </CardContent>
       </Card>
+      {planStreak}
+      </div>
       {satisfaction}
       <Card role="region" aria-labelledby="home-compact-tasks-title" className={`min-w-0 gap-2 py-0 shadow-none ${satisfaction?"col-span-2 lg:col-span-1":""}`}>
         <CardHeader className="px-3 pt-3 sm:px-4">
@@ -81,7 +88,7 @@ export function QuestHabitMissions({ day, view, unavailable, upcoming, upcomingE
                     <span className="sr-only">{task.status==="done"?"Completed":"Open"}: </span>
                     <span className="min-w-0 flex-1">
                       <span className="block break-words font-medium">{task.title}</span>
-                      <span className="block text-[11px] text-muted-foreground">{task.start&&task.end?`${task.start}–${task.end}`:"Time not set"}</span>
+                      <span className="block text-[11px] text-muted-foreground">{task.start&&task.end?`${task.start.slice(0,5)}–${task.end.slice(0,5)}`:"Time not set"}</span>
                     </span>
                     <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true"/>
                   </Link></li>)}
@@ -102,3 +109,4 @@ export function QuestHabitMissions({ day, view, unavailable, upcoming, upcomingE
     </div>
   </section>;
 }
+

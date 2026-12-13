@@ -1,8 +1,16 @@
 "use client";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQuery } from "@tanstack/react-query";
-import { Flame } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Check } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { operationDaySummary, type OperationDay } from "./operation-streak-state";
+import { operationWeekKey, readOperationWeek } from "./operation-week";
+import { readStaffPlanReceiptPreview, staffPlanReceiptKey } from "./staff-plan-preview";
+import card from "./plan-streak.module.css";
+
 
 import { requireSupabase } from "@/lib/supabase.client";
 
@@ -40,9 +48,46 @@ function formatDay(day: string) {
     .format(new Date(day + "T00:00:00Z"));
 }
 
-export function ConfirmedPlanStreak({ staffKey, day }: { staffKey: string; day: string }) {
+
+function insideGhanaWorkHours(day: string) {
+  const now = new Date(), hours = now.getUTCHours(), weekday = now.getUTCDay();
+  return now.toISOString().slice(0,10) === day && hours >= 8 && hours < 17 && weekday >= 1 && weekday <= 5;
+}
+
+export function OperationStreak({ staffKey, day, today, unavailable }: { staffKey: string; day: string; today?: OperationDay; unavailable: boolean }) {
+  const [mode, setMode] = useState<"day" | "week">("day");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [insideWorkday,setInsideWorkday] = useState(()=>insideGhanaWorkHours(day));
+  const summary = operationDaySummary(today);
+  const needsEmptyDayStatus = mode === "day" && summary?.total === 0;
+  useEffect(()=>{
+    if(!needsEmptyDayStatus)return;
+    const sync=()=>setInsideWorkday(insideGhanaWorkHours(day));
+    sync();
+    const timer=window.setInterval(sync,60_000);
+    window.addEventListener("focus",sync);
+    return ()=>{window.clearInterval(timer);window.removeEventListener("focus",sync);};
+  },[day,needsEmptyDayStatus]);
+  // The existing preview tells us whether plans are required without asking for leave detail.
+  // No active badge on an empty day before hours, a closure, or when eligibility is unknown.
+  const planningDay = useQuery({
+    queryKey:staffPlanReceiptKey(staffKey,day),
+    enabled:needsEmptyDayStatus && insideWorkday,
+    staleTime:60_000,
+    retry:false,
+    queryFn:({signal})=>readStaffPlanReceiptPreview(day,signal),
+  });
+  const needsPlan = needsEmptyDayStatus && insideWorkday && planningDay.isSuccess && !planningDay.isPaused &&
+    (planningDay.data.status==="no_tasks" || planningDay.data.status==="after_cutoff");
+  const weekQuery = useQuery({
+    queryKey: operationWeekKey(staffKey,day),
+    enabled: mode === "week",
+    retry:false,
+    queryFn:({signal})=>readOperationWeek(requireSupabase(),staffKey,day,signal),
+  });
   const query = useQuery({
     queryKey: confirmedPlanStreakKey(staffKey, day),
+    enabled: mode === "week" && detailsOpen,
     staleTime: 30_000,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -52,20 +97,99 @@ export function ConfirmedPlanStreak({ staffKey, day }: { staffKey: string; day: 
     },
   });
   const view = query.isSuccess && !query.isPaused ? query.data : undefined;
+  const arcId = useId();
+  const [inView, setInView] = useState(false);
+  const region = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!region.current || typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver(([item]) => {
+      setInView(item.isIntersecting && document.visibilityState === "visible");
+    }, { threshold: 0.3 });
+    const watch = () => {
+      setInView(false);
+      observer.disconnect();
+      if (region.current && document.visibilityState === "visible") observer.observe(region.current);
+    };
+    watch();
+    document.addEventListener("visibilitychange", watch);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", watch);
+    };
+  }, []);
+  const weekly = mode === "week";
+  const week = weekQuery.isSuccess && !weekQuery.isPaused ? weekQuery.data : undefined;
+  const failure = weekly ? weekQuery.isError || weekQuery.isPaused : unavailable || (Boolean(today) && !summary);
+  const arc = weekly ? (week ? 68 * week.closedDays / 5 : 0)
+    : (summary?.total ? 68 * summary.done / summary.total : 0);
+  const complete = !failure && !weekly && Boolean(summary?.complete);
+  const message = failure ? (weekly ? "Week unavailable" : "Tasks unavailable")
+    : weekly ? (!week ? "Checking the week…" : week.closedDays >= 3 ? "Strong work this week." : week.closedDays ? "Nice progress. Keep going." : "One task at a time.")
+      : (!summary ? "Checking tasks…" : complete ? "All scheduled tasks closed" : !summary.total ? (needsPlan ? "Plan your day" : "No tasks scheduled")
+        : !summary.throughFive && summary.scheduledMinutes < 540 && summary.total <= 2
+          ? summary.total === 1 ? "Add another task" : "Plan the rest of your day"
+          : !summary.done ? "You’ve got this." : "Nice progress. Keep going.");
+  const dayTiming = summary && summary.total > 0 && !complete
+    ? summary.unfinishedTiming ? "Some times need checking" : summary.latestEnd ? `${summary.scheduledMinutes} min scheduled · Ends ${summary.latestEnd}` : undefined
+    : undefined;
+
+
   return (
-    <div className="min-w-0 border-t border-border/60 pt-1"><Popover>
-      <PopoverTrigger className="flex min-h-9 max-w-full items-center gap-1.5 rounded-sm text-xs font-medium text-amber-900 hover:underline focus-visible:outline-2 dark:text-amber-200">
-        <Flame size={14} aria-hidden="true" className="shrink-0"/><span className="min-w-0 truncate">Plan streak</span>
-        {view&&view.run>0&&<span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 font-semibold tabular-nums dark:bg-amber-950">{view.run}d</span>}
-      </PopoverTrigger>
-      <PopoverContent align="start" className="max-w-[calc(100vw-2rem)] gap-1 p-3 text-xs text-muted-foreground motion-reduce:animate-none" aria-label="Confirmed plan streak details">
-        <p className="font-semibold text-foreground">Confirmed plan streak</p>
-        {view&&view.run>0&&view.start&&view.latest?
-          <p>{view.run} workdays in latest verified run · {formatDay(view.start)} to {formatDay(view.latest)}</p>:
-          query.isError||query.isPaused?<p role="status">Couldn’t verify the streak. <button className="underline" type="button" onClick={()=>void query.refetch()}>Retry streak</button></p>:
-          <p>{view?"Submit an eligible workday plan to start.":"Checking confirmed plans…"}</p>}
-        <p>Tracks submitted plans, not completed work. Weekends, recorded holidays and approved leave are skipped.</p>
-      </PopoverContent>
-    </Popover></div>
+    <section ref={region} aria-label="Operation Streak" className={card.panel} data-visible={inView || undefined}>
+      <TooltipProvider delayDuration={250}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Switch size="sm" aria-label="Weekly view" checked={weekly}
+              className={card.periodSwitch} onCheckedChange={value=>setMode(value?"week":"day")} />
+          </TooltipTrigger>
+          <TooltipContent sideOffset={6}>{weekly?"Switch to Day":"Switch to Week"}</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+      <Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
+        <PopoverTrigger aria-label="Operation Streak details" className={card.trigger}>
+          <span className={card.ring} aria-hidden="true">
+            <svg viewBox="0 0 170 170" focusable="false">
+              <defs>
+                <linearGradient id={arcId} x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
+                  <stop offset="0%" stopColor={complete?"#3bd2a0":"#84b9ff"} />
+                  <stop offset="52%" stopColor={complete?"#15a57b":"#477dff"} />
+                  <stop offset="100%" stopColor={complete?"#087358":"#704cf4"} />
+                </linearGradient>
+              </defs>
+              <circle className={card.track} cx="85" cy="85" r="72" pathLength="100" strokeDasharray="68 100" />
+              <circle className={card.arc} cx="85" cy="85" r="72" pathLength="100" stroke={`url(#${arcId})`}
+                data-complete={complete || undefined} strokeDasharray={`${failure ? 0 : arc} 100`} strokeOpacity={arc && !failure ? 1 : 0}/>
+            </svg>
+            {complete ? <span className={card.centerCheck} data-expression="complete"><Check size={26} strokeWidth={3} /></span> :
+              <span className={card.centerFace} data-testid="streak-face" />}
+          </span>
+        </PopoverTrigger>
+        <div className={card.readout} role="status">
+          <strong>{weekly ? week && !failure ? `${week.closedDays}/5 weekdays` : "Weekly streak" :
+            summary && summary.total > 0 && !failure ? `${summary.done}/${summary.total} tasks done` : "Daily streak"}</strong>
+          <span>{weekly && week && !failure ? "With tasks closed" : message}</span>
+        </div>
+        <PopoverContent align="end" className="max-w-[calc(100vw-2rem)] gap-1 p-3 text-xs text-muted-foreground motion-reduce:animate-none" aria-label="Operation Streak details">
+          {weekly ? <>
+            <p className="font-semibold text-foreground">Week to date</p>
+            {week && <p>{[0,6].includes(new Date(day+"T00:00:00Z").getUTCDay()) ? "Week ended" : `Weekday ${week.weekdaysElapsed} of 5`}</p>}
+            {week ? <ul>{week.days.map(entry=><li key={entry.day}>{formatDay(entry.day)}: {entry.state==="ahead" ? "Upcoming" : entry.state==="closed" ? "Scheduled tasks closed" : entry.scheduled ? "Tasks still open" : "No tasks scheduled"}</li>)}</ul>
+              : failure ? <p>Couldn’t check this week. <button className="underline" type="button" onClick={()=>void weekQuery.refetch()}>Retry week</button></p> : <p>Checking this week…</p>}
+            <p>This shows current saved task statuses, not a certified streak. Days without any schedule don’t count as misses.</p>
+            {week && <p>{message}</p>}
+            <p className="font-semibold text-foreground">Confirmed plan receipts</p>
+            {view&&view.run>0&&view.start&&view.latest ?
+              <p>{view.run} workdays in latest confirmed plan run · {formatDay(view.start)} to {formatDay(view.latest)}</p> :
+              query.isError||query.isPaused ? <p>Plan history unavailable.</p> : <p>{view ? "No confirmed plans yet." : "Checking plan receipts…"}</p>}
+          </> : <>
+            <p className="font-semibold text-foreground">Today’s Operations tasks</p>
+            <p>The check appears when all scheduled tasks are marked done. Schedule times are in Ghana time, from 8:00 a.m. to 5:00 p.m.</p>
+            {dayTiming && <p>{dayTiming}</p>}
+            {summary?.unfinishedTiming && <p>Some task times are missing or outside the workday.</p>}
+          </>}
+        </PopoverContent>
+      </Popover>
+    </section>
   );
 }
+
