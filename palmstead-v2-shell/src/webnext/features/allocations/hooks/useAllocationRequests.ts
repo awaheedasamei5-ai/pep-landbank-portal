@@ -107,15 +107,17 @@ export function useConfirmAllocation() {
       note,
       clientName,
       clientContact,
+      evidence,
     }: {
       id: string;
       plotNumber: string;
       note?: string;
       clientName?: string;
       clientContact?: string;
+      evidence: { reviewId: string | null; photoPath: string };
     }) => {
       const ds = getDataSource(demoMode);
-      const result = await ds.allocationRequests.confirm(id, plotNumber, note, profile?.name ?? '');
+      const result = await ds.allocationRequests.confirm(id, plotNumber, note, profile?.name ?? '', evidence);
       if (clientContact && clientName) {
         ds.sms
           .send(
@@ -128,7 +130,7 @@ export function useConfirmAllocation() {
       }
       return result;
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
       queryClient.invalidateQueries({ queryKey: ['plots'] });
     },

@@ -34,6 +34,13 @@ select public.fixture_denied(15,'P15','P0001','already been allocated');
 
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000003',false);
 select public.fixture_denied(7,'P7','P0001','Not authorized');
+do $$
+begin
+  perform public.confirm_current_allocation_review('30000000-0000-4000-8000-000000000007','P7',null,null,null);
+  raise exception 'Confirmation must still obey the allocation row policy';
+exception when insufficient_privilege then
+  if position('no longer available for confirmation' in sqlerrm)=0 then raise; end if;
+end $$;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000004',false);
 select public.fixture_denied(7,'P7','P0001','Not authorized');
 reset role;
@@ -73,10 +80,20 @@ begin
   update public.allocation_requests set auth_doc_photo_path = replacement_photo
   where id = request_id and status = 'Awaiting Authorization';
   if not found then raise exception 'The replacement must be attached while sign-off is open'; end if;
+  begin
+    perform public.confirm_current_allocation_review(request_id,'P7',null,null,original_photo);
+    raise exception 'A reviewer must not confirm against a replaced photo';
+  exception when check_violation then
+    if position('allocation review changed' in sqlerrm)=0 then raise; end if;
+  end;
+  if (public.confirm_current_allocation_review(request_id,'P7',null,null,replacement_photo)->>'ok')::boolean
+      is distinct from true then
+    raise exception 'A matching photo without a legacy review identifier must still confirm';
+  end if;
 end $$;
-select (public.fixture_signoff(7,'P7')->>'ok')::boolean;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000005',false);
-select (public.fixture_signoff(8,'P8')->>'ok')::boolean;
+select (public.confirm_current_allocation_review(id,'P8',null,authorization_review_id,auth_doc_photo_path)->>'ok')::boolean
+from public.allocation_requests where id='30000000-0000-4000-8000-000000000008';
 reset role;
 
 do $$
@@ -90,7 +107,8 @@ begin
     raise exception 'Unexpected request, inventory, contract or audit totals';
   end if;
   if has_function_privilege('anon','app_allocation_private.require_signoff_evidence()','EXECUTE')
-     or has_function_privilege('authenticated','app_allocation_private.require_signoff_evidence()','EXECUTE') then
+     or has_function_privilege('authenticated','app_allocation_private.require_signoff_evidence()','EXECUTE')
+     or has_function_privilege('anon','public.confirm_current_allocation_review(uuid,text,text,uuid,text)','EXECUTE') then
     raise exception 'The private trigger helper grants execution to a client role';
   end if;
 end $$;
@@ -267,7 +285,14 @@ begin
   update public.allocation_requests set auth_doc_photo_path=new_path
   where id=request_id and status='Awaiting Authorization' and authorization_review_id=current_review;
   if not found then raise exception 'The current review must accept an attachment'; end if;
-  if (public.fixture_signoff(12,'L1')->>'ok')::boolean is distinct from true then
+  begin
+    perform public.confirm_current_allocation_review(request_id,'L1',null,first_review,new_path);
+    raise exception 'A reviewer must not confirm from an earlier review even with the current photo';
+  exception when check_violation then
+    if position('allocation review changed' in sqlerrm)=0 then raise; end if;
+  end;
+  if (public.confirm_current_allocation_review(request_id,'L1',null,current_review,new_path)->>'ok')::boolean
+      is distinct from true then
     raise exception 'The revised allocation must confirm with current evidence';
   end if;
 end $$;
@@ -325,6 +350,7 @@ end $$;
 rollback;
 
 -- Code rollback leaves the existing triggers, all records and their counts intact.
+drop function public.confirm_current_allocation_review(uuid,text,text,uuid,text);
 drop trigger allocation_retain_reversed_evidence on public.allocation_requests;
 drop function app_allocation_private.retain_reversed_allocation_evidence();
 drop trigger allocation_preserve_confirmed_evidence on public.allocation_requests;
