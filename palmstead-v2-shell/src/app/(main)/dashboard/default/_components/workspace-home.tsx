@@ -45,7 +45,7 @@ export function WorkspaceHome({missionsInHeader=false}:{missionsInHeader?:boolea
       if (demo) {
         const ds=getDataSource(true).siteVisits;
         const sample=isManager?await ds.listAll():await ds.listForAgent(visitScope.agentKey);
-        return sample.filter(v=>!v.deletedAt&&v.visitDate>=start&&v.visitDate<=until&&v.status.toLowerCase()!=="cancelled").length;
+        return sample.filter(v=>!v.deletedAt&&v.attended===null&&v.visitDate>=start&&v.visitDate<=until&&v.status.toLowerCase()!=="cancelled").length;
       }
       const db=getSupabaseClient();
       if (!db) throw new Error("Site Visits is not connected.");
@@ -71,7 +71,7 @@ export function WorkspaceHome({missionsInHeader=false}:{missionsInHeader?:boolea
           value===null ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> :
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <strong className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{value}</strong>
-            <span className="text-sm text-muted-foreground">{id==="tasks" ? (value===1?"upcoming task":"upcoming tasks") : (value===1?"upcoming visit":"upcoming visits")}</span>
+            <span className="text-sm text-muted-foreground">{id==="tasks" ? (value===1?"upcoming task":"upcoming tasks") : (value===1?"upcoming visit in the next 7 days":"upcoming visits in the next 7 days")}</span>
           </p>}
       </CardContent>
       <CardFooter className="mt-auto border-t px-4 py-0.5">

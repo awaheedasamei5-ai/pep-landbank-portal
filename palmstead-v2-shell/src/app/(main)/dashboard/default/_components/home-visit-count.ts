@@ -12,6 +12,8 @@ export async function readHomeUpcomingVisitCount(client: SupabaseClient, scope: 
   if (!agentKey || typeof allVisible !== "boolean") throw new Error("Site visit scope is not available.");
   let query = client.from("site_visits").select("id", { head: true, count: "exact" })
     .is("deleted_at", null)
+    // Upcoming excludes both completed attendance and a recorded no-show.
+    .is("attended", null)
     .gte("visit_date", start)
     .lte("visit_date", until)
     // Legacy null status was treated as Pending by the register mapper.
