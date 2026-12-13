@@ -14,7 +14,7 @@ export function ExpenseCategoryBreakdown({ data }: { data: { category: string; a
     <Card>
       <CardHeader>
         <CardTitle>Expense breakdown</CardTitle>
-        <CardDescription>This month's approved spend by category.</CardDescription>
+        <CardDescription>This month's approved direct expenses and accepted request receipts by category.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {total === 0 ? (
@@ -60,3 +60,4 @@ export function ExpenseCategoryBreakdown({ data }: { data: { category: string; a
     </Card>
   );
 }
+

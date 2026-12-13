@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { monthKey, shiftMonth, today } from "@/lib/palmstead/format";
 import { requireSupabase } from "@/lib/supabase.client";
+import { approvedSpending, type OverviewAdvance, type OverviewExpense,
+  type OverviewRequest, type OverviewRetirement } from "./finance-overview-spending";
 
 // Real Finance Overview (Part B.2 -- docs/plans/04-finance-app-plan.md).
 // Built after Payments + Expenses so its KPIs read from real ledgers, not
@@ -41,12 +43,13 @@ async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: strin
   }
   const sb = requireSupabase();
   const thisMonth = today().slice(0, 7);
-  const monthStart = `${thisMonth}-01`;
   const sixMonthsAgoStart = `${shiftMonth(thisMonth, -5)}-01`;
 
   let paymentsQuery = sb.from("payments").select("amount,status,payment_date,agent_key", { count: "exact" }).gte("payment_date", sixMonthsAgoStart);
   let leadsQuery = sb.from("leads").select("agent_key,grand_total,amt_paid", { count: "exact" }).is("deleted_at", null);
   let expensesQuery = sb.from("expenses").select("amount,status,expense_date,logged_by,category", { count: "exact" }).gte("expense_date", sixMonthsAgoStart);
+  const retirementsQuery = sb.from("finance_request_retirements")
+    .select("id,advance_id,amount,expense_date", { count: "exact" }).gte("expense_date", sixMonthsAgoStart);
 
   if (!scope.isManager && scope.agentKey) {
     paymentsQuery = paymentsQuery.eq("agent_key", scope.agentKey);
@@ -54,34 +57,55 @@ async function fetchFinanceOverview(scope: { isManager: boolean; agentKey: strin
     expensesQuery = expensesQuery.eq("logged_by", scope.agentKey);
   }
 
-  const [paymentsRes, leadsRes, expensesRes] = await Promise.all([
+  const [paymentsRes, leadsRes, expensesRes, retirementsRes] = await Promise.all([
     paymentsQuery.abortSignal(signal),
     leadsQuery.abortSignal(signal),
     expensesQuery.abortSignal(signal),
+    retirementsQuery.abortSignal(signal),
   ]);
   signal.throwIfAborted();
 
   const payments = completeOverviewRows<{ amount: number; status: string; payment_date: string }>(paymentsRes);
   const leads = completeOverviewRows<{ grand_total: number | null; amt_paid: number | null }>(leadsRes);
-  const expenses = completeOverviewRows<{ amount: number; status: string; expense_date: string; category: string }>(expensesRes);
+  const expenses = completeOverviewRows<OverviewExpense>(expensesRes);
+  const retirements = completeOverviewRows<OverviewRetirement>(retirementsRes);
+  let advances: OverviewAdvance[] = [];
+  let requests: OverviewRequest[] = [];
+  let staffId: string | undefined;
+  if (retirements.length) {
+    const advanceRes = await sb.from("finance_request_advances")
+      .select("id,request_id", { count: "exact" })
+      .in("id", [...new Set(retirements.map((row) => row.advance_id))]).abortSignal(signal);
+    advances = completeOverviewRows<OverviewAdvance>(advanceRes);
+    if (!advances.length) throw new Error("Retired expenses have no visible advances; spending totals are unavailable.");
+    const requestRes = await sb.from("finance_requests")
+      .select("id,requester_id,category", { count: "exact" })
+      .in("id", [...new Set(advances.map((row) => row.request_id))]).abortSignal(signal);
+    requests = completeOverviewRows<OverviewRequest>(requestRes);
+    if (!scope.isManager) {
+      const auth = await sb.auth.getUser();
+      if (auth.error || !auth.data.user) throw new Error("The Finance overview needs a valid staff session.");
+      staffId = auth.data.user.id;
+    }
+  }
 
   const approvedPayments = payments.filter((p) => p.status === "approved");
-  const approvedExpenses = expenses.filter((e) => e.status === "approved");
+  const approvedExpenses = approvedSpending(expenses, retirements, advances, requests, staffId);
 
   const collectedThisMonth = approvedPayments.filter((p) => monthKey(p.payment_date) === thisMonth).reduce((s, p) => s + Number(p.amount), 0);
   const outstanding = leads.reduce((s, l) => s + Math.max(Number(l.grand_total ?? 0) - Number(l.amt_paid ?? 0), 0), 0);
-  const expenseBurnThisMonth = approvedExpenses.filter((e) => monthKey(e.expense_date) === thisMonth).reduce((s, e) => s + Number(e.amount), 0);
+  const expenseBurnThisMonth = approvedExpenses.filter((e) => monthKey(e.expenseDate) === thisMonth).reduce((s, e) => s + e.amount, 0);
 
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(thisMonth, i - 5));
   const monthlyTrend = months.map((mk) => ({
     month: mk,
     collected: approvedPayments.filter((p) => monthKey(p.payment_date) === mk).reduce((s, p) => s + Number(p.amount), 0),
-    expenses: approvedExpenses.filter((e) => monthKey(e.expense_date) === mk).reduce((s, e) => s + Number(e.amount), 0),
+    expenses: approvedExpenses.filter((e) => monthKey(e.expenseDate) === mk).reduce((s, e) => s + e.amount, 0),
   }));
 
   const categoryMap = new Map<string, number>();
-  for (const e of approvedExpenses.filter((e) => monthKey(e.expense_date) === thisMonth)) {
-    categoryMap.set(e.category, (categoryMap.get(e.category) ?? 0) + Number(e.amount));
+  for (const e of approvedExpenses.filter((e) => monthKey(e.expenseDate) === thisMonth)) {
+    categoryMap.set(e.category, (categoryMap.get(e.category) ?? 0) + e.amount);
   }
   const categoryBreakdown = [...categoryMap.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
 
@@ -103,3 +127,4 @@ export function useFinanceOverview(isManager: boolean, agentKey: string | undefi
     enabled: isManager || Boolean(agentKey),
   });
 }
+

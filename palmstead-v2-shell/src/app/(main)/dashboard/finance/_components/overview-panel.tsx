@@ -36,7 +36,7 @@ export function OverviewPanel() {
       label: isManager ? "Outstanding (company-wide)" : "Outstanding (your leads)",
       value: data ? ghs(data.outstanding) : null,
     },
-    { icon: TrendingDown, label: "Expense burn this month", value: data ? ghs(data.expenseBurnThisMonth) : null },
+    { icon: TrendingDown, label: "Recognized spend this month", value: data ? ghs(data.expenseBurnThisMonth) : null },
     { icon: Clock, label: "Pending approvals", value: data ? String(pendingCount) : null },
   ];
 
@@ -72,7 +72,7 @@ export function OverviewPanel() {
                 <CardDescription>{c.label}</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-1">
-                <div className="font-medium text-3xl tabular-nums leading-none tracking-tight">
+                <div className="font-medium text-2xl tabular-nums leading-tight tracking-tight 2xl:text-3xl">
                   {isLoading ? <span className="text-lg text-muted-foreground">Loading…</span> : c.value}
                 </div>
               </CardContent>
@@ -98,10 +98,13 @@ export function OverviewPanel() {
       )}
 
       {data && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
-          <CashFlowChart data={data.monthlyTrend} isManager={isManager} />
-          <ExpenseCategoryBreakdown data={data.categoryBreakdown} />
-        </div>
+        <>
+          <p className="text-xs text-muted-foreground">Spending includes approved direct expenses and accepted request receipts. Paid advances await receipt retirement and are excluded.</p>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+            <CashFlowChart data={data.monthlyTrend} isManager={isManager} />
+            <ExpenseCategoryBreakdown data={data.categoryBreakdown} />
+          </div>
+        </>
       )}
     </div>
   );
@@ -171,3 +174,4 @@ function TreasuryPosition({ profileKey }: { profileKey: string | undefined }) {
     </Card>
   );
 }
+
