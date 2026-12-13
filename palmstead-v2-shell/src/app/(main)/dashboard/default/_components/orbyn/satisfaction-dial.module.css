@@ -1,0 +1,8 @@
+@keyframes revealArc {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reveal { animation: revealArc 850ms ease-out both; }
+}

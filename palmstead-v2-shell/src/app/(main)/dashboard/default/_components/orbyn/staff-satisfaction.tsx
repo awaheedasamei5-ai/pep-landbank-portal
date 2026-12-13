@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
 import { MessageSquareHeart } from "lucide-react";
 import { Card,CardContent,CardHeader,CardTitle } from "@/components/ui/card";
 import { requireSupabase } from "@/lib/supabase.client";
@@ -22,13 +23,24 @@ export function StaffSatisfaction({ staffKey }: { staffKey: string }) {
       return parseMeter(data);
     },
   });
+  const dialFrame = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const off = meter.isSuccess && meter.data?.status === "off";
+  useEffect(() => {
+    if (off || visible || !dialFrame.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) { setVisible(true); observer.disconnect(); }
+    }, { threshold: 0.65 });
+    observer.observe(dialFrame.current);
+    return () => observer.disconnect();
+  }, [off, visible]);
   const view = meter.isSuccess && !meter.isPaused ? meter.data : null;
   if (!staffSatisfactionEnabled || view?.status === "off") return null;
   const reported=view?.status==="published"?view:undefined;
-  const art=reported?artwork[reported.category]:"waiting";
+  const art=reported?artwork[reported.category]:"mixed"; // Fluent Neutral face; no rating is implied without a selected band.
   const state=reported?categories[reported.category]:
     view?.status==="setup"?"Reporting not enabled":
-    view?.status==="collecting"?"Awaiting verified feedback":
+    view?.status==="collecting"?"No score yet":
     view?.status==="withheld"?"Not enough verified feedback":
     meter.isError||meter.isPaused?"Feedback unavailable":"Checking feedback…";
   return <Card role="region" aria-labelledby="staff-satisfaction-heading" className="min-w-0 gap-1 border-emerald-200 bg-emerald-50/70 py-0 shadow-none dark:border-emerald-800/60 dark:bg-emerald-950/40">
@@ -39,18 +51,17 @@ export function StaffSatisfaction({ staffKey }: { staffKey: string }) {
       </CardTitle>
     </CardHeader>
     <CardContent className="flex min-w-0 flex-col items-center px-2 pt-1 pb-3 text-center sm:px-3">
-      <div className="relative h-[4.7rem] w-full max-w-[10rem]">
-        <Dial category={reported?.category} />
+      <div ref={dialFrame} className="relative h-[4.7rem] w-full max-w-[10rem]">
+        <Dial category={reported?.category} animate={visible} />
         <picture className="absolute inset-x-0 bottom-1 flex justify-center" aria-hidden="true">
           <source media="(prefers-reduced-motion: reduce)" srcSet={"/satisfaction-meter/"+art+"-still.webp"}/>
           {/* biome-ignore lint/performance/noImgElement: static/animated local variants */}
-          <img src={"/satisfaction-meter/"+art+"-motion.webp"} width={42} height={42} loading="lazy" decoding="async" alt="" className="size-10 object-contain" />
+          <img key={art} src={"/satisfaction-meter/"+art+(visible?"-motion.webp":"-still.webp")} width={48} height={48} decoding="async" alt="" className="size-12 object-contain" />
         </picture>
       </div>
       <p className="text-xs leading-tight font-semibold text-emerald-950 dark:text-emerald-50" role="status">{state}</p>
       {reported?<p className="mt-1 text-[11px] leading-tight text-emerald-900/85 dark:text-emerald-100/85">{bands[reported.responseBand]} verified · {displayMonth(reported.month)}</p>:
-        meter.isError||meter.isPaused?<button type="button" className="min-h-9 text-xs underline" onClick={()=>void meter.refetch()}>Retry feedback</button>:
-        view?.status==="collecting"?<p className="mt-1 text-[11px] leading-tight text-emerald-900/80 dark:text-emerald-100/80">Scores appear after the period closes.</p>:null}
+        meter.isError||meter.isPaused?<button type="button" className="min-h-9 text-xs underline" onClick={()=>void meter.refetch()}>Retry feedback</button>:null}
     </CardContent>
   </Card>;
 }
