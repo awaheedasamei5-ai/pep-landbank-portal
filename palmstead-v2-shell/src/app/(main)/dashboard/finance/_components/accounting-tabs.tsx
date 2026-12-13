@@ -11,7 +11,7 @@ import { useFinanceRealtime } from "./use-finance-realtime";
 
 const tabs = [
   "overview", "payments", "installments", "expenses", "commission",
-  "payroll", "transportation", "vaults", "reconciliation", "budgets", "requests",
+  "payroll", "transportation", "vaults", "reconciliation", "cash-counts", "budgets", "requests",
   "vendors", "reports", "settings",
 ] as const;
 type AccountingTab = (typeof tabs)[number];
@@ -35,7 +35,7 @@ const areas: {
   {
     id: "spending", label: "Company spending",
     description: "Move a request through approval, funding, payment and retirement.",
-    tabs: ["requests", "budgets", "vaults", "reconciliation", "expenses", "vendors", "transportation"],
+    tabs: ["requests", "budgets", "vaults", "reconciliation", "cash-counts", "expenses", "vendors", "transportation"],
   },
   {
     id: "payroll", label: "Payroll",
@@ -59,6 +59,7 @@ const labels: Record<AccountingTab, string> = {
   transportation: "Transportation",
   vaults: "Bank & cash vaults",
   reconciliation: "Bank reconciliation",
+  "cash-counts": "Cash counts",
   budgets: "Budgets",
   requests: "Requests",
   vendors: "Vendors",
@@ -120,4 +121,5 @@ export function AccountingTabs({ children }: { children: ReactNode }) {
     </Tabs>
   );
 }
+
 
