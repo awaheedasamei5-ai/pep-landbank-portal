@@ -397,11 +397,11 @@ export async function downloadClientPaymentProof(path: string): Promise<void> {
   try {
     reviewTab.opener = null;
     const { data, error } = await requireSupabase().storage.from("payment-proofs").createSignedUrl(path, 120);
-    if (error || !data?.signedUrl) throw error ?? new Error("Payment proof is unavailable.");
+    if (error || !data?.signedUrl || reviewTab.closed) throw new Error();
     reviewTab.location.href = data.signedUrl;
-  } catch (error) {
+  } catch {
     reviewTab.close();
-    throw error;
+    throw new Error("The original proof could not be opened. Try again.");
   }
 }
 
