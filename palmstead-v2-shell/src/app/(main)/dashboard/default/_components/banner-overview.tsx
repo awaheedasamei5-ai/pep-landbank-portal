@@ -12,7 +12,7 @@ import { BANNER_STATUS, validBannerCoordinates } from "@/webnext/features/banner
 
 type MapModuleState =
   | { status: "idle" | "loading" | "failed" }
-  | { status: "ready"; Map: ComponentType<{ banners: FootprintRow[] }> };
+  | { status: "ready"; Map: ComponentType<{ banners: FootprintRow[]; fitKey?: string; routeCandidates?: FootprintRow[] }> };
 
 type Filter = "all" | "attention" | "placed" | "scouted";
 
@@ -36,6 +36,11 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
   const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState("");
   const panelRef=useRef<HTMLElement>(null);
+  const areaSelect=useRef<HTMLSelectElement>(null);
+  const [areaPicker,setAreaPicker]=useState(false);
+  useEffect(()=>{
+    if(areaPicker&&view==="map")areaSelect.current?.focus({preventScroll:true});
+  },[areaPicker,view]);
   useEffect(()=>{
     if(!mapFirst || !panelRef.current) return;
     let observer:IntersectionObserver|undefined;
@@ -69,17 +74,27 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
   const all = useMemo(() => unavailable ? [] : banners.data ?? [], [banners.data, unavailable]);
   const hasVerifiedView = !unavailable && banners.data !== undefined;
   const areas = useMemo(() => Array.from(new Set(all.map((b) => b.area?.trim()).filter((name): name is string => Boolean(name)))).sort(), [all]);
+  const mappedAreas = useMemo(() => {
+    const grouped = new Map<string,number>();
+    for(const b of all) {
+      const name=b.area?.trim();
+      if(name&&validBannerCoordinates(b.lat,b.lng))grouped.set(name,(grouped.get(name)??0)+1);
+    }
+    return [...grouped].sort(([a],[b])=>a.localeCompare(b));
+  },[all]);
+  const mapArea=area&&mappedAreas.some(([name])=>name===area)?area:"";
+  const activeArea=mapFirst&&view==="map"?mapArea:area;
   const query = search.trim().toLowerCase();
   const shown = useMemo(() => all.filter((b) =>
-    matchesFilter(b, filter) && (!area || b.area?.trim() === area) &&
+    matchesFilter(b, filter) && (!activeArea || b.area?.trim() === activeArea) &&
     (!query || b.name.toLowerCase().includes(query) || (b.area ?? "").toLowerCase().includes(query)),
-  ), [all, area, filter, query]);
+  ), [all, activeArea, filter, query]);
   const savedLocations = all.filter((b) => validBannerCoordinates(b.lat, b.lng)).length;
   const visibleRows = shown.slice(0, expanded ? 6 : 3);
   const summary = [
     { title: "Banners", value: all.length },
     { title: "Mapped", value: savedLocations },
-    { title: "Areas", value: areas.length },
+    { title: mapFirst?"Mapped areas":"Areas", value: mapFirst?mappedAreas.length:areas.length },
     { title: "Need attention", value: all.filter((b) => matchesFilter(b, "attention")).length },
   ];
 
@@ -99,9 +114,17 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
 
   function openFilteredMap(next: Filter) {
     setSearch("");
-    setArea("");
+    if(!mapFirst||next==="all"){setArea("");setAreaPicker(false);}
     selectCondition(next);
     setView("map");
+    loadMap();
+  }
+
+  function chooseArea() {
+    setSearch("");
+    setView("map");
+    setAreaPicker(true);
+    areaSelect.current?.focus({preventScroll:true});
     loadMap();
   }
 
@@ -119,6 +142,10 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
           <div className={footprint.overview}>
             <dl className={footprint.figures} aria-label="Banner coverage at a glance">
               {summary.map(({ title, value }) => {
+                if(title==="Mapped areas")return <div key={title}><dt>{title}</dt><dd>{hasVerifiedView&&value>0?
+                  <button className={footprint.metricAction} type="button" aria-label={`Mapped areas: ${value}, filter map by area`}
+                    aria-controls="home-banner-area-filter" aria-expanded={areaPicker&&view==="map"} onClick={chooseArea}>{value}<ArrowUpRight size={13} aria-hidden="true"/></button>
+                  :banners.isLoading?"…":hasVerifiedView?value:"—"}</dd></div>;
                 const preset = title === "Need attention" ? "attention" : (title === "Mapped" || title === "Areas") ? "all" : null;
                 return <div key={title}><dt>{title}</dt><dd>{preset && savedLocations > 0 && hasVerifiedView
                   ? <button className={footprint.metricAction} type="button" aria-label={`${title}: ${value}, show on map`} aria-controls="home-banner-details"
@@ -150,6 +177,15 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
           <div id="home-banner-details" hidden={!view || !hasVerifiedView || all.length === 0}>
             {view && hasVerifiedView && all.length > 0 && (
               <div className={footprint.details}>
+                {mapFirst&&view==="map"&&<div className={footprint.mapAreaFilter} id="home-banner-area-filter" hidden={!areaPicker&&!mapArea}>
+                  <label className={footprint.area}>Map area
+                    <select ref={areaSelect} value={mapArea} onChange={event=>setArea(event.target.value)}>
+                      <option value="">All mapped areas</option>
+                      {mappedAreas.map(([name,count])=><option key={name} value={name}>{name} · {count} {count===1?"pin":"pins"}</option>)}
+                    </select>
+                  </label>
+                  {mapArea&&<button type="button" className={footprint.mapReset} onClick={()=>{setArea("");areaSelect.current?.focus({preventScroll:true});}}>Clear area</button>}
+                </div>}
                 <div className={footprint.controls} hidden={mapFirst&&view==="map"}>
                   <label className={footprint.search}>Search banners
                     <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setExpanded(false); }} />
@@ -171,7 +207,7 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
                 </div>
 
                 {view === "map" && filter === "attention" && <p className={footprint.state}>Showing mapped banners needing attention. Use Browse banners to include records without pins.</p>}
-                {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} /> : (
+                {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} routeCandidates={mapFirst?all:undefined} fitKey={mapFirst?JSON.stringify([activeArea,filter,query]):undefined} /> : (
                   <div className={footprint.mapFrame}>
                     <p role="status" className={footprint.state}>
                       {mapModule.status === "failed" ? "Could not load this map. Use Browse banners or Open coverage map." : "Loading map…"}

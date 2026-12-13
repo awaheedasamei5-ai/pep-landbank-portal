@@ -58,7 +58,7 @@ export function PipelineFinancialOverview({ kpis, siteVisits, loading, scopeLabe
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
           {signals.map(({ label, value, href }) => <div key={label} className="relative min-w-0 rounded-e border-s ps-3">
             <dt className="break-words text-xs text-muted-foreground">{href && value != null
-              ? <Link href={href} aria-label={`${label}: ${value.toLocaleString('en-GH')}, view records`} className="inline-flex min-h-8 items-center gap-1 font-medium text-primary hover:underline after:absolute after:inset-0 after:rounded-e focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">{label}<ArrowUpRight size={13} aria-hidden="true"/></Link>
+              ? <Link href={href} aria-label={`${label}: ${value.toLocaleString('en-GH')}, view records`} className="inline-flex min-h-8 items-center gap-1 font-medium text-primary dark:text-ring hover:underline after:absolute after:inset-0 after:rounded-e focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary dark:focus-visible:outline-ring">{label}<ArrowUpRight size={13} aria-hidden="true"/></Link>
               : label}</dt>
             <dd className="mt-1 text-lg font-semibold tabular-nums">{value == null ? '—' : value.toLocaleString('en-GH')}</dd>
           </div>)}

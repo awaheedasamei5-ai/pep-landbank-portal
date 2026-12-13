@@ -105,7 +105,7 @@ export function PipelineAnalyticsSummary({ leads, filter, setFilter, isMaster, u
       </Card>)}
     </div>
     <p className="text-xs text-muted-foreground">Based on the date added in the active register. Payment and stage outcomes reflect where those same leads stand today, not their status at the end of the period.</p>
-    {unavailable ? <p className="text-sm text-muted-foreground" role="status">Lead figures are unavailable. <button type="button" className="min-h-10 text-primary underline" onClick={onRetry}>Retry</button></p>
+    {unavailable ? <p className="text-sm text-muted-foreground" role="status">Lead figures are unavailable. <button type="button" className="min-h-10 text-primary dark:text-ring underline" onClick={onRetry}>Retry</button></p>
       : !summary ? <p className="text-sm text-muted-foreground" role="status">Loading lead figures…</p> : <>
       {summary.missingDate > 0 && <p className="text-xs text-muted-foreground">{count(summary.missingDate)} {summary.missingDate === 1 ? 'lead has' : 'leads have'} no valid recorded date and could not be included in period totals.</p>}
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -125,7 +125,7 @@ export function PipelineAnalyticsSummary({ leads, filter, setFilter, isMaster, u
                 <span>{fmtLongDate(range.from)}</span><span>{fmtLongDate(range.to)}</span>
               </div>
               <details className="group mt-3 text-sm">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded text-primary focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded text-primary dark:text-ring focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                   <ChevronRight className="size-4 group-open:rotate-90 motion-safe:transition-transform" aria-hidden="true" /> View exact lead counts
                 </summary>
                 <ul className="divide-y border-t">

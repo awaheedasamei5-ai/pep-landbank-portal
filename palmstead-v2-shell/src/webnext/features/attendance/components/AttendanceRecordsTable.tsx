@@ -221,7 +221,7 @@ export function AttendanceRecordsTable({
                 </div>
 
                 {selected.signInLat != null && selected.signInLng != null && (
-                  <a className="text-sm font-medium text-primary hover:underline" href={`https://www.google.com/maps?q=${selected.signInLat},${selected.signInLng}`} target="_blank" rel="noreferrer">
+                  <a className="text-sm font-medium text-primary dark:text-ring hover:underline" href={`https://www.google.com/maps?q=${selected.signInLat},${selected.signInLng}`} target="_blank" rel="noreferrer">
                     View sign-in location on map <ArrowRight className="inline size-3" aria-hidden="true" />
                   </a>
                 )}
