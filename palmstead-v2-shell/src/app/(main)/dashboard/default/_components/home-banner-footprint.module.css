@@ -62,3 +62,11 @@
 
 .metricAction { display:inline-flex; min-block-size:44px; align-items:center; gap:.35rem; padding-inline:.18rem; cursor:pointer; color:var(--primary); }
 .metricAction:hover { text-decoration:underline; text-underline-offset:.2em; }
+
+.mapAreaFilter { display:flex; align-items:center; gap:.4rem .75rem; flex-wrap:wrap; }
+.mapAreaFilter[hidden] { display:none; }
+.mapAreaFilter .area { flex:1 1 11rem; }
+.mapAreaFilter select { flex:1 1 auto; inline-size:auto; }
+.mapReset { min-block-size:44px; font-size:.78rem; text-decoration:underline; text-underline-offset:.2em; color:var(--foreground); }
+:global(.dark) .section[data-vision-map] .metricAction,
+:global(.dark) .section[data-vision-map] .action { color:#79bbff; }

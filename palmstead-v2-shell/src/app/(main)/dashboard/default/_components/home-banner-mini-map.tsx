@@ -10,10 +10,11 @@ import { BannerMapTools, type MapAppearance } from "@/webnext/features/banners/c
 import { applyPendingBannerPin, bannerTileOptions, bannerTileUrl, fitBannerPins, locateBannerPin, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
 import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance, type LeafletMarker } from "@/webnext/features/banners/lib/bannerLogic";
 
-export function HomeBannerMiniMap({ banners }: { banners: FootprintRow[] }) {
+export function HomeBannerMiniMap({ banners, fitKey }: { banners: FootprintRow[]; fitKey?: string }) {
   const container = useRef<HTMLElement>(null);
   const map = useRef<LeafletMapInstance | null>(null);
   const pendingPin = useRef<string | null>(null);
+  const fittedFilter = useRef<string | undefined>(undefined);
   const [appearance, setAppearance] = useState<MapAppearance>("atlas");
   const [error, setError] = useState<"tiles" | "library" | null>(null);
   const [ready, setReady] = useState(false);
@@ -64,6 +65,13 @@ export function HomeBannerMiniMap({ banners }: { banners: FootprintRow[] }) {
     }
     return () => { markers.forEach((marker) => marker.remove()); };
   }, [plotted, ready, attempt]);
+
+  // Fit on an explicit filter change, not a data refresh or map pan.
+  useEffect(()=>{
+    if(!ready||!map.current||!window.L||fitKey===undefined||fitKey===fittedFilter.current)return;
+    fittedFilter.current=fitKey;
+    if(points.length)fitBannerPins(map.current,window.L,points);
+  },[ready,fitKey,points]);
 
   useEffect(() => {
     pendingPin.current = applyPendingBannerPin(ready ? map.current : null, pendingPin.current, selected);
