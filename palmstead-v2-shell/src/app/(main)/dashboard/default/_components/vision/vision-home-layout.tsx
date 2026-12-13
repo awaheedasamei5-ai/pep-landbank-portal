@@ -3,12 +3,14 @@
 // The existing PALMSTEAD shell supplies auth, navigation and actual dashboard panels.
 import type { ReactNode } from "react";
 import styles from "./vision-home-layout.module.css";
+import top from "./vision-top-deck.module.css";
+import header from "./vision-header.module.css";
 
 type HomeMetric = readonly [ReactNode, ReactNode, ReactNode, ReactNode];
 type Slots = {
   motionPaused?: boolean;
   headerActions: ReactNode;
-  sidebarToggle: ReactNode;
+  sidebarToggle?: ReactNode;
   headerShortcuts?: ReactNode;
   news?: ReactNode;
   metrics: HomeMetric;
@@ -25,14 +27,22 @@ type Slots = {
 
 export function VisionHomeLayout({motionPaused,headerActions,sidebarToggle,headerShortcuts,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
   return <main className={styles.canvas} data-vision-motion-paused={motionPaused||undefined} aria-labelledby="vision-dashboard-title">
-    <header className={styles.navbar}>
-      <div className={styles.navLead}>{sidebarToggle}<div className={styles.navTitles}><p className={styles.crumb}>Pages / Dashboard</p><h1 id="vision-dashboard-title">Dashboard</h1></div></div>
-      <div className={styles.navTools}><div className={styles.navActions}>{headerActions}</div>{headerShortcuts}</div>
+    <header className={header.layout} data-vision-dashboard-header>
+      <p className={header.crumb}>Pages / Dashboard</p>
+      <h1 className={header.title} id="vision-dashboard-title">Dashboard</h1>
+      <div className={header.actionSlot} data-has-opener={!!sidebarToggle||undefined}>
+        {sidebarToggle}<div className={styles.navActions}>{headerActions}</div>
+      </div>
+      <div className={header.shortcutSlot}>{headerShortcuts}</div>
     </header>
-    {news}
-    <section className={styles.metrics} aria-label="Pipeline and payment summary">
-      {metrics.map((metric,index)=><div key={index} className={styles.metric}>{metric}</div>)}
-    </section>
+    <div className={top.container}>
+      <div className={top.deck}>
+        <div className={top.newsSlot}>{news}</div>
+        <section className={`${styles.metrics} ${top.metrics}`} aria-label="Pipeline and payment summary">
+          {metrics.map((metric,index)=><div key={index} className={styles.metric}>{metric}</div>)}
+        </section>
+      </div>
+    </div>
     <section className={styles.spotlights} aria-label="Welcome, customer satisfaction and pipeline">
       <div className={styles.welcome}>{welcome}</div>
       <div className={styles.satisfaction}>{satisfaction}</div>

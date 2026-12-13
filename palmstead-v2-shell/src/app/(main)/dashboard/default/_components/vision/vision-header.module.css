@@ -1,0 +1,47 @@
+.layout {
+  position:relative; z-index:5;
+  display:grid; grid-template-columns:max-content minmax(0,1fr);
+  grid-template-areas:"crumb actions" "title shortcuts";
+  align-items:center; gap:10px clamp(8px, 2.2vw, 24px);
+  min-inline-size:0; padding:11px 14px;
+  border:1px solid var(--border); border-radius:16px;
+  background:var(--vision-material);
+}
+.crumb { grid-area:crumb; margin:0; color:var(--muted-foreground); font-size:.75rem; line-height:1.2; }
+.title {
+  grid-area:title; display:flex; align-items:center; margin:0; min-block-size:44px;
+  font-size:clamp(1.4rem, 2.65vw, 2.15rem); font-weight:700; line-height:1.1; letter-spacing:-.028em;
+}
+.actionSlot {
+  grid-area:actions; justify-self:end; display:grid; grid-template-columns:minmax(0,1fr); align-items:center;
+  gap:8px; width:min(100%,37rem); min-inline-size:0;
+}
+.actionSlot[data-has-opener] { grid-template-columns:auto minmax(0,1fr); }
+.actionSlot > :global([data-vision-sidebar-open]) {
+  width:44px; height:44px; border:1px solid var(--border); border-radius:11px; background:var(--vision-inset);
+}
+.shortcutSlot {
+  grid-area:shortcuts; justify-self:end; display:flex; align-items:center; justify-content:flex-end;
+  min-inline-size:0; min-block-size:44px; width:min(100%,19.5rem);
+}
+@media (max-width:767px) {
+  .layout { grid-template-areas:"crumb crumb" "actions actions" "title shortcuts"; }
+  .actionSlot { width:100%; }
+  .title { font-size:clamp(1.35rem, 5.2vw, 1.8rem); }
+}
+@media (max-width:520px) {
+  .layout { padding-inline:10px; gap:9px 8px; }
+  .actionSlot { gap:6px; }
+  .shortcutSlot > div { gap:5px; }
+  .shortcutSlot > div[data-with-call] > a { padding-inline:5px; gap:3px; }
+  .shortcutSlot > div[data-with-call] > a > span:first-child { gap:3px; }
+  .shortcutSlot summary { padding-inline:5px; gap:3px; }
+}
+@media (max-width:395px) {
+  .shortcutSlot > div[data-with-call] > a > span:first-child > svg,
+  .shortcutSlot > div[data-with-call] summary > svg:first-child { display:none; }
+}
+@media (max-width:355px) {
+  .actionSlot > :global([data-vision-sidebar-open]) { width:40px; }
+  .shortcutSlot > div[data-with-call] summary > svg:last-child { display:none; }
+}

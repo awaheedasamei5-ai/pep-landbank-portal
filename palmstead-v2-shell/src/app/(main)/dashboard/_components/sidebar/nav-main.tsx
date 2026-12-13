@@ -25,6 +25,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
 import type {
@@ -39,6 +40,7 @@ import { SidebarRouteLink } from "./sidebar-route-link";
 
 interface NavMainProps {
   readonly items: readonly NavGroup[];
+  readonly sidebarCollapsible?: "icon" | "offcanvas" | "none";
 }
 interface NavItemProps {
   readonly item: NavMainItem;
@@ -83,8 +85,19 @@ function hasSubItems(item: NavMainItem): item is NavMainParentItem {
   return Boolean(item.subItems?.length);
 }
 
-export function NavMain({ items }: NavMainProps) {
+export function NavMain({ items, sidebarCollapsible }: NavMainProps) {
   const path = usePathname();
+  const { isMobile, open, openMobile } = useSidebar();
+  const showOverviewToggle = path === "/dashboard/default" && sidebarCollapsible !== "none";
+  const expanded = isMobile ? openMobile : open;
+  const toggleName = isMobile ? "Close sidebar" : expanded ? "Collapse sidebar" : "Expand sidebar";
+  function moveFocusToFallback() {
+    if (expanded && (isMobile || sidebarCollapsible === "offcanvas")) {
+      window.requestAnimationFrame(() =>
+        document.querySelector<HTMLButtonElement>("[data-vision-sidebar-open]")?.focus({ preventScroll: true }),
+      );
+    }
+  }
 
   const isItemActive = (item: NavMainItem) => {
     if (hasSubItems(item)) {
@@ -107,9 +120,26 @@ export function NavMain({ items }: NavMainProps) {
       {items.map((group) => (
         <SidebarGroup key={group.id}>
           {group.label && (
-            <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
-              {group.label}
-            </SidebarGroupLabel>
+            showOverviewToggle && group.items.some((item) => item.id === "home") ? (
+              <div className="flex min-w-0 items-center justify-between group-data-[collapsible=icon]:justify-center">
+                <SidebarGroupLabel className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+                  {group.label}
+                </SidebarGroupLabel>
+                <SidebarTrigger
+                  aria-label={toggleName}
+                  aria-expanded={expanded}
+                  aria-controls="palmstead-dashboard-navigation"
+                  title={toggleName}
+                  data-overview-sidebar-toggle=""
+                  onClick={moveFocusToFallback}
+                  className="size-11 shrink-0 text-sidebar-foreground hover:bg-sidebar-accent md:size-8"
+                />
+              </div>
+            ) : (
+              <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
+                {group.label}
+              </SidebarGroupLabel>
+            )
           )}
           <SidebarGroupContent>
             <SidebarMenu>

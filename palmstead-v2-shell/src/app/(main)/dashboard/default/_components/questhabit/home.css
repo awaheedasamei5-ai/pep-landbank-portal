@@ -1,6 +1,4 @@
 /* Adapted from QuestHabit, MIT. See LICENSE. Only these upstream styles are mounted in the Staff Home section. */
-@font-face{font-family:"QuestHabit DM Sans";src:url("/fonts/questhabit/DM-Sans.woff") format("woff");font-weight:100 1000;font-style:normal;font-display:swap}
-@font-face{font-family:"QuestHabit Space Grotesk";src:url("/fonts/questhabit/Space-Grotesk.woff") format("woff");font-weight:300 700;font-style:normal;font-display:swap}
 
 .qh-staff-missions {
   --bg-base: #f8f9fc;
@@ -373,8 +371,8 @@
   box-shadow: 0 0 0 4px var(--focus-shadow);
 }
 /* PALMSTEAD layout adapter: retain the upstream cards inside our smaller overview. */
-.qh-staff-missions { font-family:"QuestHabit DM Sans",sans-serif; font-synthesis:none; min-width:0; color:var(--text-main); padding:clamp(12px,2vw,20px); border-radius:24px; background:var(--bg-gradient); border:1px solid var(--glass-border); }
-.qh-staff-missions h2, .qh-staff-missions h3 { font-family:"QuestHabit Space Grotesk",sans-serif; font-weight:650; overflow-wrap:anywhere; }
+.qh-staff-missions { font-family:inherit; font-synthesis:none; min-width:0; color:var(--text-main); padding:clamp(12px,2vw,20px); border-radius:24px; background:var(--bg-gradient); border:1px solid var(--glass-border); }
+.qh-staff-missions h2, .qh-staff-missions h3 { font-family:inherit; font-weight:650; overflow-wrap:anywhere; }
 .qh-staff-missions .qh-heading {display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px 16px;margin-bottom:12px;}
 .qh-staff-missions .qh-heading h2 {font-size:1.28rem;}
 .qh-staff-missions .qh-main {grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:12px;}

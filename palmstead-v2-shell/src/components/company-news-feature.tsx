@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import styles from "./company-news-feature.module.css";
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Maximize2, Newspaper, Pause, Play } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Newspaper, Pause, Play } from "lucide-react";
 import type { EmblaCarouselType } from "embla-carousel";
+import useEmblaCarousel from "embla-carousel-react";
 import { CompanyNewsInlinePreview } from "@/components/company-news-inline-preview";
 import { Carousel, CarouselContent, CarouselItem } from "@/components/ui/carousel";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -20,7 +21,7 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeS
 
 type Reader = (post: FeaturedArticle) => React.ReactNode;
 
-function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;post:FeaturedArticle;renderReader?:Reader;preview:boolean;onOpen:(open:boolean)=>void}) {
+function NewsSlide({post,renderReader,preview,onOpen,compact,peek}:{compact?:boolean;peek?:boolean;post:FeaturedArticle;renderReader?:Reader;preview:boolean;onOpen:(open:boolean)=>void}) {
   const date = dateFormat.format(new Date(post.publishedAt));
   const [imageFailed, fail] = useState(false);
   const [shape,setShape]=useState<"portrait"|"square"|"landscape">("square");
@@ -35,7 +36,7 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
     <Dialog onOpenChange={onOpen}>
       <DialogTrigger asChild>
         <button type="button" aria-label={"Read " + post.headline}
-          data-news-compact={compact||undefined}
+          data-news-compact={compact||undefined} tabIndex={peek?-1:undefined}
           className={(compact?styles.compactStory+" ":"")+"group grid w-full h-full overflow-hidden rounded-[20px] border border-border/80 bg-gradient-to-br from-primary/10 via-card to-card text-left shadow-sm outline-none motion-safe:transition-[background-color,border-color,box-shadow] motion-safe:duration-300 hover:border-primary/45 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring "+desktop}>
           <div data-news-art className="relative flex h-[clamp(7.5rem,33vw,10rem)] items-center justify-center overflow-hidden bg-gradient-to-br from-primary/25 via-primary/10 to-muted text-primary sm:h-full sm:min-h-[8.75rem]">
             {post.artwork ? <img src={post.artwork.thumbnail} alt={post.artwork.alt} loading="lazy" decoding="async"
@@ -59,7 +60,7 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
             <h3 className="text-balance break-words pr-8 text-base font-semibold leading-tight tracking-[-.02em] sm:text-xl">{post.headline}</h3>
             {post.summary.trim() && <p className="line-clamp-2 max-w-[48ch] break-words text-sm leading-relaxed text-muted-foreground">{post.summary}</p>}
             <span className="mt-1 inline-flex w-fit items-center gap-1.5 rounded-md bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary">
-              {post.artwork?<><Maximize2 className="size-3.5" aria-hidden="true"/> View full artwork</>:<>Open story <ArrowUpRight className="size-3.5" aria-hidden="true"/></>}
+              Open story <ArrowUpRight className="size-3.5" aria-hidden="true"/>
             </span>
           </div>
         </button>
@@ -98,24 +99,31 @@ const COMPACT_VIDEO_ROTATION_MS = 6_500; // Five seconds of playback plus time t
 function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps) {
   const section=useRef<HTMLElement>(null);
   const [active,setActive]=useState(0);
-  const [transition,setTransition]=useState(0);
-  const [direction,setDirection]=useState<"next"|"previous">("next");
   const [visible,setVisible]=useState(false);
   const [canAnimate,setCanAnimate]=useState(false);
   const [paused,setPaused]=useState(false);
   const [hovered,setHovered]=useState(false);
   const [focused,setFocused]=useState(false);
-  const [touching,setTouching]=useState(false);
+  const [dragging,setDragging]=useState(false);
   const [openedId,setOpenedId]=useState<string>();
-  const touch=useRef<{x:number;y:number} | null>(null);
-  const suppressTap=useRef(0);
   const count=posts.length;
-  const index=count?active%count:0;
   const present=count>0;
-  const rotationDelay=posts[index]?.hasVideo?COMPACT_VIDEO_ROTATION_MS:COMPACT_ROTATION_MS;
+  const multiple=count>1;
+  const index=count?active%count:0;
   const opened=posts.some(post=>post.id===openedId);
-  const preview=visible&&canAnimate&&!motionPaused&&!paused&&!opened&&!focused&&!hovered&&!touching;
-  const rotating=preview&&count>1;
+  // Embla requires enough width to cover the viewport when looping. Two posts
+  // have two presentation cycles; only the selected instance can be focused.
+  const slides=count===2?[...posts,...posts]:posts;
+  const [viewport,api]=useEmblaCarousel({
+    align:"start", containScroll:false, loop:multiple,
+    watchDrag:multiple, watchFocus:false,
+    duration:22,
+    breakpoints:{"(prefers-reduced-motion: reduce)":{duration:0}},
+  });
+  const preview=visible&&canAnimate&&!motionPaused&&!paused&&!opened&&!focused&&!hovered&&!dragging;
+  const rotating=preview&&multiple;
+  const delay=posts[index]?.hasVideo?COMPACT_VIDEO_ROTATION_MS:COMPACT_ROTATION_MS;
+  const jump=!canAnimate||!!motionPaused;
 
   useEffect(()=>{
     const preference=window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -135,70 +143,62 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
     return()=>observer.disconnect();
   },[present]);
   useEffect(()=>{
-    if(!rotating)return;
-    const timer=window.setTimeout(()=>{
-      setDirection("next");
-      setActive(value=>(value+1)%count);
-      setTransition(value=>value+1);
-    },rotationDelay);
+    if(!api)return;
+    const sync=()=>setActive(api.selectedScrollSnap());
+    const start=()=>setDragging(true);
+    const stop=()=>setDragging(false);
+    sync();
+    api.on("select",sync).on("reInit",sync).on("pointerDown",start).on("pointerUp",stop);
+    return()=>{api.off("select",sync).off("reInit",sync).off("pointerDown",start).off("pointerUp",stop);};
+  },[api]);
+  useEffect(()=>{
+    if(!rotating||!api)return;
+    const timer=window.setTimeout(()=>api.scrollNext(),delay);
     return()=>window.clearTimeout(timer);
-  },[rotating,index,count,rotationDelay]);
+  },[api,rotating,active,delay]);
 
-  function move(next:number, way:"next"|"previous") {
-    if(count<2)return;
-    setDirection(way);
-    setActive((next+count)%count);
-    setTransition(value=>value+1);
+  function moveTo(position:number) {
+    if(!api||position===index)return;
+    // Pick a physical copy nearest the current card when there are only two.
+    if(count===2){api.scrollNext(jump);return;}
+    api.scrollTo(position,jump);
   }
+
   if(!present)return null;
-  const windowOfPosts=Array.from({length:Math.min(count,3)},(_,offset)=>posts[(index+offset)%count]);
   return <section ref={section} aria-labelledby="featured-company-news" data-vision-news data-news-rotating={rotating||undefined}
-    className={styles.news}
+    data-news-deck={multiple?"multiple":"single"} className={styles.news}
     onPointerEnter={event=>{if(event.pointerType==="mouse")setHovered(true);}} onPointerLeave={()=>setHovered(false)}
     onFocusCapture={event=>{setFocused(true); if(event.target.matches(":focus-visible"))setPaused(true);}}
     onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false);}}>
     <div className={styles.newsHeader}>
       <div className={styles.heading}><h2 id="featured-company-news">Company News</h2></div>
       <div className={styles.newsActions}>
-        {canAnimate&&(count>1||posts.some(post=>post.hasVideo))&&<button type="button" className={styles.control} aria-pressed={paused}
+        {canAnimate&&(multiple||posts.some(post=>post.hasVideo))&&<button type="button" className={styles.control} aria-pressed={paused}
           aria-label={paused?"Resume previews":"Pause previews"} title={paused?"Resume previews":"Pause previews"}
           onClick={()=>setPaused(value=>!value)}>{paused?<Play size={15} aria-hidden="true"/>:<Pause size={15} aria-hidden="true"/>}</button>}
         <a href="/dashboard/announcements" className={styles.viewAll}>View all <ArrowUpRight size={14} aria-hidden="true"/></a>
       </div>
     </div>
-    <div role="region" aria-roledescription="carousel" aria-label="Featured company news" className={styles.compactViewport}
-      onTouchStart={event=>{const first=event.touches[0];touch.current=first?{x:first.clientX,y:first.clientY}:null;setTouching(true);}}
-      onTouchCancel={()=>{touch.current=null;setTouching(false);}}
-      onTouchEnd={event=>{
-        const origin=touch.current, end=event.changedTouches[0];touch.current=null;setTouching(false);
-        if(!origin||!end||count<2)return;
-        const dx=end.clientX-origin.x, dy=end.clientY-origin.y;
-        if(Math.abs(dx)<45||Math.abs(dx)<=Math.abs(dy)*1.4)return;
-        suppressTap.current=Date.now()+350;
-        move(index+(dx<0?1:-1),dx<0?"next":"previous");
-      }}
-      onClickCapture={event=>{if(Date.now()<suppressTap.current){event.preventDefault();event.stopPropagation();}}}
-      onKeyDown={event=>{
-        if(opened||count<2||!event.currentTarget.contains(event.target as Node))return;
-        if(event.key==="ArrowLeft"||event.key==="ArrowRight"){
-          event.preventDefault();
-          const next=event.key==="ArrowRight";
-          move(index+(next?1:-1),next?"next":"previous");
-        }
-      }}>
-      <div className={styles.compactRail} data-card-count={windowOfPosts.length} data-news-motion={transition&&canAnimate&&!motionPaused?transition%2?"a":"b":undefined} data-news-direction={direction}>
-        {windowOfPosts.map((post,offset)=><div className={styles.compactFrame} key={post.id} data-tone={(index+offset)%3} role="group" aria-roledescription="slide" aria-label={String((index+offset)%count+1)+" of "+count}>
-          <NewsSlide post={post} compact renderReader={renderReader} preview={preview&&offset===0} onOpen={open=>setOpenedId(open?post.id:undefined)}/>
-        </div>)}
+    <div ref={viewport} role="region" aria-roledescription="carousel" aria-label="Featured company news" className={styles.compactViewport}>
+      <div className={styles.compactRail}>
+        {slides.map((post,position)=>{
+          const current=position===active;
+          return <div className={styles.compactFrame} key={post.id+":"+Math.floor(position/count)} data-tone={(position%count)%3}
+            data-news-slide={current?"active":"peek"} aria-hidden={!current||undefined} inert={!current}
+            role="group" aria-roledescription="slide" aria-label={String(position%count+1)+" of "+count}>
+            <NewsSlide post={post} compact peek={!current} renderReader={renderReader} preview={preview&&current}
+              onOpen={open=>setOpenedId(open?post.id:undefined)}/>
+          </div>;
+        })}
       </div>
     </div>
-    {count>1&&<div className={styles.newsPosition} aria-label="News slides">
-      <button type="button" className={styles.control} aria-label="Previous story" onClick={()=>move(index-1,"previous")}><ChevronLeft size={16} aria-hidden="true"/></button>
+    {multiple&&<div className={styles.newsPosition} aria-label="News slides">
+      <button type="button" className={styles.control} aria-label="Previous story" onClick={()=>api?.scrollPrev(jump)}><ChevronLeft size={16} aria-hidden="true"/></button>
       <div className={styles.dots}>
         {posts.map((post,position)=><button type="button" className={styles.dot} key={post.id} aria-label={"Go to story "+(position+1)}
-          aria-current={position===index?"true":undefined} onClick={()=>{if(position!==index)move(position,position>index?"next":"previous");}}><span aria-hidden="true"/></button>)}
+          aria-current={position===index?"true":undefined} onClick={()=>moveTo(position)}><span aria-hidden="true"/></button>)}
       </div>
-      <button type="button" className={styles.control} aria-label="Next story" onClick={()=>move(index+1,"next")}><ChevronRight size={16} aria-hidden="true"/></button>
+      <button type="button" className={styles.control} aria-label="Next story" onClick={()=>api?.scrollNext(jump)}><ChevronRight size={16} aria-hidden="true"/></button>
     </div>}
   </section>;
 }

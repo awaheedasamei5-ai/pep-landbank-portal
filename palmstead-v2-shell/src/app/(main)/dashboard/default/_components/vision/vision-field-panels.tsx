@@ -24,7 +24,7 @@ const visitDate=new Intl.DateTimeFormat("en-GH",{weekday:"short",day:"numeric",m
 const chartColors=["#05cbee","#0075ff","#5747ed","#26c48c","#ffbc57","#ed7293"];
 const stages:Record<string,string>={"1":"New","2A":"Site visit stage","2B":"Reserved","3":"Documents","4":"Closed",Lost:"Lost"};
 
-export function VisionPipeline({manager}:{manager:boolean}) {
+export function VisionPipeline({active:canOpen,manager}:{active:boolean;manager:boolean}) {
   const q=useOverviewPipeline(manager);
   const ready=q.isReady&&!q.isError&&!!q.data;
   const items=manager?q.byAgent.map(r=>({id:r.key,label:r.key==="company"?"Company Leads":r.name,value:r.value})):
@@ -43,11 +43,15 @@ export function VisionPipeline({manager}:{manager:boolean}) {
     :[];
   const display=ready?(manager?`GH₵ ${compact.format(pipelineValue)}`:whole.format(total)):"—";
   return <section className={`${styles.surface} ${styles.pipelineCard}`} aria-labelledby="vision-pipeline-title">
-    <header className={styles.panelHeading}><h2 id="vision-pipeline-title">Pipeline at a Glance</h2><Link className={styles.panelAction} href={homeMetricHref("leads")} aria-label="Open pipeline"><Ellipsis size={20} aria-hidden="true"/></Link></header>
+    <header className={styles.panelHeading}><h2 id="vision-pipeline-title">Pipeline at a Glance</h2>{canOpen&&<Link className={styles.panelAction} href={homeMetricHref("leads")} aria-label="Open pipeline"><Ellipsis size={20} aria-hidden="true"/></Link>}</header>
     <div className={styles.pipelineBody}>
-      <dl className={styles.pipelineInsets}><div><dt>Total leads</dt><dd>{ready?whole.format(total):"—"}</dd></div><div><dt>Pipeline value · GHS</dt><dd>{ready?<span className={styles.exactValue} tabIndex={0}><span aria-hidden="true">{compactCedi.format(pipelineValue)}</span><span className={styles.exactTip}>{homeCedi(pipelineValue)}</span></span>:"—"}</dd></div></dl>
+      <div className={styles.pipelineInsets} aria-label="Current pipeline totals">
+        <PipelineTile canOpen={canOpen} label="Total leads" value={ready?whole.format(total):"—"}/>
+        <PipelineTile canOpen={canOpen} label="Pipeline value · GHS" value={ready?compactCedi.format(pipelineValue):"—"} exact={ready?homeCedi(pipelineValue):undefined}/>
+      </div>
       <div className={styles.pipelineRing}>
         <svg viewBox="0 0 200 200" aria-hidden="true"><circle className={styles.ringTrack} cx="100" cy="100" r="82" pathLength="100"/>
+          {ready&&slices.length>0&&<circle className={styles.ringGlint} cx="100" cy="100" r="94" pathLength="100" strokeDasharray="12 88"/>}
           {ready&&slices.map(r=><circle className={styles.ringSegment} key={r.id} cx="100" cy="100" r="82" pathLength="100" stroke={r.color} strokeDasharray={`${r.length} 100`} strokeDashoffset={-r.start}/>)}
         </svg>
         <div className={styles.ringValue}><strong>{display}</strong><small>{manager?"Pipeline value":"Leads"}</small></div>
@@ -59,6 +63,13 @@ export function VisionPipeline({manager}:{manager:boolean}) {
       <span>{manager?<>{whole.format(r.count)} · {homeCedi(r.value)}</>:whole.format(r.value)}</span>
     </li>)}</ul>:<p className={styles.subtle} role="status">{ready?"No pipeline activity yet.":q.isLoading?"Loading pipeline…":"Pipeline unavailable."}</p>}
   </section>;
+}
+
+function PipelineTile({canOpen,label,value,exact}:{canOpen:boolean;label:string;value:string;exact?:string}) {
+  const content=<><span className={styles.pipelineTileLabel}>{label}</span><strong className={styles.pipelineTileValue} aria-hidden={exact?true:undefined}>{value}</strong>{exact&&<span className={styles.exactTip}>{exact}</span>}</>;
+  return canOpen
+    ?<Link href={homeMetricHref("leads")} className={styles.pipelineTile}>{content}</Link>
+    :<div className={styles.pipelineTile}>{content}</div>;
 }
 
 const icons=[CalendarDays,MapPin,Navigation];

@@ -64,8 +64,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarContent>
-        <NavMain items={items} />
+      <SidebarContent id="palmstead-dashboard-navigation">
+        <NavMain items={items} sidebarCollapsible={collapsible} />
       </SidebarContent>
       <SidebarFooter>
         <NavUser />

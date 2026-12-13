@@ -15,6 +15,7 @@
 // directly in globals.css against the real family name, not a generated
 // next/font identifier.
 export const fontRegistry = {
+  spaceGrotesk: { label: "Space Grotesk", font: "'Space Grotesk', sans-serif" },
   geist: { label: "Geist", font: "'Geist', sans-serif" },
   inter: { label: "Inter", font: "'Inter', sans-serif" },
   notoSans: { label: "Noto Sans", font: "'Noto Sans', sans-serif" },

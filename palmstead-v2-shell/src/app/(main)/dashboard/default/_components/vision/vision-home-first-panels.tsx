@@ -3,24 +3,25 @@
 // Vision UI Dashboard Free React: MiniStatisticsCard, WelcomeMark, SatisfactionRate.
 // Copyright Creative Tim and Simmmple; MIT, upstream 78762699ec3de2882dda9ee9ea3bec164fc94f88.
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Banknote, CircleDollarSign, Frown, Hourglass, Meh, Smile, Users, type LucideIcon } from "lucide-react";
+import { ArrowRight, Banknote, CircleDollarSign, Hourglass, Meh, Users, type LucideIcon } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
 import { requireSupabase } from "@/lib/supabase.client";
 import { homeMetricHref } from "@/lib/palmstead/home-drilldown";
-import { bands, categories, displayMonth, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
-import { readVisionLeadPeriod, readVisionReceived, visionCountChange, visionMonthWindows } from "./first-row-data";
+import { bands, categories, displayMonth, parseManagementMeter, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
+import { readVisionLeadPeriod, readVisionReceived, visionMonthWindows } from "./first-row-data";
 import { previousHomeDateScope,type HomeDateScope } from "./reference-period";
+import { formatVisionKpiComparison, visionComparisonPeriodLabel } from "./vision-kpi-comparison";
 import styles from "./vision-home-layout.module.css";
+import emotion from "./vision-satisfaction.module.css";
 
 type Viewer = { active: boolean; role: "agent"|"manager"; staffKey: string };
 const amount = new Intl.NumberFormat("en-GH",{ minimumFractionDigits:2, maximumFractionDigits:2 });
 const cash = (value:number) => `GH₵ ${amount.format(value)}`;
-const fraction = new Intl.NumberFormat("en-GH",{style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1});
 const whole = new Intl.NumberFormat("en-GH");
 
-function Stat({ label,value,hint,icon:Icon,href,trend }: {label:string;value:string;hint:string;icon:LucideIcon;href?:string;trend?:number}) {
-  const contents=<><div><p className={styles.subtle}>{label}</p><p className={styles.metricValue}>{value}</p><p className={styles.kpiHint} data-direction={trend===undefined?"none":trend<0?"down":trend>0?"up":"none"}>{hint}</p></div><span className={styles.iconTile}><Icon size={21} aria-hidden="true"/></span></>;
+function Stat({ label,value,hint,icon:Icon,href,trend,explanation }: {label:string;value:string;hint:string;icon:LucideIcon;href?:string;trend?:number;explanation?:string}) {
+  const contents=<><div><p className={styles.subtle}>{label}</p><p className={styles.metricValue}>{value}</p><p className={styles.kpiHint} title={explanation} data-direction={trend===undefined?"none":trend<0?"down":trend>0?"up":"none"}>{hint}</p></div><span className={styles.iconTile}><Icon size={21} aria-hidden="true"/></span></>;
   return href?<Link href={href} className={`${styles.surface} ${styles.stat} ${styles.statLink}`}>{contents}</Link>:<div className={`${styles.surface} ${styles.stat}`}>{contents}</div>;
 }
 
@@ -34,20 +35,33 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
     enabled:ready,retry:false,queryFn:({signal}:{signal:AbortSignal})=>readVisionLeadPeriod(requireSupabase(),viewer,period,signal)});
   const created=useQuery(periodCount(current));
   const priorCreated=useQuery(periodCount(previous));
-  const received=useQuery({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,current.from,current.to],enabled:ready,
-    queryFn:({signal})=>readVisionReceived(requireSupabase(),viewer,current,signal)});
+  const periodReceived=(period:HomeDateScope)=>({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,period.from,period.to] as const,
+    enabled:ready,retry:false,queryFn:({signal}:{signal:AbortSignal})=>readVisionReceived(requireSupabase(),viewer,period,signal)});
+  const received=useQuery(periodReceived(current));
+  const priorReceived=useQuery(periodReceived(previous));
   const rollup=ready&&!summary.isError&&!summary.isPaused?summary.data:undefined;
   const count=created.isSuccess&&!created.isPaused?created.data:undefined;
   const priorCount=priorCreated.isSuccess&&!priorCreated.isPaused?priorCreated.data:undefined;
-  const delta=count!==undefined&&priorCount!==undefined?visionCountChange(count,priorCount):undefined;
-  const change=delta?.percent;
-  const priorLabel=new Intl.DateTimeFormat("en-GH",{month:"short",year:"numeric",timeZone:"Africa/Accra"}).format(new Date(previous.from+"T00:00:00Z"));
-  const leadHint=change!=null?`${fraction.format(change/100)} vs ${priorLabel}`:count===undefined?(created.isError||created.isPaused?"Period count unavailable":"Counting records…"):priorCount===0?"No prior-month baseline":"Prior period unavailable";
+  const payment=received.isSuccess&&!received.isPaused?received.data:undefined;
+  const priorPayment=priorReceived.isSuccess&&!priorReceived.isPaused?priorReceived.data:undefined;
+  const priorLabel=visionComparisonPeriodLabel(previous,current.from);
+  const leadChange=formatVisionKpiComparison(count,priorCount,priorLabel);
+  const paymentChange=formatVisionKpiComparison(payment===undefined?undefined:Math.round(payment*100),
+    priorPayment===undefined?undefined:Math.round(priorPayment*100),priorLabel);
+  const leadHint=leadChange?.hint??(count===undefined
+    ?(created.isError||created.isPaused?"Period count unavailable":"Counting records…")
+    :(priorCreated.isPending&&!priorCreated.isPaused?"Comparing prior period…":"Prior period unavailable"));
+  const paymentHint=paymentChange?.hint??(payment===undefined
+    ?(received.isError||received.isPaused?"Amount unavailable":"Counting payments…")
+    :(priorReceived.isPending&&!priorReceived.isPaused?"Comparing prior period…":"Prior period unavailable"));
+  const historicalUnavailable="No verified month-end snapshot is available for this current position.";
+  const leadExplanation="Lead trend counts records created during the period that are still visible in this pipeline. It is not a historical count of all leads.";
+  const paymentExplanation="Compares approved, non-voided payments recorded for the selected Ghana reporting dates.";
   return [
-    <Stat label={reporting?"Leads added":viewer.role==="manager"?"Total leads":"My Leads"} value={reporting?(count===undefined?"—":whole.format(count)):(rollup?whole.format(rollup.totalLeads):"—")} hint={reporting?leadHint:change!=null?`${fraction.format(change/100)} records created vs last month`:"Current pipeline"} trend={change??undefined} icon={Users} href={homeMetricHref("leads")}/>,
-    <Stat label="Fully Paid" value={rollup?whole.format(rollup.fullyPaidCount):"—"} hint="Current · Clients paid in full" icon={Banknote} href={homeMetricHref("fully-paid")}/>,
-    <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Current · Unpaid balances" icon={Hourglass} href={homeMetricHref("outstanding")}/>,
-    <Stat label="Payments Received" value={received.isSuccess&&!received.isPaused?cash(received.data):"—"} hint={received.isError||received.isPaused?"Amount unavailable":(reporting?`${current.from.slice(0,7)} · Approved payments`:"This month · Approved payments")} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
+    <Stat label={reporting?"Leads added":viewer.role==="manager"?"Total Leads":"My Leads"} value={reporting?(count===undefined?"—":whole.format(count)):(rollup?whole.format(rollup.totalLeads):"—")} hint={reporting?leadHint:leadChange?"Added · "+leadHint:"Current pipeline"} trend={leadChange?.percent} explanation={leadExplanation} icon={Users} href={homeMetricHref("leads")}/>,
+    <Stat label="Fully Paid" value={rollup?whole.format(rollup.fullyPaidCount):"—"} hint="Current · No historical comparison" explanation={historicalUnavailable} icon={Banknote} href={homeMetricHref("fully-paid")}/>,
+    <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Current · No historical comparison" explanation={historicalUnavailable} icon={Hourglass} href={homeMetricHref("outstanding")}/>,
+    <Stat label="Payments Received" value={payment===undefined?"—":cash(payment)} hint={paymentHint} trend={paymentChange?.percent} explanation={paymentExplanation} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
   ] as const;
 }
 
@@ -68,15 +82,40 @@ export function VisionSatisfaction({viewer}:{viewer:Viewer}) {
     }});
   const view=personal&&meter.isSuccess&&!meter.isPaused?meter.data:undefined;
   const published=view?.status==="published"?view:undefined;
+  const manager=viewer.active&&viewer.role==="manager"&&!!viewer.staffKey;
+  const team=useQuery({queryKey:["management-staff-satisfaction",viewer.staffKey],enabled:manager&&staffSatisfactionEnabled,retry:false,staleTime:60_000,
+    queryFn:async({signal})=>{
+      const {data,error}=await requireSupabase().rpc("read_sve_management_meter").abortSignal(signal);
+      if(error)throw error;
+      return parseManagementMeter(data);
+    }});
+  const teamView=manager&&team.isSuccess&&!team.isPaused&&team.data?.status==="ready"?team.data:undefined;
+  const distribution={positive:0,mixed:0,needs_attention:0};
+  if(teamView?.publicationEnabled&&teamView.monthClosed) for(const member of teamView.staff) if(member.status==="published")distribution[member.category]++;
+  const total=distribution.positive+distribution.mixed+distribution.needs_attention;
+  let offset=0;
+  const parts=(["positive","mixed","needs_attention"] as const).filter(key=>distribution[key]>0).map(key=>{
+    const portion=100*distribution[key]/total;
+    const part={key,offset,size:portion-(total===distribution[key]?0:Math.min(2,portion*.12))};
+    offset+=portion;
+    return part;
+  });
   const label=published?categories[published.category]:view?.status==="withheld"?"Not enough verified feedback":
-    viewer.role==="manager"?"No company score shown":!personal||view?.status==="off"?"Reporting unavailable":
+    manager?(team.isError||team.isPaused?"Feedback unavailable":team.isLoading?"Checking feedback…":total>0?(`${total} ${total===1?"staff summary":"staff summaries"}`):"No team ratings published"):!personal||view?.status==="off"||view?.status==="setup"?"Reporting not enabled":
     meter.isError||meter.isPaused?"Feedback unavailable":meter.isLoading?"Checking feedback…":"Neutral";
-  const faceLabel=published?categories[published.category]:"Neutral";
-  const Face=published?(published.category==="needs_attention"?Frown:published.category==="mixed"?Meh:Smile):Meh;
-  // The published RPC provides only a band, so do not convert it to a fake percentage.
-  return <article className={`${styles.surface} ${styles.satisfactionCard}`} aria-labelledby="vision-satisfaction-title">
+  const art=published?({needs_attention:"needs-attention",mixed:"mixed",positive:"positive"} as const)[published.category]:null;
+  // Published cohorts supply a category, not a numeric percentage. Keep the ring decorative.
+  const contents=<>
     <h2 id="vision-satisfaction-title">Customer Satisfaction</h2><p className={styles.subtle}>Verified customer feedback</p>
-    <div className={styles.gaugeGroup}><div className={styles.gauge} aria-hidden="true"><svg viewBox="0 0 170 170"><circle cx="85" cy="85" r="72" pathLength="100" strokeDasharray="68 100"/></svg><span className={styles.gaugeGlyph} data-face={Face===Meh?"neutral":Face===Frown?"concern":"positive"}><Face size={42}/></span></div>
-    <div className={styles.gaugeReadout}><span aria-hidden="true">0%</span><div role="status"><strong>{published?faceLabel:label}</strong>{!published&&label==="Neutral"&&<small>Waiting for verified feedback</small>}{published&&<small>{bands[published.responseBand]} verified · {displayMonth(published.month)}</small>}</div><span aria-hidden="true">100%</span></div></div>
-  </article>;
+    <div className={styles.gaugeGroup}><div className={styles.gauge} aria-hidden="true" data-feedback-band={published?.category}><svg viewBox="0 0 170 170"><circle cx="85" cy="85" r="72" pathLength="100" strokeDasharray={total>0?"100 0":"68 100"}/>{parts.map(part=><circle key={part.key} cx="85" cy="85" r="72" pathLength="100" data-team-band={part.key} strokeDasharray={`${part.size} 100`} strokeDashoffset={-part.offset}/>)}</svg><span className={styles.gaugeGlyph} data-face={published?.category==="needs_attention"?"concern":published?.category??"neutral"}>
+      {art?<span className={emotion.art} aria-hidden="true" style={{backgroundImage:`url('/satisfaction-meter/${art}-still.webp')`}}/>:<Meh size={42}/>}
+    </span></div>
+    <div className={styles.gaugeReadout}><div role="status" className={emotion.readout}><strong>{label}</strong>{!published&&label==="Neutral"&&<small>Waiting for verified feedback</small>}{published&&<small>{bands[published.responseBand]} verified · {displayMonth(published.month)}</small>}{total>0&&teamView?.month&&<small>{displayMonth(teamView.month)} · Published staff bands</small>}</div></div></div>
+    {total>0&&<ul className={emotion.legend} aria-label="Published staff rating categories">{parts.map(({key})=><li key={key} data-team-band={key}><span aria-hidden="true"/>{categories[key]}: {distribution[key]}</li>)}</ul>}
+    {manager&&<span className={emotion.linkText}>Open Staff Satisfaction <ArrowRight size={15} aria-hidden="true"/></span>}
+  </>;
+  const className=`${styles.surface} ${styles.satisfactionCard} ${emotion.card}`;
+  return manager
+    ?<Link className={className} href="/dashboard/site-visits/experience/staff-satisfaction" aria-labelledby="vision-satisfaction-title">{contents}</Link>
+    :<article className={className} aria-labelledby="vision-satisfaction-title">{contents}</article>;
 }

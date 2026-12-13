@@ -1,6 +1,7 @@
 "use client";
 import { Search } from "lucide-react";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
+import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 import { AccountSwitcher } from "@/app/(main)/dashboard/_components/header/account-switcher";
 import { AnnouncementsBell } from "@/app/(main)/dashboard/_components/header/announcements-bell";
 import { ThemeSwitcher } from "@/app/(main)/dashboard/_components/header/theme-switcher";
@@ -24,6 +25,14 @@ import styles from "./vision-home-layout.module.css";
 
 export function VisionHomePreview() {
   const profile=useAuthStore(s=>s.profile);
+  const { isMobile, open, openMobile }=useSidebar();
+  const sidebarCollapsible=usePreferencesStore(s=>s.values.sidebar_collapsible);
+  const showSidebarFallback=isMobile||(!open&&sidebarCollapsible==="offcanvas");
+  function focusOpenedSidebar(){
+    if(!isMobile){
+      window.requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>("[data-overview-sidebar-toggle]")?.focus({preventScroll:true}));
+    }
+  }
   const viewer={active:profile?.active===true,role:profile?.role==="manager"?"manager" as const:"agent" as const,staffKey:profile?.key??""};
   const missionStaff=useHomeMissionsViewer();
   const day=useMissionsDay();
@@ -40,14 +49,14 @@ export function VisionHomePreview() {
   const showCall=profile?.active===true&&!!profile.key&&isWorkspaceEnabled("staff",profile);
   return <VisionHomeLayout
     motionPaused={motionPaused}
-    sidebarToggle={<SidebarTrigger aria-label="Toggle sidebar" className={styles.navToggle}/>}
-    headerActions={<><button type="button" className={styles.navSearch} aria-label="Search" onClick={()=>window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={16}/><span>Search</span></button><AnnouncementsBell/><ThemeSwitcher/><div className={styles.navAccount}><AccountSwitcher/></div></>}
-    headerShortcuts={<div className={styles.shortcuts}><VisionMonthControl today={day} selected={reporting?requested:""} onChange={selectMonth}/>{showCall&&profile?.key&&<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>}</div>}
+    sidebarToggle={showSidebarFallback&&<SidebarTrigger data-vision-sidebar-open="" aria-label="Open sidebar" aria-expanded={isMobile?openMobile:open} title="Open sidebar" onClick={focusOpenedSidebar}/> }
+    headerActions={<><button type="button" className={styles.navSearch} aria-label="Search" onClick={()=>window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={16} aria-hidden="true"/><span>Search</span></button><div className={styles.navUtilities}><AnnouncementsBell/><ThemeSwitcher/><div className={styles.navAccount}><AccountSwitcher/></div></div></>}
+    headerShortcuts={<div className={styles.shortcuts} data-with-call={showCall||undefined}>{showCall&&profile?.key&&<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>}<VisionMonthControl today={day} selected={reporting?requested:""} onChange={selectMonth}/></div>}
     news={<HomeCompanyNews mode="vision" motionPaused={motionPaused}/>}
     metrics={metrics}
     welcome={<VisionWelcome name={profile?.name?.trim()||"PALMSTEAD"}/>}
     satisfaction={<VisionSatisfaction viewer={viewer}/>}
-    pipeline={<VisionPipeline manager={viewer.role==="manager"}/>}
+    pipeline={<VisionPipeline active={viewer.active} manager={viewer.role==="manager"}/>}
     sales={<VisionSales staffKey={viewer.active?viewer.staffKey:""} manager={viewer.role==="manager"} reporting={reporting} motionPaused={motionPaused} today={day}/>}
     activeUsers={<VisionPresence viewerKey={viewer.active?viewer.staffKey:""}/>}
     operations={<VisionOperations active={viewer.active} manager={viewer.role==="manager"} staffKey={viewer.staffKey} name={profile?.name||"Me"} missions={missionStaff&&<HomeMissionsOperations staffKey={missionStaff} questHabit/>}/>}
