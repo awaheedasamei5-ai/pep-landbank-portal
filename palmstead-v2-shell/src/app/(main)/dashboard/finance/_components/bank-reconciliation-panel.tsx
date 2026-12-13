@@ -38,6 +38,8 @@ export function BankReconciliationPanel() {
   const profile = useAuthStore((state) => state.profile);
   const qc = useQueryClient();
   const [vaultId, setVaultId] = useState("");
+  const [filterVaultId, setFilterVaultId] = useState("");
+  const [registerPage, setRegisterPage] = useState(0);
   const [statementId, setStatementId] = useState("");
   const [start, setStart] = useState(""); const [end, setEnd] = useState("");
   const [opening, setOpening] = useState(""); const [closing, setClosing] = useState("");
@@ -68,17 +70,26 @@ export function BankReconciliationPanel() {
     },
   });
   const register = useQuery({
-    queryKey: ["finance-bank-register"], enabled: access.data?.allowed === true,
+    queryKey: ["finance-bank-register", filterVaultId, registerPage], enabled: access.data?.allowed === true,
     queryFn: async () => {
       const sb = requireSupabase();
-      const [vaults, statements, status] = await Promise.all([
+      const first = registerPage * 20;
+      let statementQuery = sb.from("finance_bank_statements")
+        .select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,source_sha256,source_object_path,imported_at,imported_by", { count: "exact" })
+        .order("imported_at", { ascending: false }).range(first, first + 19);
+      if (filterVaultId) statementQuery = statementQuery.eq("vault_id", filterVaultId);
+      const [vaults, statements] = await Promise.all([
         sb.from("finance_vaults").select("id,name,code,kind,active").eq("kind", "bank").eq("active", true).order("name"),
-        sb.from("finance_bank_statements").select("id,vault_id,period_start,period_end,opening_balance,closing_balance,source_name,source_sha256,source_object_path,imported_at,imported_by").order("imported_at", { ascending: false }).limit(100),
-        sb.rpc("finance_bank_statement_status"),
+        statementQuery,
       ]);
-      for (const result of [vaults, statements, status]) if (result.error) throw result.error;
+      for (const result of [vaults, statements]) if (result.error) throw result.error;
+      const pageIds = (statements.data ?? []).map((item) => item.id);
+      const status = pageIds.length
+        ? await sb.rpc("finance_bank_statement_status_for", { p_ids: pageIds })
+        : null;
+      if (status?.error) throw status.error;
       return { vaults: (vaults.data ?? []) as Vault[], statements: (statements.data ?? []) as Statement[],
-        status: (status.data ?? []) as StatementStatus[] };
+        count: statements.count ?? 0, status: (status?.data ?? []) as StatementStatus[] };
     },
   });
   const selected = register.data?.statements.find((item) => item.id === statementId);
@@ -194,6 +205,7 @@ export function BankReconciliationPanel() {
     },
     onSuccess: async (id) => {
       setError(""); setFile(null); setPreview([]); setStatementId(id); setCloseReason("");
+      setFilterVaultId(vaultId); setRegisterPage(0);
       await Promise.all([qc.invalidateQueries({ queryKey: ["finance-bank-register"] }),
         qc.invalidateQueries({ queryKey: ["finance-bank-lines"] }),
         qc.invalidateQueries({ queryKey: ["finance-bank-report"] })]);
@@ -307,14 +319,29 @@ export function BankReconciliationPanel() {
     {error && <p role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive">{error}</p>}
     <div className="grid gap-4 lg:grid-cols-2">
       <Card><CardHeader><CardTitle className="text-base">Statement register</CardTitle><CardDescription>Choose a statement to inspect unresolved bank items.</CardDescription></CardHeader>
-        <CardContent className="space-y-2">{register.data?.statements.map((item) => {
+        <CardContent className="space-y-2">
+          <Label htmlFor="statement-filter-vault">Bank vault</Label>
+          <select id="statement-filter-vault" value={filterVaultId} onChange={(event) => {
+            setFilterVaultId(event.target.value); setRegisterPage(0); setStatementId(""); setReviewLineId("");
+          }} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+            <option value="">All bank vaults</option>
+            {register.data?.vaults.map((vault) => <option key={vault.id} value={vault.id}>{vault.name} · {vault.code}</option>)}
+          </select>
+          {register.data?.statements.map((item) => {
           const count = register.data?.status.find((status) => status.statement_id === item.id)?.unresolved_rows ?? 0;
           return <button key={item.id} type="button" onClick={() => { setStatementId(item.id); setActiveLineId(""); setReviewLineId(""); setCorrectionReason(""); setCloseReason(""); }} className={`w-full rounded-md border p-3 text-left text-sm hover:bg-muted ${statementId === item.id ? "border-primary" : ""}`}>
             <span className="font-medium">{register.data?.vaults.find((vault) => vault.id === item.vault_id)?.name ?? "Bank vault"}</span>
             <span className="block text-muted-foreground">{item.period_start} to {item.period_end} · {count} unresolved · {money(Number(item.closing_balance))} closing</span>
             <span className="block truncate text-xs text-muted-foreground">{item.source_name}</span>
           </button>;
-        })}{!register.data?.statements.length && <p className="text-sm text-muted-foreground">No bank statements imported yet.</p>}</CardContent></Card>
+        })}{register.isFetching && <p className="text-xs text-muted-foreground">Loading statements…</p>}
+          {!register.isFetching && !register.data?.statements.length && <p className="text-sm text-muted-foreground">No bank statements in this selection.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
+            <span>{register.data?.count ? `${registerPage * 20 + 1}–${Math.min((registerPage + 1) * 20, register.data.count)} of ${register.data.count}` : "0 statements"}</span>
+            <div className="flex gap-2"><Button size="sm" variant="outline" disabled={registerPage === 0 || register.isFetching} onClick={() => { setRegisterPage((page) => page - 1); setStatementId(""); }}>Previous</Button>
+              <Button size="sm" variant="outline" disabled={register.isFetching || (registerPage + 1) * 20 >= (register.data?.count ?? 0)} onClick={() => { setRegisterPage((page) => page + 1); setStatementId(""); }}>Next</Button></div>
+          </div>
+        </CardContent></Card>
       <Card><CardHeader><CardTitle className="text-base">Import CSV statement</CardTitle><CardDescription>Date,Description,Reference,Amount. Use negative amounts for withdrawals and two decimal places. The source CSV is kept in private storage for later review.</CardDescription></CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
           {!register.data?.vaults.length && <p className="rounded-md border bg-muted/40 p-3 text-sm sm:col-span-2">No bank vault is configured yet. Management can <a className="font-medium underline" href="/dashboard/finance?tab=vaults">set up a bank vault</a> before importing its statement.</p>}

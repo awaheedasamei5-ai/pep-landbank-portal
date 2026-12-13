@@ -24,3 +24,7 @@ This first close requires every bank row to have an active valid match. Combined
 - Check a generated PDF with synthetic report data, including a long bank narrative and several pages of rows; inspect rendered pages and exact totals. Check Management and Staff preview screens at desktop/mobile widths and live V2 after release.
 - Apply only the V2 migration, then align its source filename with Supabase's recorded version. Release from a feature branch through `rebuild` after the exact preview succeeds. Never touch `main`/V1 or sign off a real company statement during QA.
 
+## Register scale follow-up
+
+The register had a silent 100-statement cap. It now pages 20 statements at a time and filters by bank vault. A scoped status function returns counts for only the visible IDs, so browsing older periods does not require downloading or aggregating the entire register. V2 migration `20261213063105_finance_bank_statement_paged_status.sql` is applied. A role check rejected Staff, an empty page returned no rows, and 21 requested IDs were rejected. The exact UI preview and production release remain pending the Vercel deployment quota reset.
+
