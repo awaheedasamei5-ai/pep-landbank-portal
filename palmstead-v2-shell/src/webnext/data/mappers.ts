@@ -751,7 +751,7 @@ export function mapLeaveRequestRow(r: Record<string, unknown>): LeaveRequest {
   };
 }
 
-export function mapAllocationRequestRow(r: Record<string, unknown>): AllocationRequest {
+export function mapAllocationRequestRow(r: Record<string, unknown>): AllocationRequest & { authorizationReviewId: string | null } {
   const lead = r.allocation_lead as { deleted_at: string | null } | null | undefined;
   return {
     id: r.id as string,
@@ -775,6 +775,7 @@ export function mapAllocationRequestRow(r: Record<string, unknown>): AllocationR
     createdAt: r.created_at as string,
     resolvedAt: (r.resolved_at as string) ?? null,
     authDocPhotoPath: (r.auth_doc_photo_path as string) ?? null,
+    authorizationReviewId: (r.authorization_review_id as string) ?? null,
     authDocUploadedBy: (r.auth_doc_uploaded_by as string) ?? null,
     authDocUploadedAt: (r.auth_doc_uploaded_at as string) ?? null,
     authDocAiStatus: (r.auth_doc_ai_status as AllocationRequest["authDocAiStatus"]) ?? null,
