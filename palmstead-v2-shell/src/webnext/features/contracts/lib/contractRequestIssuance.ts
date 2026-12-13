@@ -12,6 +12,9 @@ export function resolvePipelineContractRequest(
   if (pending.length > 1) {
     return { request, issue: "This client has multiple pending requests. Review them before issuing the contract." };
   }
+  if (request?.status === "allocation_reversed") {
+    return { request, issue: "The allocation changed. Confirm the replacement plot before issuing the contract from this request." };
+  }
   if (request?.contractGenerationId || request?.generatedAt) {
     return { request, issue: "A contract has already been generated for this request. Review it in the Contract Vault." };
   }

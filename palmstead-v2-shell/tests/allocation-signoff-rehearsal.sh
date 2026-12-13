@@ -115,7 +115,10 @@ wait "$replacing_photo"
   -f "$repo/supabase/migrations/20261213225635_retire_legacy_allocation_confirmation.sql" \
   -f "$repo/supabase/migrations/20261213230647_require_fresh_signoff_for_plot_changes.sql" \
   -f "$repo/tests/allocation-legacy-confirmation.pg.sql" \
-  -f "$repo/tests/allocation-reassignment-signoff.pg.sql" -c 'rollback'
+  -f "$repo/tests/allocation-contract-handoff-baseline.pg.sql" \
+  -f "$repo/supabase/migrations/20261213232857_retire_reversed_allocation_contract_requests.sql" \
+  -f "$repo/tests/allocation-reassignment-signoff.pg.sql" \
+  -f "$repo/tests/allocation-contract-handoff.pg.sql" -c 'rollback'
 
 "${pg[@]}" "${target[@]}" -f "$repo/tests/allocation-signoff-rpc.pg.sql"
 echo 'Production routine and existing trigger replay passed. Scoped code rollback preserved synthetic business results.'

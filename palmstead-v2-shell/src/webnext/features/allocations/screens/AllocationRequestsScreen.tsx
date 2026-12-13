@@ -1013,7 +1013,7 @@ function AllocatedPanel({ request }: { request: AllocationRequest }) {
   if (confirming === 'undo') {
     return (
       <div className={styles.suggestForm}>
-        <p className={styles.helpText}>Undo this allocation? Plot {request.plotNumber} goes back to Available and this request returns to Pending. Any new confirmation requires a new signed photo.</p>
+        <p className={styles.helpText}>Undo this allocation? Plot {request.plotNumber} goes back to Available and this request returns to Pending. Any pending automatic contract request for this allocation will close. A new confirmation requires a new signed photo.</p>
         {revert.isError && <p role="alert" className={styles.errorMsg}>{friendlyError(revert.error, 'The allocation could not be undone.')}</p>}
         <div className={styles.allocateActions}>
           <button type="button" className={styles.dangerBtn} disabled={revert.isPending} onClick={() => revert.mutate(request.id)}>

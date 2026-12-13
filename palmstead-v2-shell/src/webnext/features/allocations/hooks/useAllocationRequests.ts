@@ -133,6 +133,7 @@ export function useConfirmAllocation() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
       queryClient.invalidateQueries({ queryKey: ['plots'] });
+      queryClient.invalidateQueries({ queryKey: ['contractRequests'] });
     },
   });
 }
@@ -145,6 +146,7 @@ export function useRevertAllocation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
       queryClient.invalidateQueries({ queryKey: ['plots'] });
+      queryClient.invalidateQueries({ queryKey: ['contractRequests'] });
     },
   });
 }
@@ -157,6 +159,7 @@ export function useDeleteAllocationRequest() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
       queryClient.invalidateQueries({ queryKey: ['plots'] });
+      queryClient.invalidateQueries({ queryKey: ['contractRequests'] });
     },
   });
 }

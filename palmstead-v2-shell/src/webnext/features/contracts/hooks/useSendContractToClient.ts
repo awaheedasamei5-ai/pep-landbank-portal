@@ -49,7 +49,6 @@ export function useSendContractToClient() {
 
       const storagePath = `${lead.id}/${contractFilename(lead.name, contractSite).replace(/\.pdf$/i, '')}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
-      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
       const generation = await ds.contractGenerations.create({
         contractRequestId,
         leadId: lead.id,
@@ -63,6 +62,11 @@ export function useSendContractToClient() {
         generatedBy: profile.key,
         generatedByName: profile.name,
       });
+      if (contractRequestId) {
+        await ds.contractRequests.markGenerated(contractRequestId, generation.id);
+      }
+
+      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
       const token = await ds.contractShareLinks.create({
         contractGenerationId: generation.id,
         contractId: null,
@@ -71,10 +75,6 @@ export function useSendContractToClient() {
         createdBy: profile.key,
       });
       const link = `${APP_ORIGIN}/contract/${token}`;
-
-      if (contractRequestId) {
-        await ds.contractRequests.markGenerated(contractRequestId, generation.id);
-      }
 
       const smsOk = await ds.sms.send(
         lead.contact,
