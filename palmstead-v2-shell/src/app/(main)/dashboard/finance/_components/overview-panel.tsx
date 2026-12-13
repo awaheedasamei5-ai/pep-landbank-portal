@@ -72,7 +72,7 @@ export function OverviewPanel() {
                 <CardDescription>{c.label}</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-1">
-                <div className="font-medium text-3xl tabular-nums leading-none tracking-tight">
+                <div className="font-medium text-2xl tabular-nums leading-tight tracking-tight 2xl:text-3xl">
                   {isLoading ? <span className="text-lg text-muted-foreground">Loading…</span> : c.value}
                 </div>
               </CardContent>

@@ -14,7 +14,7 @@ import { ghs } from "@/lib/palmstead/format";
 // 6-month collected-vs-expenses trend from use-finance-overview.ts.
 const chartConfig = {
   collected: { label: "Collected", color: "var(--chart-1)" },
-  expenses: { label: "Expenses", color: "var(--chart-2)" },
+  expenses: { label: "Recognized spend", color: "var(--chart-2)" },
 } as ChartConfig;
 
 function monthShort(mk: string): string {
@@ -29,8 +29,8 @@ export function CashFlowChart({ data, isManager }: { data: { month: string; coll
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Cash Flow — last 6 months</CardTitle>
-        <CardDescription>{isManager ? "Company-wide collected payments vs approved expenses." : "Your own collected payments vs logged expenses."}</CardDescription>
+        <CardTitle>Collections and spending — last 6 months</CardTitle>
+        <CardDescription>{isManager ? "Company-wide collections and recognized spending." : "Your own collections and recognized spending."}</CardDescription>
       </CardHeader>
       <CardContent>
         <Separator />
@@ -50,7 +50,7 @@ export function CashFlowChart({ data, isManager }: { data: { month: string; coll
               <ArrowUpRight className="size-6 stroke-background" />
             </div>
             <div>
-              <p className="text-muted-foreground text-xs uppercase">Expenses</p>
+              <p className="text-muted-foreground text-xs uppercase">Recognized spend</p>
               <p className="font-medium tabular-nums">{ghs(totalExpenses)}</p>
             </div>
           </div>
@@ -79,3 +79,4 @@ export function CashFlowChart({ data, isManager }: { data: { month: string; coll
     </Card>
   );
 }
+
