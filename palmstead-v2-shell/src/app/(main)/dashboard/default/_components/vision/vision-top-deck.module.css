@@ -2,7 +2,6 @@
 .deck, .secondary { display:grid; min-inline-size:0; gap:24px; }
 .deck > *, .secondary > * { min-inline-size:0; }
 .newsSlot:empty { display:none; }
-.newsSlot :global([data-vision-news]) { inline-size:100%; }
 .metrics { --home-metric-value:clamp(1.35rem,2.65vw,2.15rem); }
 .metrics > div > :is(a,div) { gap:clamp(.35rem,1vw,.65rem); }
 .metrics > div > :is(a,div) > :first-child { flex:1; min-width:0; }
@@ -31,7 +30,6 @@
 @container (min-width:38rem) and (max-width:53.999rem) {
   .secondary { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .newsSlot { grid-column:1/-1; }
-  .newsSlot :global([data-vision-news]) { inline-size:min(100%,27rem); }
 }
 @container (max-width:37.999rem) {
   .deck .welcomeSlot > article { min-block-size:clamp(11rem,48vw,17rem); padding:clamp(.85rem,4.5vw,1.35rem); }
