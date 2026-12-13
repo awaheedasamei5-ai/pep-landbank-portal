@@ -213,8 +213,9 @@ export function useUploadAllocationAuthDoc() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, file }: { id: string; file: File }) => getDataSource(demoMode).allocationRequests.uploadAuthDoc(id, profile?.key ?? '', file),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['allocationRequests'] }),
+    mutationFn: ({ id, file, reviewId }: { id: string; file: File; reviewId: string | null }) =>
+      getDataSource(demoMode).allocationRequests.uploadAuthDoc(id, profile?.key ?? '', file, reviewId),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['allocationRequests'] }),
   });
 }
 

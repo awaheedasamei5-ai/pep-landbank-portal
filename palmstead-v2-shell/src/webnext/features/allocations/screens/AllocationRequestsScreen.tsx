@@ -40,6 +40,8 @@ import { allocationAuthFilename, buildAllocationAuthorizationPdf } from '../lib/
 import type { AllocationRequest, Lead, Plot, PlotType } from '../../../types/domain';
 import styles from './AllocationRequestsScreen.module.css';
 
+type ReviewAllocationRequest = AllocationRequest & { authorizationReviewId?: string | null };
+
 function initials(name: string): string {
   return name
     .trim()
@@ -783,7 +785,7 @@ function FixResubmit({ request }: { request: AllocationRequest }) {
 // informational only, never a hard block, so a Groq outage can never stop
 // a real allocation.
 function AuthDocGate({ request, plotsForDoc, combos, upload }: {
-  request: AllocationRequest; plotsForDoc: string; combos: string[][];
+  request: ReviewAllocationRequest; plotsForDoc: string; combos: string[][];
   upload: ReturnType<typeof useUploadAllocationAuthDoc>;
 }) {
   const profile = useSessionStore((s) => s.profile);
@@ -791,6 +793,7 @@ function AuthDocGate({ request, plotsForDoc, combos, upload }: {
   const [openError, setOpenError] = useState("");
   const analyze = useAnalyzeAllocationAuthDoc();
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadReview = useRef<string | null>(null);
 
   async function generatePdf() {
     let logo: string | null = null;
@@ -805,7 +808,7 @@ function AuthDocGate({ request, plotsForDoc, combos, upload }: {
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (file) upload.mutate({ id: request.id, file });
+    if (file) upload.mutate({ id: request.id, file, reviewId: uploadReview.current });
     e.target.value = '';
   }
 
@@ -839,7 +842,10 @@ function AuthDocGate({ request, plotsForDoc, combos, upload }: {
         <button type="button" className={styles.changeBtn} onClick={generatePdf}>
           Generate authorization PDF
         </button>
-        <button type="button" className={styles.changeBtn} onClick={() => fileRef.current?.click()} disabled={upload.isPending}>
+        <button type="button" className={styles.changeBtn} onClick={() => {
+          uploadReview.current = request.authorizationReviewId ?? null;
+          fileRef.current?.click();
+        }} disabled={upload.isPending}>
           {upload.isPending ? 'Uploading…' : request.authDocPhotoPath ? 'Replace signed photo' : 'Attach signed photo'}
         </button>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFileChosen} />
@@ -855,7 +861,9 @@ function AuthDocGate({ request, plotsForDoc, combos, upload }: {
         )}
       </div>
       {openError && <p role="alert" className={styles.errorMsg}>{openError}</p>}
-      {upload.isError && <p role="alert" className={styles.errorMsg}>The signed photo could not be saved. Try attaching it again.</p>}
+      {upload.isError && <p role="alert" className={styles.errorMsg}>
+        {friendlyError(upload.error, 'The signed photo could not be saved. Try attaching it again.')}
+      </p>}
       {analyze.isError && <p role="alert" className={styles.errorMsg}>
         {friendlyError(analyze.error, 'The document check is unavailable. Review the signed authorization manually.')}
       </p>}
@@ -874,7 +882,7 @@ function AuthDocGate({ request, plotsForDoc, combos, upload }: {
   );
 }
 
-function AwaitingPanel({ request, lead, queueReady }: { request: AllocationRequest; lead: Lead | null; queueReady: boolean }) {
+function AwaitingPanel({ request, lead, queueReady }: { request: ReviewAllocationRequest; lead: Lead | null; queueReady: boolean }) {
   const confirm = useConfirmAllocation();
   const sendBack = useSendBackAllocation();
   const [selectedCombo, setSelectedCombo] = useState<string | null>(null);
@@ -945,7 +953,7 @@ function AwaitingPanel({ request, lead, queueReady }: { request: AllocationReque
     );
   }
 
-  const comboKeys = combos.map(combo => allocationSuggestionKey(request.suggestedPlots, units, combo));
+  const comboKeys = combos.map(combo => allocationSuggestionKey(request.suggestedPlots, units, combo, request.authorizationReviewId));
   const chosenCombo = combos.find((_, index) => comboKeys[index] === selectedCombo);
   const plotsForDoc = chosenCombo ? chosenCombo.join(', ') : combos.map((c) => c.join('+')).join(' or ');
 

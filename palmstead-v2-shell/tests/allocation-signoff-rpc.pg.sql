@@ -227,6 +227,50 @@ begin
     raise exception 'A request sent back for changes must accept fresh signed evidence';
   end if;
 end $$;
+do $$
+declare
+  request_id constant uuid := '30000000-0000-4000-8000-000000000012';
+  new_path constant text := 'fixture-manager/' || request_id || '-40000000-0000-4000-8000-000000000004.jpg';
+  original_path text;
+  first_review uuid;
+  current_review uuid;
+begin
+  select auth_doc_photo_path into strict original_path from public.allocation_requests where id=request_id;
+  update public.allocation_requests set suggested_plots='L1' where id=request_id;
+  if not exists (select 1 from public.allocation_requests where id=request_id
+                 and auth_doc_photo_path=original_path and authorization_review_id is null) then
+    raise exception 'Saving identical options must keep the current evidence';
+  end if;
+  update public.allocation_requests set suggested_plots='L1,Alternate12' where id=request_id
+  returning authorization_review_id into strict first_review;
+  if first_review is null or not exists (select 1 from public.allocation_requests where id=request_id
+      and status='Awaiting Authorization' and auth_doc_photo_path is null) then
+    raise exception 'Changing saved plot options must start a new review without active evidence';
+  end if;
+  update public.allocation_requests set suggested_plots='L1' where id=request_id
+  returning authorization_review_id into strict current_review;
+  if current_review is null or current_review=first_review then
+    raise exception 'Returning to earlier options must still start a new review';
+  end if;
+  update public.allocation_requests set authorization_review_id=first_review where id=request_id;
+  if not exists (select 1 from public.allocation_requests where id=request_id and authorization_review_id=current_review) then
+    raise exception 'A client cannot choose the current review identifier';
+  end if;
+  update public.allocation_requests set auth_doc_photo_path=new_path
+  where id=request_id and status='Awaiting Authorization' and authorization_review_id=first_review;
+  if found then raise exception 'An upload from an earlier review must attach to zero rows'; end if;
+
+  perform public.fixture_denied(12,'L1','23514','A signed authorization photo');
+  update public.allocation_requests set auth_doc_photo_path=original_path where id=request_id;
+  perform public.fixture_denied(12,'L1','23514','Attach a new signed authorization photo');
+  insert into storage.objects values ('allocation-auth-docs', new_path);
+  update public.allocation_requests set auth_doc_photo_path=new_path
+  where id=request_id and status='Awaiting Authorization' and authorization_review_id=current_review;
+  if not found then raise exception 'The current review must accept an attachment'; end if;
+  if (public.fixture_signoff(12,'L1')->>'ok')::boolean is distinct from true then
+    raise exception 'The revised allocation must confirm with current evidence';
+  end if;
+end $$;
 reset role;
 do $$
 begin
@@ -241,6 +285,11 @@ begin
     where a.allocation_id='30000000-0000-4000-8000-000000000013' and a.suggested_plots='P13,Alternate13'
       and a.uploaded_by='fixture-owner' and a.uploaded_at is not null
       and a.retired_by='10000000-0000-4000-8000-000000000001' and a.retirement_reason='returned_for_changes'
+  ) or not exists (
+    select 1 from app_allocation_private.retired_authorizations a
+    join storage.objects o on o.bucket_id='allocation-auth-docs' and o.name=a.photo_path
+    where a.allocation_id='30000000-0000-4000-8000-000000000012' and a.suggested_plots='L1'
+      and a.retirement_reason='returned_for_changes'
   ) or has_table_privilege('authenticated','app_allocation_private.retired_authorizations','SELECT')
     or has_table_privilege('anon','app_allocation_private.retired_authorizations','SELECT') then
     raise exception 'The original photo must remain linked to a private historical record';
@@ -249,13 +298,13 @@ end $$;
 drop trigger allocation_retain_reversed_evidence on public.allocation_requests;
 create trigger allocation_retain_reversed_evidence
 before update of status on public.allocation_requests
-for each row when ((old.status = 'Allocated' and new.status = 'Pending')
+for each row when ((old.status in ('Allocated', 'Awaiting Authorization') and new.status = 'Pending')
                 or (old.status = 'Awaiting Authorization' and new.status = 'Allocated'))
 execute function app_allocation_private.retain_reversed_allocation_evidence();
 do $$
 begin
-  if (select count(*) from app_allocation_private.retired_authorizations) <> 2 then
-    raise exception 'Code rollback must retain both archived photo references';
+  if (select count(*) from app_allocation_private.retired_authorizations) <> 3 then
+    raise exception 'Code rollback must retain all archived photo references';
   end if;
 end $$;
 set local role authenticated;
@@ -263,14 +312,14 @@ select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001'
 do $$
 begin
   if (public.revert_allocation('30000000-0000-4000-8000-000000000007')->>'ok')::boolean is distinct from true then
-    raise exception 'Send-back rollback must preserve the earlier reversal workflow';
+    raise exception 'Review rollback must preserve the earlier reversal workflow';
   end if;
 end $$;
 reset role;
 do $$
 begin
-  if (select count(*) from app_allocation_private.retired_authorizations) <> 3 then
-    raise exception 'Reversal after a send-back rollback must still archive the photo';
+  if (select count(*) from app_allocation_private.retired_authorizations) <> 4 then
+    raise exception 'Reversal after a review rollback must still archive the photo';
   end if;
 end $$;
 rollback;

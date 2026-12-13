@@ -1406,7 +1406,7 @@ export interface DataSource {
     // sendable to the AI. analyzeAuthDoc calls the vision check and
     // persists its result onto the row -- soft signal only, never a hard
     // gate on confirm() itself.
-    uploadAuthDoc(id: string, agentKey: string, file: File): Promise<string>;
+    uploadAuthDoc(id: string, agentKey: string, file: File, reviewId: string | null): Promise<string>;
     resolveAuthDocUrl(path: string): Promise<string | null>;
     analyzeAuthDoc(id: string, imageUrl: string, clientName: string, plotNumber: string): Promise<AllocationRequest>;
   };
@@ -4698,7 +4698,7 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return mapAllocationRequestRow(data);
       },
-      async uploadAuthDoc(id, agentKey, file) {
+      async uploadAuthDoc(id, agentKey, file, reviewId) {
         const client = requireClient();
         const ext = file.name.split(".").pop() || "jpg";
         const path = `${agentKey}/${id}-${crypto.randomUUID()}.${ext}`;
@@ -4706,7 +4706,7 @@ function createLiveDataSource(): DataSource {
           .from("allocation-auth-docs")
           .upload(path, file, { upsert: false });
         if (uploadError) throw uploadError;
-        const { error: updError } = await client
+        const attachment = client
           .from("allocation_requests")
           .update({
             auth_doc_photo_path: path,
@@ -4716,10 +4716,13 @@ function createLiveDataSource(): DataSource {
             auth_doc_ai_note: null,
           })
           .eq("id", id)
-          .eq("status", "Awaiting Authorization")
-          .select("id")
-          .single();
+          .eq("status", "Awaiting Authorization");
+        const review = reviewId === null
+          ? attachment.is("authorization_review_id", null)
+          : attachment.eq("authorization_review_id", reviewId);
+        const { data, error: updError } = await review.select("id").maybeSingle();
         if (updError) throw updError;
+        if (!data) throw new Error("The allocation review changed. Refresh and attach the form for the current plot options.");
         return path;
       },
       async resolveAuthDocUrl(path) {
