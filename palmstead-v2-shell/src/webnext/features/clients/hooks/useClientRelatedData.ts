@@ -2,6 +2,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { requireSupabase } from '@/lib/supabase.client';
+import { readPaymentsForVisibleLeads } from '../../payments/lib/readPaymentEvidence';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { ActivityLogEntry, AllocationRequest, Complaint, Contract, ContractGeneration, ContractRequest, Payment, SiteVisit } from '../../../types/domain';
@@ -33,8 +35,9 @@ export function useClientRelatedData(leadIds: string[] = []) {
 
   const payments = useQuery({
     queryKey: ['payments', 'client360', agentKey, role, demoMode, clientLeadIds],
-    enabled: !!agentKey && clientLeadIds.length > 0,
-    queryFn: async () => {
+    enabled: profile?.active === true && !!agentKey && clientLeadIds.length > 0,
+    queryFn: async ({ signal }) => {
+      if (!demoMode) return readPaymentsForVisibleLeads(requireSupabase(), clientLeadIds, signal);
       const ds = getDataSource(demoMode);
       return (await Promise.all(clientLeadIds.map((leadId) => ds.payments.listForLead(leadId)))).flat();
     },

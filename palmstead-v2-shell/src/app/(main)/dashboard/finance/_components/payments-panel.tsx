@@ -31,6 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { requireSupabase } from "@/lib/supabase.client";
 
+import { PAYMENT_LEDGER_PAGE_SIZE, paymentLedgerRange } from "./payment-ledger-page";
 import { uniquePendingApprovalRows } from "./pending-approval-pagination";
 import { checkReceiptText, type ReceiptCheck } from "./receipt-check";
 import { readReceiptText } from "./receipt-reader";
@@ -800,18 +801,27 @@ export function PaymentsPanel() {
   const logPermission = useHasPaymentsLog();
   const currentUser = useCurrentPaymentUserId();
   const { data: canManage, isLoading: loadingPermission } = permission;
-  const ledger = usePayments();
+  const [ledgerPage, setLedgerPage] = useState(0);
+  const focusLedgerAfterPaging = useRef(false);
+  const ledger = usePayments(profile, ledgerPage);
+  const ledgerRange = paymentLedgerRange(ledgerPage);
+  const ledgerTotal = ledger.data?.total ?? 0;
+  const payments = ledger.data?.rows;
+  const lastLedgerPage = Math.max(0, Math.ceil(ledgerTotal / PAYMENT_LEDGER_PAGE_SIZE) - 1);
+
+  useEffect(() => {
+    if (ledger.isSuccess && ledgerPage > lastLedgerPage) setLedgerPage(lastLedgerPage);
+  }, [ledger.isSuccess, ledgerPage, lastLedgerPage]);
   const manager = profile?.active && profile.role === "manager";
   const { data: correctionLinks } = usePaymentCorrectionLinks(
     manager ? profile.key : undefined,
-    (ledger.data ?? []).map((payment) => payment.id),
+    (payments ?? []).map((payment) => payment.id),
   );
   const queue = usePendingApprovalQueue(manager && permission.isSuccess ? profile.key : null, canManage === true);
-  const payments = ledger.data;
   const voidedReceiptSms = useVoidedReceiptSmsStatus(
     manager ? profile.key : null,
     manager && ledger.isSuccess
-      ? ledger.data.filter((payment) => payment.status === "voided").map((payment) => payment.id)
+      ? ledger.data.rows.filter((payment) => payment.status === "voided").map((payment) => payment.id)
       : [],
   );
   const approve = useApprovePayment();
@@ -831,6 +841,18 @@ export function PaymentsPanel() {
   const heading = useRef<HTMLHeadingElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (ledger.isFetching || !focusLedgerAfterPaging.current) return;
+    focusLedgerAfterPaging.current = false;
+    const target = ledger.isError ? retryButton.current : heading.current;
+    if (document.activeElement === document.body) target?.focus({ preventScroll: true });
+  }, [ledger.isFetching, ledger.isError]);
+
+  function changeLedgerPage(page: number) {
+    focusLedgerAfterPaging.current = true;
+    setLedgerPage(page);
+  }
+
   const refocusOnRecovery = useRef(false);
   const retryInFlight = useRef<boolean>(false);
   const showUnavailable = retrying || ledger.isError || ledger.isPaused;
@@ -1161,13 +1183,19 @@ export function PaymentsPanel() {
         </div>
       )}
 
+      {showUnavailable && ledgerPage > 0 && (
+        <Button type="button" variant="outline" size="sm" onClick={() => changeLedgerPage(0)}>
+          Return to the latest payments
+        </Button>
+      )}
+
       {showLoading && (
         <p role="status" className="rounded-lg border border-border px-4 py-3 text-muted-foreground text-sm">
           Loading payments…
         </p>
       )}
 
-      {showRecords && (
+      {showRecords && ledgerPage <= lastLedgerPage && (
         <Card>
           <CardContent className="p-0">
             {manager && voidedReceiptSms.isError && (
@@ -1257,6 +1285,19 @@ export function PaymentsPanel() {
                 })}
               </TableBody>
             </Table>
+            {ledgerTotal > 0 && (
+              <nav aria-label="Payment ledger pages" className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
+                <span role="status" className="text-sm text-muted-foreground">
+                  Showing {ledgerRange.from + 1}–{Math.min(ledgerRange.to + 1, ledgerTotal)} of {ledgerTotal} visible payments
+                </span>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" variant="outline" disabled={ledgerPage === 0 || ledger.isFetching}
+                    onClick={() => changeLedgerPage(ledgerPage - 1)}>Previous ledger page</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={ledgerPage === lastLedgerPage || ledger.isFetching}
+                    onClick={() => changeLedgerPage(ledgerPage + 1)}>Next ledger page</Button>
+                </div>
+              </nav>
+            )}
           </CardContent>
         </Card>
       )}

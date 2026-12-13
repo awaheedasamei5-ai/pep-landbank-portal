@@ -86,12 +86,12 @@ function ReconciliationRecord({ item }: { item: PaymentReconciliationItem }) {
           </div>
           <div>
             <dt className="text-muted-foreground">Approved entries</dt>
-            <dd className="font-medium tabular-nums">{money(approvedTotal)}</dd>
+            <dd className="font-medium tabular-nums">{approvedTotal == null ? "Unverified" : money(approvedTotal)}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Difference</dt>
             <dd className="font-medium tabular-nums text-destructive">
-              {money(Math.abs(difference))} {difference > 0 ? "higher on lead" : "higher in entries"}
+              {difference == null ? "Unverified" : `${money(Math.abs(difference))} ${difference > 0 ? "higher on lead" : "higher in entries"}`}
             </dd>
           </div>
         </dl>

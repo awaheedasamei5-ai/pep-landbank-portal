@@ -1,3 +1,4 @@
+import { approvedEntriesByLead, comparePaidBalance, isLedgerApproved } from "../../payments/lib/paymentBalanceEvidence";
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { PDFDocument } from 'pdf-lib';
@@ -120,7 +121,7 @@ async function appendPdf(target: PDFDocument, source: ArrayBuffer): Promise<void
 export async function buildClientDossierPdf(input: ClientDossierInput): Promise<Uint8Array> {
   const { PDFDocument } = await import('pdf-lib');
   const { client, leads, payments, visits, allocations, contractRequests, contractGenerations, complaints, activity, conversations } = input;
-  const approved = payments.filter((payment) => (payment.status ?? 'approved') === 'approved');
+  const approved = payments.filter(isLedgerApproved);
   const leadById = new Map(leads.map((lead) => [lead.id, lead]));
   const omitted: string[] = [...input.missingContractPdfs];
   const appendices: Array<{ title: string; bytes: ArrayBuffer }> = [];
@@ -227,10 +228,19 @@ export async function buildClientDossierPdf(input: ClientDossierInput): Promise<
     `${describePaymentStatus(payment.status).label} | ${payment.paymentMethod || 'Not recorded'}`,
     `${money(payment.amount)}\n${payment.referenceNumber || payment.id}`,
   ]));
-  y = prose(doc, Math.min(y + 10, 260), 'Total approved from ledger', money(approved.reduce((sum, payment) => sum + payment.amount, 0)));
-  const recorded = leads.reduce((sum, lead) => sum + lead.amtPaid, 0);
-  if (Math.abs(recorded - approved.reduce((sum, payment) => sum + payment.amount, 0)) > 1) {
-    y = prose(doc, y, 'Reconciliation warning', `Lead paid balances total ${money(recorded)}, which differs from approved payment entries. Review source records.`);
+  const totalEvidence = comparePaidBalance(0, approved);
+  y = prose(doc, Math.min(y + 10, 260), 'Total approved from ledger',
+    totalEvidence ? money(totalEvidence.approvedTotal) : 'Unverified');
+  const entriesByLead = approvedEntriesByLead(approved);
+  const balanceGaps = leads.flatMap((lead) => {
+    const evidence = comparePaidBalance(lead.amtPaid, entriesByLead.get(lead.id) ?? []);
+    if (evidence?.difference === 0) return [];
+    return [[lead.id, money(lead.amtPaid), evidence ? money(evidence.approvedTotal) : 'Unverified',
+      evidence ? money(evidence.difference) : 'Unverified']];
+  });
+  if (balanceGaps.length > 0) {
+    y = section(doc, 'Reconciliation warning', 'Review these individual lead balances against the source records.');
+    y = table(doc, y, ['Lead', 'Recorded', 'Approved', 'Recorded less approved'], balanceGaps);
   }
 
   y = section(doc, 'Allocation, contracts and cases', 'Statuses and document references from linked records.');

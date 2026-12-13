@@ -39,6 +39,7 @@ const { useDashboardRealtime } = await import('../src/webnext/features/dashboard
 const keys = {
   queue: ['finance-payments', 'pending-approval', 'fixture-manager', true],
   finance: ['finance-overview', true, 'fixture-manager'],
+  dataCheck: ['data-check-financial', 'fixture-manager', 'manager', false],
   financeReport: ['report-payments', { start: '2026-01-01', end: '2026-01-31' }, 'company'],
   master: ['leadsAll', 'fixture-manager', 'manager', 'projected-pipeline-register', 'master'],
   company: ['companyLeads', 'fixture-manager', 'manager', 'projected-pipeline-register', 'company'],
@@ -120,7 +121,7 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPay
 async function assertFresh(env) {
   env.onReportDone();
   await new Promise(resolve => setImmediate(resolve));
-  for (const scope of ['finance', 'financeReport', 'master', 'company', 'detail', 'payments', 'sales']) {
+  for (const scope of ['finance', 'financeReport', 'master', 'company', 'detail', 'payments', 'sales', 'dataCheck']) {
     assert.equal(env.cache.getQueryData(keys[scope]), 700, `${scope} reflects the same posted amount`);
   }
   assert.deepEqual(env.cache.getQueryData(keys.queue), []);

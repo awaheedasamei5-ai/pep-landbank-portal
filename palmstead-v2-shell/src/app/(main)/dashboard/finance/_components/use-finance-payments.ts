@@ -5,6 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { requireSupabase } from "@/lib/supabase.client";
 import { invalidateClientPaymentHistory, invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
 
+import { paymentLedgerRange, verifyPaymentLedgerPage } from "./payment-ledger-page";
 import {
   PENDING_APPROVAL_PAGE_SIZE,
   type PendingApprovalCursor,
@@ -174,20 +175,28 @@ export function useCurrentPaymentUserId() {
   });
 }
 
-export function usePayments() {
+export function usePayments(viewer: { key: string; role: string; active: boolean } | null, page: number) {
   return useQuery({
-    queryKey: ["finance-payments"],
-    queryFn: async (): Promise<Payment[]> => {
+    queryKey: ["finance-payments", "ledger", viewer?.key, viewer?.role, page],
+    enabled: viewer?.active === true,
+    retry: false,
+    queryFn: async ({ signal }) => {
       const sb = requireSupabase();
-      const { data, error } = await sb
+      const { from, to } = paymentLedgerRange(page);
+      const { data, error, count } = await sb
         .from("payments")
         .select(
           "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,proof_review_status,proof_review_note,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          { count: "exact" },
         )
-        .order("created_at", { ascending: false })
-        .limit(300);
+        .order("created_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
+        .range(from, to)
+        .abortSignal(signal);
       if (error) throw error;
-      return ((data ?? []) as unknown as RawPayment[]).map(mapPayment);
+      if (!Array.isArray(data)) throw new Error("Payments are unavailable.");
+      const rows = data as unknown as RawPayment[];
+      return { rows: rows.map(mapPayment), total: verifyPaymentLedgerPage(rows, count, page) };
     },
   });
 }

@@ -9,6 +9,7 @@ import { ghs, fmtLongDate } from '../../../shared/lib/format';
 import { CallTimingSummary } from '../../../shared/ui/CallTimingSummary';
 import { Icon, type IconName } from '../../../shared/ui/Icon';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
+import { approvedEntriesByLead, comparePaidBalance } from "../../payments/lib/paymentBalanceEvidence";
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
 import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import { StageBadge } from '../../pipeline/components/StageBadge';
@@ -171,13 +172,11 @@ export function ClientDetailScreen() {
   const payments = useMemo(() => (related?.payments ?? []).filter((p) => leadIdSet.has(p.leadId)), [related, leadIdSet]);
   const ledgerGaps = useMemo(() => {
     if (!related) return [];
+    const entries = approvedEntriesByLead(payments);
     return clientLeads.flatMap((lead) => {
-      const approvedTotal = payments
-        .filter((payment) => payment.leadId === lead.id && (payment.status ?? 'approved') === 'approved')
-        .reduce((total, payment) => total + payment.amount, 0);
-      return Math.abs(approvedTotal - lead.amtPaid) > 1
-        ? [{ leadId: lead.id, plotType: lead.plotType, approvedTotal, recordedTotal: lead.amtPaid }]
-        : [];
+      const evidence = comparePaidBalance(lead.amtPaid, entries.get(lead.id) ?? []);
+      return evidence?.difference === 0 ? []
+        : [{ leadId: lead.id, plotType: lead.plotType, approvedTotal: evidence?.approvedTotal ?? null, recordedTotal: lead.amtPaid }];
     });
   }, [clientLeads, payments, related]);
   const siteVisits = useMemo(
@@ -347,10 +346,10 @@ export function ClientDetailScreen() {
             {!relatedLoading && !relatedError && ledgerGaps.length > 0 && (
               <div className={styles.ledgerWarning} role="note">
                 <strong>Payment balance needs review</strong>
-                <p>The approved payment entries and recorded paid balance differ. Check the source records before changing a balance or issuing a new receipt.</p>
+                <p>Review any difference between approved payment entries and the recorded paid balance. Check the source records before changing a balance or issuing a new receipt.</p>
                 {ledgerGaps.map((gap) => (
                   <div className={styles.ledgerGap} key={gap.leadId}>
-                    <span>{gap.plotType}: entries {ghs(gap.approvedTotal)} · recorded {ghs(gap.recordedTotal)}</span>
+                    <span>{gap.plotType}: entries {gap.approvedTotal == null ? "unverified" : ghs(gap.approvedTotal)} · recorded {ghs(gap.recordedTotal)}</span>
                     <button type="button" onClick={() => navigate(`/dashboard/pipeline/${gap.leadId}`)}>Review lead</button>
                   </div>
                 ))}
