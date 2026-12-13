@@ -1,5 +1,6 @@
 "use client";
 
+import type { HomeBannerMiniMapProps } from "./home-banner-mini-map";
 import { type ComponentType, useEffect, useMemo, useState, useRef } from "react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { ArrowUpRight, ListFilter, MapPinned } from "lucide-react";
@@ -12,7 +13,7 @@ import { BANNER_STATUS, validBannerCoordinates } from "@/webnext/features/banner
 
 type MapModuleState =
   | { status: "idle" | "loading" | "failed" }
-  | { status: "ready"; Map: ComponentType<{ banners: FootprintRow[]; fitKey?: string; routeCandidates?: FootprintRow[] }> };
+  | { status: "ready"; Map: ComponentType<HomeBannerMiniMapProps> };
 
 type Filter = "all" | "attention" | "placed" | "scouted";
 
@@ -35,6 +36,7 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
   const [mapModule, setMapModule] = useState<MapModuleState>({ status: "idle" });
   const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState("");
+  const [routeIds, setRouteIds] = useState<string[]>([]);
   const panelRef=useRef<HTMLElement>(null);
   const areaSelect=useRef<HTMLSelectElement>(null);
   const [areaPicker,setAreaPicker]=useState(false);
@@ -162,7 +164,7 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
               <Button type="button" variant={view === "register" ? "secondary" : "outline"} size="sm"
                 aria-expanded={view === "register"} aria-controls="home-banner-details"
                 onClick={() => toggleView("register")}>
-                <ListFilter size={15} aria-hidden="true" /> {view === "register" ? "Hide register" : "Browse banners"}
+                <ListFilter size={15} aria-hidden="true" /> {view === "register" ? mapFirst ? "Return to map" : "Hide register" : "Browse banners"}
               </Button>
             </div>}
           </div>
@@ -207,7 +209,7 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
                 </div>
 
                 {view === "map" && filter === "attention" && <p className={footprint.state}>Showing mapped banners needing attention. Use Browse banners to include records without pins.</p>}
-                {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} routeCandidates={mapFirst?all:undefined} fitKey={mapFirst?JSON.stringify([activeArea,filter,query]):undefined} /> : (
+                {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} route={mapFirst?{candidates:all,ids:routeIds,setIds:setRouteIds}:undefined} fitKey={mapFirst?JSON.stringify([activeArea,filter,query]):undefined} /> : (
                   <div className={footprint.mapFrame}>
                     <p role="status" className={footprint.state}>
                       {mapModule.status === "failed" ? "Could not load this map. Use Browse banners or Open coverage map." : "Loading map…"}

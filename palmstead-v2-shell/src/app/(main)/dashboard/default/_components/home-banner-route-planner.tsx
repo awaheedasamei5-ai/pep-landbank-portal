@@ -8,11 +8,12 @@ import type { FootprintRow } from "./use-home-banner-footprint";
 
 type RoutePlannerProps = {
   mapped: FootprintRow[];
+  visibleIds: ReadonlySet<string>;
   routeIds: string[];
   setRouteIds: React.Dispatch<React.SetStateAction<string[]>>;
 };
 
-export function HomeBannerRoutePlanner({ mapped, routeIds, setRouteIds }: RoutePlannerProps) {
+export function HomeBannerRoutePlanner({ mapped, visibleIds, routeIds, setRouteIds }: RoutePlannerProps) {
   const headingId = useId();
   const helpId = useId();
   const [notice, setNotice] = useState("");
@@ -74,7 +75,7 @@ export function HomeBannerRoutePlanner({ mapped, routeIds, setRouteIds }: RouteP
           const banner = stops[index];
           const name = banner?.name ?? "Unavailable stop";
           return <li key={id}>
-            <div className={footprint.routeStopName}><span>{index + 1}</span><strong>{name}</strong></div>
+            <div className={footprint.routeStopName}><span>{index + 1}</span><div><strong>{name}</strong>{banner&&!visibleIds.has(id)&&<small>Hidden by map filters · still on route</small>}</div></div>
             <div className={footprint.routeStopActions}>
               <button type="button" aria-label={`Move stop ${index + 1}, ${name}, earlier`} disabled={index === 0} onClick={() => moveStop(id, -1)}><ArrowUp size={16} aria-hidden="true" /></button>
               <button type="button" aria-label={`Move stop ${index + 1}, ${name}, later`} disabled={index === routeIds.length - 1} onClick={() => moveStop(id, 1)}><ArrowDown size={16} aria-hidden="true" /></button>

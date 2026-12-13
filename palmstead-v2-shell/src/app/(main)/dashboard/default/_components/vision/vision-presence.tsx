@@ -24,9 +24,10 @@ export function VisionPresence({viewerKey}:{viewerKey:string}) {
   const roster=query.isSuccess&&!query.isPaused?query.data:undefined;
   const online=roster?.filter(r=>r.online).length;
   const format=new Intl.DateTimeFormat("en-GH",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:"Africa/Accra"});
+  const colors=["#38bdf8","#8b73f0","#0aaf84","#e4a437","#e56e98","#347af7"];
   return <section className={styles.surface}>
-    {roster&&roster.length>0&&<div className={styles.activityInset} aria-hidden="true">
-      {roster.map(r=><div key={r.id} className={styles.activityColumn}><span className={styles.activityBar} style={{"--recency":`${r.recency}%`} as CSSProperties}/><small title={r.name}>{r.name.trim().split(/\s+/)[0]}</small></div>)}
+    {roster&&roster.length>0&&<div className={styles.activityInset} aria-label="Staff activity strips">
+      {roster.map((r,i)=><div key={r.id} className={styles.activityColumn} tabIndex={0} data-recent={r.online||undefined} style={{"--strip":colors[i%colors.length],"--delay":`${(i%6)*-.32}s`} as CSSProperties}><span aria-hidden="true" className={styles.activityBar} style={{"--recency":`${r.recency}%`} as CSSProperties}/><small aria-hidden="true">{r.name.trim().split(/\s+/)[0]}</small><span className={styles.activityDetail}>{r.name} · {r.last===null?"No activity recorded":`Last seen ${format.format(new Date(r.last))} GMT`}</span></div>)}
     </div>}
     <header className={styles.panelHeading}><h2>Active Users</h2><Link href="/dashboard/directory" className={styles.panelAction} aria-label="Open Staff Directory"><ArrowUpRight size={18} aria-hidden="true"/></Link></header><p className={styles.subtle}>Last activity · bar height shows recency, not login frequency</p>
     {!roster?<p role="status">{query.isLoading?"Checking team presence…":"Team presence unavailable"}</p>:<>

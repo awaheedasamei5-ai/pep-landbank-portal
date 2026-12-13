@@ -12,7 +12,13 @@ import { BannerMapTools, type MapAppearance } from "@/webnext/features/banners/c
 import { applyPendingBannerPin, bannerTileOptions, bannerTileUrl, fitBannerPins, locateBannerPin, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
 import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance, type LeafletMarker } from "@/webnext/features/banners/lib/bannerLogic";
 
-export function HomeBannerMiniMap({ banners, fitKey, routeCandidates }: { banners: FootprintRow[]; fitKey?: string; routeCandidates?: FootprintRow[] }) {
+export type HomeBannerMiniMapProps = {
+  banners: FootprintRow[];
+  fitKey?: string;
+  route?: { candidates: FootprintRow[]; ids: string[]; setIds: React.Dispatch<React.SetStateAction<string[]>> };
+};
+const emptyRoute: string[] = [];
+export function HomeBannerMiniMap({ banners, fitKey, route }: HomeBannerMiniMapProps) {
   const container = useRef<HTMLElement>(null);
   const map = useRef<LeafletMapInstance | null>(null);
   const pendingPin = useRef<string | null>(null);
@@ -22,7 +28,8 @@ export function HomeBannerMiniMap({ banners, fitKey, routeCandidates }: { banner
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [routeIds, setRouteIds] = useState<string[]>([]);
+  const routeIds = route?.ids ?? emptyRoute;
+  const routeCandidates = route?.candidates;
   const routePins = useMemo(() => new Set(routeIds), [routeIds]);
   const routeMapped = useMemo(() => (routeCandidates ?? []).filter((banner) => validBannerCoordinates(banner.lat, banner.lng)), [routeCandidates]);
   const [initialPoints, setInitialPoints] = useState<[number, number][] | null>(null);
@@ -120,16 +127,16 @@ export function HomeBannerMiniMap({ banners, fitKey, routeCandidates }: { banner
         {selected && <aside className={footprint.selection} aria-label="Selected banner">
           <div><strong>{selected.name}</strong><p>{selected.area || "Area not recorded"} · {BANNER_STATUS[selected.status]?.label ?? "Condition not recorded"}</p></div>
           <div className={footprint.mapPinActions}>
-            {routeCandidates && <button type="button" className={footprint.action}
+            {route && <button type="button" className={footprint.action}
               disabled={routeIds.length >= HOME_BANNER_ROUTE_LIMIT || routePins.has(selected.id)}
-              onClick={() => setRouteIds((previous) => previous.length < HOME_BANNER_ROUTE_LIMIT && !previous.includes(selected.id) ? [...previous, selected.id] : previous)}>
+              onClick={() => route.setIds((previous) => previous.length < HOME_BANNER_ROUTE_LIMIT && !previous.includes(selected.id) ? [...previous, selected.id] : previous)}>
               <Plus size={15} aria-hidden="true" /> {routePins.has(selected.id) ? "On route" : "Add pin to route"}
             </button>}
             <Link href={`/dashboard/banners/${encodeURIComponent(selected.id)}`} className={footprint.action}>Open banner <ArrowUpRight size={15} aria-hidden="true" /></Link>
           </div>
         </aside>}
       </div>
-      {routeCandidates && <HomeBannerRoutePlanner mapped={routeMapped} routeIds={routeIds} setRouteIds={setRouteIds} />}
+      {route && <HomeBannerRoutePlanner mapped={routeMapped} visibleIds={new Set(plotted.map((banner) => banner.id))} routeIds={routeIds} setRouteIds={route.setIds} />}
     </div>
   );
 }

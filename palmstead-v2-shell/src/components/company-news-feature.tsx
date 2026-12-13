@@ -156,7 +156,7 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
     onFocusCapture={()=>setFocused(true)}
     onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false);}}>
     <div className={styles.newsHeader}>
-      <div className={styles.heading}><span className={styles.newsIcon}><Newspaper size={17} aria-hidden="true"/></span><h2 id="featured-company-news">Company News</h2></div>
+      <div className={styles.heading}><h2 id="featured-company-news">Company News</h2></div>
       <div className={styles.newsActions}>
         {canAnimate&&(count>1||posts.some(post=>post.hasVideo))&&<button type="button" className={styles.control} aria-pressed={paused}
           aria-label={paused?"Resume previews":"Pause previews"} title={paused?"Resume previews":"Pause previews"}

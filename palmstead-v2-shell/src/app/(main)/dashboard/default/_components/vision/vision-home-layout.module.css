@@ -236,3 +236,42 @@
 .tasks progress { appearance:none; border:0; }
 .tasks progress::-webkit-progress-bar { background:var(--vision-inset); border-radius:8px; }
 .tasks progress::-webkit-progress-value { border-radius:8px; background:var(--vision-sales-blue,var(--vision-blue)); }
+
+/* Dashboard polish: maintain the same card proportions in both themes. */
+.navActions { gap:10px; }
+.navTools { gap:9px; }
+.shortcuts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.motionFooter { display:flex; justify-content:flex-end; }
+.motionFooter button { color:var(--vision-soft); font-size:.8rem; text-decoration:underline; text-underline-offset:3px; padding:8px 4px; }
+.pipelineInsets > div { place-content:center stretch; text-align:right; padding:12px 14px; }
+.pipelineInsets > div:first-child { background:linear-gradient(126deg,#1e66bb,#204f9e); }
+.pipelineInsets > div:last-child { background:linear-gradient(126deg,#254b9c,#0b1b4b); }
+.pipelineInsets dd { white-space:nowrap; }
+.exactValue { position:relative; display:inline-block; border-radius:4px; outline-offset:3px; }
+.exactTip { position:absolute; z-index:6; right:0; bottom:calc(100% + 5px); font-size:.72rem; padding:6px 8px; background:#0b1736; color:#fff; border:1px solid #7497d2; border-radius:7px; clip-path:inset(50%); }
+.exactValue:hover .exactTip,.exactValue:focus .exactTip { clip-path:none; }
+.gaugeGroup { display:grid; flex:1; align-content:center; }
+.gauge { width:min(100%,220px); margin:0 auto; }
+.gaugeGlyph { height:73px; width:73px; transform:translate(-50%,-50%); background:radial-gradient(circle at 36% 24%,#fff0ac,#ffbf56 64%,#f58556); color:#623822; box-shadow:0 7px 28px #b6572760; }
+.gaugeGlyph[data-face=concern] { background:radial-gradient(circle at 36% 24%,#ffe0d3,#fa927d 64%,#d96075); color:#571f36; }
+.gaugeGlyph[data-face=positive] { background:radial-gradient(circle at 36% 24%,#e3ffe4,#7ee4ad 64%,#2bb09d); color:#104739; }
+.gaugeGlyph svg { width:42px; }
+.gaugeReadout { margin:-37px auto 0; min-height:50px; }
+.activityInset { padding-top:18px; }
+.activityColumn { position:relative; border-radius:6px; }
+.activityColumn:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.activityInset .activityColumn .activityBar { background:var(--strip); }
+.activityDetail { position:absolute; z-index:4; inset:auto auto 100% 0; width:max-content; max-width:min(15rem,62vw); background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); padding:5px 8px; border-radius:8px; font-size:.7rem; clip-path:inset(50%); }
+.activityColumn:last-child .activityDetail { right:0; left:auto; }
+.activityColumn:hover .activityDetail,.activityColumn:focus .activityDetail { clip-path:none; }
+@media(prefers-reduced-motion:no-preference) {
+ .welcomeArt::before { animation:vision-welcome-float 7s ease-in-out infinite; }
+ .gaugeGlyph svg { animation:vision-glyph-wave 3.2s ease-in-out infinite; }
+ .activityColumn[data-recent] .activityBar { animation:vision-presence-breathe 2.9s ease-in-out var(--delay) infinite; }
+ .canvas[data-vision-motion-paused] .activityColumn[data-recent] .activityBar { animation:none; }
+}
+@keyframes vision-welcome-float { 0%,100%{transform:translate(-2px,2px) scale(1.04);} 48%{transform:translate(9px,-9px) scale(1.11);} 74%{transform:translate(4px,-1px) scale(1.07);} }
+@keyframes vision-presence-breathe { 0%,100%{transform:scaleY(1);} 50%{transform:scaleY(.86);} }
+@media(max-width:620px) { .navActions{gap:7px;} .navSearch{min-height:43px;} }
+@font-face { font-family:"Space Grotesk"; src:url('/vision-ui/space-grotesk.woff2') format("woff2"); font-style:normal; font-weight:300 700; font-display:swap; }
+.canvas h1,.canvas h2,.metricValue,.pipelineInsets dd,.ringValue strong { font-family:"Space Grotesk","Plus Jakarta Display",var(--font-sans),sans-serif; }

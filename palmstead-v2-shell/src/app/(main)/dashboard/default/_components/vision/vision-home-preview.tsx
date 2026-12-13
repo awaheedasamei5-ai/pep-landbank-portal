@@ -1,5 +1,5 @@
 "use client";
-import { Search, Pause, Play } from "lucide-react";
+import { Search } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { AccountSwitcher } from "@/app/(main)/dashboard/_components/header/account-switcher";
 import { AnnouncementsBell } from "@/app/(main)/dashboard/_components/header/announcements-bell";
@@ -41,7 +41,7 @@ export function VisionHomePreview() {
   return <VisionHomeLayout
     motionPaused={motionPaused}
     sidebarToggle={<SidebarTrigger aria-label="Toggle sidebar" className={styles.navToggle}/>}
-    headerActions={<><button type="button" className={styles.navSearch} aria-label="Search PALMSTEAD" onClick={()=>window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={16}/><span>Search PALMSTEAD</span></button><AnnouncementsBell/><button className={styles.motionControl} type="button" aria-pressed={motionPaused} aria-label={motionPaused?"Resume dashboard motion":"Pause dashboard motion"} onClick={()=>setMotionPaused(v=>!v)}>{motionPaused?<Play size={16}/>:<Pause size={16}/>}</button><ThemeSwitcher/><div className={styles.navAccount}><AccountSwitcher/></div></>}
+    headerActions={<><button type="button" className={styles.navSearch} aria-label="Search" onClick={()=>window.dispatchEvent(new Event("palmstead:open-global-search"))}><Search size={16}/><span>Search</span></button><AnnouncementsBell/><ThemeSwitcher/><div className={styles.navAccount}><AccountSwitcher/></div></>}
     headerShortcuts={<div className={styles.shortcuts}><VisionMonthControl today={day} selected={reporting?requested:""} onChange={selectMonth}/>{showCall&&profile?.key&&<PersonalCallMission key={profile.key} staffKey={profile.key} day={day}/>}</div>}
     news={<HomeCompanyNews mode="vision" motionPaused={motionPaused}/>}
     metrics={metrics}
@@ -52,6 +52,7 @@ export function VisionHomePreview() {
     activeUsers={<VisionPresence viewerKey={viewer.active?viewer.staffKey:""}/>}
     operations={<VisionOperations active={viewer.active} manager={viewer.role==="manager"} staffKey={viewer.staffKey} name={profile?.name||"Me"} missions={missionStaff&&<HomeMissionsOperations staffKey={missionStaff} questHabit/>}/>}
     upcomingVisits={<VisionUpcomingVisits staffKey={viewer.active?viewer.staffKey:""} manager={viewer.role==="manager"}/>}
-    bannerMap={viewer.active&&viewer.staffKey?<BannerOverview mapFirst/>:undefined}
+    bannerMap={viewer.active&&viewer.staffKey?<BannerOverview key={viewer.staffKey} mapFirst/>:undefined}
+    supportingPanels={<footer className={styles.motionFooter}><button type="button" aria-pressed={motionPaused} onClick={()=>setMotionPaused(v=>!v)}>{motionPaused?"Resume dashboard motion":"Pause dashboard motion"}</button></footer>}
     />;
 }

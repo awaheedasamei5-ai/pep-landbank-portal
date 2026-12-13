@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { homeGhanaDay, previousHomeDateScope, sumHomeDateScope, type HomeDateScope } from "./reference-period";
 
+import { readVisionPaymentRows } from "./vision-payment-pages";
+
 type Viewer={active:boolean; role:"agent"|"manager"; staffKey:string};
 const validViewer=(viewer:Viewer)=>viewer.active===true&&Boolean(viewer.staffKey?.trim())&&viewer.staffKey!=="company"&&["agent","manager"].includes(viewer.role);
 const verifyViewer=(viewer:Viewer)=>{if(!validViewer(viewer)) throw new Error("Home reporting is not available for this viewer.");};
@@ -37,11 +39,5 @@ export async function readVisionLeadPeriod(client:SupabaseClient,viewer:Viewer,p
 // Attribution is the payment's own agent field, not the lead's present owner.
 export async function readVisionReceived(client:SupabaseClient,viewer:Viewer,period:HomeDateScope,signal:AbortSignal) {
   verifyViewer(viewer);
-  const query=client.from("payments").select("payment_date,amount",{count:"exact"})
-    .eq("status","approved").is("voided_at",null)
-    .gte("payment_date",period.from).lte("payment_date",period.to);
-  if(viewer.role!=="manager") query.eq("agent_key",viewer.staffKey);
-  const {data,count,error}=await query.abortSignal(signal);
-  if(error||!Array.isArray(data)||data.length!==count)throw new Error("Payments received could not be verified.");
-  return sumHomeDateScope(period,data).total;
+  return sumHomeDateScope(period,await readVisionPaymentRows(client,viewer,period,signal)).total;
 }

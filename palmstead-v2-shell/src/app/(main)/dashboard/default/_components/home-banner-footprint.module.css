@@ -129,3 +129,5 @@
 .routeClear { color:var(--banner-metric-ink); text-decoration:underline; text-underline-offset:.2em; }
 .mapPinActions { display:flex; gap:.3rem .75rem; flex-wrap:wrap; align-items:center; }
 .mapPinActions button:disabled { opacity:.55; }
+
+.routeStopName small { display:block; font-size:.7rem; color:var(--muted-foreground); }
