@@ -57,20 +57,21 @@
 :global(.dark) .news .compactFrame[data-tone="2"] { --news-card:linear-gradient(140deg,#154974,#152c57 77%); }
 
 .news .compactFrame .compactStory[data-news-compact] {
-  grid-template-columns:minmax(3.2rem,26%) minmax(0,1fr);
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto 1fr;
   align-items:stretch; min-height:5.7rem; border-radius:.78rem;
   color:var(--news-ink); border:1px solid var(--news-line); background:var(--news-card);
   box-shadow:0 4px 10px rgb(6 27 69 / .08);
 }
 .news .compactFrame .compactStory[data-news-compact]:hover { border-color:var(--news-accent); }
 .news .compactStory[data-news-compact] [data-news-art] {
-  min-height:0; height:100%; border-right:1px solid var(--news-line);
+  min-height:0; height:auto; aspect-ratio:2.25; border-bottom:1px solid var(--news-line);
   background:linear-gradient(155deg,#b5d6ff,#a5c3fc); color:#164c8c;
 }
 :global(.dark) .news .compactStory[data-news-compact] [data-news-art] { background:linear-gradient(150deg,#26558c,#243967); color:#d4e6ff; }
 .news .compactStory[data-news-compact] [data-news-art] > div:not([data-slot]) { color:inherit; }
 .news .compactStory[data-news-compact] [data-news-art] > div svg { width:1.46rem; height:1.46rem; }
-.news .compactStory[data-news-compact] [data-news-copy] { padding:.48rem .5rem; gap:.2rem; min-width:0; }
+.news .compactStory[data-news-compact] [data-news-copy] { padding:.66rem .8rem .74rem; gap:.31rem; min-width:0; justify-content:start; }
 .news .compactStory[data-news-compact] [data-news-copy] > div { gap:.12rem .26rem; font-size:.63rem; color:var(--news-muted); flex-wrap:nowrap; overflow:hidden; }
 .news .compactStory[data-news-compact] [data-news-copy] > div > :first-child { color:var(--news-accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .news .compactStory[data-news-compact] [data-news-copy] > div > :first-child[class*="destructive"] { color:#9d2145; }
@@ -78,11 +79,11 @@
 .news .compactStory[data-news-compact] [data-news-copy] time { white-space:nowrap; color:var(--news-muted); }
 .news .compactStory[data-news-compact] [data-news-copy] h3 {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
-  padding:0; font-size:.85rem; line-height:1.15; color:var(--news-ink);
+  padding:0; font-size:1rem; line-height:1.18; color:var(--news-ink);
 }
 .news .compactStory[data-news-compact] [data-news-copy] > p {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; line-clamp:1; overflow:hidden;
-  font-size:.67rem; line-height:1.22; color:var(--news-muted);
+  font-size:.75rem; line-height:1.35; color:var(--news-muted);
 }
 .news .compactStory[data-news-compact] [data-news-copy] > span { margin:0; padding:0; background:none; color:var(--news-accent); font-size:.64rem; }
 .news .compactStory[data-news-compact] .videoBadge {
@@ -115,3 +116,6 @@
 }
 @keyframes newsSlideA { from { opacity:.45; transform:translateX(var(--news-motion-distance)); } to { opacity:1; transform:translateX(0); } }
 @keyframes newsSlideB { from { opacity:.45; transform:translateX(var(--news-motion-distance)); } to { opacity:1; transform:translateX(0); } }
+
+/* Keep a single feature card compact when it is the only story. */
+.news .compactRail[data-card-count="1"] .compactStory[data-news-compact] [data-news-art] { max-height:clamp(8.5rem, 18vw, 13rem); }

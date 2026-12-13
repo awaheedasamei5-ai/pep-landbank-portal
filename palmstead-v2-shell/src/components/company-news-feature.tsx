@@ -57,7 +57,7 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
               <time dateTime={post.publishedAt} className="text-muted-foreground">{date} GMT</time>
             </div>
             <h3 className="text-balance break-words pr-8 text-base font-semibold leading-tight tracking-[-.02em] sm:text-xl">{post.headline}</h3>
-            <p className="line-clamp-2 max-w-[48ch] break-words text-sm leading-relaxed text-muted-foreground">{post.summary}</p>
+            {post.summary.trim() && <p className="line-clamp-2 max-w-[48ch] break-words text-sm leading-relaxed text-muted-foreground">{post.summary}</p>}
             <span className="mt-1 inline-flex w-fit items-center gap-1.5 rounded-md bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary">
               {post.artwork?<><Maximize2 className="size-3.5" aria-hidden="true"/> View full artwork</>:<>Open story <ArrowUpRight className="size-3.5" aria-hidden="true"/></>}
             </span>
@@ -93,6 +93,7 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
 
 type NewsFeatureProps = { motionPaused?:boolean; compact?: boolean; posts: readonly FeaturedArticle[]; renderReader?: Reader };
 const COMPACT_ROTATION_MS = 3_000;
+const COMPACT_VIDEO_ROTATION_MS = 6_500; // Five seconds of playback plus time to load the private video.
 
 function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps) {
   const section=useRef<HTMLElement>(null);
@@ -111,6 +112,7 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
   const count=posts.length;
   const index=count?active%count:0;
   const present=count>0;
+  const rotationDelay=posts[index]?.hasVideo?COMPACT_VIDEO_ROTATION_MS:COMPACT_ROTATION_MS;
   const opened=posts.some(post=>post.id===openedId);
   const preview=visible&&canAnimate&&!motionPaused&&!paused&&!opened&&!focused&&!hovered&&!touching;
   const rotating=preview&&count>1;
@@ -138,9 +140,9 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
       setDirection("next");
       setActive(value=>(value+1)%count);
       setTransition(value=>value+1);
-    },COMPACT_ROTATION_MS);
+    },rotationDelay);
     return()=>window.clearTimeout(timer);
-  },[rotating,index,count]);
+  },[rotating,index,count,rotationDelay]);
 
   function move(next:number, way:"next"|"previous") {
     if(count<2)return;
@@ -153,7 +155,7 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
   return <section ref={section} aria-labelledby="featured-company-news" data-vision-news data-news-rotating={rotating||undefined}
     className={styles.news}
     onPointerEnter={event=>{if(event.pointerType==="mouse")setHovered(true);}} onPointerLeave={()=>setHovered(false)}
-    onFocusCapture={()=>setFocused(true)}
+    onFocusCapture={event=>{setFocused(true); if(event.target.matches(":focus-visible"))setPaused(true);}}
     onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false);}}>
     <div className={styles.newsHeader}>
       <div className={styles.heading}><h2 id="featured-company-news">Company News</h2></div>
