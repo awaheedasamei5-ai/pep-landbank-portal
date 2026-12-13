@@ -10,6 +10,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { homeMetricHref } from "@/lib/palmstead/home-drilldown";
 import { bands, categories, displayMonth, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
 import { readVisionLeadPeriod, readVisionReceived, visionCountChange, visionMonthWindows } from "./first-row-data";
+import { previousHomeDateScope,type HomeDateScope } from "./reference-period";
 import styles from "./vision-home-layout.module.css";
 
 type Viewer = { active: boolean; role: "agent"|"manager"; staffKey: string };
@@ -23,17 +24,19 @@ function Stat({ label,value,hint,icon:Icon,href,trend }: {label:string;value:str
   return href?<Link href={href} className={`${styles.surface} ${styles.stat} ${styles.statLink}`}>{contents}</Link>:<div className={`${styles.surface} ${styles.stat}`}>{contents}</div>;
 }
 
-export function useVisionMetrics(viewer:Viewer) {
+export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, today:string) {
   const summary=useOverviewLeads();
-  const {current,previous}=visionMonthWindows(new Date());
+  const fallback=visionMonthWindows(new Date(today+"T00:00:00Z"));
+  const current=reporting??fallback.current;
+  const previous=reporting?(previousHomeDateScope(reporting,today)??fallback.previous):fallback.previous;
   const ready=viewer.active&&!!viewer.staffKey;
-  const movement=useQuery({queryKey:["vision-home-lead-movement",viewer.role,viewer.staffKey,current.to],enabled:ready,
+  const movement=useQuery({queryKey:["vision-home-lead-movement",viewer.role,viewer.staffKey,current.from,current.to],enabled:ready,
     queryFn:async({signal})=> {
       const client=requireSupabase();
       const [a,b]=await Promise.all([readVisionLeadPeriod(client,viewer,current,signal),readVisionLeadPeriod(client,viewer,previous,signal)]);
       return visionCountChange(a,b);
     }});
-  const received=useQuery({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,current.to],enabled:ready,
+  const received=useQuery({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,current.from,current.to],enabled:ready,
     queryFn:({signal})=>readVisionReceived(requireSupabase(),viewer,current,signal)});
   const rollup=ready&&!summary.isError&&!summary.isPaused?summary.data:undefined;
   const delta=movement.isSuccess&&!movement.isPaused?movement.data:undefined;
@@ -42,13 +45,13 @@ export function useVisionMetrics(viewer:Viewer) {
     <Stat label={viewer.role==="manager"?"Total leads":"My Leads"} value={rollup?whole.format(rollup.totalLeads):"—"} hint={change!=null?`${fraction.format(change/100)} records created vs last month`:delta?"No prior-month baseline":"Current pipeline"} trend={change??undefined} icon={Users} href={homeMetricHref("leads")}/>,
     <Stat label="Fully Paid" value={rollup?whole.format(rollup.fullyPaidCount):"—"} hint="Clients paid in full" icon={Banknote} href={homeMetricHref("fully-paid")}/>,
     <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Unpaid client balances" icon={Hourglass} href={homeMetricHref("outstanding")}/>,
-    <Stat label="Payments Received" value={received.isSuccess&&!received.isPaused?cash(received.data):"—"} hint={received.isError||received.isPaused?"Amount unavailable":"This month · Approved payments"} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
+    <Stat label="Payments Received" value={received.isSuccess&&!received.isPaused?cash(received.data):"—"} hint={received.isError||received.isPaused?"Amount unavailable":(reporting?`${current.from.slice(0,7)} · Approved payments`:"This month · Approved payments")} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
   ] as const;
 }
 
 export function VisionWelcome({name}:{name:string}) {
   return <article className={`${styles.surface} ${styles.welcomeArt}`}>
-    <div><p className={styles.welcomeLabel}>Welcome back,</p><h2>{name}</h2><p className={styles.welcomeLabel}>Glad to see you again!</p></div>
+    <div className={styles.welcomeCopy}><p className={styles.welcomeLabel}>Welcome back,</p><h2>{name}</h2><p className={styles.welcomeLabel}>Glad to see you again!</p></div>
     <Link className={styles.welcomeLink} href="/dashboard/operations?view=schedule">Open My Schedule <ArrowRight size={17} aria-hidden="true"/></Link>
   </article>;
 }
@@ -67,9 +70,9 @@ export function VisionSatisfaction({viewer}:{viewer:Viewer}) {
     viewer.role==="manager"?"No company score shown":!personal||view?.status==="off"?"Reporting unavailable":
     meter.isError||meter.isPaused?"Feedback unavailable":meter.isLoading?"Checking feedback…":"No verified score yet";
   // The published RPC provides only a band, so do not convert it to a fake percentage.
-  return <article className={`${styles.surface} ${styles.satisfactionCard}`}>
-    <h2>Customer Satisfaction</h2><p className={styles.subtle}>Verified customer feedback</p>
-    <div className={styles.gauge} aria-hidden="true"><svg viewBox="0 0 170 170"><circle cx="85" cy="85" r="72" pathLength="100" strokeDasharray="68 100"/></svg><span className={styles.gaugeGlyph}><Smile size={29}/></span></div>
-    <div className={styles.gaugeReadout}><span aria-hidden="true">0%</span><div role="status"><strong>{label}</strong>{published&&<small>{bands[published.responseBand]} verified · {displayMonth(published.month)}</small>}</div><span aria-hidden="true">100%</span></div>
+  return <article className={`${styles.surface} ${styles.satisfactionCard}`} aria-labelledby="vision-satisfaction-title">
+    <h2 id="vision-satisfaction-title">Customer Satisfaction</h2><p className={styles.subtle}>Verified customer feedback</p>
+    <div className={styles.gaugeGroup}><div className={styles.gauge} aria-hidden="true"><svg viewBox="0 0 170 170"><circle cx="85" cy="85" r="72" pathLength="100" strokeDasharray="68 100"/></svg><span className={styles.gaugeGlyph}><Smile size={29}/></span></div>
+    <div className={styles.gaugeReadout}><span aria-hidden="true">0%</span><div role="status"><strong>{label}</strong>{published&&<small>{bands[published.responseBand]} verified · {displayMonth(published.month)}</small>}</div><span aria-hidden="true">100%</span></div></div>
   </article>;
 }

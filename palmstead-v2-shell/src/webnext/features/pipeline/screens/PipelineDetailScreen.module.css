@@ -385,3 +385,25 @@
   color: inherit;
 }
 .dangerOptionTitle { font-weight: 700; font-size: 13.5px; }
+
+/* An ink token is text in the blue theme, not a surface for white text. */
+:global(.dark) .avatar {
+  background: linear-gradient(135deg, var(--primary), var(--accent));
+  color: var(--primary-foreground);
+}
+:global(.dark) .balanceCard {
+  background: linear-gradient(165deg, var(--accent), var(--popover));
+  color: var(--card-foreground);
+}
+:global(.dark) .balancePct { color: var(--ring); }
+:global(.dark) .balanceFill { background: var(--ring); }
+:global(.dark) .btn {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+:global(.dark) .editLink,
+:global(.dark) .aiDraftBtn,
+:global(.dark) .aiBadge { color: var(--ring); }
+:global(.dark) .editLink:focus-visible,
+:global(.dark) .aiDraftBtn:focus-visible,
+:global(.dark) .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }

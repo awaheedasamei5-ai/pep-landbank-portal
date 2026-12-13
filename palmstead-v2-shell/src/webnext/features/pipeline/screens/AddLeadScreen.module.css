@@ -159,3 +159,9 @@
   .cancel, .save { flex: 0 0 auto; min-width: 160px; }
   .actions { justify-content: flex-end; }
 }
+
+/* Keep the quote summary readable without changing the light treatment. */
+:global(.dark) .totalCard {
+  background: linear-gradient(165deg, var(--accent), var(--popover));
+  color: var(--card-foreground);
+}

@@ -2,23 +2,29 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
-import { ArrowUpRight, MapPinned } from "lucide-react";
+import { ArrowUpRight, MapPinned, Plus } from "lucide-react";
 
 import footprint from "./home-banner-footprint.module.css";
+import { HomeBannerRoutePlanner } from "./home-banner-route-planner";
+import { HOME_BANNER_ROUTE_LIMIT } from "./home-banner-route";
 import type { FootprintRow } from "./use-home-banner-footprint";
 import { BannerMapTools, type MapAppearance } from "@/webnext/features/banners/components/BannerMapTools";
 import { applyPendingBannerPin, bannerTileOptions, bannerTileUrl, fitBannerPins, locateBannerPin, zoomBannerMap } from "@/webnext/features/banners/lib/bannerMapView";
 import { BANNER_STATUS, ensureLeafletLoaded, validBannerCoordinates, type LeafletMapInstance, type LeafletMarker } from "@/webnext/features/banners/lib/bannerLogic";
 
-export function HomeBannerMiniMap({ banners }: { banners: FootprintRow[] }) {
+export function HomeBannerMiniMap({ banners, fitKey, routeCandidates }: { banners: FootprintRow[]; fitKey?: string; routeCandidates?: FootprintRow[] }) {
   const container = useRef<HTMLElement>(null);
   const map = useRef<LeafletMapInstance | null>(null);
   const pendingPin = useRef<string | null>(null);
+  const fittedFilter = useRef<string | undefined>(undefined);
   const [appearance, setAppearance] = useState<MapAppearance>("atlas");
   const [error, setError] = useState<"tiles" | "library" | null>(null);
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [routeIds, setRouteIds] = useState<string[]>([]);
+  const routePins = useMemo(() => new Set(routeIds), [routeIds]);
+  const routeMapped = useMemo(() => (routeCandidates ?? []).filter((banner) => validBannerCoordinates(banner.lat, banner.lng)), [routeCandidates]);
   const [initialPoints, setInitialPoints] = useState<[number, number][] | null>(null);
   const plotted = useMemo(() => banners.filter((banner) => validBannerCoordinates(banner.lat, banner.lng)), [banners]);
   const points = useMemo(() => plotted.map((banner): [number, number] => [banner.lat!, banner.lng!]), [plotted]);
@@ -57,13 +63,21 @@ export function HomeBannerMiniMap({ banners }: { banners: FootprintRow[] }) {
     if (!ready || !instance || !leaflet) return;
     const markers: LeafletMarker[] = [];
     for (const banner of plotted) {
+      const onRoute = routePins.has(banner.id);
       markers.push(leaflet.circleMarker([banner.lat!, banner.lng!], {
         radius: banner.status === "needs_maintenance" || banner.status === "being_replaced" ? 10 : 8,
-        color: "#fff", weight: 3, fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B", fillOpacity: 1,
+        color: onRoute ? "#125bd9" : "#fff", weight: onRoute ? 5 : 3, fillColor: BANNER_STATUS[banner.status]?.color ?? "#64748B", fillOpacity: 1,
       }).addTo(instance).on("click", () => setSelectedId(banner.id)));
     }
     return () => { markers.forEach((marker) => marker.remove()); };
-  }, [plotted, ready, attempt]);
+  }, [plotted, ready, attempt, routePins]);
+
+  // Fit on an explicit filter change, not a data refresh or map pan.
+  useEffect(()=>{
+    if(!ready||!map.current||!window.L||fitKey===undefined||fitKey===fittedFilter.current)return;
+    fittedFilter.current=fitKey;
+    if(points.length)fitBannerPins(map.current,window.L,points);
+  },[ready,fitKey,points]);
 
   useEffect(() => {
     pendingPin.current = applyPendingBannerPin(ready ? map.current : null, pendingPin.current, selected);
@@ -105,9 +119,17 @@ export function HomeBannerMiniMap({ banners }: { banners: FootprintRow[] }) {
         </label>
         {selected && <aside className={footprint.selection} aria-label="Selected banner">
           <div><strong>{selected.name}</strong><p>{selected.area || "Area not recorded"} · {BANNER_STATUS[selected.status]?.label ?? "Condition not recorded"}</p></div>
-          <Link href={`/dashboard/banners/${encodeURIComponent(selected.id)}`} className={footprint.action}>Open banner <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          <div className={footprint.mapPinActions}>
+            {routeCandidates && <button type="button" className={footprint.action}
+              disabled={routeIds.length >= HOME_BANNER_ROUTE_LIMIT || routePins.has(selected.id)}
+              onClick={() => setRouteIds((previous) => previous.length < HOME_BANNER_ROUTE_LIMIT && !previous.includes(selected.id) ? [...previous, selected.id] : previous)}>
+              <Plus size={15} aria-hidden="true" /> {routePins.has(selected.id) ? "On route" : "Add pin to route"}
+            </button>}
+            <Link href={`/dashboard/banners/${encodeURIComponent(selected.id)}`} className={footprint.action}>Open banner <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          </div>
         </aside>}
       </div>
+      {routeCandidates && <HomeBannerRoutePlanner mapped={routeMapped} routeIds={routeIds} setRouteIds={setRouteIds} />}
     </div>
   );
 }

@@ -6,7 +6,9 @@ import styles from "./vision-home-layout.module.css";
 
 type HomeMetric = readonly [ReactNode, ReactNode, ReactNode, ReactNode];
 type Slots = {
+  motionPaused?: boolean;
   headerActions: ReactNode;
+  sidebarToggle: ReactNode;
   headerShortcuts?: ReactNode;
   news?: ReactNode;
   metrics: HomeMetric;
@@ -21,10 +23,10 @@ type Slots = {
   supportingPanels?: ReactNode;
 };
 
-export function VisionHomeLayout({headerActions,headerShortcuts,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
-  return <main className={styles.canvas} aria-labelledby="vision-dashboard-title">
+export function VisionHomeLayout({motionPaused,headerActions,sidebarToggle,headerShortcuts,news,metrics,welcome,satisfaction,pipeline,sales,activeUsers,operations,upcomingVisits,bannerMap,supportingPanels}: Slots) {
+  return <main className={styles.canvas} data-vision-motion-paused={motionPaused||undefined} aria-labelledby="vision-dashboard-title">
     <header className={styles.navbar}>
-      <div><p className={styles.crumb}>Pages / Dashboard</p><h1 id="vision-dashboard-title">Dashboard</h1></div>
+      <div className={styles.navLead}>{sidebarToggle}<div className={styles.navTitles}><p className={styles.crumb}>Pages / Dashboard</p><h1 id="vision-dashboard-title">Dashboard</h1></div></div>
       <div className={styles.navTools}><div className={styles.navActions}>{headerActions}</div>{headerShortcuts}</div>
     </header>
     {news}

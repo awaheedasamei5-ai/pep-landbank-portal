@@ -62,3 +62,70 @@
 
 .metricAction { display:inline-flex; min-block-size:44px; align-items:center; gap:.35rem; padding-inline:.18rem; cursor:pointer; color:var(--primary); }
 .metricAction:hover { text-decoration:underline; text-underline-offset:.2em; }
+
+.mapAreaFilter { display:flex; align-items:center; gap:.4rem .75rem; flex-wrap:wrap; }
+.mapAreaFilter[hidden] { display:none; }
+.mapAreaFilter .area { flex:1 1 11rem; }
+.mapAreaFilter select { flex:1 1 auto; inline-size:auto; }
+.mapReset { min-block-size:44px; font-size:.78rem; text-decoration:underline; text-underline-offset:.2em; color:var(--foreground); }
+:global(.dark) .section[data-vision-map] .metricAction,
+:global(.dark) .section[data-vision-map] .action { color:#79bbff; }
+
+/* All three Vision metrics share the same label and count baseline. Action
+   icons sit independently so they cannot shift clickable counts sideways. */
+.section[data-vision-map] { --banner-metric-ink:#0054b7; }
+:global(.dark) .section[data-vision-map] { --banner-metric-ink:#79bbff; }
+.section[data-vision-map] .figures > div {
+  display:grid;
+  grid-template-rows:minmax(1.75rem,auto) 2.75rem;
+  align-content:center;
+  justify-items:stretch;
+  gap:0;
+  text-align:center;
+}
+.section[data-vision-map] .figures dt {
+  align-self:center;
+  color:var(--banner-metric-ink);
+}
+.section[data-vision-map] .figures dd {
+  display:grid;
+  min-inline-size:0;
+  place-items:center;
+  color:var(--banner-metric-ink);
+}
+.section[data-vision-map] .figures .metricAction {
+  display:grid;
+  position:relative;
+  inline-size:100%;
+  place-items:center;
+  padding-inline:1rem;
+  color:inherit;
+}
+.section[data-vision-map] .figures .metricAction svg {
+  position:absolute;
+  inset-inline-end:0;
+  inset-block-start:50%;
+  translate:0 -50%;
+}
+
+.routePlanner { min-inline-size:0; display:grid; gap:.45rem; border-block-start:1px solid var(--border); padding:.6rem .3rem .3rem; }
+.routePlanner p { margin:0; color:var(--muted-foreground); font-size:.75rem; line-height:1.45; }
+.routeHeader { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:baseline; gap:.25rem .5rem; }
+.routeHeader h3 { margin:0; display:flex; align-items:center; gap:.35rem; font-size:.9rem; color:var(--banner-metric-ink); font-weight:680; }
+.routeHeader span { color:var(--muted-foreground); font-size:.74rem; font-variant-numeric:tabular-nums; }
+.routePlanner .area { flex-wrap:wrap; gap:.3rem .55rem; }
+.routePlanner .area select { flex:1 1 10rem; inline-size:auto; }
+.routeStops { display:grid; gap:.2rem; list-style:none; padding:0; margin:0; }
+.routeStops li { display:flex; justify-content:space-between; align-items:center; gap:.25rem; flex-wrap:wrap; border-block-start:1px solid var(--border); }
+.routeStopName { display:flex; gap:.4rem; align-items:baseline; min-inline-size:0; overflow-wrap:anywhere; font-size:.8rem; }
+.routeStopName span { color:var(--banner-metric-ink); font-variant-numeric:tabular-nums; }
+.routeStopActions,.routeActions { display:flex; flex-wrap:wrap; align-items:center; }
+.routeStopActions button { display:grid; min-inline-size:44px; min-block-size:44px; place-items:center; color:var(--banner-metric-ink); }
+.routeStopActions button:disabled,.routeGo:disabled { opacity:.55; }
+.routeActions { gap:.35rem .75rem; }
+.routeGo,.routeClear { display:inline-flex; gap:.35rem; align-items:center; min-block-size:44px; font-size:.78rem; font-weight:650; }
+.routeGo { padding-inline:.75rem; border-radius:.48rem; color:#fff; background:#1458bc; }
+.routeGo:hover:not(:disabled) { background:#0e469b; }
+.routeClear { color:var(--banner-metric-ink); text-decoration:underline; text-underline-offset:.2em; }
+.mapPinActions { display:flex; gap:.3rem .75rem; flex-wrap:wrap; align-items:center; }
+.mapPinActions button:disabled { opacity:.55; }

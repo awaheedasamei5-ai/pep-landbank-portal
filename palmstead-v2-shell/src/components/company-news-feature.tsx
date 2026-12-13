@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import styles from "./company-news-feature.module.css";
 import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Maximize2, Newspaper, Pause, Play } from "lucide-react";
 import type { EmblaCarouselType } from "embla-carousel";
 import { CompanyNewsInlinePreview } from "@/components/company-news-inline-preview";
@@ -35,7 +36,7 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
       <DialogTrigger asChild>
         <button type="button" aria-label={"Read " + post.headline}
           data-news-compact={compact||undefined}
-          className={"group grid w-full h-full overflow-hidden rounded-[20px] border border-border/80 bg-gradient-to-br from-primary/10 via-card to-card text-left shadow-sm outline-none motion-safe:transition-[background-color,border-color,box-shadow] motion-safe:duration-300 hover:border-primary/45 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring "+desktop}>
+          className={(compact?styles.compactStory+" ":"")+"group grid w-full h-full overflow-hidden rounded-[20px] border border-border/80 bg-gradient-to-br from-primary/10 via-card to-card text-left shadow-sm outline-none motion-safe:transition-[background-color,border-color,box-shadow] motion-safe:duration-300 hover:border-primary/45 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring "+desktop}>
           <div data-news-art className="relative flex h-[clamp(7.5rem,33vw,10rem)] items-center justify-center overflow-hidden bg-gradient-to-br from-primary/25 via-primary/10 to-muted text-primary sm:h-full sm:min-h-[8.75rem]">
             {post.artwork ? <img src={post.artwork.thumbnail} alt={post.artwork.alt} loading="lazy" decoding="async"
                 onLoad={event=>{
@@ -47,7 +48,7 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
                   {post.hasVideo ? <Play className="size-10 stroke-1"/> : <Newspaper className="size-12 stroke-1"/>}
                 </div>}
             {preview&&playThisVisit&&post.hasVideo&&<CompanyNewsInlinePreview id={post.id} onPlayed={()=>setPreviewed(true)}/>}
-            {(post.video||post.hasVideo) && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground shadow-sm"><Play className="size-3" aria-hidden="true"/> Video · open for sound</span>}
+            {(post.video||post.hasVideo) && <span className={compact?styles.videoBadge:"absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground shadow-sm"}><Play className="size-3" aria-hidden="true"/> {compact?<span className="sr-only">Video · open for sound</span>:"Video · open for sound"}</span>}
           </div>
           <div data-news-copy className="relative flex min-w-0 flex-col justify-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -90,7 +91,117 @@ function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;
   );
 }
 
-export function CompanyNewsFeature({ posts, renderReader, compact }: { compact?:boolean; posts: readonly FeaturedArticle[]; renderReader?: Reader }) {
+type NewsFeatureProps = { motionPaused?:boolean; compact?: boolean; posts: readonly FeaturedArticle[]; renderReader?: Reader };
+const COMPACT_ROTATION_MS = 3_000;
+
+function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps) {
+  const section=useRef<HTMLElement>(null);
+  const [active,setActive]=useState(0);
+  const [transition,setTransition]=useState(0);
+  const [direction,setDirection]=useState<"next"|"previous">("next");
+  const [visible,setVisible]=useState(false);
+  const [canAnimate,setCanAnimate]=useState(false);
+  const [paused,setPaused]=useState(false);
+  const [hovered,setHovered]=useState(false);
+  const [focused,setFocused]=useState(false);
+  const [touching,setTouching]=useState(false);
+  const [openedId,setOpenedId]=useState<string>();
+  const touch=useRef<{x:number;y:number} | null>(null);
+  const suppressTap=useRef(0);
+  const count=posts.length;
+  const index=count?active%count:0;
+  const present=count>0;
+  const opened=posts.some(post=>post.id===openedId);
+  const preview=visible&&canAnimate&&!motionPaused&&!paused&&!opened&&!focused&&!hovered&&!touching;
+  const rotating=preview&&count>1;
+
+  useEffect(()=>{
+    const preference=window.matchMedia("(prefers-reduced-motion: reduce)");
+    const connection=(navigator as Navigator&{connection?:EventTarget&{saveData?:boolean;effectiveType?:string}}).connection;
+    const sync=()=>setCanAnimate(!preference.matches&&document.visibilityState==="visible"&&!connection?.saveData&&!["slow-2g","2g"].includes(connection?.effectiveType??""));
+    sync();
+    preference.addEventListener("change",sync);
+    document.addEventListener("visibilitychange",sync);
+    connection?.addEventListener("change",sync);
+    return()=>{preference.removeEventListener("change",sync);document.removeEventListener("visibilitychange",sync);connection?.removeEventListener("change",sync);};
+  },[]);
+  useEffect(()=>{
+    const target=section.current;
+    if(!present||!target||typeof IntersectionObserver==="undefined")return;
+    const observer=new IntersectionObserver(entries=>setVisible(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.25)),{threshold:[.25]});
+    observer.observe(target);
+    return()=>observer.disconnect();
+  },[present]);
+  useEffect(()=>{
+    if(!rotating)return;
+    const timer=window.setTimeout(()=>{
+      setDirection("next");
+      setActive(value=>(value+1)%count);
+      setTransition(value=>value+1);
+    },COMPACT_ROTATION_MS);
+    return()=>window.clearTimeout(timer);
+  },[rotating,index,count]);
+
+  function move(next:number, way:"next"|"previous") {
+    if(count<2)return;
+    setDirection(way);
+    setActive((next+count)%count);
+    setTransition(value=>value+1);
+  }
+  if(!present)return null;
+  const windowOfPosts=Array.from({length:Math.min(count,3)},(_,offset)=>posts[(index+offset)%count]);
+  return <section ref={section} aria-labelledby="featured-company-news" data-vision-news data-news-rotating={rotating||undefined}
+    className={styles.news}
+    onPointerEnter={event=>{if(event.pointerType==="mouse")setHovered(true);}} onPointerLeave={()=>setHovered(false)}
+    onFocusCapture={()=>setFocused(true)}
+    onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false);}}>
+    <div className={styles.newsHeader}>
+      <div className={styles.heading}><span className={styles.newsIcon}><Newspaper size={17} aria-hidden="true"/></span><h2 id="featured-company-news">Company News</h2></div>
+      <div className={styles.newsActions}>
+        {canAnimate&&(count>1||posts.some(post=>post.hasVideo))&&<button type="button" className={styles.control} aria-pressed={paused}
+          aria-label={paused?"Resume previews":"Pause previews"} title={paused?"Resume previews":"Pause previews"}
+          onClick={()=>setPaused(value=>!value)}>{paused?<Play size={15} aria-hidden="true"/>:<Pause size={15} aria-hidden="true"/>}</button>}
+        <a href="/dashboard/announcements" className={styles.viewAll}>View all <ArrowUpRight size={14} aria-hidden="true"/></a>
+      </div>
+    </div>
+    <div role="region" aria-roledescription="carousel" aria-label="Featured company news" className={styles.compactViewport}
+      onTouchStart={event=>{const first=event.touches[0];touch.current=first?{x:first.clientX,y:first.clientY}:null;setTouching(true);}}
+      onTouchCancel={()=>{touch.current=null;setTouching(false);}}
+      onTouchEnd={event=>{
+        const origin=touch.current, end=event.changedTouches[0];touch.current=null;setTouching(false);
+        if(!origin||!end||count<2)return;
+        const dx=end.clientX-origin.x, dy=end.clientY-origin.y;
+        if(Math.abs(dx)<45||Math.abs(dx)<=Math.abs(dy)*1.4)return;
+        suppressTap.current=Date.now()+350;
+        move(index+(dx<0?1:-1),dx<0?"next":"previous");
+      }}
+      onClickCapture={event=>{if(Date.now()<suppressTap.current){event.preventDefault();event.stopPropagation();}}}
+      onKeyDown={event=>{
+        if(opened||count<2||!event.currentTarget.contains(event.target as Node))return;
+        if(event.key==="ArrowLeft"||event.key==="ArrowRight"){
+          event.preventDefault();
+          const next=event.key==="ArrowRight";
+          move(index+(next?1:-1),next?"next":"previous");
+        }
+      }}>
+      <div className={styles.compactRail} data-card-count={windowOfPosts.length} data-news-motion={transition&&canAnimate&&!motionPaused?transition%2?"a":"b":undefined} data-news-direction={direction}>
+        {windowOfPosts.map((post,offset)=><div className={styles.compactFrame} key={post.id} data-tone={(index+offset)%3} role="group" aria-roledescription="slide" aria-label={String((index+offset)%count+1)+" of "+count}>
+          <NewsSlide post={post} compact renderReader={renderReader} preview={preview&&offset===0} onOpen={open=>setOpenedId(open?post.id:undefined)}/>
+        </div>)}
+      </div>
+    </div>
+    {count>1&&<div className={styles.newsPosition} aria-label="News slides">
+      <button type="button" className={styles.control} aria-label="Previous story" onClick={()=>move(index-1,"previous")}><ChevronLeft size={16} aria-hidden="true"/></button>
+      <div className={styles.dots}>
+        {posts.map((post,position)=><button type="button" className={styles.dot} key={post.id} aria-label={"Go to story "+(position+1)}
+          aria-current={position===index?"true":undefined} onClick={()=>{if(position!==index)move(position,position>index?"next":"previous");}}><span aria-hidden="true"/></button>)}
+      </div>
+      <button type="button" className={styles.control} aria-label="Next story" onClick={()=>move(index+1,"next")}><ChevronRight size={16} aria-hidden="true"/></button>
+    </div>}
+  </section>;
+}
+
+function StandardCompanyNewsFeature({ posts, renderReader }: NewsFeatureProps) {
   const [api, setApi] = useState<EmblaCarouselType>();
   const [active, setActive] = useState(0);
   const [visibility,setVisibility]=useState(false);
@@ -140,7 +251,7 @@ export function CompanyNewsFeature({ posts, renderReader, compact }: { compact?:
   if (posts.length === 0) return null;
   return (
     <section ref={section} aria-labelledby="featured-company-news"
-      data-vision-news={compact||undefined} className="min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500"
+      className="min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500"
       onPointerMove={event=>{if(event.pointerType==="mouse")setInteracting(true);}}
       onPointerLeave={()=>setInteracting(false)}
       onFocus={e=>{if(e.target.matches(":focus-visible"))setPaused(true);}}>
@@ -153,10 +264,10 @@ export function CompanyNewsFeature({ posts, renderReader, compact }: { compact?:
           <a href="/dashboard/announcements" className="text-xs font-medium text-muted-foreground hover:text-primary hover:underline">View all</a>
         </div>
       </div>
-      {posts.length === 1 ? <NewsSlide compact={compact} key={posts[0].id} post={posts[0]} renderReader={renderReader} preview={animate} onOpen={open=>setOpenedId(open?posts[0].id:undefined)}/> : <>
+      {posts.length === 1 ? <NewsSlide key={posts[0].id} post={posts[0]} renderReader={renderReader} preview={animate} onOpen={open=>setOpenedId(open?posts[0].id:undefined)}/> : <>
         <Carousel opts={{align:"start",containScroll:"trimSnaps",loop:false}} setApi={setApi} aria-label="Featured company news">
           <CarouselContent className="-ml-3">{posts.map((post,i) => <CarouselItem key={post.id} className="basis-[90%] pl-3 sm:basis-[95%]">
-            <NewsSlide compact={compact} post={post} renderReader={renderReader} preview={animate&&active===i} onOpen={open=>setOpenedId(open?post.id:undefined)}/>
+            <NewsSlide post={post} renderReader={renderReader} preview={animate&&active===i} onOpen={open=>setOpenedId(open?post.id:undefined)}/>
           </CarouselItem>)}</CarouselContent>
         </Carousel>
         <div className="flex items-center justify-center gap-1.5" aria-label="News slides">
@@ -170,4 +281,9 @@ export function CompanyNewsFeature({ posts, renderReader, compact }: { compact?:
       </>}
     </section>
   );
+}
+
+
+export function CompanyNewsFeature(props: NewsFeatureProps) {
+  return props.compact ? <CompactCompanyNews {...props}/> : <StandardCompanyNewsFeature {...props}/>;
 }
