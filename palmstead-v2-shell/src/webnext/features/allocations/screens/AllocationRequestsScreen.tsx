@@ -10,7 +10,8 @@ import { PeriodFilterBar } from '../../../shared/ui/PeriodFilterBar';
 import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useLeads } from '../../pipeline/hooks/useLeads';
-import { useAllLeads } from '../../payments/hooks/useLogPayment';
+import { getDataSource } from '../../../data/source';
+import { useLead } from '../../pipeline/hooks/useLead';
 import { usePlots, useSplitPlot } from '../../plots/hooks/usePlots';
 import { allocationUnitsNeeded, computeAllocationEligibility } from '../../pipeline/lib/pipelineLogic';
 import { formatPipelineAmount } from '../../pipeline/lib/pipelineOverviewPresentation';
@@ -34,6 +35,7 @@ import {
   useSuggestAllocationPlots,
   useUploadAllocationAuthDoc,
 } from '../hooks/useAllocationRequests';
+import { allocationHistory, allocationSuggestionKey } from '../lib/allocationWorkflowEvidence';
 import { allocationAuthFilename, buildAllocationAuthorizationPdf } from '../lib/allocationAuthPdf';
 import type { AllocationRequest, Lead, Plot, PlotType } from '../../../types/domain';
 import styles from './AllocationRequestsScreen.module.css';
@@ -59,7 +61,10 @@ function initials(name: string): string {
 // agent's chat" are deliberately deferred -- separable, jsPDF-based work,
 // same scoping discipline as Contract-of-sale's PDF-less first pass.
 export function AllocationRequestsScreen() {
-  const { data: requests, isLoading } = useAllocationRequests();
+  const queue = useAllocationRequests();
+  const { data: config } = useConfig();
+  const ready = queue.isSuccess && !queue.isFetching && !queue.isPaused;
+  const requests = queue.isSuccess ? queue.data : undefined;
   const canAllocate = useCanAllocatePlots();
   const [showForm, setShowForm] = useState(false);
 
@@ -71,21 +76,18 @@ export function AllocationRequestsScreen() {
   // work queues, filtering those would hide real work still to be done.
   const allocatedPeriod = usePeriodFilter();
   const allocated = allAllocated.filter((r) => inPeriodRange(r.resolvedAt ?? r.createdAt, allocatedPeriod.range));
-  // Second layer of the same real bug NewRequestForm's alreadyAllocated
-  // check prevents going forward -- a stray open request for a lead that
-  // ALSO has an Allocated one (found live: Damaris Odai, a leftover row
-  // from before today, unrelated to how it got created) should never
-  // render as if it still needs a suggestion, whatever created it. Uses
-  // the UNFILTERED allocated set -- this is a data-integrity guard, not
-  // a display concern, so it must never miss an old allocation just
-  // because the history period filter below is narrowed to this month.
-  const allocatedLeadIds = new Set(allAllocated.map((r) => r.leadId));
-  const pending = (requests ?? [])
-    .filter((r) => r.status === 'Pending' && !r.leadUnavailable && !allocatedLeadIds.has(r.leadId))
-    .sort((a, b) => (b.percentPaid ?? 0) - (a.percentPaid ?? 0));
-  const awaiting = (requests ?? [])
-    .filter((r) => r.status === 'Awaiting Authorization' && !r.leadUnavailable && !allocatedLeadIds.has(r.leadId))
-    .sort((a, b) => (b.percentPaid ?? 0) - (a.percentPaid ?? 0));
+  const byLead = new Map<string, AllocationRequest[]>();
+  for (const row of requests ?? []) {
+    const existing = byLead.get(row.leadId);
+    if (existing) existing.push(row);
+    else byLead.set(row.leadId, [row]);
+  }
+  const leadWork = [...byLead.values()].map(allocationHistory);
+  const conflicts = leadWork.filter((lead) => lead.conflict).flatMap((lead) => lead.open);
+  const open = leadWork.filter((lead) => !lead.conflict && lead.allocated.length === 0).flatMap((lead) => lead.open);
+  const orderPaid = (a: AllocationRequest, b: AllocationRequest) => (b.percentPaid ?? 0) - (a.percentPaid ?? 0);
+  const pending = open.filter((row) => row.status === 'Pending').sort(orderPaid);
+  const awaiting = open.filter((row) => row.status === 'Awaiting Authorization').sort(orderPaid);
 
   return (
     <div className={styles.wrap}>
@@ -93,42 +95,57 @@ export function AllocationRequestsScreen() {
         <div>
           <h1 className={styles.title}>Allocations</h1>
           <p className={styles.sub}>
-            {pending.length} awaiting suggestion &middot; {awaiting.length} awaiting sign-off
+            {ready ? `${pending.length} awaiting suggestion · ${awaiting.length} awaiting sign-off` : "Allocation counts unavailable"}
           </p>
         </div>
-        <button type="button" className={styles.addBtn} onClick={() => setShowForm((v) => !v)}>
+        <button type="button" className={styles.addBtn} disabled={!ready && !showForm} onClick={() => setShowForm((v) => !v)}>
           {showForm ? 'Cancel' : '+ Request allocation'}
         </button>
       </div>
 
       {showForm && <NewRequestForm onDone={() => setShowForm(false)} />}
-      {isLoading && <p className={styles.emptyMsg}>Loading…</p>}
+      {queue.isError && (
+        <div className={styles.list}>
+          <p role="alert" className={styles.errorMsg}>Allocation requests could not be verified.</p>
+          <button type="button" className={styles.changeBtn} onClick={() => void queue.refetch()}>Retry allocation requests</button>
+        </div>
+      )}
+      {!queue.isError && !ready && <p role="status" className={styles.emptyMsg}>Checking allocation requests…</p>}
+      {conflicts.length > 0 && (
+        <div className={styles.list}>
+          <h2 className={styles.sectitle}>Conflicting requests need review</h2>
+          <p className={styles.errorMsg}>Open requests for these clients overlap. Review the history before advancing them.</p>
+          {conflicts.map((row) => <p key={row.id} className={styles.meta}>{row.clientName} · {row.status} · {row.id}</p>)}
+        </div>
+      )}
 
       <div className={styles.sectitle}>Pending</div>
       <div className={styles.list}>
-        {pending.length === 0 && <p className={styles.emptyMsg}>Nothing pending. Clients appear here automatically once they cross 30% paid.</p>}
+        {ready && pending.length === 0 && <p className={styles.emptyMsg}>
+          {config ? `Nothing pending. The configured payment threshold is ${config.allocationThresholdPct}%.` : 'Nothing pending.'}
+        </p>}
         {pending.map((r) => (
-          <RequestRow key={r.id} request={r} canAllocate={canAllocate} />
+          <RequestRow key={r.id} request={r} canAllocate={canAllocate} queueReady={ready} />
         ))}
       </div>
 
       <div className={styles.sectitle}>Awaiting Management sign-off</div>
       <div className={styles.list}>
-        {awaiting.length === 0 && <p className={styles.emptyMsg}>None right now.</p>}
+        {ready && awaiting.length === 0 && <p className={styles.emptyMsg}>None right now.</p>}
         {awaiting.map((r) => (
-          <RequestRow key={r.id} request={r} canAllocate={canAllocate} />
+          <RequestRow key={r.id} request={r} canAllocate={canAllocate} queueReady={ready} />
         ))}
       </div>
 
       <div className={styles.sectitle}>Already allocated</div>
       <PeriodFilterBar state={allocatedPeriod} resultCount={allocated.length} totalCount={allAllocated.length} />
       <div className={styles.list}>
-        {allAllocated.length === 0 && !isLoading && <p className={styles.emptyMsg}>No allocations yet.</p>}
-        {allAllocated.length > 0 && allocated.length === 0 && !isLoading && (
+        {allAllocated.length === 0 && ready && <p className={styles.emptyMsg}>No allocations yet.</p>}
+        {allAllocated.length > 0 && allocated.length === 0 && ready && (
           <p className={styles.emptyMsg}>No allocations for {allocatedPeriod.label}. Widen the filter above to see older ones.</p>
         )}
         {allocated.map((r) => (
-          <RequestRow key={r.id} request={r} canAllocate={canAllocate} />
+          <RequestRow key={r.id} request={r} canAllocate={canAllocate} queueReady={ready} />
         ))}
       </div>
     </div>
@@ -142,20 +159,25 @@ export function AllocationRequestsScreen() {
 function NewRequestForm({ onDone }: { onDone: () => void }) {
   const { data: leads } = useLeads();
   const { data: config } = useConfig();
-  const { data: allRequests } = useAllocationRequests();
   const create = useCreateAllocationRequest();
   const [query, setQuery] = useState('');
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const exact = useLead(selectedLead?.id ?? '', 'pipeline');
+  const existingQuery = useAllocationRequests(selectedLead?.id ?? '');
+  const ready = exact.isSuccess && exact.isFetchedAfterMount && !exact.isFetching && !exact.isPaused &&
+    existingQuery.isSuccess && !existingQuery.isFetching && !existingQuery.isPaused;
+  const verifiedLead = ready ? exact.data : null;
 
   const q = query.trim().toLowerCase();
   const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
 
-  const eligibility = selectedLead && config ? computeAllocationEligibility(config, selectedLead) : null;
-  const existing = (allRequests ?? []).find((r) => r.leadId === selectedLead?.id && r.status !== 'Cancelled');
+  const eligibility = verifiedLead && config ? computeAllocationEligibility(config, verifiedLead) : null;
+  const history = allocationHistory(existingQuery.data ?? []);
+  const existing = history.allocated[0] ?? history.active[0];
 
   function submit() {
-    if (!selectedLead || !eligibility?.complete || existing || create.isPending) return;
-    create.mutate({ leadId: selectedLead.id }, { onSuccess: onDone });
+    if (!verifiedLead || !eligibility?.complete || existing || create.isPending) return;
+    create.mutate({ leadId: verifiedLead.id }, { onSuccess: onDone });
   }
 
   return (
@@ -188,6 +210,16 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
               Change
             </button>
           </div>
+          {(exact.isError || existingQuery.isError) && (
+            <p role="alert" className={styles.errorMsg}>
+              Client or allocation records could not be verified.{' '}
+              <button type="button" className={styles.changeBtn} onClick={() => {
+                void exact.refetch();
+                void existingQuery.refetch();
+              }}>Retry request checks</button>
+            </p>
+          )}
+          {ready && !verifiedLead && <p role="alert" className={styles.errorMsg}>The client is no longer available.</p>}
           {eligibility && !eligibility.complete && (
             <p className={styles.noMatch}>
               GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)} ({config?.allocationThresholdPct}% target) paid — GHS {formatPipelineAmount(eligibility.remaining)} more needed before this client is eligible for allocation.
@@ -210,21 +242,13 @@ function NewRequestForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-// Real bug found live while testing the suggestion engine's split-fallback
-// (2026-09-07): this used useLeads() (listForAgent, scoped to the VIEWER's
-// own leads), so a manager reviewing another agent's request always got
-// lead=null here -- the suggestion engine then silently fell back to
-// units=['Full Plot'], the wrong unit count/type for any request that
-// wasn't the viewing manager's own. Same real payments_sel-style RLS
-// reasoning as useAllLeads' own listForAgent/listAll call sites elsewhere
-// (an agent calling the "unfiltered" query still only gets their own rows
-// back, enforced server-side) -- switching this to useAllLeads() fixes
-// management's view without narrowing what a regular agent already saw.
-function RequestRow({ request, canAllocate }: { request: AllocationRequest; canAllocate: boolean }) {
+function RequestRow({ request, canAllocate, queueReady }: { request: AllocationRequest; canAllocate: boolean; queueReady: boolean }) {
   const profile = useSessionStore((s) => s.profile);
-  const { data: leads } = useAllLeads();
   const [open, setOpen] = useState(false);
-  const lead = (leads ?? []).find((l) => l.id === request.leadId) ?? null;
+  const needsLead = open && request.status !== 'Allocated' && canAllocate;
+  const leadQuery = useLead(needsLead ? request.leadId : '');
+  const verified = leadQuery.isSuccess && leadQuery.isFetchedAfterMount && !leadQuery.isFetching;
+  const lead = verified ? leadQuery.data : null;
 
   const isOwnAgent = profile?.key === request.agentKey;
 
@@ -257,8 +281,13 @@ function RequestRow({ request, canAllocate }: { request: AllocationRequest; canA
         <div className={styles.detail}>
           {request.status === 'Pending' && request.flagReason && isOwnAgent && <FixResubmit request={request} />}
           {request.status === 'Pending' && request.flagReason && !isOwnAgent && <p className={styles.emptyMsg}>Waiting on {request.agentName} to fix and resubmit.</p>}
-          {request.status === 'Pending' && !request.flagReason && canAllocate && <SuggestPanel request={request} lead={lead} />}
-          {request.status === 'Awaiting Authorization' && canAllocate && <AwaitingPanel request={request} lead={lead} />}
+          {request.status === 'Pending' && !request.flagReason && canAllocate && lead && <SuggestPanel request={request} lead={lead} />}
+          {request.status === 'Awaiting Authorization' && canAllocate && lead && <AwaitingPanel request={request} lead={lead} queueReady={queueReady} />}
+          {needsLead && !lead && (leadQuery.isError || verified
+            ? <p role="alert" className={styles.errorMsg}>The linked client could not be verified.{' '}
+                <button type="button" className={styles.changeBtn} onClick={() => void leadQuery.refetch()}>Retry client check</button>
+              </p>
+            : <p role="status" className={styles.emptyMsg}>Checking linked client…</p>)}
           {request.status === 'Allocated' && canAllocate && <AllocatedPanel request={request} />}
         </div>
       )}
@@ -753,9 +782,13 @@ function FixResubmit({ request }: { request: AllocationRequest }) {
 // photo is required before Confirm is enabled, but the AI read below is
 // informational only, never a hard block, so a Groq outage can never stop
 // a real allocation.
-function AuthDocGate({ request, plotsForDoc, combos }: { request: AllocationRequest; plotsForDoc: string; combos: string[][] }) {
+function AuthDocGate({ request, plotsForDoc, combos, upload }: {
+  request: AllocationRequest; plotsForDoc: string; combos: string[][];
+  upload: ReturnType<typeof useUploadAllocationAuthDoc>;
+}) {
   const profile = useSessionStore((s) => s.profile);
-  const upload = useUploadAllocationAuthDoc();
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const [openError, setOpenError] = useState("");
   const analyze = useAnalyzeAllocationAuthDoc();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -776,6 +809,25 @@ function AuthDocGate({ request, plotsForDoc, combos }: { request: AllocationRequ
     e.target.value = '';
   }
 
+  async function openPhoto() {
+    if (!request.authDocPhotoPath) return;
+    setOpenError("");
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) {
+      setOpenError("Allow pop-ups to view the signed authorization.");
+      return;
+    }
+    try {
+      tab.opener = null;
+      const url = await getDataSource(demoMode).allocationRequests.resolveAuthDocUrl(request.authDocPhotoPath);
+      if (!url || tab.closed) throw new Error();
+      tab.location.href = url;
+    } catch {
+      tab.close();
+      setOpenError("The signed authorization could not be opened. Try again.");
+    }
+  }
+
   function runAnalysis() {
     if (!request.authDocPhotoPath) return;
     analyze.mutate({ id: request.id, path: request.authDocPhotoPath, clientName: request.clientName, plotNumber: plotsForDoc });
@@ -792,11 +844,21 @@ function AuthDocGate({ request, plotsForDoc, combos }: { request: AllocationRequ
         </button>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFileChosen} />
         {request.authDocPhotoPath && (
+          <button type="button" className={styles.changeBtn} onClick={() => void openPhoto()} disabled={upload.isPending}>
+            View signed authorization
+          </button>
+        )}
+        {request.authDocPhotoPath && (
           <button type="button" className={styles.changeBtn} onClick={runAnalysis} disabled={analyze.isPending}>
             {analyze.isPending ? 'Analyzing…' : 'Analyze with AI'}
           </button>
         )}
       </div>
+      {openError && <p role="alert" className={styles.errorMsg}>{openError}</p>}
+      {upload.isError && <p role="alert" className={styles.errorMsg}>The signed photo could not be saved. Try attaching it again.</p>}
+      {analyze.isError && <p role="alert" className={styles.errorMsg}>
+        {friendlyError(analyze.error, 'The document check is unavailable. Review the signed authorization manually.')}
+      </p>}
       {!request.authDocPhotoPath && <p className={styles.errorMsg}>A photo of the signed authorization form is required before this can be confirmed.</p>}
       {request.authDocAiStatus && (
         <div
@@ -812,10 +874,11 @@ function AuthDocGate({ request, plotsForDoc, combos }: { request: AllocationRequ
   );
 }
 
-function AwaitingPanel({ request, lead }: { request: AllocationRequest; lead: Lead | null }) {
+function AwaitingPanel({ request, lead, queueReady }: { request: AllocationRequest; lead: Lead | null; queueReady: boolean }) {
   const confirm = useConfirmAllocation();
   const sendBack = useSendBackAllocation();
-  const [selectedCombo, setSelectedCombo] = useState<number | null>(null);
+  const [selectedCombo, setSelectedCombo] = useState<string | null>(null);
+  const upload = useUploadAllocationAuthDoc();
   const [error, setError] = useState<string | null>(null);
   const [sendingBack, setSendingBack] = useState(false);
   const [reason, setReason] = useState('');
@@ -882,7 +945,8 @@ function AwaitingPanel({ request, lead }: { request: AllocationRequest; lead: Le
     );
   }
 
-  const chosenCombo = selectedCombo != null ? combos[selectedCombo] : null;
+  const comboKeys = combos.map(combo => allocationSuggestionKey(request.suggestedPlots, units, combo));
+  const chosenCombo = combos.find((_, index) => comboKeys[index] === selectedCombo);
   const plotsForDoc = chosenCombo ? chosenCombo.join(', ') : combos.map((c) => c.join('+')).join(' or ');
 
   return (
@@ -901,7 +965,7 @@ function AwaitingPanel({ request, lead }: { request: AllocationRequest; lead: Le
       <div className={styles.comboList} style={{ marginBottom: 0 }}>
         {combos.map((combo, i) => (
           <label key={i} className={styles.optionRow} style={{ alignItems: 'flex-start' }}>
-            <input type="radio" name={`al_${request.id}`} checked={selectedCombo === i} onChange={() => setSelectedCombo(i)} style={{ marginTop: 2 }} />
+            <input type="radio" name={`al_${request.id}`} checked={selectedCombo === comboKeys[i]} onChange={() => setSelectedCombo(comboKeys[i])} style={{ marginTop: 2 }} />
             <div>
               <div style={{ fontWeight: 700 }}>Suggestion {i + 1}</div>
               <div className={styles.fieldHint} style={{ color: 'var(--c-muted)', marginTop: 2 }}>
@@ -911,13 +975,13 @@ function AwaitingPanel({ request, lead }: { request: AllocationRequest; lead: Le
           </label>
         ))}
       </div>
-      <AuthDocGate request={request} plotsForDoc={plotsForDoc} combos={combos} />
+      <AuthDocGate request={request} plotsForDoc={plotsForDoc} combos={combos} upload={upload} />
       {error && <p className={styles.errorMsg}>{error}</p>}
       <div className={styles.allocateActions}>
         <button
           type="button"
           className={styles.confirmBtn}
-          disabled={!chosenCombo || !request.authDocPhotoPath || confirm.isPending}
+          disabled={!queueReady || !chosenCombo || !request.authDocPhotoPath || upload.isPending || upload.isError || confirm.isPending}
           onClick={() => chosenCombo && doConfirm(chosenCombo.join(','))}
         >
           {confirm.isPending ? 'Confirming…' : chosenCombo && chosenCombo.length > 1 ? `Confirm all ${chosenCombo.length} approved` : 'Confirm approved plot'}
