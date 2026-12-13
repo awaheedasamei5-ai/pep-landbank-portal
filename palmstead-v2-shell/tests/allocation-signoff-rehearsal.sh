@@ -49,7 +49,8 @@ fingerprint() { "${pg[@]}" -d "$1" -Atqc "$fingerprint_sql"; }
 echo 'Restored allocation, inventory, attachment and routine fingerprint matches baseline.'
 target=(-d restored_signoff)
 "${pg[@]}" "${target[@]}" -f "$repo/supabase/migrations/20261213150620_require_allocation_signoff_evidence.sql" \
-  -f "$repo/supabase/migrations/20261213153110_preserve_confirmed_allocation_evidence.sql"
+  -f "$repo/supabase/migrations/20261213153110_preserve_confirmed_allocation_evidence.sql" \
+  -f "$repo/supabase/migrations/20261213154121_retain_reversed_allocation_evidence.sql"
 "${pg[@]}" "${target[@]}" <<'SQL'
 set role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',false);
