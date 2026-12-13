@@ -5,6 +5,7 @@ import { PortalBackLink } from "../_components/portal-navigation";
 import { AccountingTabs } from "./_components/accounting-tabs";
 import { BankReconciliationPanel } from "./_components/bank-reconciliation-panel";
 import { CashCountsPanel } from "./_components/cash-counts-panel";
+import { CashVariancePanel } from "./_components/cash-variance-panel";
 import { BudgetsPanel } from "./_components/budgets-panel";
 import { CommissionPanel } from "./_components/commission-panel";
 import { ExpensesPanel } from "./_components/expenses-panel";
@@ -76,6 +77,10 @@ export default function Page() {
           <CashCountsPanel />
         </TabsContent>
 
+        <TabsContent value="cash-differences">
+          <CashVariancePanel />
+        </TabsContent>
+
         <TabsContent value="budgets">
           <BudgetsPanel />
         </TabsContent>
@@ -99,6 +104,7 @@ export default function Page() {
     </div>
   );
 }
+
 
 
 
