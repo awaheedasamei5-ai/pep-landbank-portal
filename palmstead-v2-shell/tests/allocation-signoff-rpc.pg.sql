@@ -179,25 +179,98 @@ begin
     raise exception 'Fresh signed evidence must support a second confirmation';
   end if;
 end $$;
+
+-- The live Send Back action updates the request under the caller's row policy.
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000003',true);
+do $$
+begin
+  update public.allocation_requests set status='Pending', suggested_plots=null
+  where id='30000000-0000-4000-8000-000000000013';
+  if found then raise exception 'Sending back a request must still obey the row policy'; end if;
+end $$;
+
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+do $$
+declare
+  request_id constant uuid := '30000000-0000-4000-8000-000000000013';
+  no_photo_id constant uuid := '30000000-0000-4000-8000-000000000004';
+  new_path constant text := 'fixture-manager/' || request_id || '-40000000-0000-4000-8000-000000000003.jpg';
+  original_path text;
+begin
+  select auth_doc_photo_path into strict original_path from public.allocation_requests where id=request_id;
+  update public.allocation_requests
+  set auth_doc_uploaded_by='fixture-owner', auth_doc_uploaded_at=now(),
+      auth_doc_ai_status='verified', auth_doc_ai_note='Synthetic review'
+  where id=request_id;
+  update public.allocation_requests
+  set status='Pending', suggested_plots=null, flag_reason='Update plot options',
+      flagged_by='fixture-manager', flagged_at=now()
+  where id=request_id;
+  if not exists (select 1 from public.allocation_requests where id=request_id
+                 and status='Pending' and suggested_plots is null and flag_reason='Update plot options'
+                 and flagged_by='fixture-manager' and flagged_at is not null
+                 and auth_doc_photo_path is null and auth_doc_uploaded_by is null
+                 and auth_doc_uploaded_at is null and auth_doc_ai_status is null and auth_doc_ai_note is null) then
+    raise exception 'Send Back must preserve the requested changes and reset the active evidence';
+  end if;
+  update public.allocation_requests set status='Pending', suggested_plots=null where id=no_photo_id;
+  if not found then raise exception 'Send Back must also work before a photo has been attached'; end if;
+
+  update public.allocation_requests set status='Awaiting Authorization', suggested_plots='P13' where id=request_id;
+  perform public.fixture_denied(13,'P13','23514','A signed authorization photo');
+  update public.allocation_requests set auth_doc_photo_path=original_path where id=request_id;
+  perform public.fixture_denied(13,'P13','23514','Attach a new signed authorization photo');
+
+  insert into storage.objects values ('allocation-auth-docs', new_path);
+  update public.allocation_requests set auth_doc_photo_path=new_path where id=request_id;
+  if (public.fixture_signoff(13,'P13')->>'ok')::boolean is distinct from true then
+    raise exception 'A request sent back for changes must accept fresh signed evidence';
+  end if;
+end $$;
 reset role;
 do $$
 begin
   if not exists (
-    select 1 from app_allocation_private.reversed_authorizations a
+    select 1 from app_allocation_private.retired_authorizations a
     join storage.objects o on o.bucket_id='allocation-auth-docs' and o.name=a.photo_path
     where a.allocation_id='30000000-0000-4000-8000-000000000007' and a.plot_number='P14'
-      and a.reversed_by='10000000-0000-4000-8000-000000000001'
-  ) or has_table_privilege('authenticated','app_allocation_private.reversed_authorizations','SELECT')
-    or has_table_privilege('anon','app_allocation_private.reversed_authorizations','SELECT') then
+      and a.retired_by='10000000-0000-4000-8000-000000000001' and a.retirement_reason='allocation_reversed'
+  ) or not exists (
+    select 1 from app_allocation_private.retired_authorizations a
+    join storage.objects o on o.bucket_id='allocation-auth-docs' and o.name=a.photo_path
+    where a.allocation_id='30000000-0000-4000-8000-000000000013' and a.suggested_plots='P13,Alternate13'
+      and a.uploaded_by='fixture-owner' and a.uploaded_at is not null
+      and a.retired_by='10000000-0000-4000-8000-000000000001' and a.retirement_reason='returned_for_changes'
+  ) or has_table_privilege('authenticated','app_allocation_private.retired_authorizations','SELECT')
+    or has_table_privilege('anon','app_allocation_private.retired_authorizations','SELECT') then
     raise exception 'The original photo must remain linked to a private historical record';
   end if;
 end $$;
 drop trigger allocation_retain_reversed_evidence on public.allocation_requests;
-drop function app_allocation_private.retain_reversed_allocation_evidence();
+create trigger allocation_retain_reversed_evidence
+before update of status on public.allocation_requests
+for each row when ((old.status = 'Allocated' and new.status = 'Pending')
+                or (old.status = 'Awaiting Authorization' and new.status = 'Allocated'))
+execute function app_allocation_private.retain_reversed_allocation_evidence();
 do $$
 begin
-  if (select count(*) from app_allocation_private.reversed_authorizations) <> 1 then
-    raise exception 'Reversal code rollback must retain the archived photo reference';
+  if (select count(*) from app_allocation_private.retired_authorizations) <> 2 then
+    raise exception 'Code rollback must retain both archived photo references';
+  end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+do $$
+begin
+  if (public.revert_allocation('30000000-0000-4000-8000-000000000007')->>'ok')::boolean is distinct from true then
+    raise exception 'Send-back rollback must preserve the earlier reversal workflow';
+  end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from app_allocation_private.retired_authorizations) <> 3 then
+    raise exception 'Reversal after a send-back rollback must still archive the photo';
   end if;
 end $$;
 rollback;

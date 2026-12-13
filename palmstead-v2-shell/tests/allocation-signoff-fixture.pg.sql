@@ -20,7 +20,7 @@ create table public.allocation_requests (
   plot_number text, note text, allocated_by text, resolved_at timestamptz,
   history jsonb not null default '[]', auth_doc_photo_path text, suggested_plots text,
   auth_doc_uploaded_by text, auth_doc_uploaded_at timestamptz, auth_doc_ai_status text,
-  auth_doc_ai_note text, flag_reason text
+  auth_doc_ai_note text, flag_reason text, flagged_by text, flagged_at timestamptz
 );
 create table public.plots (
   id bigint generated always as identity primary key, site text, plot_number text unique, plot_type text,
