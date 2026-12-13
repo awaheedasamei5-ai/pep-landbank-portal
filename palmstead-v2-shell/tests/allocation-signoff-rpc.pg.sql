@@ -1,0 +1,131 @@
+-- Run in the synthetic fixture after installing the candidate migration.
+\pset tuples_only on
+
+create function public.fixture_signoff(number int, choice text) returns jsonb
+language sql security invoker as $$
+  select public.confirm_allocation(('30000000-0000-4000-8000-'||lpad(number::text,12,'0'))::uuid, choice, null)
+$$;
+
+create function public.fixture_denied(number int, choice text, expected_state text, expected_text text)
+returns void language plpgsql security invoker as $$
+begin
+  perform public.fixture_signoff(number, choice);
+  raise exception 'Fixture unexpectedly confirmed';
+exception when others then
+  if sqlstate <> expected_state or position(expected_text in sqlerrm) = 0 then
+    raise exception 'Unexpected result in fixture %: % %', number, sqlstate, sqlerrm;
+  end if;
+end;
+$$;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+select public.fixture_denied(4,'P4','23514','A signed authorization photo');
+select public.fixture_denied(5,'P5','23514','photo is unavailable');
+select public.fixture_denied(6,'P6','23514','A signed authorization photo');
+select public.fixture_denied(16,'P16','23514','photo is unavailable');
+select public.fixture_denied(2,'B1,B4','23514','approved suggestion list');
+select public.fixture_denied(2,'B1,B1','23514','one complete suggested plot option');
+select public.fixture_denied(2,'B1','23514','one complete suggested plot option');
+select public.fixture_denied(1,'Alternate2','23514','approved suggestion list');
+select public.fixture_denied(9,'P9','23514','active client record');
+select public.fixture_denied(10,'P10','P0001','not awaiting authorization');
+select public.fixture_denied(15,'P15','P0001','already been allocated');
+
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000003',false);
+select public.fixture_denied(7,'P7','P0001','Not authorized');
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000004',false);
+select public.fixture_denied(7,'P7','P0001','Not authorized');
+reset role;
+set role anon;
+select set_config('request.jwt.claim.sub','',false);
+select public.fixture_denied(7,'P7','P0001','Not authorized');
+reset role;
+
+do $$
+begin
+  if exists (select 1 from public.allocation_requests where status='Allocated')
+     or exists (select 1 from public.contract_requests)
+     or exists (select 1 from public.audit_events)
+     or exists (select 1 from public.plots where lead_id is not null) then
+    raise exception 'A refusal left business side effects';
+  end if;
+end $$;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+select (public.fixture_signoff(1,'p1')->>'ok')::boolean;
+select (public.fixture_signoff(2,'B3,B4')->>'ok')::boolean;
+select (public.fixture_signoff(3,'C1,C2')->>'ok')::boolean;
+select public.fixture_denied(1,'P1','P0001','not awaiting authorization');
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',false);
+do $$
+declare
+  request_id constant uuid := '30000000-0000-4000-8000-000000000007';
+  original_photo constant text := 'fixture-owner/' || request_id || '.jpg';
+  replacement_photo constant text := 'fixture-owner/' || request_id || '-40000000-0000-4000-8000-000000000001.jpg';
+begin
+  update storage.objects set name = replacement_photo
+  where bucket_id = 'allocation-auth-docs' and name = original_photo;
+  if found then raise exception 'The fixture must disallow overwriting authorization objects'; end if;
+
+  insert into storage.objects values ('allocation-auth-docs', replacement_photo);
+  update public.allocation_requests set auth_doc_photo_path = replacement_photo
+  where id = request_id and status = 'Awaiting Authorization';
+  if not found then raise exception 'The replacement must be attached while sign-off is open'; end if;
+end $$;
+select (public.fixture_signoff(7,'P7')->>'ok')::boolean;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000005',false);
+select (public.fixture_signoff(8,'P8')->>'ok')::boolean;
+reset role;
+
+do $$
+begin
+  if (select count(*) from public.allocation_requests where status='Allocated') <> 5
+     or (select count(*) from public.plots where lead_id is not null and status='Allocated') <> 7
+     or (select count(*) from public.contract_requests where source='allocation') <> 5
+     or (select count(*) from public.audit_events where event_type='allocation.confirmed') <> 5
+     or (select count(*) from storage.objects where bucket_id = 'allocation-auth-docs'
+         and name like 'fixture-owner/30000000-0000-4000-8000-000000000007%') <> 2 then
+    raise exception 'Unexpected request, inventory, contract or audit totals';
+  end if;
+  if has_function_privilege('anon','app_allocation_private.require_signoff_evidence()','EXECUTE')
+     or has_function_privilege('authenticated','app_allocation_private.require_signoff_evidence()','EXECUTE') then
+    raise exception 'The private trigger helper grants execution to a client role';
+  end if;
+end $$;
+
+-- A downstream write failure must roll back the request and plot together.
+alter table public.contract_requests add constraint fixture_refusal
+  check (lead_id <> '20000000-0000-4000-8000-000000000012');
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+select public.fixture_denied(12,'L1','23514','fixture_refusal');
+reset role;
+alter table public.contract_requests drop constraint fixture_refusal;
+do $$
+begin
+  if not exists (select 1 from public.allocation_requests where id='30000000-0000-4000-8000-000000000012' and status='Awaiting Authorization')
+     or exists (select 1 from public.plots where plot_number='L1')
+     or (select count(*) from public.audit_events) <> 5 then
+    raise exception 'Downstream failure did not roll back cleanly';
+  end if;
+end $$;
+
+-- Code rollback leaves the existing trigger, all records and their counts intact.
+drop trigger allocation_require_signoff_evidence on public.allocation_requests;
+drop function app_allocation_private.require_signoff_evidence();
+do $$
+begin
+  if to_regprocedure('app_allocation_private.require_signoff_evidence()') is not null
+     or not exists (
+       select 1 from pg_trigger where tgrelid='public.allocation_requests'::regclass
+       and tgname='allocation_guard_new_active_request' and tgenabled='O'
+     )
+     or (select count(*) from public.allocation_requests where status='Allocated') <> 5
+     or (select count(*) from public.plots where lead_id is not null) <> 7
+     or (select count(*) from public.contract_requests) <> 5
+     or (select count(*) from public.audit_events) <> 5 then
+    raise exception 'Scoped rollback touched an original object or business result';
+  end if;
+end $$;
