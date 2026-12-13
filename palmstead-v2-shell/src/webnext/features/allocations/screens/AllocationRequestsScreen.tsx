@@ -27,7 +27,6 @@ import {
   useConfirmAllocation,
   useCreateAllocationRequest,
   useDeleteAllocationRequest,
-  useEditAllocatedPlot,
   useFlagAllocation,
   useResolveAllocationFlag,
   useRevertAllocation,
@@ -51,8 +50,8 @@ function initials(name: string): string {
     .join('');
 }
 
-// Real 3-stage workflow (confirmed live against the actual confirm_
-// allocation/edit_allocated_plot/revert_allocation/delete_allocation RPCs,
+// Real 3-stage workflow (confirmed live against the allocation confirmation,
+// reversal and deletion RPCs,
 // ported to staging for this pass -- they never existed there before):
 // Pending -> (staff suggest 1-3 real candidate plots, an Authorization form
 // gets physically signed) Awaiting Authorization -> (staff confirm what was
@@ -1008,17 +1007,14 @@ function AwaitingPanel({ request, lead, queueReady }: { request: ReviewAllocatio
 
 function AllocatedPanel({ request }: { request: AllocationRequest }) {
   const revert = useRevertAllocation();
-  const editPlot = useEditAllocatedPlot();
   const remove = useDeleteAllocationRequest();
-  const [editing, setEditing] = useState(false);
-  const [newPlot, setNewPlot] = useState('');
-  const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<'undo' | 'delete' | null>(null);
 
   if (confirming === 'undo') {
     return (
       <div className={styles.suggestForm}>
-        <p className={styles.helpText}>Undo this allocation? Plot {request.plotNumber} goes back to Available and this request returns to Pending.</p>
+        <p className={styles.helpText}>Undo this allocation? Plot {request.plotNumber} goes back to Available and this request returns to Pending. Any new confirmation requires a new signed photo.</p>
+        {revert.isError && <p role="alert" className={styles.errorMsg}>{friendlyError(revert.error, 'The allocation could not be undone.')}</p>}
         <div className={styles.allocateActions}>
           <button type="button" className={styles.dangerBtn} disabled={revert.isPending} onClick={() => revert.mutate(request.id)}>
             {revert.isPending ? 'Undoing…' : 'Yes, undo'}
@@ -1052,43 +1048,15 @@ function AllocatedPanel({ request }: { request: AllocationRequest }) {
   return (
     <div className={styles.suggestForm}>
       <div className={styles.fieldHint}>Allocated by {request.allocatedBy}</div>
-      {editing ? (
-        <>
-          <input className={styles.input} placeholder="New plot number" value={newPlot} onChange={(e) => setNewPlot(e.target.value)} style={{ marginTop: 8 }} />
-          {error && <p className={styles.errorMsg}>{error}</p>}
-          <div className={styles.allocateActions} style={{ marginTop: 8 }}>
-            <button
-              type="button"
-              className={styles.confirmBtn}
-              disabled={!newPlot.trim() || editPlot.isPending}
-              onClick={() => {
-                setError(null);
-                editPlot.mutateAsync({ id: request.id, newPlotNumber: newPlot.trim() }).then(
-                  () => setEditing(false),
-                  (e) => setError(friendlyError(e, 'Failed to reassign')),
-                );
-              }}
-            >
-              {editPlot.isPending ? 'Saving…' : 'Save change'}
-            </button>
-            <button type="button" className={styles.cancelBtn} onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className={styles.allocateActions} style={{ marginTop: 8, flexWrap: 'wrap' }}>
-          <button type="button" className={styles.cancelBtn} onClick={() => setEditing(true)}>
-            Edit allocated plot
-          </button>
-          <button type="button" className={styles.cancelBtn} onClick={() => setConfirming('undo')}>
-            Undo <ArrowRight className="inline size-3" aria-hidden="true" /> Pending
-          </button>
-          <button type="button" className={styles.dangerBtn} onClick={() => setConfirming('delete')}>
-            Delete
-          </button>
-        </div>
-      )}
+      <p className={styles.helpText}>To change the plot, undo the allocation and complete a new sign-off with a new signed photo.</p>
+      <div className={styles.allocateActions} style={{ marginTop: 8, flexWrap: 'wrap' }}>
+        <button type="button" className={styles.cancelBtn} onClick={() => setConfirming('undo')}>
+          Undo <ArrowRight className="inline size-3" aria-hidden="true" /> Pending
+        </button>
+        <button type="button" className={styles.dangerBtn} onClick={() => setConfirming('delete')}>
+          Delete
+        </button>
+      </div>
     </div>
   );
 }

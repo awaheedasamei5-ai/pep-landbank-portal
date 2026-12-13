@@ -149,18 +149,6 @@ export function useRevertAllocation() {
   });
 }
 
-export function useEditAllocatedPlot() {
-  const demoMode = useSessionStore((s) => s.demoMode);
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, newPlotNumber }: { id: string; newPlotNumber: string }) => getDataSource(demoMode).allocationRequests.editPlot(id, newPlotNumber),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['allocationRequests'] });
-      queryClient.invalidateQueries({ queryKey: ['plots'] });
-    },
-  });
-}
-
 export function useDeleteAllocationRequest() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();

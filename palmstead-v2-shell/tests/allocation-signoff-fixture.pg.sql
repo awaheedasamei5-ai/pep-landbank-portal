@@ -13,7 +13,7 @@ create table public.app_config (allocation_threshold_pct numeric);
 create table public.leads (id uuid primary key, no_plots numeric, deleted_at timestamptz,
   amt_paid numeric not null default 600, grand_total numeric not null default 1000);
 create table storage.buckets (id text primary key, public boolean not null);
-create table storage.objects (bucket_id text references storage.buckets(id), name text, primary key (bucket_id, name));
+create table storage.objects (bucket_id text references storage.buckets(id), name text, metadata jsonb, primary key (bucket_id, name));
 alter table storage.objects enable row level security;
 create table public.allocation_requests (
   id uuid primary key, lead_id uuid references public.leads(id), agent_key text, client_name text,
