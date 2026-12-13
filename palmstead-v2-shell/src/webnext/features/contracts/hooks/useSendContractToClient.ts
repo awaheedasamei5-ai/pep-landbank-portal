@@ -3,6 +3,7 @@ import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { contractFilename, prepareStandardContractPdf, type ContractSite } from '../lib/contractPdf';
+import { resolvePipelineContractRequest } from '../lib/contractRequestIssuance';
 import { resolveContractFields } from '../lib/contractFieldResolver';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import type { Lead } from '../../../types/domain';
@@ -29,10 +30,23 @@ export function useSendContractToClient() {
       if (!config) throw new Error('Config not loaded yet');
       if (!profile) throw new Error('Not signed in');
 
+      const ds = getDataSource(demoMode);
+      const [requests, contracts] = await Promise.all([
+        ds.contractRequests.list(profile.key, profile.role, true),
+        ds.contracts.list(),
+      ]);
+      const current = resolvePipelineContractRequest(requests, lead.id, contractSite);
+      if (current.issue) throw new Error(current.issue);
+      if ((current.request?.id ?? null) !== contractRequestId) {
+        throw new Error('The contract request changed. Review it before sending.');
+      }
+      if (contracts.some((contract) => contract.leadId === lead.id && !contract.voidedAt)) {
+        throw new Error('This client already has an issued contract. Check the Contract Vault.');
+      }
+
       const doc = await prepareStandardContractPdf(lead, config, undefined, contractSite);
       const pdfBlob = doc.output('blob') as Blob;
 
-      const ds = getDataSource(demoMode);
       const storagePath = `${lead.id}/${contractFilename(lead.name, contractSite).replace(/\.pdf$/i, '')}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
       const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);

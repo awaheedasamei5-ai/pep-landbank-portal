@@ -10,6 +10,7 @@ import { useContracts } from "../../features/contracts/hooks/useContracts";
 import { useCanFulfilContracts, useCreateContractRequest, useContractRequests } from "../../features/contracts/hooks/useContractRequests";
 import { useKycCompletenessSummary } from "../../features/contracts/hooks/useContractAi";
 import { useSendContractToClient } from "../../features/contracts/hooks/useSendContractToClient";
+import { resolvePipelineContractRequest } from "../../features/contracts/lib/contractRequestIssuance";
 import { LeadKycDialog } from "../../features/contracts/components/LeadKycDialog";
 import { friendlyError } from "../lib/friendlyError";
 import { fmtLongDate } from "../lib/format";
@@ -37,12 +38,11 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const { data: completenessNote } = useKycCompletenessSummary(lead);
 
   const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id && !c.voidedAt);
-  const clientRequests = (requests ?? []).filter((request) => request.leadId === lead.id);
-  const existingRequest = clientRequests.find((request) => request.status === "pending") ?? clientRequests[0];
+  const { request: existingRequest, issue: issuanceIssue } = resolvePipelineContractRequest(requests ?? [], lead.id, contractSite);
   const kycComplete = !!(lead.kyc?.idType && lead.kyc?.idNumber && lead.kyc?.contactName);
 
   async function generateAndSend() {
-    if (!contractSite || !contractsQuery.isSuccess || existingContract) return;
+    if (!contractSite || !contractsQuery.isSuccess || !requestsQuery.isSuccess || issuanceIssue || existingContract) return;
     setSendError(null);
     setSentInfo(null);
     try {
@@ -112,6 +112,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           </div>
         )}
 
+        {canFulfil && issuanceIssue && <p role="alert" className="text-sm text-destructive">{issuanceIssue}</p>}
         {canFulfil && contractsQuery.isError && <p role="alert" className="text-sm">Could not check issued contracts. <button type="button" className="underline" onClick={() => void contractsQuery.refetch()}>Retry</button></p>}
         {requestsQuery.isError && <p role="alert" className="text-sm">Could not check contract requests. <button type="button" className="underline" onClick={() => void requestsQuery.refetch()}>Retry</button></p>}
         {(canFulfil || !existingRequest) && <div className="grid max-w-sm gap-2">
@@ -145,7 +146,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           {canFulfil && (
             <Button
               type="button"
-              disabled={!kycComplete || !contractSite || !contractsQuery.isSuccess || sendContract.isPending || createRequest.isPending}
+              disabled={!kycComplete || !contractSite || !contractsQuery.isSuccess || !requestsQuery.isSuccess || !!issuanceIssue || sendContract.isPending || createRequest.isPending}
               title={kycComplete ? undefined : "Fill in the client's KYC details first"}
               onClick={generateAndSend}
             >

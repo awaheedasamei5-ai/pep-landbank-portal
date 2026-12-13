@@ -1,0 +1,22 @@
+import type { ContractRequest } from "../../../types/domain";
+import type { EstateKey } from "../../../shared/lib/estates";
+
+export function resolvePipelineContractRequest(
+  requests: readonly ContractRequest[],
+  leadId: string,
+  estate: EstateKey | "",
+): { request: ContractRequest | null; issue: string | null } {
+  const related = requests.filter((request) => request.leadId === leadId);
+  const pending = related.filter((request) => request.status === "pending");
+  const request = pending[0] ?? related[0] ?? null;
+  if (pending.length > 1) {
+    return { request, issue: "This client has multiple pending requests. Review them before issuing the contract." };
+  }
+  if (request?.contractGenerationId || request?.generatedAt) {
+    return { request, issue: "A contract has already been generated for this request. Review it in the Contract Vault." };
+  }
+  if (estate && request?.requestedEstate && request.requestedEstate !== estate) {
+    return { request, issue: "The selected estate does not match the contract request. Review the request before issuing the contract." };
+  }
+  return { request, issue: null };
+}
