@@ -12,7 +12,7 @@ import { BANNER_STATUS, validBannerCoordinates } from "@/webnext/features/banner
 
 type MapModuleState =
   | { status: "idle" | "loading" | "failed" }
-  | { status: "ready"; Map: ComponentType<{ banners: FootprintRow[]; fitKey?: string }> };
+  | { status: "ready"; Map: ComponentType<{ banners: FootprintRow[]; fitKey?: string; routeCandidates?: FootprintRow[] }> };
 
 type Filter = "all" | "attention" | "placed" | "scouted";
 
@@ -207,7 +207,7 @@ export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
                 </div>
 
                 {view === "map" && filter === "attention" && <p className={footprint.state}>Showing mapped banners needing attention. Use Browse banners to include records without pins.</p>}
-                {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} fitKey={mapFirst?JSON.stringify([activeArea,filter,query]):undefined} /> : (
+                {view === "map" ? (mapModule.status === "ready" ? <mapModule.Map banners={shown} routeCandidates={mapFirst?all:undefined} fitKey={mapFirst?JSON.stringify([activeArea,filter,query]):undefined} /> : (
                   <div className={footprint.mapFrame}>
                     <p role="status" className={footprint.state}>
                       {mapModule.status === "failed" ? "Could not load this map. Use Browse banners or Open coverage map." : "Loading map…"}

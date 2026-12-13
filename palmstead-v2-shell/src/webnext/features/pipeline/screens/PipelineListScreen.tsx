@@ -456,7 +456,7 @@ export function PipelineListScreen() {
       {signal && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{signal === 'high-priority' ? 'High priority leads' : 'Leads ready for allocation'}</strong>
         {leadCohort && <span className="text-muted-foreground">Added {range.from} to {range.to}</span>}
-        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={() => {
+        <button type="button" className="min-h-11 px-2 text-primary dark:text-ring underline" onClick={() => {
           const next = new URLSearchParams(searchParams);
           next.delete('signal');
           lastDrilldown.current = { stage: wantedStage, staff: wantedStaff, balance: wantedBalance, signal: '' };
@@ -465,7 +465,7 @@ export function PipelineListScreen() {
       </div>}
       {balanceFilter && <div className="flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{balanceFilter === 'fully-paid' ? 'Fully paid clients' : 'Outstanding balance'}</strong>
-        <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearBalanceFilter}>Clear balance filter</button>
+        <button type="button" className="min-h-11 px-2 text-primary dark:text-ring underline" onClick={clearBalanceFilter}>Clear balance filter</button>
       </div>}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1 basis-64"><PipelineRegisterSearch value={query} onChange={setQuery}/></div>

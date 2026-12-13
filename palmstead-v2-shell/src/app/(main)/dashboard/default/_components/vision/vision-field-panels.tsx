@@ -44,10 +44,10 @@ export function VisionPipeline({manager}:{manager:boolean}) {
   return <section className={`${styles.surface} ${styles.pipelineCard}`} aria-labelledby="vision-pipeline-title">
     <header className={styles.panelHeading}><h2 id="vision-pipeline-title">Pipeline at a Glance</h2><Link className={styles.panelAction} href={homeMetricHref("leads")} aria-label="Open pipeline"><Ellipsis size={20} aria-hidden="true"/></Link></header>
     <div className={styles.pipelineBody}>
-      <dl className={styles.pipelineInsets}><div><dt>Total leads</dt><dd>{ready?whole.format(total):"—"}</dd></div><div><dt>{manager?"By agent":"Pipeline value"}</dt><dd>{ready?(manager?whole.format(active.length):`GH₵ ${compact.format(pipelineValue)}`):"—"}</dd></div></dl>
+      <dl className={styles.pipelineInsets}><div><dt>Total leads</dt><dd>{ready?whole.format(total):"—"}</dd></div><div><dt>Pipeline value</dt><dd>{ready?homeCedi(pipelineValue):"—"}</dd></div></dl>
       <div className={styles.pipelineRing}>
         <svg viewBox="0 0 200 200" aria-hidden="true"><circle className={styles.ringTrack} cx="100" cy="100" r="82" pathLength="100"/>
-          {ready&&slices.map(r=><circle key={r.id} cx="100" cy="100" r="82" pathLength="100" stroke={r.color} strokeDasharray={`${r.length} 100`} strokeDashoffset={-r.start}/>)}
+          {ready&&slices.map(r=><circle className={styles.ringSegment} key={r.id} cx="100" cy="100" r="82" pathLength="100" stroke={r.color} strokeDasharray={`${r.length} 100`} strokeDashoffset={-r.start}/>)}
         </svg>
         <div className={styles.ringValue}><strong>{display}</strong><small>{manager?"Pipeline value":"Leads"}</small></div>
       </div>
