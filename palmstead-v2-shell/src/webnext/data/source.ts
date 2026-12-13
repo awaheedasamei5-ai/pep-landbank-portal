@@ -4701,10 +4701,10 @@ function createLiveDataSource(): DataSource {
       async uploadAuthDoc(id, agentKey, file) {
         const client = requireClient();
         const ext = file.name.split(".").pop() || "jpg";
-        const path = `${agentKey}/${id}.${ext}`;
+        const path = `${agentKey}/${id}-${crypto.randomUUID()}.${ext}`;
         const { error: uploadError } = await client.storage
           .from("allocation-auth-docs")
-          .upload(path, file, { upsert: true });
+          .upload(path, file, { upsert: false });
         if (uploadError) throw uploadError;
         const { error: updError } = await client
           .from("allocation_requests")
@@ -4715,7 +4715,10 @@ function createLiveDataSource(): DataSource {
             auth_doc_ai_status: null,
             auth_doc_ai_note: null,
           })
-          .eq("id", id);
+          .eq("id", id)
+          .eq("status", "Awaiting Authorization")
+          .select("id")
+          .single();
         if (updError) throw updError;
         return path;
       },
