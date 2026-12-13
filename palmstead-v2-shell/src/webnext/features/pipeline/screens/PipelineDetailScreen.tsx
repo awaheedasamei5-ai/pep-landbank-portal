@@ -14,6 +14,7 @@ import { useCanLogPayments } from '../../payments/hooks/useLogPayment';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
 import { usePlots, useUpdatePlot } from '../../plots/hooks/usePlots';
+import { allocationHistory } from '../../allocations/lib/allocationWorkflowEvidence';
 import { useAllocationRequests, useCreateAllocationRequest } from '../../allocations/hooks/useAllocationRequests';
 import { isPaymentPlan, PAYMENT_PLANS, type Lead, type Payment } from '../../../types/domain';
 import { computeAllocationEligibility, computeDepositStatus, computeMonthlySchedule, previewGrandTotal, qtyOfType } from '../lib/pipelineLogic';
@@ -865,15 +866,17 @@ export function DepositScheduleSection({ lead, config, payments }: { lead: Lead;
 
 export function AllocationEligibilitySection({ lead, config }: { lead: Lead; config: NonNullable<ReturnType<typeof useConfig>['data']> }) {
   const navigate = useNavigate();
-  const { data: requests } = useAllocationRequests();
+  const requests = useAllocationRequests(lead.id);
   const create = useCreateAllocationRequest();
   const [error, setError] = useState<string | null>(null);
 
   const eligibility = computeAllocationEligibility(config, lead);
-  const existing = (requests ?? []).find((r) => r.leadId === lead.id && r.status !== 'Cancelled');
-  const cancelled = (requests ?? []).some((r) => r.leadId === lead.id && r.status === 'Cancelled');
+  const history = allocationHistory(requests.data ?? []);
+  const existing = history.allocated[0] ?? history.open[0] ?? history.active[0];
+  const ready = requests.isSuccess && !requests.isFetching && !requests.isPaused;
 
   async function request() {
+    if (!ready || existing || !eligibility.complete || create.isPending) return;
     setError(null);
     try {
       await create.mutateAsync({ leadId: lead.id });
@@ -887,8 +890,17 @@ export function AllocationEligibilitySection({ lead, config }: { lead: Lead; con
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>Allocation</h2>
       {error && <p role="alert" className={styles.warnText}>{error}</p>}
-      {!existing && cancelled && <p className={styles.helpText}>A previous allocation request was cancelled.</p>}
-      {existing ? (
+      {ready && !existing && history.cancelled && <p className={styles.helpText}>A previous allocation request was cancelled.</p>}
+      {requests.isError ? (
+        <p role="alert" className={styles.warnText}>
+          Allocation requests could not be verified.{' '}
+          <button type="button" className={styles.editLink} onClick={() => void requests.refetch()}>Retry allocation check</button>
+        </p>
+      ) : !ready ? (
+        <p role="status" className={styles.helpText}>Checking allocation requests…</p>
+      ) : history.conflict ? (
+        <p role="alert" className={styles.warnText}>This client has conflicting allocation requests. Review their history in Allocations.</p>
+      ) : existing ? (
         <p className={styles.helpText}>
           {existing.status === 'Allocated'
             ? `Plot ${existing.plotNumber} allocated.`

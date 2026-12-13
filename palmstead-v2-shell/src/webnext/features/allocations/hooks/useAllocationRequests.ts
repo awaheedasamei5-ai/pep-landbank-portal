@@ -1,26 +1,34 @@
 "use client";
 
+import { requireSupabase } from "@/lib/supabase.client";
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { friendlyErrorObj } from '../../../shared/lib/friendlyError';
 import type { NewAllocationRequest } from '../../../types/domain';
+import { readAllocationQueue } from '../lib/allocationWorkflowEvidence';
 
 // Same real gate as Plot Inventory (alloc_sel/alloc_upd RLS, confirmed live).
 export function useCanAllocatePlots(): boolean {
   const profile = useSessionStore((s) => s.profile);
-  return !!profile && (profile.role === 'manager' || ['elias', 'emmanuel'].includes(profile.key));
+  return profile?.active === true && (profile.role === 'manager' || ['elias', 'emmanuel'].includes(profile.key));
 }
 
-export function useAllocationRequests() {
+export function useAllocationRequests(leadId?: string) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const viewerKey = profile?.key ?? '';
   return useQuery({
-    queryKey: ['allocationRequests', viewerKey],
-    enabled: !!profile,
-    queryFn: () => getDataSource(demoMode).allocationRequests.list(viewerKey, profile?.role ?? 'agent'),
+    queryKey: ['allocationRequests', viewerKey, profile?.role, demoMode, leadId ?? null],
+    enabled: profile?.active === true && Boolean(viewerKey) && (leadId === undefined || Boolean(leadId)),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!demoMode) return readAllocationQueue(requireSupabase(), signal, leadId);
+      const rows = await getDataSource(true).allocationRequests.list(viewerKey, profile?.role ?? 'agent');
+      return leadId ? rows.filter((row) => row.leadId === leadId) : rows;
+    },
   });
 }
 
