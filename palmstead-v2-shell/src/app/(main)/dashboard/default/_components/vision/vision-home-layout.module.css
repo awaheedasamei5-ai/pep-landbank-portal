@@ -150,7 +150,8 @@
 .periodShortcut:hover { border-color:var(--vision-blue); }
 
 /* Vision layout refinement */
-.stat { align-items:center; }
+.stat > .iconTile { align-self:flex-start; margin-inline-start:auto; inline-size:clamp(1.85rem,3.25vw,2.625rem); block-size:clamp(1.85rem,3.25vw,2.625rem); }
+.stat > .iconTile svg { inline-size:55%; block-size:55%; }
 .navbar { position:relative; z-index:5; }
 .monthPicker { position:relative; }
 .monthPicker summary { cursor:pointer; list-style:none; }

@@ -49,9 +49,17 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   });
   const fullyPaidAmount=paidCandidates?.length===0?0:
     paidCandidates&&fullyPaidReceipts.isSuccess&&!fullyPaidReceipts.isPaused?fullyPaidReceipts.data:undefined;
-  const fullyPaidHint=fullyPaidAmount!==undefined?"Approved receipts · paid-in-full clients":
-    fullyPaidReceipts.error instanceof FullyPaidVerificationError&&fullyPaidReceipts.error.reason==="reconciliation"?"Pending reconciliation":
-    summary.isError||summary.isPaused||fullyPaidReceipts.isError||fullyPaidReceipts.isPaused?"Amount unavailable":
+  const management=viewer.role==="manager";
+  // A resolved reconciliation verifies every candidate against approved receipts.
+  // A candidate list alone is not proof of how many clients have paid in full.
+  const fullyPaidCount=management&&fullyPaidAmount!==undefined?paidCandidates?.length:undefined;
+  const fullyPaidValue=management
+    ? fullyPaidCount===undefined?"—":whole.format(fullyPaidCount)
+    : fullyPaidAmount===undefined?"—":cash(fullyPaidAmount);
+  const fullyPaidHint=fullyPaidAmount!==undefined
+    ? management?(fullyPaidCount===1?"Client paid in full":"Clients paid in full"):"Approved receipts · paid-in-full clients"
+    : fullyPaidReceipts.error instanceof FullyPaidVerificationError&&fullyPaidReceipts.error.reason==="reconciliation"?"Pending reconciliation":
+    summary.isError||summary.isPaused||fullyPaidReceipts.isError||fullyPaidReceipts.isPaused?(management?"Count unavailable":"Amount unavailable"):
     "Checking approved receipts…";
   const count=created.isSuccess&&!created.isPaused?created.data:undefined;
   const priorCount=priorCreated.isSuccess&&!priorCreated.isPaused?priorCreated.data:undefined;
@@ -72,7 +80,7 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   const paymentExplanation="Compares approved, non-voided payments recorded for the selected Ghana reporting dates.";
   return [
     <Stat label={reporting?"Leads added":viewer.role==="manager"?"Total Leads":"My Leads"} value={reporting?(count===undefined?"—":whole.format(count)):(rollup?whole.format(rollup.totalLeads):"—")} hint={reporting?leadHint:leadChange?"Added · "+leadHint:"Current pipeline"} trend={leadChange?.percent} explanation={leadExplanation} icon={Users} href={homeMetricHref("leads")}/>,
-    <Stat label="Fully Paid" value={fullyPaidAmount===undefined?"—":cash(fullyPaidAmount)} hint={fullyPaidHint} explanation="Net approved, non-voided receipts for current paid-in-full clients. This is not a monthly collections figure." icon={Banknote} href={homeMetricHref("fully-paid")}/>,
+    <Stat label="Fully Paid" value={fullyPaidValue} hint={fullyPaidHint} explanation={management?"Current clients paid in full, verified against approved, non-voided receipts.":"Net approved, non-voided receipts for current paid-in-full clients. This is not a monthly collections figure."} icon={Banknote} href={homeMetricHref("fully-paid")}/>,
     <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Current · No historical comparison" explanation={historicalUnavailable} icon={Hourglass} href={homeMetricHref("outstanding")}/>,
     <Stat label="Payments Received" value={payment===undefined?"—":cash(payment)} hint={paymentHint} trend={paymentChange?.percent} explanation={paymentExplanation} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
   ] as const;

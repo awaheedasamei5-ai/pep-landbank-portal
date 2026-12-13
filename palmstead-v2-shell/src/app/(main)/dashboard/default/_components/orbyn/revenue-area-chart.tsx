@@ -18,6 +18,8 @@ const config = {
 export function RevenueAreaChart({ points, showPrior, vision=false, animate=false }: { points:{period:string; revenue:number; prior?:number}[]; showPrior:boolean; vision?:boolean; animate?:boolean }) {
   const id=useId().replace(/[^a-zA-Z0-9_-]/g,"");
   const primary=`orbynRevenue${id}`, previous=`orbynPrior${id}`;
+  const wavePrimary=`visionStroke${id}`, wavePrior=`visionPriorStroke${id}`;
+  const wave=vision&&animate;
   const color1=vision?"var(--vision-sales-blue, var(--chart-1))":"var(--chart-1)";
   const color2=vision?"var(--vision-sales-cyan, var(--chart-2))":"var(--chart-2)";
   const palette=vision?{revenue:{label:"Latest 12 months",color:color1},prior:{label:"Same months last year",color:color2}}:config;
@@ -33,6 +35,19 @@ export function RevenueAreaChart({ points, showPrior, vision=false, animate=fals
             <stop offset="0%" stopColor={color2} stopOpacity={vision ? 0.34 : 0.3} />
             <stop offset="100%" stopColor={color2} stopOpacity={0.02} />
           </linearGradient>
+          {wave && [
+            { id: wavePrimary, color: color1, duration: "5.4s" },
+            ...(showPrior ? [{ id: wavePrior, color: color2, duration: "6.7s" }] : []),
+          ].map(series => (
+            <linearGradient key={series.id} id={series.id} x1="0" y1="0" x2="1" y2="0" data-sales-wave>
+              <stop offset="0%" stopColor={series.color} />
+              <stop offset="37%" stopColor={series.color} />
+              <stop offset="50%" stopColor="#e7f5ff" />
+              <stop offset="63%" stopColor={series.color} />
+              <stop offset="100%" stopColor={series.color} />
+              <animateTransform attributeName="gradientTransform" type="translate" values="-1 0; 1 0" dur={series.duration} repeatCount="indefinite" />
+            </linearGradient>
+          ))}
         </defs>
         <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={vision?"var(--vision-sales-grid, var(--border))":undefined} />
         <XAxis
@@ -56,7 +71,7 @@ export function RevenueAreaChart({ points, showPrior, vision=false, animate=fals
           dataKey="prior"
           type="monotone"
           fill={`url(#${previous})`}
-          stroke={color2}
+          stroke={wave ? `url(#${wavePrior})` : color2}
           strokeWidth={2}
           isAnimationActive={animate}
           animationDuration={900}
@@ -66,7 +81,7 @@ export function RevenueAreaChart({ points, showPrior, vision=false, animate=fals
           dataKey="revenue"
           type="monotone"
           fill={`url(#${primary})`}
-          stroke={color1}
+          stroke={wave ? `url(#${wavePrimary})` : color1}
           strokeWidth={2}
           isAnimationActive={animate}
           animationDuration={900}
