@@ -660,6 +660,32 @@ function isReviewEligible(review: ReviewContext, current: Payment | undefined, c
   return current.status === "pending" && review.role === "manager";
 }
 
+function ClientProofAction({ path }: { path: string }) {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState("");
+
+  async function openProof() {
+    setOpening(true);
+    setError("");
+    try {
+      await downloadClientPaymentProof(path);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The original proof could not be opened. Try again.");
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  return (
+    <div className="flex max-w-48 flex-col items-end gap-1">
+      <Button type="button" size="sm" variant="ghost" disabled={opening} onClick={() => void openProof()}>
+        {opening ? "Opening proof…" : "Client proof"}
+      </Button>
+      {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
+    </div>
+  );
+}
+
 function PaymentProofDialog({ payment, onClose, manager }: {
   payment: Payment; onClose: () => void; manager: boolean;
 }) {
@@ -1203,8 +1229,7 @@ export function PaymentsPanel() {
                               Edit
                             </Button>
                           )}
-                          {p.receiptProofPath && <Button size="sm" variant="ghost"
-                            onClick={() => void downloadClientPaymentProof(p.receiptProofPath!)}>Client proof</Button>}
+                          {p.receiptProofPath && <ClientProofAction key={p.receiptProofPath} path={p.receiptProofPath} />}
                           {p.status === "pending" && !p.receiptProofPath && (canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && <Button size="sm" variant="outline"
                             onClick={() => setEvidencePayment(p)}>Attach proof</Button>}
                           {manager && p.status !== "voided" && (
