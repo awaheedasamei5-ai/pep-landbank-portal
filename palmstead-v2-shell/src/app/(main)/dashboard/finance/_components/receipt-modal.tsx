@@ -9,7 +9,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useAuthStore } from "@/stores/auth/auth-store";
 
 import type { Payment } from "./use-finance-payments";
-import { useDownloadEditorialReceipt, useDownloadReceipt, useIssueReceiptLink, useReceiptConfig, useReceiptLeadInfo, useReceiptSmsStatus } from "./use-finance-receipts";
+import {
+  receiptSmsLabels,
+  useDownloadEditorialReceipt,
+  useDownloadReceipt,
+  useIssueReceiptLink,
+  useReceiptConfig,
+  useReceiptLeadInfo,
+  useReceiptSmsStatus,
+} from "./use-finance-receipts";
 
 // Real post-approval receipt flow (matches V1's real offerSendReceipt(),
 // index.html:18800) -- shown right after a payment is approved (either
@@ -28,16 +36,6 @@ function waNumberFromPhone(phone: string): string {
 function money(n: number): string {
   return `GHS ${n.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
-
-const receiptSmsLabels = new Map([
-  ["queued", "Queued"],
-  ["sending", "Sending"],
-  ["failed", "Failed"],
-  ["needs_review", "Needs review"],
-  ["accepted", "Provider accepted"],
-  ["blocked", "Blocked"],
-  ["cancelled", "Cancelled"],
-]);
 
 export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: { payment: Payment | null; open: boolean; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const profile = useAuthStore((s) => s.profile);

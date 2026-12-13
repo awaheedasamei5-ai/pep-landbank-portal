@@ -35,7 +35,7 @@ import { uniquePendingApprovalRows } from "./pending-approval-pagination";
 import { checkReceiptText, type ReceiptCheck } from "./receipt-check";
 import { readReceiptText } from "./receipt-reader";
 import { ReceiptModal } from "./receipt-modal";
-import { useVoidedReceiptSmsStatus } from "./use-finance-receipts";
+import { receiptSmsLabels, useVoidedReceiptSmsStatus } from "./use-finance-receipts";
 import {
   downloadClientPaymentProof,
   type LeadOption,
@@ -1168,65 +1168,68 @@ export function PaymentsPanel() {
                     </TableCell>
                   </TableRow>
                 )}
-                {visible.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell className="font-medium">{p.leadName}</TableCell>
-                    <TableCell className="tabular-nums">{money(p.amount)}</TableCell>
-                    <TableCell>{p.paymentMethod ?? "—"}</TableCell>
-                    <TableCell>
-                      <Badge variant={STATUS_VARIANT[p.status]}>{describePaymentStatus(p.status).label}</Badge>
-                      {p.status === "declined" && (
-                        <div className="mt-1 text-xs text-muted-foreground">{p.correctionReason}</div>
-                      )}
-                      {p.status === "voided" && p.voidReason && (
-                        <div className="mt-1 text-xs text-muted-foreground">{p.voidReason}</div>
-                      )}
-                      {manager && p.status === "voided" && voidedReceiptSms.data?.get(p.id) === "cancelled" && (
-                        <div className="mt-1 text-xs text-muted-foreground">Receipt SMS: Cancelled</div>
-                      )}
-                      {manager && p.status === "voided" && voidedReceiptSms.data?.get(p.id) === "needs_review" && (
-                        <div className="mt-1 text-xs text-muted-foreground">Receipt SMS: Needs review</div>
-                      )}
-                      {correctionLinks?.get(p.id) && (
-                        <div className="mt-1 text-xs text-muted-foreground">{correctionLinks.get(p.id)}</div>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {new Date(p.paymentDate).toLocaleDateString("en-GB")}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex flex-wrap justify-end gap-1">
-                      {(canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && ["pending", "needs_correction"].includes(p.status) && (
-                        <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "edit" })}>
-                          Edit
-                        </Button>
-                      )}
-                      {p.receiptProofPath && <Button size="sm" variant="ghost"
-                        onClick={() => void downloadClientPaymentProof(p.receiptProofPath!)}>Client proof</Button>}
-                      {p.status === "pending" && !p.receiptProofPath && (canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && <Button size="sm" variant="outline"
-                        onClick={() => setEvidencePayment(p)}>Attach proof</Button>}
-                      {manager && p.status !== "voided" && (
-                        <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "void" })}>
-                          Void
-                        </Button>
-                      )}
-                      {p.status === "needs_correction" && (profile?.role === "manager" || profile?.key === "elias") && (
-                        <Button size="sm" aria-haspopup="dialog" data-finance-review-trigger={`resubmit:${p.id}`} onClick={(event) => openReview("resubmit", p, event.currentTarget)}>
-                          Resubmit
-                        </Button>
-                      )}
-                      {p.status === "approved" && (
-                        <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={(event) => {
-                          receiptTrigger.current = event.currentTarget;
-                          setReceiptPayment(p);
-                        }}>
-                          Receipt
-                        </Button>
-                      )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {visible.map((p) => {
+                  const smsStatus = manager && p.status === "voided" ? voidedReceiptSms.data?.get(p.id) : undefined;
+                  const smsLabel = smsStatus ? receiptSmsLabels.get(smsStatus) : undefined;
+                  return (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-medium">{p.leadName}</TableCell>
+                        <TableCell className="tabular-nums">{money(p.amount)}</TableCell>
+                        <TableCell>{p.paymentMethod ?? "—"}</TableCell>
+                        <TableCell>
+                          <Badge variant={STATUS_VARIANT[p.status]}>{describePaymentStatus(p.status).label}</Badge>
+                          {p.status === "declined" && (
+                            <div className="mt-1 text-xs text-muted-foreground">{p.correctionReason}</div>
+                          )}
+                          {p.status === "voided" && p.voidReason && (
+                            <div className="mt-1 text-xs text-muted-foreground">{p.voidReason}</div>
+                          )}
+                          {smsLabel && (
+                            <div className="mt-1 text-xs text-muted-foreground">
+                              Receipt SMS: {smsLabel}{smsStatus === "accepted" && " (delivery unconfirmed)"}
+                            </div>
+                          )}
+                          {correctionLinks?.get(p.id) && (
+                            <div className="mt-1 text-xs text-muted-foreground">{correctionLinks.get(p.id)}</div>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">
+                          {new Date(p.paymentDate).toLocaleDateString("en-GB")}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex flex-wrap justify-end gap-1">
+                          {(canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && ["pending", "needs_correction"].includes(p.status) && (
+                            <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "edit" })}>
+                              Edit
+                            </Button>
+                          )}
+                          {p.receiptProofPath && <Button size="sm" variant="ghost"
+                            onClick={() => void downloadClientPaymentProof(p.receiptProofPath!)}>Client proof</Button>}
+                          {p.status === "pending" && !p.receiptProofPath && (canManage || (p.loggedBy != null && p.loggedBy === currentUser.data)) && <Button size="sm" variant="outline"
+                            onClick={() => setEvidencePayment(p)}>Attach proof</Button>}
+                          {manager && p.status !== "voided" && (
+                            <Button size="sm" variant="outline" onClick={() => setCorrection({ payment: p, mode: "void" })}>
+                              Void
+                            </Button>
+                          )}
+                          {p.status === "needs_correction" && (profile?.role === "manager" || profile?.key === "elias") && (
+                            <Button size="sm" aria-haspopup="dialog" data-finance-review-trigger={`resubmit:${p.id}`} onClick={(event) => openReview("resubmit", p, event.currentTarget)}>
+                              Resubmit
+                            </Button>
+                          )}
+                          {p.status === "approved" && (
+                            <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={(event) => {
+                              receiptTrigger.current = event.currentTarget;
+                              setReceiptPayment(p);
+                            }}>
+                              Receipt
+                            </Button>
+                          )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </CardContent>
