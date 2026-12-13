@@ -60,6 +60,7 @@
 .trackBadge { font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; padding: 3px 9px; border-radius: var(--r-pill); }
 .onTrack { background: rgba(255,255,255,.22); color: #fff; }
 .atRisk { background: #fff; color: var(--c-danger); }
+:global(.dark) .atRisk { background: var(--card); color: var(--c-danger); }
 
 .statGrid {
   flex: 1;

@@ -1,6 +1,6 @@
 "use client";
 
-import { type ComponentType, useEffect, useMemo, useState } from "react";
+import { type ComponentType, useEffect, useMemo, useState, useRef } from "react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { ArrowUpRight, ListFilter, MapPinned } from "lucide-react";
 
@@ -27,21 +27,36 @@ const conditionOptions = [
   ["all", "All"], ["attention", "Needs attention"], ["placed", "In good condition"], ["scouted", "Scouted"],
 ] as const;
 
-export function BannerOverview() {
+export function BannerOverview({mapFirst=false}:{mapFirst?:boolean}={}) {
   const banners = useHomeBannerFootprint();
   const [filter, setFilter] = useState<Filter>("all");
   const [area, setArea] = useState("");
-  const [view, setView] = useState<"map" | "register" | null>(null);
+  const [view, setView] = useState<"map" | "register" | null>(mapFirst?"map":null);
   const [mapModule, setMapModule] = useState<MapModuleState>({ status: "idle" });
   const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState("");
+  const panelRef=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if(!mapFirst || !panelRef.current) return;
+    let observer:IntersectionObserver|undefined;
+    let disposed=false;
+    const load=()=>{
+      observer?.disconnect();
+      setMapModule(prev=>prev.status==="idle"?{status:"loading"}:prev);
+      void import("./home-banner-mini-map").then(({HomeBannerMiniMap})=>{if(!disposed)setMapModule({status:"ready",Map:HomeBannerMiniMap});}).catch(()=>{if(!disposed)setMapModule({status:"failed"});});
+    };
+    if(typeof IntersectionObserver==="undefined")load();
+    else { observer=new IntersectionObserver(([entry])=>{if(entry?.isIntersecting)load();},{rootMargin:"280px"}); observer.observe(panelRef.current); }
+    return ()=>{disposed=true;observer?.disconnect();};
+  },[mapFirst]);
 
   useEffect(() => {
     try {
+      if(mapFirst) return;
       const saved = sessionStorage.getItem("palmstead.home.banner-condition");
       if (saved === "all" || saved === "attention" || saved === "placed" || saved === "scouted") setFilter(saved);
     } catch { /* The register still works without storage. */ }
-  }, []);
+  }, [mapFirst]);
 
   function selectCondition(next: Filter) {
     setFilter(next);
@@ -78,7 +93,7 @@ export function BannerOverview() {
   }
 
   function toggleView(next: "map" | "register") {
-    setView((current) => current === next ? null : next);
+    setView((current) => current === next ? (mapFirst?"map":null) : next);
     if (next === "map" && view !== "map") loadMap();
   }
 
@@ -91,14 +106,14 @@ export function BannerOverview() {
   }
 
   return (
-    <section aria-labelledby="home-banner-title" className={footprint.section} aria-busy={banners.isLoading}>
+    <section ref={panelRef} data-vision-map={mapFirst||undefined} aria-labelledby="home-banner-title" className={footprint.section} aria-busy={banners.isLoading}>
       <Card className="min-h-48 min-w-0 gap-2">
         <header className={footprint.header}>
           <div className={footprint.heading}>
             <span className={footprint.headingIcon}><MapPinned size={17} aria-hidden="true" /></span>
             <h2 id="home-banner-title">Banner Footprint</h2>
           </div>
-          <Link href="/dashboard/banners?tab=map" className={footprint.action}>Open coverage map <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          <Link href="/dashboard/banners?tab=map" className={footprint.action}>Open map <ArrowUpRight size={15} aria-hidden="true" /></Link>
         </header>
         <CardContent className={footprint.content}>
           <div className={footprint.overview}>
@@ -114,7 +129,7 @@ export function BannerOverview() {
             {hasVerifiedView && all.length > 0 && <div className={footprint.actions}>
               <Button type="button" variant={view === "map" ? "secondary" : "outline"} size="sm"
                 disabled={!savedLocations} aria-expanded={view === "map"} aria-controls="home-banner-details"
-                onClick={() => toggleView("map")}>
+                onClick={() => toggleView("map")} hidden={mapFirst}>
                 <MapPinned size={15} aria-hidden="true" /> {view === "map" ? "Hide map" : "Show map"}
               </Button>
               <Button type="button" variant={view === "register" ? "secondary" : "outline"} size="sm"
@@ -135,7 +150,7 @@ export function BannerOverview() {
           <div id="home-banner-details" hidden={!view || !hasVerifiedView || all.length === 0}>
             {view && hasVerifiedView && all.length > 0 && (
               <div className={footprint.details}>
-                <div className={footprint.controls}>
+                <div className={footprint.controls} hidden={mapFirst&&view==="map"}>
                   <label className={footprint.search}>Search banners
                     <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setExpanded(false); }} />
                   </label>

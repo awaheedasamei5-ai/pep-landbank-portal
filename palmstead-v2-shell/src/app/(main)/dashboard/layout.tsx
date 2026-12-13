@@ -58,7 +58,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
           )}
         >
           <Suspense fallback={null}><NavigationProgress /></Suspense>
-          <header
+          <header data-dashboard-shell-header
             className={cn(
               "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
               // Handle sticky navbar style with conditional classes so blur, background, z-index, and rounded corners remain consistent across all SidebarVariant layouts.

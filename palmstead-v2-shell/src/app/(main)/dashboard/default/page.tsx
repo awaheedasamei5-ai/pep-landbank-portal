@@ -1,6 +1,6 @@
 import { Suspense } from "react";
-import { OrbynHome } from "./_components/orbyn/home";
+import { VisionHomePreview } from "./_components/vision/vision-home-preview";
 
 export default function Page() {
-  return <Suspense fallback={<p role="status" className="p-4 text-sm">Loading Home…</p>}><OrbynHome /></Suspense>;
+  return <Suspense fallback={<p role="status" className="p-4 text-sm">Loading Home…</p>}><VisionHomePreview /></Suspense>;
 }

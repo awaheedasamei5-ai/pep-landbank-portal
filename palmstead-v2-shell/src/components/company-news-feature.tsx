@@ -19,7 +19,7 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeS
 
 type Reader = (post: FeaturedArticle) => React.ReactNode;
 
-function NewsSlide({post,renderReader,preview,onOpen}:{post:FeaturedArticle;renderReader?:Reader;preview:boolean;onOpen:(open:boolean)=>void}) {
+function NewsSlide({post,renderReader,preview,onOpen,compact}:{compact?:boolean;post:FeaturedArticle;renderReader?:Reader;preview:boolean;onOpen:(open:boolean)=>void}) {
   const date = dateFormat.format(new Date(post.publishedAt));
   const [imageFailed, fail] = useState(false);
   const [shape,setShape]=useState<"portrait"|"square"|"landscape">("square");
@@ -34,8 +34,9 @@ function NewsSlide({post,renderReader,preview,onOpen}:{post:FeaturedArticle;rend
     <Dialog onOpenChange={onOpen}>
       <DialogTrigger asChild>
         <button type="button" aria-label={"Read " + post.headline}
+          data-news-compact={compact||undefined}
           className={"group grid w-full h-full overflow-hidden rounded-[20px] border border-border/80 bg-gradient-to-br from-primary/10 via-card to-card text-left shadow-sm outline-none motion-safe:transition-[background-color,border-color,box-shadow] motion-safe:duration-300 hover:border-primary/45 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring "+desktop}>
-          <div className="relative flex h-[clamp(7.5rem,33vw,10rem)] items-center justify-center overflow-hidden bg-gradient-to-br from-primary/25 via-primary/10 to-muted text-primary sm:h-full sm:min-h-[8.75rem]">
+          <div data-news-art className="relative flex h-[clamp(7.5rem,33vw,10rem)] items-center justify-center overflow-hidden bg-gradient-to-br from-primary/25 via-primary/10 to-muted text-primary sm:h-full sm:min-h-[8.75rem]">
             {post.artwork ? <img src={post.artwork.thumbnail} alt={post.artwork.alt} loading="lazy" decoding="async"
                 onLoad={event=>{
                   const img=event.currentTarget;
@@ -48,7 +49,7 @@ function NewsSlide({post,renderReader,preview,onOpen}:{post:FeaturedArticle;rend
             {preview&&playThisVisit&&post.hasVideo&&<CompanyNewsInlinePreview id={post.id} onPlayed={()=>setPreviewed(true)}/>}
             {(post.video||post.hasVideo) && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground shadow-sm"><Play className="size-3" aria-hidden="true"/> Video · open for sound</span>}
           </div>
-          <div className="relative flex min-w-0 flex-col justify-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
+          <div data-news-copy className="relative flex min-w-0 flex-col justify-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               <span className={post.urgent ? "font-semibold text-destructive" : "font-semibold text-primary"}>{post.category}</span>
               <span aria-hidden="true" className="text-muted-foreground">·</span>
@@ -89,7 +90,7 @@ function NewsSlide({post,renderReader,preview,onOpen}:{post:FeaturedArticle;rend
   );
 }
 
-export function CompanyNewsFeature({ posts, renderReader }: { posts: readonly FeaturedArticle[]; renderReader?: Reader }) {
+export function CompanyNewsFeature({ posts, renderReader, compact }: { compact?:boolean; posts: readonly FeaturedArticle[]; renderReader?: Reader }) {
   const [api, setApi] = useState<EmblaCarouselType>();
   const [active, setActive] = useState(0);
   const [visibility,setVisibility]=useState(false);
@@ -139,7 +140,7 @@ export function CompanyNewsFeature({ posts, renderReader }: { posts: readonly Fe
   if (posts.length === 0) return null;
   return (
     <section ref={section} aria-labelledby="featured-company-news"
-      className="min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500"
+      data-vision-news={compact||undefined} className="min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500"
       onPointerMove={event=>{if(event.pointerType==="mouse")setInteracting(true);}}
       onPointerLeave={()=>setInteracting(false)}
       onFocus={e=>{if(e.target.matches(":focus-visible"))setPaused(true);}}>
@@ -152,10 +153,10 @@ export function CompanyNewsFeature({ posts, renderReader }: { posts: readonly Fe
           <a href="/dashboard/announcements" className="text-xs font-medium text-muted-foreground hover:text-primary hover:underline">View all</a>
         </div>
       </div>
-      {posts.length === 1 ? <NewsSlide key={posts[0].id} post={posts[0]} renderReader={renderReader} preview={animate} onOpen={open=>setOpenedId(open?posts[0].id:undefined)}/> : <>
+      {posts.length === 1 ? <NewsSlide compact={compact} key={posts[0].id} post={posts[0]} renderReader={renderReader} preview={animate} onOpen={open=>setOpenedId(open?posts[0].id:undefined)}/> : <>
         <Carousel opts={{align:"start",containScroll:"trimSnaps",loop:false}} setApi={setApi} aria-label="Featured company news">
           <CarouselContent className="-ml-3">{posts.map((post,i) => <CarouselItem key={post.id} className="basis-[90%] pl-3 sm:basis-[95%]">
-            <NewsSlide post={post} renderReader={renderReader} preview={animate&&active===i} onOpen={open=>setOpenedId(open?post.id:undefined)}/>
+            <NewsSlide compact={compact} post={post} renderReader={renderReader} preview={animate&&active===i} onOpen={open=>setOpenedId(open?post.id:undefined)}/>
           </CarouselItem>)}</CarouselContent>
         </Carousel>
         <div className="flex items-center justify-center gap-1.5" aria-label="News slides">

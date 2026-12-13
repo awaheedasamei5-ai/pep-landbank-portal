@@ -57,17 +57,17 @@ function CompanyNewsReader({ id, profileKey }: {id: string; profileKey: string})
   </>;
 }
 
-export function HomeCompanyNews(){
+export function HomeCompanyNews({mode="default"}:{mode?:"default"|"vision"}={}){
   const profile=useAuthStore(s=>s.profile);
   const access=useNavigationAccess(profile?.active ? profile.key : undefined,profile?.role==="manager");
   const permitted=profile?.active===true && (profile.role==="manager" || (access.isSuccess&&!access.isPaused&&access.data?.["announcements.view"]===true));
   if(!permitted||!profile?.key)return null;
-  return <PermittedNews key={JSON.stringify([profile.key,profile.role])} profileKey={profile.key} role={profile.role}/>;
+  return <PermittedNews key={JSON.stringify([profile.key,profile.role])} profileKey={profile.key} role={profile.role} mode={mode}/>;
 }
 
 type NewsBrief=z.infer<typeof briefSchema>&{receivedAt:number};
 
-function PermittedNews({profileKey,role}:{profileKey:string;role:string}){
+function PermittedNews({profileKey,role,mode}:{profileKey:string;role:string;mode:"default"|"vision"}){
   const [revision,setRevision]=useState(0);
   const client=useQueryClient();
   const queryKey=["announcements","home","cached",profileKey,role] as const;
@@ -103,5 +103,5 @@ function PermittedNews({profileKey,role}:{profileKey:string;role:string}){
     publishedAt:row.published_at,urgent:row.category==="urgent",hasVideo:row.has_video,
     artwork:row.thumbnail?{thumbnail:row.thumbnail.src,alt:row.thumbnail.alt}:undefined,
   }));
-  return <CompanyNewsFeature key={profileKey} posts={posts} renderReader={(post)=><CompanyNewsReader id={post.id} profileKey={profileKey}/>}/>;
+  return <CompanyNewsFeature key={profileKey} posts={posts} compact={mode==="vision"} renderReader={(post)=><CompanyNewsReader id={post.id} profileKey={profileKey}/>}/>;
 }

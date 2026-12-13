@@ -1,0 +1,75 @@
+"use client";
+
+// Vision UI Dashboard Free React: MiniStatisticsCard, WelcomeMark, SatisfactionRate.
+// Copyright Creative Tim and Simmmple; MIT, upstream 78762699ec3de2882dda9ee9ea3bec164fc94f88.
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Banknote, CircleDollarSign, Hourglass, Smile, Users, type LucideIcon } from "lucide-react";
+import Link from "@/app/(main)/dashboard/_components/portal-route-link";
+import { useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
+import { requireSupabase } from "@/lib/supabase.client";
+import { homeMetricHref } from "@/lib/palmstead/home-drilldown";
+import { bands, categories, displayMonth, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
+import { readVisionLeadPeriod, readVisionReceived, visionCountChange, visionMonthWindows } from "./first-row-data";
+import styles from "./vision-home-layout.module.css";
+
+type Viewer = { active: boolean; role: "agent"|"manager"; staffKey: string };
+const amount = new Intl.NumberFormat("en-GH",{ minimumFractionDigits:2, maximumFractionDigits:2 });
+const cash = (value:number) => `GH₵ ${amount.format(value)}`;
+const fraction = new Intl.NumberFormat("en-GH",{style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1});
+const whole = new Intl.NumberFormat("en-GH");
+
+function Stat({ label,value,hint,icon:Icon,href,trend }: {label:string;value:string;hint:string;icon:LucideIcon;href?:string;trend?:number}) {
+  const contents=<><div><p className={styles.subtle}>{label}</p><p className={styles.metricValue}>{value}</p><p className={styles.kpiHint} data-direction={trend===undefined?"none":trend<0?"down":trend>0?"up":"none"}>{hint}</p></div><span className={styles.iconTile}><Icon size={21} aria-hidden="true"/></span></>;
+  return href?<Link href={href} className={`${styles.surface} ${styles.stat} ${styles.statLink}`}>{contents}</Link>:<div className={`${styles.surface} ${styles.stat}`}>{contents}</div>;
+}
+
+export function useVisionMetrics(viewer:Viewer) {
+  const summary=useOverviewLeads();
+  const {current,previous}=visionMonthWindows(new Date());
+  const ready=viewer.active&&!!viewer.staffKey;
+  const movement=useQuery({queryKey:["vision-home-lead-movement",viewer.role,viewer.staffKey,current.to],enabled:ready,
+    queryFn:async({signal})=> {
+      const client=requireSupabase();
+      const [a,b]=await Promise.all([readVisionLeadPeriod(client,viewer,current,signal),readVisionLeadPeriod(client,viewer,previous,signal)]);
+      return visionCountChange(a,b);
+    }});
+  const received=useQuery({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,current.to],enabled:ready,
+    queryFn:({signal})=>readVisionReceived(requireSupabase(),viewer,current,signal)});
+  const rollup=ready&&!summary.isError&&!summary.isPaused?summary.data:undefined;
+  const delta=movement.isSuccess&&!movement.isPaused?movement.data:undefined;
+  const change=delta?.percent;
+  return [
+    <Stat label={viewer.role==="manager"?"Total leads":"My Leads"} value={rollup?whole.format(rollup.totalLeads):"—"} hint={change!=null?`${fraction.format(change/100)} records created vs last month`:delta?"No prior-month baseline":"Current pipeline"} trend={change??undefined} icon={Users} href={homeMetricHref("leads")}/>,
+    <Stat label="Fully Paid" value={rollup?whole.format(rollup.fullyPaidCount):"—"} hint="Clients paid in full" icon={Banknote} href={homeMetricHref("fully-paid")}/>,
+    <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Unpaid client balances" icon={Hourglass} href={homeMetricHref("outstanding")}/>,
+    <Stat label="Payments Received" value={received.isSuccess&&!received.isPaused?cash(received.data):"—"} hint={received.isError||received.isPaused?"Amount unavailable":"This month · Approved payments"} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
+  ] as const;
+}
+
+export function VisionWelcome({name}:{name:string}) {
+  return <article className={`${styles.surface} ${styles.welcomeArt}`}>
+    <div><p className={styles.welcomeLabel}>Welcome back,</p><h2>{name}</h2><p className={styles.welcomeLabel}>Glad to see you again!</p></div>
+    <Link className={styles.welcomeLink} href="/dashboard/operations?view=schedule">Open My Schedule <ArrowRight size={17} aria-hidden="true"/></Link>
+  </article>;
+}
+
+export function VisionSatisfaction({viewer}:{viewer:Viewer}) {
+  const personal=viewer.active&&viewer.role==="agent"&&!!viewer.staffKey&&staffSatisfactionEnabled;
+  const meter=useQuery({queryKey:["staff-satisfaction-meter",viewer.staffKey],enabled:personal,staleTime:60_000,retry:false,
+    queryFn:async({signal})=> {
+      const {data,error}=await requireSupabase().rpc("read_sve_personal_meter").abortSignal(signal);
+      if(error)throw error;
+      return parseMeter(data);
+    }});
+  const view=personal&&meter.isSuccess&&!meter.isPaused?meter.data:undefined;
+  const published=view?.status==="published"?view:undefined;
+  const label=published?categories[published.category]:view?.status==="withheld"?"Not enough verified feedback":
+    viewer.role==="manager"?"No company score shown":!personal||view?.status==="off"?"Reporting unavailable":
+    meter.isError||meter.isPaused?"Feedback unavailable":meter.isLoading?"Checking feedback…":"No verified score yet";
+  // The published RPC provides only a band, so do not convert it to a fake percentage.
+  return <article className={`${styles.surface} ${styles.satisfactionCard}`}>
+    <h2>Customer Satisfaction</h2><p className={styles.subtle}>Verified customer feedback</p>
+    <div className={styles.gauge} aria-hidden="true"><svg viewBox="0 0 170 170"><circle cx="85" cy="85" r="72" pathLength="100" strokeDasharray="68 100"/></svg><span className={styles.gaugeGlyph}><Smile size={29}/></span></div>
+    <div className={styles.gaugeReadout}><span aria-hidden="true">0%</span><div role="status"><strong>{label}</strong>{published&&<small>{bands[published.responseBand]} verified · {displayMonth(published.month)}</small>}</div><span aria-hidden="true">100%</span></div>
+  </article>;
+}

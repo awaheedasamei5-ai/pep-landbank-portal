@@ -80,14 +80,14 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
 
   if (isLoadingToday) {
     return (
-      <div className="flex h-screen items-center justify-center bg-white dark:bg-slate-950">
+      <div className="flex h-screen items-center justify-center bg-background">
         <Loader2 className="animate-spin text-primary" size={48} />
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-[9999] flex flex-col overflow-hidden bg-[#fcfdfe] dark:bg-slate-950">
+    <div data-attendance-check-in className="fixed inset-0 z-[9999] flex flex-col overflow-hidden bg-background">
       <AttendanceHeader
         currentTime={currentTime}
         onBack={() => {

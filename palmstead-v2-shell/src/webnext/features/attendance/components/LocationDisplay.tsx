@@ -16,16 +16,16 @@ import type { AttendanceLocation } from '../hooks/useGeoLocation';
 function LocationHelpGuide({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-[10000] flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center" onClick={onClose}>
-      <div className="max-h-[85vh] w-full overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:max-w-md sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
-        <div className="sticky top-0 flex items-center justify-between rounded-t-3xl border-b border-slate-100 bg-white px-6 pb-3 pt-5">
-          <h3 className="text-sm font-bold text-slate-800">How to enable location</h3>
-          <button type="button" onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100">
-            <X size={14} className="text-slate-500" />
+      <div data-attendance-location-help className="max-h-[85vh] w-full overflow-y-auto rounded-t-3xl bg-popover text-popover-foreground shadow-2xl sm:max-w-md sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 flex items-center justify-between rounded-t-3xl border-b border-border bg-popover px-6 pb-3 pt-5">
+          <h3 className="text-sm font-bold text-popover-foreground">How to enable location</h3>
+          <button type="button" onClick={onClose} aria-label="Close location help" className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
+            <X size={14} className="text-muted-foreground" />
           </button>
         </div>
-        <div className="space-y-5 px-6 py-4 text-xs leading-relaxed text-slate-600">
+        <div className="space-y-5 px-6 py-4 text-xs leading-relaxed text-muted-foreground">
           <div>
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-800">Android (Chrome / installed app)</p>
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-popover-foreground">Android (Chrome / installed app)</p>
             <ol className="list-inside list-decimal space-y-1.5">
               <li>Open Settings &gt; Location and turn it ON</li>
               <li>Go to Settings &gt; Apps &gt; Chrome (or Palmstead if installed)</li>
@@ -34,7 +34,7 @@ function LocationHelpGuide({ onClose }: { onClose: () => void }) {
             </ol>
           </div>
           <div>
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-800">iPhone / iPad (Safari / installed app)</p>
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-popover-foreground">iPhone / iPad (Safari / installed app)</p>
             <ol className="list-inside list-decimal space-y-1.5">
               <li>Open Settings &gt; Privacy &amp; Security &gt; Location Services and turn it ON</li>
               <li>Scroll down and tap Safari Websites (or Palmstead if installed)</li>
@@ -43,14 +43,14 @@ function LocationHelpGuide({ onClose }: { onClose: () => void }) {
             </ol>
           </div>
           <div>
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-800">Desktop Chrome</p>
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-popover-foreground">Desktop Chrome</p>
             <ol className="list-inside list-decimal space-y-1.5">
               <li>Click the lock icon in the address bar</li>
               <li>Find Location and set it to Allow</li>
               <li>Reload the page or tap Retry</li>
             </ol>
           </div>
-          <p className="border-t border-slate-100 pt-2 text-[10px] text-slate-400">Tip: if location still doesn&apos;t work, turn Wi-Fi ON -- it helps with indoor positioning.</p>
+          <p className="border-t border-border pt-2 text-[10px] text-muted-foreground">Tip: if location still doesn&apos;t work, turn Wi-Fi ON -- it helps with indoor positioning.</p>
         </div>
       </div>
     </div>

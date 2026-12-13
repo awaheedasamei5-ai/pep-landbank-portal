@@ -93,38 +93,41 @@ These serve as the fallback; there is no separate default.css file. */
   --foreground: oklch(0.145 0 0);
 }
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+/* Vision UI (MIT) dark material preview; semantic surfaces keep portals and modules consistent. */
+/* Match the specificity of a stored preset while keeping its non-colour settings. */
+.dark,
+.dark:root[data-theme-preset] {
+  --background: #030c1d;
+  --foreground: #f2f6ff;
+  --card: #0a1c3b;
+  --card-foreground: #f2f6ff;
+  --popover: #0d2345;
+  --popover-foreground: #f2f6ff;
+  --primary: #005fce;
+  --primary-foreground: #ffffff;
+  --secondary: #152e54;
+  --secondary-foreground: #eff6ff;
+  --muted: #11284a;
+  --muted-foreground: #adc5e8;
+  --accent: #153b70;
+  --accent-foreground: #f2f6ff;
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --border: #2a4672;
+  --input: #365881;
+  --ring: #5bbaff;
+  --chart-1: #36a3ff;
+  --chart-2: #2cd9ff;
+  --chart-3: #49ddb5;
+  --chart-4: #ffad62;
+  --chart-5: #a598ff;
+  --sidebar: #08142d;
+  --sidebar-foreground: #f2f6ff;
+  --sidebar-primary: #005fce;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #15325e;
+  --sidebar-accent-foreground: #f2f6ff;
+  --sidebar-border: #253b60;
+  --sidebar-ring: #5bbaff;
 }
 
 @layer base {
@@ -286,5 +289,12 @@ html {
   [data-print-root] [data-print-paper] * {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+}
+
+/* Shared dashboard canvas; solid cards, maps, print and portalled overlays own their surfaces. */
+@media screen {
+  .dark [data-mobile-portal-scroll] {
+    background-image: radial-gradient(ellipse 92% 32rem at 72% 0%, #112d5a, transparent);
   }
 }
