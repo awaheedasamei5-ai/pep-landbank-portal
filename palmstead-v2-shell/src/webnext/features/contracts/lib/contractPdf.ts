@@ -465,6 +465,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   // pipelineLogic.ts).
   const qtyOfType = (lead.noPlots || 1) / pricingFor(config, lead.plotType).eq;
   let n = 1;
+  let extraKycPages = 0;
   let y: number;
 
   // ---- Page 1: cover -- the real marketing photo, unchanged ----
@@ -494,11 +495,19 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   setContractFont(doc, 'bold');
   const purchaserName = String(lead.name || '').trim().toUpperCase();
   if (!purchaserName) throw new Error('Add the client name before generating the Contract of Sale.');
-  fitContractName(doc, purchaserName, pageW - 28);
-  doc.text(purchaserName, pageW / 2, 134.1, { align: 'center' });
+  let purchaserAddressY = 139;
+  if (group) {
+    doc.setFontSize(10.5);
+    const lines = doc.splitTextToSize(purchaserName, pageW - 28) as string[];
+    lines.forEach((line, index) => doc.text(line, pageW / 2, 130 + index * 4.2, { align: 'center' }));
+    purchaserAddressY = Math.max(purchaserAddressY, 130 + lines.length * 4.2 + 1);
+  } else {
+    fitContractName(doc, purchaserName, pageW - 28);
+    doc.text(purchaserName, pageW / 2, 134.1, { align: 'center' });
+  }
   if (purchaserAddress) {
     setContractFont(doc, 'normal');
-    centeredAddress(doc, '(' + purchaserAddress + ')', 139, 2, pageW - 28);
+    centeredAddress(doc, '(' + purchaserAddress + ')', purchaserAddressY, 2, pageW - 28);
   }
   if (group) {
     setContractFont(doc, 'normal');
@@ -537,29 +546,57 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   doc.setFontSize(10.5);
   const k = lead.kyc || {};
   if (group) {
-    doc.setFontSize(9);
-    doc.text('PURCHASER NAME', 14, y);
-    doc.text('GHANA CARD NUMBER', 117, y);
-    y += 8;
+    function groupTableHeader() {
+      setContractFont(doc, 'bold');
+      doc.setFontSize(9);
+      doc.text('PURCHASER NAME', 14, y);
+      doc.text('GHANA CARD NUMBER', 117, y);
+      y += 8;
+    }
+    function continueKyc() {
+      extraKycPages++;
+      y = contractNewPage(doc, ++n);
+      setContractFont(doc, 'bold'); doc.setFontSize(11);
+      doc.text('KNOW YOUR CUSTOMER (CONTINUED)', pageW / 2, y, { align: 'center' });
+      y += 13;
+    }
+    groupTableHeader();
     for (const entry of group.groups) {
       for (const person of entry.members) {
         setContractFont(doc, 'normal'); doc.setFontSize(10);
         const lines = doc.splitTextToSize(person.name, 95) as string[];
+        const rowHeight = Math.max(5.4, lines.length * 4.25 + 1.15);
+        if (y + rowHeight > pageH - 26) {
+          continueKyc();
+          groupTableHeader();
+          setContractFont(doc, 'normal'); doc.setFontSize(10);
+        }
         doc.text(lines, 14, y, { lineHeightFactor: 1.2 });
         doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
         doc.text(person.ghanaCard, 117, y);
-        y += Math.max(5.4, lines.length * 4.25 + 1.15);
+        y += rowHeight;
       }
     }
-    if (y > pageH - 70) throw new Error('The purchaser names do not fit the registration page. Shorten the group document by separating plots into contracts.');
-    y += 8;
+    setContractFont(doc, 'normal'); doc.setFontSize(10.5);
+    // The contact block and land-use controls belong together; don't leave
+    // either below the border or drop fields when names wrap in the table.
+    const wrapped = [
+      ...(group.contactPhone ? ['Contact phone: ' + group.contactPhone] : []),
+      ...(group.contactEmail ? ['Contact email: ' + group.contactEmail] : []),
+      'Representative address: ' + purchaserAddress,
+    ].map(value => doc.splitTextToSize(value, pageW - 28) as string[]);
+    const contactHeight = wrapped.reduce((height, lines) => height + lines.length * 4.5 + 3.5, 0);
+    if (y + contactHeight + 78 > pageH - 30) continueKyc();
+    else y += 8;
     setContractFont(doc, 'bold'); doc.setFontSize(11);
     doc.text('II. REPRESENTATIVE CONTACT', 14, y);
     y += 8;
-    if (group.contactPhone) { contractField(doc, 14, y, pageW - 28, 'Contact phone', group.contactPhone); y += 9; }
-    if (group.contactEmail) { contractField(doc, 14, y, pageW - 28, 'Contact email', group.contactEmail); y += 9; }
-    contractField(doc, 14, y, pageW - 28, 'Representative address', purchaserAddress);
-    y += 14;
+    setContractFont(doc, 'normal'); doc.setFontSize(10.5);
+    for (const lines of wrapped) {
+      lines.forEach((line, index) => doc.text(line, 14, y + 4.5 * index));
+      y += lines.length * 4.5 + 3.5;
+    }
+    y += 6;
   } else {
     const nameLabel = 'NAME OF CLIENT: ';
     doc.text(nameLabel, 14, y);
@@ -621,7 +658,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   doc.text("Note: Be reminded that without any payment we can't reserve your plots", 14, pageH - 30);
 
   // ---- Page 4: KYC IV-VI ----
-  n = 4;
+  n = 4 + extraKycPages;
   y = contractNewPage(doc, n);
   setContractFont(doc, 'bold');
   doc.setFontSize(11);
@@ -684,7 +721,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   doc.text('Note: The above details shall be read of part of the terms of the Contract of Sale Document', 14, pageH - 41);
 
   // ---- Page 5: Contract of Sale opening + WHEREAS ----
-  n = 5;
+  n = 5 + extraKycPages;
   y = contractNewPage(doc, n);
   setContractFont(doc, 'normal');
   doc.setFontSize(12);
@@ -718,7 +755,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += 8;
   ({ y, n } = contractBody(doc, y, n, (legal.contractPreamble || '').replace('{ACRES}', String(acres))));
   ({ y, n } = contractLeadBoldPara(doc, y, n, 'NOW THEREFORE,', ' in consideration of the foregoing and the terms set forth in this Agreement, the receipt and sufficiency of which is hereby acknowledged, and intending to be legally bound hereby, the Parties agree as follows:'));
-  assertReferencePage(n, 5, 'The opening clauses');
+  assertReferencePage(n, 5 + extraKycPages, 'The opening clauses');
 
   // ---- 1. Definitions and Interpretation (editable, static) ----
   // Reference document starts Section 1 on its own fresh page (page 6)
@@ -728,7 +765,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   n++;
   y = contractNewPage(doc, n);
   ({ y, n } = contractBody(doc, y, n, legal.contractDefinitions || ''));
-  assertReferencePage(n, 6, 'Definitions');
+  assertReferencePage(n, 6 + extraKycPages, 'Definitions');
 
   // ---- 1.3 The Transaction (dynamic, computed from this lead) ----
   // Reference also force-breaks here -- "IT IS NOW MUTUALLY agreed..." opens page 7.
@@ -767,18 +804,18 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   // after Management edits clause wording.
   const termsChunks = splitClausesBeforeMarkers(legal.contractTerms || '', ['2.2 ', '3. ']);
   ({ y, n } = contractBody(doc, y, n, termsChunks[0] || ''));
-  assertReferencePage(n, 7, 'The transaction and vendor warranties');
+  assertReferencePage(n, 7 + extraKycPages, 'The transaction and vendor warranties');
   if (termsChunks[1]) {
     n++;
     y = contractNewPage(doc, n);
     ({ y, n } = contractBody(doc, y, n, termsChunks[1]));
-    assertReferencePage(n, 8, 'Purchaser warranties');
+    assertReferencePage(n, 8 + extraKycPages, 'Purchaser warranties');
   }
   if (termsChunks[2]) {
     n++;
     y = contractNewPage(doc, n);
     ({ y, n } = contractBody(doc, y, n, termsChunks[2], true));
-    assertReferencePage(n, 9, 'Final terms');
+    assertReferencePage(n, 9 + extraKycPages, 'Final terms');
     y += 8;
     if (y > pageH - 24) {
       n++;
@@ -806,7 +843,13 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   doc.text(vLines, vendorX, 25.5);
   doc.text(pLines, purchaserX, 25.5);
   drawContractPartyName(doc, vendorName, vendorX, 39.5, colW);
-  drawContractPartyName(doc, purchaserName, purchaserX, 39.5, colW);
+  if (group) {
+    doc.setFontSize(9);
+    const lines = doc.splitTextToSize(purchaserName, colW) as string[];
+    lines.forEach((line, index) => doc.text(line, purchaserX, 39.5 + index * 3.85));
+  } else {
+    drawContractPartyName(doc, purchaserName, purchaserX, 39.5, colW);
+  }
   setContractFont(doc, 'normal');
   doc.setFontSize(11);
   const sigRows: [string, string][] = [
@@ -836,7 +879,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     doc.text(lab + ' ' + dots, purchaserX, rowY);
   });
 
-  if ((!group && doc.getNumberOfPages() !== 10) || (group && (n < 11 || n > 14 || doc.getNumberOfPages() !== n))) {
+  if ((!group && doc.getNumberOfPages() !== 10) || (group && (n < 11 || n > 14 + extraKycPages || doc.getNumberOfPages() !== n))) {
     throw new Error('The contract text no longer fits the required ten-page layout. Review the contract wording before generating it.');
   }
 
