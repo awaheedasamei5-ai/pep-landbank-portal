@@ -1804,7 +1804,7 @@ export interface ContractRequest {
   requestedBy: string;
   requestedByName: string;
   note: string | null;
-  status: "pending" | "fulfilled";
+  status: "pending" | "fulfilled" | "allocation_reversed";
   createdAt: string;
   fulfilledAt: string | null;
   // docs/plans/29-company-leads-full-system-blueprint.md Phase F -- which

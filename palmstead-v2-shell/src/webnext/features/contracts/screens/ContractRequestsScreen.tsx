@@ -29,8 +29,8 @@ export function ContractRequestsScreen() {
   const [showForm, setShowForm] = useState(false);
 
   const sorted = [...(requests ?? [])].sort((a, b) => {
-    if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
-    return b.createdAt.localeCompare(a.createdAt);
+    const priority = { pending: 0, fulfilled: 1, allocation_reversed: 2 };
+    return priority[a.status] - priority[b.status] || b.createdAt.localeCompare(a.createdAt);
   });
 
   return (
@@ -202,7 +202,9 @@ function RequestRow({ request, canFulfil }: { request: ContractRequest; canFulfi
         <TableCell>{request.requestedByName}</TableCell>
         <TableCell>{request.createdAt.slice(0, 10)}</TableCell>
         <TableCell>
-          <Badge variant={request.status === "fulfilled" ? "secondary" : "outline"}>{request.status === "fulfilled" ? "Fulfilled" : "Pending"}</Badge>
+          <Badge variant={request.status === "pending" ? "outline" : "secondary"}>
+            {request.status === "pending" ? "Pending" : request.status === "fulfilled" ? "Fulfilled" : "Allocation changed"}
+          </Badge>
         </TableCell>
         <TableCell className="text-right">
           {canFulfil && request.status === "pending" && (
@@ -219,12 +221,15 @@ function RequestRow({ request, canFulfil }: { request: ContractRequest; canFulfi
               {fulfil.isPending ? "…" : "Mark fulfilled"}
             </Button>
           )}
+          {fulfil.isError && <p role="alert" className="mt-1 text-sm text-destructive">{friendlyError(fulfil.error, "Could not fulfil the request")}</p>}
         </TableCell>
       </TableRow>
       {expanded && (
         <TableRow>
           <TableCell colSpan={5} className="bg-muted/30">
-            <ContractProgressRail request={request} />
+            {request.status === "allocation_reversed" ? (
+              <p className="py-2 text-sm text-muted-foreground">This request is closed. Use the request for the new confirmed allocation.</p>
+            ) : <ContractProgressRail request={request} />}
           </TableCell>
         </TableRow>
       )}

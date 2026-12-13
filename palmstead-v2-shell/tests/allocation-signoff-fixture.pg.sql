@@ -30,7 +30,13 @@ create table public.plots (
 );
 create table public.contract_requests (
   id bigint generated always as identity primary key, lead_id uuid references public.leads(id),
-  client_name text, requested_by text, requested_by_name text, note text, source text, status text default 'pending'
+  client_name text, requested_by text, requested_by_name text, note text, source text, status text default 'pending',
+  created_at timestamptz not null default now(), contract_generation_id bigint
+);
+create table public.contract_generations (
+  id bigint generated always as identity primary key,
+  contract_request_id bigint references public.contract_requests(id),
+  lead_id uuid references public.leads(id)
 );
 create table public.audit_events (
   id bigint generated always as identity primary key, category text, event_type text, severity text,

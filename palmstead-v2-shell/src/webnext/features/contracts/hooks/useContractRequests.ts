@@ -48,7 +48,7 @@ export function useFulfilContractRequest() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => getDataSource(demoMode).contractRequests.fulfil(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['contractRequests'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['contractRequests'] }),
   });
 }
 

@@ -39,6 +39,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
 
   const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id && !c.voidedAt);
   const { request: existingRequest, issue: issuanceIssue } = resolvePipelineContractRequest(requests ?? [], lead.id, contractSite);
+  const awaitingReplacement = existingRequest?.status === "allocation_reversed";
   const kycComplete = !!(lead.kyc?.idType && lead.kyc?.idNumber && lead.kyc?.contactName);
 
   async function generateAndSend() {
@@ -101,7 +102,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
 
         {completenessNote && <p className="rounded-md border border-dashed bg-muted/40 p-3 text-sm text-muted-foreground">{completenessNote}</p>}
 
-        {existingRequest && (
+        {existingRequest && !awaitingReplacement && (
           <div className="space-y-1">
             <Badge variant={existingRequest.status === "fulfilled" ? "default" : "outline"}>
               {existingRequest.status === "fulfilled" ? "Fulfilled — contract in progress" : "Request pending with Management"}
@@ -112,10 +113,10 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           </div>
         )}
 
-        {canFulfil && issuanceIssue && <p role="alert" className="text-sm text-destructive">{issuanceIssue}</p>}
+        {(canFulfil || awaitingReplacement) && issuanceIssue && <p role="alert" className="text-sm text-destructive">{issuanceIssue}</p>}
         {canFulfil && contractsQuery.isError && <p role="alert" className="text-sm">Could not check issued contracts. <button type="button" className="underline" onClick={() => void contractsQuery.refetch()}>Retry</button></p>}
         {requestsQuery.isError && <p role="alert" className="text-sm">Could not check contract requests. <button type="button" className="underline" onClick={() => void requestsQuery.refetch()}>Retry</button></p>}
-        {(canFulfil || !existingRequest) && <div className="grid max-w-sm gap-2">
+        {!awaitingReplacement && (canFulfil || !existingRequest) && <div className="grid max-w-sm gap-2">
           <label className="text-sm font-medium" htmlFor="pipeline-contract-estate">{existingRequest ? "Confirm the estate for issue" : "Enclave for this contract"}</label>
           <select id="pipeline-contract-estate" value={contractSite} disabled={sendContract.isPending || createRequest.isPending}
             aria-describedby="pipeline-contract-estate-help" className="w-full rounded-md border bg-background px-3 py-2 text-sm"
@@ -131,7 +132,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
         </div>}
 
         <div className="flex flex-wrap gap-2">
-          {!existingRequest && (
+          {!awaitingReplacement && !existingRequest && (
             <Button
               type="button"
               variant="outline"
@@ -143,7 +144,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             </Button>
           )}
 
-          {canFulfil && (
+          {canFulfil && !awaitingReplacement && (
             <Button
               type="button"
               disabled={!kycComplete || !contractSite || !contractsQuery.isSuccess || !requestsQuery.isSuccess || !!issuanceIssue || sendContract.isPending || createRequest.isPending}
