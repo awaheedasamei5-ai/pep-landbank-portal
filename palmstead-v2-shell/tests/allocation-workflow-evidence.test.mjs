@@ -42,6 +42,10 @@ test("a plot selection cannot be reused against a refreshed alternative or unit 
     allocationSuggestionKey("A1,B1", ["Full Plot", "Half Plot"], ["A1", "B1"], "first-review"),
     allocationSuggestionKey("A1,B1", ["Full Plot", "Half Plot"], ["A1", "B1"], "later-review"),
   );
+  assert.notEqual(
+    allocationSuggestionKey("A1,B1", ["Full Plot", "Half Plot"], ["A1", "B1"], "same-review", "old-photo"),
+    allocationSuggestionKey("A1,B1", ["Full Plot", "Half Plot"], ["A1", "B1"], "same-review", "replacement-photo"),
+  );
 });
 
 function queryFixture({ fail = false, outside = false } = {}) {

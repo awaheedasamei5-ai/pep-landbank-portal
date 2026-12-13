@@ -17,7 +17,8 @@ dump=("$client/pg_dump" -h 127.0.0.1 -p 55476 -U postgres)
 grant usage on schema public,auth to anon,authenticated;
 grant execute on function public.confirm_allocation(uuid,text,text) to anon,authenticated;
 create function public.has_permission(permission text) returns boolean language sql stable
-as $$ select permission = 'allocations.manage' and coalesce(public.my_role()='manager',false) $$;
+as $$ select permission = 'allocations.manage'
+  and (coalesce(public.my_role()='manager',false) or coalesce(public.my_key()='elias',false)) $$;
 alter table public.allocation_requests enable row level security;
 grant select,update on public.allocation_requests to authenticated;
 create policy fixture_alloc_sel on public.allocation_requests for select to authenticated
@@ -52,7 +53,8 @@ target=(-d restored_signoff)
   -f "$repo/supabase/migrations/20261213153110_preserve_confirmed_allocation_evidence.sql" \
   -f "$repo/supabase/migrations/20261213154121_retain_reversed_allocation_evidence.sql" \
   -f "$repo/supabase/migrations/20261213161526_retire_authorization_on_allocation_sendback.sql" \
-  -f "$repo/supabase/migrations/20261213170950_bind_allocation_evidence_to_review.sql"
+  -f "$repo/supabase/migrations/20261213170950_bind_allocation_evidence_to_review.sql" \
+  -f "$repo/supabase/migrations/20261213224751_confirm_current_allocation_review.sql"
 "${pg[@]}" "${target[@]}" <<'SQL'
 set role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',false);
@@ -85,5 +87,29 @@ exception when lock_not_available then
 end $$;
 SQL
 wait "$locker"
+
+# On a separate connection, finish a photo replacement while confirmation
+# waits on the same row. The old photo must be refused after the lock clears.
+"${pg[@]}" "${target[@]}" -c "begin; update public.allocation_requests set auth_doc_photo_path='fixture/30000000-0000-4000-8000-000000000013-40000000-0000-4000-8000-000000000005.jpg' where id='30000000-0000-4000-8000-000000000013'; select pg_sleep(3); commit" >"$run_dir/photo-replacement.log" &
+replacing_photo=$!
+for attempt in {1..40}; do
+  if [[ "$("${pg[@]}" "${target[@]}" -Atqc "select exists(select 1 from pg_stat_activity where pid<>pg_backend_pid() and wait_event='PgSleep')")" == t ]]; then break; fi
+  sleep .05
+done
+"${pg[@]}" "${target[@]}" <<'SQL'
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+do $$
+begin
+  perform public.confirm_current_allocation_review('30000000-0000-4000-8000-000000000013','P13',null,null,
+    'fixture/30000000-0000-4000-8000-000000000013.jpg');
+  raise exception 'Concurrent photo replacement must invalidate the old confirmation';
+exception when check_violation then
+  if position('allocation review changed' in sqlerrm)=0 then raise; end if;
+end $$;
+SQL
+wait "$replacing_photo"
+"${pg[@]}" "${target[@]}" -c "update public.allocation_requests set auth_doc_photo_path='fixture/30000000-0000-4000-8000-000000000013.jpg' where id='30000000-0000-4000-8000-000000000013'"
+
 "${pg[@]}" "${target[@]}" -f "$repo/tests/allocation-signoff-rpc.pg.sql"
 echo 'Production routine and existing trigger replay passed. Scoped code rollback preserved synthetic business results.'

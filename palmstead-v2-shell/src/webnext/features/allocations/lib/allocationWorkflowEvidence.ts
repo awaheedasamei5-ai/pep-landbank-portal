@@ -34,6 +34,7 @@ export function allocationHistory(rows: readonly AllocationRequest[]) {
   };
 }
 
-export function allocationSuggestionKey(raw: string | null, units: readonly string[], combo: readonly string[], reviewId: string | null = null) {
-  return JSON.stringify([raw, units, combo, reviewId]);
+export function allocationSuggestionKey(raw: string | null, units: readonly string[], combo: readonly string[],
+  reviewId: string | null = null, photoPath: string | null = null) {
+  return JSON.stringify([raw, units, combo, reviewId, photoPath]);
 }

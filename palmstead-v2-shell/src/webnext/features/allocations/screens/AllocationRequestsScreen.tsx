@@ -906,6 +906,7 @@ function AwaitingPanel({ request, lead, queueReady }: { request: ReviewAllocatio
   const multi = units.length > 1;
 
   async function doConfirm(plotNumber: string) {
+    if (!request.authDocPhotoPath) return;
     setError(null);
     try {
       await confirm.mutateAsync({
@@ -914,6 +915,7 @@ function AwaitingPanel({ request, lead, queueReady }: { request: ReviewAllocatio
         note: 'Approved via signed authorization form',
         clientName: request.clientName,
         clientContact: lead?.contact,
+        evidence: { reviewId: request.authorizationReviewId ?? null, photoPath: request.authDocPhotoPath },
       });
     } catch (e) {
       setError(friendlyError(e, 'Failed to confirm'));
@@ -953,7 +955,9 @@ function AwaitingPanel({ request, lead, queueReady }: { request: ReviewAllocatio
     );
   }
 
-  const comboKeys = combos.map(combo => allocationSuggestionKey(request.suggestedPlots, units, combo, request.authorizationReviewId));
+  const comboKeys = combos.map(combo => allocationSuggestionKey(
+    request.suggestedPlots, units, combo, request.authorizationReviewId, request.authDocPhotoPath,
+  ));
   const chosenCombo = combos.find((_, index) => comboKeys[index] === selectedCombo);
   const plotsForDoc = chosenCombo ? chosenCombo.join(', ') : combos.map((c) => c.join('+')).join(' or ');
 

@@ -1383,7 +1383,8 @@ export interface DataSource {
     list(viewerKey: string, viewerRole: string): Promise<AllocationRequest[]>;
     create(agentKey: string, agentName: string, input: NewAllocationRequest): Promise<AllocationRequest>;
     suggest(id: string, plotNumbers: string[]): Promise<AllocationRequest>;
-    confirm(id: string, plotNumber: string, note: string | undefined, confirmedBy: string): Promise<AllocationRequest>;
+    confirm(id: string, plotNumber: string, note: string | undefined, confirmedBy: string,
+      evidence: { reviewId: string | null; photoPath: string }): Promise<AllocationRequest>;
     revert(id: string): Promise<AllocationRequest>;
     editPlot(id: string, newPlotNumber: string): Promise<AllocationRequest>;
     remove(id: string): Promise<void>;
@@ -4618,11 +4619,13 @@ function createLiveDataSource(): DataSource {
       // derives the caller's name itself via auth.uid()), so it's not
       // passed here -- fewer params than the interface is a valid
       // structural implementation, same pattern list() above already uses.
-      async confirm(id, plotNumber, note) {
-        const { error } = await requireClient().rpc("confirm_allocation", {
+      async confirm(id, plotNumber, note, _confirmedBy, evidence) {
+        const { error } = await requireClient().rpc("confirm_current_allocation_review", {
           p_allocation_id: id,
           p_plot_number: plotNumber,
           p_note: note ?? null,
+          p_review_id: evidence.reviewId,
+          p_photo_path: evidence.photoPath,
         });
         if (error) throw error;
         const { data, error: selError } = await requireClient()
