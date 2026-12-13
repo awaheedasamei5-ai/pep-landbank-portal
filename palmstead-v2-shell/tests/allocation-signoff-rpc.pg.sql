@@ -141,6 +141,7 @@ select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001'
 do $$
 declare
   request_id constant uuid := '30000000-0000-4000-8000-000000000007';
+  new_path constant text := 'fixture-manager/' || request_id || '-40000000-0000-4000-8000-000000000002.jpg';
   original_path text;
 begin
   select auth_doc_photo_path into strict original_path from public.allocation_requests where id=request_id;
@@ -161,13 +162,49 @@ begin
     raise exception 'The authorized reversal must succeed';
   end if;
   if not exists (select 1 from public.allocation_requests where id=request_id
-                 and status='Pending' and auth_doc_photo_path=original_path) then
-    raise exception 'The authorized reversal must preserve the attachment and reopen the workflow';
+                 and status='Pending' and auth_doc_photo_path is null
+                 and auth_doc_uploaded_by is null and auth_doc_uploaded_at is null
+                 and auth_doc_ai_status is null and auth_doc_ai_note is null) then
+    raise exception 'The reopened request must start without active signed evidence';
+  end if;
+
+  update public.allocation_requests set status='Awaiting Authorization' where id=request_id;
+  perform public.fixture_denied(7,'P7','23514','A signed authorization photo');
+  update public.allocation_requests set auth_doc_photo_path=original_path where id=request_id;
+  perform public.fixture_denied(7,'P7','23514','Attach a new signed authorization photo');
+
+  insert into storage.objects values ('allocation-auth-docs', new_path);
+  update public.allocation_requests set auth_doc_photo_path=new_path where id=request_id;
+  if (public.fixture_signoff(7,'P7')->>'ok')::boolean is distinct from true then
+    raise exception 'Fresh signed evidence must support a second confirmation';
+  end if;
+end $$;
+reset role;
+do $$
+begin
+  if not exists (
+    select 1 from app_allocation_private.reversed_authorizations a
+    join storage.objects o on o.bucket_id='allocation-auth-docs' and o.name=a.photo_path
+    where a.allocation_id='30000000-0000-4000-8000-000000000007' and a.plot_number='P14'
+      and a.reversed_by='10000000-0000-4000-8000-000000000001'
+  ) or has_table_privilege('authenticated','app_allocation_private.reversed_authorizations','SELECT')
+    or has_table_privilege('anon','app_allocation_private.reversed_authorizations','SELECT') then
+    raise exception 'The original photo must remain linked to a private historical record';
+  end if;
+end $$;
+drop trigger allocation_retain_reversed_evidence on public.allocation_requests;
+drop function app_allocation_private.retain_reversed_allocation_evidence();
+do $$
+begin
+  if (select count(*) from app_allocation_private.reversed_authorizations) <> 1 then
+    raise exception 'Reversal code rollback must retain the archived photo reference';
   end if;
 end $$;
 rollback;
 
 -- Code rollback leaves the existing triggers, all records and their counts intact.
+drop trigger allocation_retain_reversed_evidence on public.allocation_requests;
+drop function app_allocation_private.retain_reversed_allocation_evidence();
 drop trigger allocation_preserve_confirmed_evidence on public.allocation_requests;
 drop function app_allocation_private.preserve_confirmed_allocation_evidence();
 do $$
