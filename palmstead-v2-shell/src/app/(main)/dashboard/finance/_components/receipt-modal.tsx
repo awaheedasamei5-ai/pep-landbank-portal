@@ -59,8 +59,12 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
   }
   const smsVariant = smsLabel === "Failed" || smsLabel === "Needs review" ? "destructive" : "outline";
 
-  const waMessage = `Hi ${payment.leadName}, thank you for your payment of ${money(payment.amount)} towards your plot at Royal Palm Enclave.${shareUrl ? ` Your receipt: ${shareUrl}` : " It's saved to your Palmstead payment history."}`;
-  const waHref = lead?.contact ? `https://wa.me/${waNumberFromPhone(lead.contact)}?text=${encodeURIComponent(waMessage)}` : null;
+  const waNumber = lead?.contact ? waNumberFromPhone(lead.contact) : null;
+  const waHref = waNumber && shareUrl
+    ? `https://wa.me/${waNumber}?text=${encodeURIComponent(
+        `Hi ${payment.leadName}, thank you for your payment of ${money(payment.amount)}. Your Palmstead receipt: ${shareUrl}`,
+      )}`
+    : null;
 
   function handleGetLink() {
     issueLink.mutate({ payment: payment as Payment, lead: lead ?? null }, { onSuccess: setShareUrl });
@@ -135,10 +139,13 @@ export function ReceiptModal({ payment, open, onOpenChange, onCloseAutoFocus }: 
             </div>
           )}
 
+          {waNumber && !shareUrl && (
+            <p className="text-xs text-muted-foreground">Create a shareable link to send this receipt via WhatsApp.</p>
+          )}
           {waHref && (
             <Button variant="outline" asChild>
               <a href={waHref} target="_blank" rel="noreferrer">
-                Send via WhatsApp
+                Open WhatsApp with receipt link
               </a>
             </Button>
           )}
