@@ -4,7 +4,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check } from "lucide-react";
+import { Meh } from "lucide-react";
+import satisfaction from "../vision/vision-home-layout.module.css";
 import { Switch } from "@/components/ui/switch";
 import { operationDaySummary, type OperationDay } from "./operation-streak-state";
 import { operationWeekKey, readOperationWeek } from "./operation-week";
@@ -160,8 +161,8 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
               <circle className={card.arc} cx="85" cy="85" r="72" pathLength="100" stroke={`url(#${arcId})`}
                 data-complete={complete || undefined} strokeDasharray={`${failure ? 0 : arc} 100`} strokeOpacity={arc && !failure ? 1 : 0}/>
             </svg>
-            {complete ? <span className={card.centerCheck} data-expression="complete"><Check size={26} strokeWidth={3} /></span> :
-              <span className={card.centerFace} data-testid="streak-face" />}
+            {complete ? <span className={card.centerCheck} data-expression="complete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" pathLength={1} fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" /></svg></span> :
+              <span className={`${satisfaction.gaugeGlyph} ${card.centerFace}`} data-face="neutral" data-testid="streak-face"><Meh size={42}/></span>}
           </span>
         </PopoverTrigger>
         <div className={card.readout} role="status">

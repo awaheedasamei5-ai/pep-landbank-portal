@@ -45,7 +45,11 @@ button.cutoff { text-decoration:underline; min-height:2rem; }
   background:radial-gradient(circle at 34% 26%,#e8fdf3,#83dfb9 70%,#57b999); box-shadow:0 2px 9px #17946a42;
 }
 .centerCheck svg { width:63%; height:63%; }
-.centerFace { background-position:center; background-repeat:no-repeat; background-size:contain; }
+.ring .centerFace {
+  inset:50% auto auto 50%; width:64%; height:64%; transform:none;
+  box-shadow:0 4px 13px #b6572760;
+}
+.ring .centerFace > svg { width:59%; height:59%; }
 .readout {
   display:grid; align-content:center; justify-items:center; gap:1px; align-self:end; width:100%;
   min-height:2.2rem; border-radius:.48rem; padding:.23rem .16rem;
@@ -57,10 +61,17 @@ button.cutoff { text-decoration:underline; min-height:2rem; }
   .focusProgress { transition:width .5s cubic-bezier(.2,.8,.2,1); }
   .ring .arc { transition:stroke-dasharray .68s cubic-bezier(.18,.78,.21,1), stroke-opacity .35s; }
   .panel[data-visible] .arc { animation:arcReveal .68s cubic-bezier(.18,.78,.21,1) both; }
-  .panel[data-visible] .centerCheck { animation:checkReveal .42s cubic-bezier(.15,.9,.18,1.2) both; }
+  .panel[data-visible] .centerCheck {
+    animation:checkReveal .55s cubic-bezier(.15,.9,.18,1.18) both, checkCelebrate 3.1s ease-in-out .7s infinite;
+  }
+  .panel[data-visible] .centerCheck path {
+    stroke-dasharray:1; animation:checkDraw .6s ease-out .12s both;
+  }
   :global([data-vision-motion-paused]) .focusProgress,
   :global([data-vision-motion-paused]) .ring .arc,
-  :global([data-vision-motion-paused]) .centerCheck { transition:none; animation:none; }
+  :global([data-vision-motion-paused]) .centerCheck,
+  :global([data-vision-motion-paused]) .centerCheck path,
+  :global([data-vision-motion-paused]) .centerFace svg { transition:none; animation:none; }
 }
 @media(prefers-reduced-motion:reduce) {
   .periodSwitch,.periodSwitch [data-slot=switch-thumb] { transition:none; }
@@ -68,10 +79,9 @@ button.cutoff { text-decoration:underline; min-height:2rem; }
 @keyframes arcReveal { from {opacity:.2;stroke-dasharray:0 100;} to {opacity:1;} }
 @keyframes checkReveal { from {transform:scale(.63); opacity:.25} to {transform:scale(1); opacity:1} }
 
-/* Same neutral animated artwork as the Customer Satisfaction tile. */
-.centerFace { background-image:url("/satisfaction-meter/no-score-still.webp"); }
-@media(prefers-reduced-motion:no-preference) {
-  .panel[data-visible] .centerFace { background-image:url("/satisfaction-meter/no-score-motion.webp"); }
-  :global([data-vision-motion-paused]) .panel[data-visible] .centerFace { background-image:url("/satisfaction-meter/no-score-still.webp"); }
+@keyframes checkDraw { from {stroke-dashoffset:1} to {stroke-dashoffset:0} }
+@keyframes checkCelebrate {
+  0%, 68%, 100% { transform:scale(1); }
+  80% { transform:scale(1.11) rotate(-6deg); }
+  90% { transform:scale(1.04) rotate(3deg); }
 }
-

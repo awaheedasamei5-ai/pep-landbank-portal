@@ -102,7 +102,6 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
   const [visible,setVisible]=useState(false);
   const [canAnimate,setCanAnimate]=useState(false);
   const [paused,setPaused]=useState(false);
-  const [hovered,setHovered]=useState(false);
   const [focused,setFocused]=useState(false);
   const [dragging,setDragging]=useState(false);
   const [openedId,setOpenedId]=useState<string>();
@@ -120,7 +119,7 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
     duration:22,
     breakpoints:{"(prefers-reduced-motion: reduce)":{duration:0}},
   });
-  const preview=visible&&canAnimate&&!motionPaused&&!paused&&!opened&&!focused&&!hovered&&!dragging;
+  const preview=visible&&canAnimate&&!motionPaused&&!paused&&!opened&&!focused&&!dragging;
   const rotating=preview&&multiple;
   const delay=posts[index]?.hasVideo?COMPACT_VIDEO_ROTATION_MS:COMPACT_ROTATION_MS;
   const jump=!canAnimate||!!motionPaused;
@@ -138,7 +137,7 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
   useEffect(()=>{
     const target=section.current;
     if(!present||!target||typeof IntersectionObserver==="undefined")return;
-    const observer=new IntersectionObserver(entries=>setVisible(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.25)),{threshold:[.25]});
+    const observer=new IntersectionObserver(entries=>setVisible(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.1)),{threshold:[.1]});
     observer.observe(target);
     return()=>observer.disconnect();
   },[present]);
@@ -167,8 +166,7 @@ function CompactCompanyNews({posts,renderReader,motionPaused}: NewsFeatureProps)
   if(!present)return null;
   return <section ref={section} aria-labelledby="featured-company-news" data-vision-news data-news-rotating={rotating||undefined}
     data-news-deck={multiple?"multiple":"single"} className={styles.news}
-    onPointerEnter={event=>{if(event.pointerType==="mouse")setHovered(true);}} onPointerLeave={()=>setHovered(false)}
-    onFocusCapture={event=>{setFocused(true); if(event.target.matches(":focus-visible"))setPaused(true);}}
+    onFocusCapture={event=>setFocused(event.target.matches(":focus-visible"))}
     onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false);}}>
     <div className={styles.newsHeader}>
       <div className={styles.heading}><h2 id="featured-company-news">Company News</h2></div>
