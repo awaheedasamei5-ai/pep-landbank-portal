@@ -121,6 +121,11 @@ wait "$replacing_photo"
   -f "$repo/supabase/migrations/20261214054627_guard_contract_delivery_after_allocation_changes.sql" \
   -f "$repo/tests/allocation-contract-delivery.pg.sql" \
   -f "$repo/supabase/migrations/20261214061919_recover_issued_contract_share_link.sql" \
+  -c "set local fixture.revoke_issued_link = 'false'" \
+  -f "$repo/tests/contract-issuance-link-revocation.pg.sql" \
+  -f "$repo/supabase/migrations/20261214091125_revoke_links_for_removed_contract_issuance.sql" \
+  -c "set local fixture.revoke_issued_link = 'true'" \
+  -f "$repo/tests/contract-issuance-link-revocation.pg.sql" \
   -f "$repo/tests/allocation-contract-share-recovery.pg.sql" \
   -f "$repo/tests/allocation-contract-handoff.pg.sql" -c 'rollback'
 
