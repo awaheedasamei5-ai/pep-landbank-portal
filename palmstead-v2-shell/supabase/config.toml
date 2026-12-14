@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.process-sales-daily-digest]
 verify_jwt = false
+
+[functions.get-contract]
+verify_jwt = false

@@ -5,8 +5,7 @@ import { friendlyFunctionsInvokeError } from '../shared/lib/friendlyError';
 // reasoning as receiptClient.ts/sveReportClient.ts -- whoever opens a
 // contract link (the client, or a staff member forwarding it) has no
 // session/profile in play at that moment. Goes through the get-contract
-// edge function (service role, validates the token, returns a short-lived
-// signed Storage URL) rather than a direct table query --
+// edge function (service role, validates the token on every PDF download) rather than a direct table query --
 // contract_share_links' RLS is closed to anon.
 export interface ContractLinkResult {
   url: string | null;
