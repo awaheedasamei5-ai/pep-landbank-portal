@@ -27,7 +27,8 @@ export function OverviewPanel() {
   const unavailable = overview.isError || overview.isPaused;
   const data = unavailable ? undefined : overview.data;
 
-  const pendingCount = (data?.pendingPaymentsCount ?? 0) + (data?.pendingExpensesCount ?? 0);
+  const pendingCount = (data?.pendingPaymentsCount ?? 0) + (data?.pendingExpensesCount ?? 0)
+    + (data?.pendingReceiptsCount ?? 0);
 
   const cards = [
     { icon: TrendingUp, label: "Collected this month", value: data ? ghs(data.collectedThisMonth) : null },
@@ -37,7 +38,7 @@ export function OverviewPanel() {
       value: data ? ghs(data.outstanding) : null,
     },
     { icon: TrendingDown, label: "Recognized spend this month", value: data ? ghs(data.expenseBurnThisMonth) : null },
-    { icon: Clock, label: "Pending approvals", value: data ? String(pendingCount) : null },
+    { icon: Clock, label: isManager ? "Pending approvals" : "Awaiting decisions", value: data ? String(pendingCount) : null },
   ];
 
   return (
