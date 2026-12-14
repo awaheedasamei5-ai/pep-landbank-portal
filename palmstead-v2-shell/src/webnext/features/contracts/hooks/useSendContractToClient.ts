@@ -3,6 +3,7 @@ import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { contractFilename, prepareStandardContractPdf, type ContractSite } from '../lib/contractPdf';
+import { findActiveContractForLead, listContractVaultRecords } from '../lib/contractVaultRecords';
 import { resolvePipelineContractRequest } from '../lib/contractRequestIssuance';
 import { resolveContractFields } from '../lib/contractFieldResolver';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
@@ -31,16 +32,17 @@ export function useSendContractToClient() {
       if (!profile) throw new Error('Not signed in');
 
       const ds = getDataSource(demoMode);
-      const [requests, contracts] = await Promise.all([
+      const [requests, contracts, generations] = await Promise.all([
         ds.contractRequests.list(profile.key, profile.role, true),
         ds.contracts.list(),
+        ds.contractGenerations.list(),
       ]);
       const current = resolvePipelineContractRequest(requests, lead.id, contractSite);
       if (current.issue) throw new Error(current.issue);
       if ((current.request?.id ?? null) !== contractRequestId) {
         throw new Error('The contract request changed. Review it before sending.');
       }
-      if (contracts.some((contract) => contract.leadId === lead.id && !contract.voidedAt)) {
+      if (findActiveContractForLead(listContractVaultRecords(generations, contracts), lead.id)) {
         throw new Error('This client already has an issued contract. Check the Contract Vault.');
       }
 
