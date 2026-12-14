@@ -37,7 +37,7 @@ export function ContractVaultScreen() {
   const { data: templates } = useContractTemplates();
   const [query, setQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
-  const [reviewLegacyLink, setReviewLegacyLink] = useState(false);
+  const [legacyLinkMode, setLegacyLinkMode] = useState<"review" | "replace" | null>(null);
   const [historyTarget, setHistoryTarget] = useState<ContractGeneration | null>(null);
   const [shareTarget, setShareTarget] = useState<ContractGeneration | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ContractGeneration | null>(null);
@@ -155,21 +155,21 @@ export function ContractVaultScreen() {
         </CardContent>
       </Card>
 
-      <Dialog open={!!shareTarget} onOpenChange={(open) => { if (!open) { setShareTarget(null); setReviewLegacyLink(false); shareLink.reset(); } }}>
+      <Dialog open={!!shareTarget} onOpenChange={(open) => { if (!open) { setShareTarget(null); setLegacyLinkMode(null); shareLink.reset(); } }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Contract download link</DialogTitle>
             <DialogDescription>Share the issued PDF for {shareTarget?.clientName}.</DialogDescription>
           </DialogHeader>
-          {reviewLegacyLink && manager && shareTarget && <LegacyContractLinkReview generation={shareTarget} />}
-          {!reviewLegacyLink && shareLink.isPending && <p role="status" className="text-sm text-muted-foreground">Getting link…</p>}
-          {!reviewLegacyLink && shareLink.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(shareLink.error, "Could not get the contract download link.")}</p>}
-          {!reviewLegacyLink && shareLink.data && <Input aria-label="Contract download link" value={shareLink.data} readOnly onFocus={(event) => event.currentTarget.select()} />}
-          {!reviewLegacyLink && manager && shareTarget && <LegacyContractLinkWithdrawal key={shareTarget.id} generationId={shareTarget.id} onWithdrawn={() => shareLink.reset()} />}
-          {!reviewLegacyLink && shareLink.isError && shareTarget && (
+          {legacyLinkMode && manager && shareTarget && <LegacyContractLinkReview key={legacyLinkMode} generation={shareTarget} replace={legacyLinkMode === "replace"} onReplace={() => setLegacyLinkMode("replace")} />}
+          {!legacyLinkMode && shareLink.isPending && <p role="status" className="text-sm text-muted-foreground">Getting link…</p>}
+          {!legacyLinkMode && shareLink.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(shareLink.error, "Could not get the contract download link.")}</p>}
+          {!legacyLinkMode && shareLink.data && <Input aria-label="Contract download link" value={shareLink.data} readOnly onFocus={(event) => event.currentTarget.select()} />}
+          {!legacyLinkMode && manager && shareTarget && <LegacyContractLinkWithdrawal key={shareTarget.id} generationId={shareTarget.id} onWithdrawn={() => shareLink.reset()} onReplace={() => setLegacyLinkMode("replace")} />}
+          {!legacyLinkMode && shareLink.isError && shareTarget && (
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => shareLink.mutate(shareTarget.id)}>Try again</Button>
-              {manager && <Button type="button" onClick={() => setReviewLegacyLink(true)}>Review legacy issuance</Button>}
+              {manager && <Button type="button" onClick={() => setLegacyLinkMode("review")}>Review legacy issuance</Button>}
             </DialogFooter>
           )}
         </DialogContent>
