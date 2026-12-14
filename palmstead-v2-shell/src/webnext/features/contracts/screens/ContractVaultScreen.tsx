@@ -20,6 +20,7 @@ import { friendlyError } from "../../../shared/lib/friendlyError";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { LegacyContractLinkReview } from "../components/LegacyContractLinkReview";
+import { LegacyContractLinkWithdrawal } from "../components/LegacyContractLinkWithdrawal";
 import type { ContractGeneration } from "../../../types/domain";
 
 // NEW page (docs/plans/16-contract-of-sale-build-plan.md §4) -- a real
@@ -162,6 +163,7 @@ export function ContractVaultScreen() {
           {!reviewLegacyLink && shareLink.isPending && <p role="status" className="text-sm text-muted-foreground">Getting link…</p>}
           {!reviewLegacyLink && shareLink.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(shareLink.error, "Could not get the contract download link.")}</p>}
           {!reviewLegacyLink && shareLink.data && <Input aria-label="Contract download link" value={shareLink.data} readOnly onFocus={(event) => event.currentTarget.select()} />}
+          {!reviewLegacyLink && manager && shareTarget && <LegacyContractLinkWithdrawal key={shareTarget.id} generationId={shareTarget.id} onWithdrawn={() => shareLink.reset()} />}
           {!reviewLegacyLink && shareLink.isError && shareTarget && (
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => shareLink.mutate(shareTarget.id)}>Try again</Button>
