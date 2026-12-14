@@ -120,6 +120,8 @@ wait "$replacing_photo"
   -f "$repo/tests/allocation-reassignment-signoff.pg.sql" \
   -f "$repo/supabase/migrations/20261214054627_guard_contract_delivery_after_allocation_changes.sql" \
   -f "$repo/tests/allocation-contract-delivery.pg.sql" \
+  -f "$repo/supabase/migrations/20261214061919_recover_issued_contract_share_link.sql" \
+  -f "$repo/tests/allocation-contract-share-recovery.pg.sql" \
   -f "$repo/tests/allocation-contract-handoff.pg.sql" -c 'rollback'
 
 "${pg[@]}" "${target[@]}" -f "$repo/tests/allocation-signoff-rpc.pg.sql"

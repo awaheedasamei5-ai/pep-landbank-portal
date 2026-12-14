@@ -6,8 +6,8 @@ declare
   other_client_id constant uuid := '20000000-0000-4000-8000-000000000008';
   allocation_id constant uuid := '30000000-0000-4000-8000-000000000007';
   issued_request bigint;
-  issued_generation bigint;
-  manual_generation bigint;
+  issued_generation uuid;
+  manual_generation uuid;
   metadata_id bigint;
 begin
   select id into strict issued_request from public.contract_requests

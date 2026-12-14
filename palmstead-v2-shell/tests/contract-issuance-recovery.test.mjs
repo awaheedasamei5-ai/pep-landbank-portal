@@ -30,7 +30,7 @@ function setup(name, { failsAt, clientSms = true } = {}) {
     contractGenerations: { list: async () => [], uploadPdf: step("upload PDF", "fixture/file.pdf"), create: step("record PDF", { id: "fixture-generation" }) },
     contractStyleSettings: { get: async () => ({}) },
     contractRequests: { list: async () => [], markGenerated: step("complete request") },
-    contractShareLinks: { create: step("create share link", "fixture-token") },
+    contractShareLinks: { ensureForGeneration: step("create share link", "fixture-token") },
     notifications: { async notify(_key, _name, _managers, message) { notices.push(message); } },
     staff: { list: async () => [{ key: "manager", role: "manager", phone: "fixture-manager" }] },
     sms: {
@@ -61,6 +61,7 @@ function setup(name, { failsAt, clientSms = true } = {}) {
     resolvePipelineContractRequest: () => ({ request: null }),
     listContractVaultRecords: () => [],
     findActiveContractForLead: () => undefined,
+    friendlyErrorObj: (message) => new Error(message),
     APP_ORIGIN: "https://fixture.example",
   });
   return { actions, notices, generate: (input = {}) => mutation.mutationFn({ lead, contractSite: "royal-palm", contractRequestId: null, ...input }) };
@@ -109,7 +110,7 @@ test("accepted client SMS gives Management an acceptance notice after recording 
 
 test("a failed share-link creation never starts a client or Management SMS", async () => {
   const flow = setup("useSendContractToClient", { failsAt: "create share link" });
-  await assert.rejects(flow.generate(), /create share link/);
+  await assert.rejects(flow.generate(), /The contract was saved.*Get download link/);
   assert.deepEqual(flow.actions, ["upload PDF", "record PDF", "log issuance", "create share link"]);
   assert.deepEqual(flow.notices, []);
 });
