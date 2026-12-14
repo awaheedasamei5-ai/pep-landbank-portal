@@ -24,11 +24,12 @@ import { LeadKycDialog } from "../components/LeadKycDialog";
 import { ContractClauseEditor } from "../components/ContractClauseEditor";
 import { resolveContractFields, CONTRACT_FIELD_LABELS } from "../lib/contractFieldResolver";
 import { useConsistencyScanSummary, useMissingDataChecklistDraft, type ContractFieldChange } from "../hooks/useContractAi";
-import { useContractDrafts, useDeleteContractDraft, useUpdateContractDraft } from "../hooks/useContractDrafts";
+import { useContractDrafts, useDeleteContractDraft, useSaveContractDraftEstate, useUpdateContractDraft } from "../hooks/useContractDrafts";
 import { contractFilename, prepareStandardContractPdf, type ContractSite } from "../lib/contractPdf";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import { ESTATES } from "../../../shared/lib/estates";
 import { resolveContractRequestPreview } from "../lib/contractRequestIssuance";
+import { readContractDraftEstate } from "../lib/contractDraftEstate";
 import { resolveContractDraftResume } from "../lib/contractDraftResume";
 import type { ContractDraft, ContractRequest, Lead, PlotType, PaymentPlan } from "../../../types/domain";
 
@@ -440,8 +441,10 @@ function SelectedLeadPreview({
   const hasKyc = !!effectiveKyc && Object.values(effectiveKyc).some((v) => v);
 
   const [templateVersionId, setTemplateVersionId] = useState("__standard__");
+  const saveEstate = useSaveContractDraftEstate();
+  const savedEstate = readContractDraftEstate(resumedDraft?.fieldValues);
   const [contractSite, setContractSite] = useState<ContractSite | "">(
-    copyFields?.contractSite === "nova-royal" || copyFields?.contractSite === "royal-palm" ? copyFields.contractSite : "",
+    resumedDraft ? savedEstate : readContractDraftEstate(copyFields),
   );
   const templateOptions = (publishedVersions ?? []).map((v) => ({
     version: v,
@@ -662,19 +665,34 @@ function SelectedLeadPreview({
         <Label htmlFor="contract-estate">Enclave for this contract</Label>
         {previewRequest && <p className="text-sm">Requested estate: {previewRequest.requestedEstate ? ESTATES[previewRequest.requestedEstate].name : "Not specified"}</p>}
         {estateMismatch && <p role="alert" className="text-sm text-destructive">Choose the requested estate to preview this contract.</p>}
-        <Select value={contractSite} onValueChange={(value) => setContractSite(value as ContractSite)}>
+        <Select value={contractSite} disabled={saveEstate.isPending} onValueChange={(value) => { setContractSite(value as ContractSite); saveEstate.reset(); }}>
           <SelectTrigger id="contract-estate" aria-required="true" aria-describedby="contract-estate-help" className="w-full sm:w-80"><SelectValue placeholder="Choose the contract estate" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="royal-palm">Royal Palm Enclave</SelectItem>
             <SelectItem value="nova-royal">Nova Royal Enclave</SelectItem>
           </SelectContent>
         </Select>
+        {resumedDraft && <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm"
+              disabled={!contractSite || contractSite === savedEstate || saveEstate.isPending || updateDraft.isPending || generate.isPending}
+              onClick={() => { if (contractSite) saveEstate.mutate({ draft: resumedDraft, estate: contractSite }); }}>
+              {saveEstate.isPending ? "Saving estate…" : "Save estate to draft"}
+            </Button>
+            <p role="status" className="text-sm text-muted-foreground">
+              Saved estate: {savedEstate ? ESTATES[savedEstate].name : "Not set"}
+            </p>
+          </div>
+          {saveEstate.isError && <p role="alert" className="text-sm text-destructive">
+            {friendlyError(saveEstate.error, "Could not save the estate. Review the draft and try again.")}
+          </p>}
+        </div>}
         <p id="contract-estate-help" className="text-xs text-muted-foreground">Choose the estate on the agreed sale. A site visit or quotation proposal does not determine the contract estate. Nova Royal uses its own approved estate record.</p>
       </div>
 
       {!previewRequest && <div className="space-y-1.5">
         <Label>Document layout</Label>
-        <Select value={templateVersionId} onValueChange={changeDraftLayout} disabled={!restored}>
+        <Select value={templateVersionId} onValueChange={changeDraftLayout} disabled={!restored || saveEstate.isPending}>
           <SelectTrigger className="w-full sm:w-80">
             <SelectValue />
           </SelectTrigger>
@@ -717,7 +735,7 @@ function SelectedLeadPreview({
             {previewPending ? "Preparing preview…" : "Preview PDF"}
           </Button>
         )}
-        {!previewRequest && <Button type="button" disabled={!restored || !contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
+        {!previewRequest && <Button type="button" disabled={!restored || !contractSite || saveEstate.isPending || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
           <FileDown />
           {generate.isPending ? "Generating…" : "Generate & download PDF"}
         </Button>}
