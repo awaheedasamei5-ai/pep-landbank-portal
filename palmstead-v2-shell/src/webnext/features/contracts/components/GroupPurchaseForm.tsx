@@ -19,6 +19,7 @@ export function GroupPurchaseForm() {
   const [nextKey, setNextKey] = useState(2);
   const [representative, setRepresentative] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [surveyPlanNumber, setSurveyPlanNumber] = useState("");
   const [totalAcres, setAcres] = useState("");
   const [agreedPrice, setPrice] = useState("");
   const [contactPhone, setPhone] = useState("");
@@ -41,9 +42,9 @@ export function GroupPurchaseForm() {
     setError(""); setPending(true);
     try {
       const pdf = await prepareGroupContractPdf({
-        groups: rows, representative, authorityConfirmed: confirmed, totalAcres, agreedPrice, contactPhone, contactEmail,
+        groups: rows, representative, authorityConfirmed: confirmed, totalAcres, agreedPrice, contactPhone, contactEmail, surveyPlanNumber,
       }, config);
-      pdf.save("Nova-Royal-Enclave-Group-Contract.pdf");
+      pdf.save("Nova-Royale-Enclave-Group-Contract.pdf");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The contract could not be prepared.");
     } finally { setPending(false); }
@@ -51,7 +52,7 @@ export function GroupPurchaseForm() {
 
   return <Card>
     <CardHeader>
-      <CardTitle>Nova Royal Enclave group purchase</CardTitle>
+      <CardTitle>Nova Royale Enclave group purchase</CardTitle>
       <p className="text-sm text-muted-foreground">Add one entry per plot. For a shared plot, list all its purchasers together. This form supports outright payments and downloads one PDF without saving purchaser IDs to PALMSTEAD or sending anything to clients.</p>
     </CardHeader>
     <CardContent>
@@ -79,6 +80,7 @@ export function GroupPurchaseForm() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Label className="grid gap-2">Surveyed total (acres)<Input required inputMode="decimal" value={totalAcres} onChange={e => setAcres(e.target.value)} /></Label>
           <Label className="grid gap-2">Agreed outright price (GHS)<Input required inputMode="decimal" value={agreedPrice} onChange={e => setPrice(e.target.value)} /></Label>
+          <Label className="grid gap-2">Survey plan number (optional)<Input maxLength={30} autoCapitalize="characters" value={surveyPlanNumber} onChange={e => setSurveyPlanNumber(e.target.value)} /></Label>
           <Label className="grid gap-2">Contact phone (optional)<Input type="tel" value={contactPhone} onChange={e => setPhone(e.target.value)} /></Label>
           <Label className="grid gap-2">Contact email (optional)<Input type="email" value={contactEmail} onChange={e => setEmail(e.target.value)} /></Label>
         </div>

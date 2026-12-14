@@ -1,6 +1,14 @@
 import type { jsPDF } from 'jspdf';
 
 export function drawNovaRoyalCoverBenefits(doc: jsPDF) {
+  // The approved cover artwork has the old name baked into its title row.
+  doc.setFillColor(19, 42, 75);
+  doc.roundedRect(37.04, 57.15, 135.9, 12.7, 1.8, 1.8, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(29);
+  doc.text('NOVA ROYALE ENCLAVE', doc.internal.pageSize.getWidth() / 2, 66.675, { align: 'center' });
+
   // Replace the printed footer panel while preserving the original cover artwork.
   doc.setFillColor(23, 58, 112);
   doc.rect(16, 248, 178, 33, 'F');
