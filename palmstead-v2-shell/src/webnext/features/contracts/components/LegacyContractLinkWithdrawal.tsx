@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 
+import { LegacyReplacementLinkAudit } from "./LegacyReplacementLinkAudit";
+
 type Review = {
   contract_id: string;
   reviewed_at: string;
@@ -59,7 +61,7 @@ export function LegacyContractLinkHistory({ generationId }: { generationId: stri
   if (review.isPending) return <p role="status" className="text-sm">Loading review history…</p>;
   if (review.isError) return <p role="alert" className="text-sm">{friendlyError(review.error, "Could not load review history.")} <Button size="sm" type="button" variant="outline" onClick={() => void review.refetch()}>Retry</Button></p>;
   if (!review.data) return <p className="text-sm text-muted-foreground">No legacy link review was recorded for this PDF.</p>;
-  return <ReviewDetails review={review.data} />;
+  return <><ReviewDetails review={review.data} /><LegacyReplacementLinkAudit generationId={generationId} /></>;
 }
 
 export function LegacyContractLinkWithdrawal({ generationId, onWithdrawn, onReplace }: {
@@ -97,7 +99,7 @@ export function LegacyContractLinkWithdrawal({ generationId, onWithdrawn, onRepl
     <div className="space-y-2 border-t pt-3 text-sm">
       <ReviewDetails review={review.data} />
       {review.data.withdrawn_at ? (
-        <Button type="button" size="sm" variant="outline" onClick={onReplace}>Verify and issue replacement link</Button>
+        <LegacyReplacementLinkAudit generationId={generationId} onRevoked={onWithdrawn} onReplace={onReplace} />
       ) : confirming ? (
         <>
           <p>Withdrawal permanently blocks this customer link.</p>

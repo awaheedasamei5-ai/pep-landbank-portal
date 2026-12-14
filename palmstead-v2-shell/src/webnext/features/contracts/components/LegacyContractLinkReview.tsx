@@ -8,6 +8,7 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { APP_ORIGIN } from "../../../shared/lib/appOrigin";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import { LegacyContractLinkWithdrawal } from "./LegacyContractLinkWithdrawal";
+import { LegacyReplacementLinkAudit } from "./LegacyReplacementLinkAudit";
 import type { ContractGeneration } from "../../../types/domain";
 
 type ReviewLog = { id: string; created_at: string; created_by_name: string | null };
@@ -69,6 +70,7 @@ export function LegacyContractLinkReview({ generation, replace, onReplace }: {
             <Input aria-label={replace ? "Replacement contract link" : "Restored contract link"} readOnly value={review.data} onFocus={(event) => event.currentTarget.select()} />
           </>
         )}
+        {replace && <LegacyReplacementLinkAudit generationId={generation.id} onRevoked={() => setWithdrawn(true)} />}
         {!replace && <LegacyContractLinkWithdrawal generationId={generation.id} onWithdrawn={() => setWithdrawn(true)} onReplace={onReplace} />}
       </div>
     );
