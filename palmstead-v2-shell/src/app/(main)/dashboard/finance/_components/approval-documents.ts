@@ -157,7 +157,7 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
     ["Status", pretty(record.status).toUpperCase()],
     ["Planned amount", money(record.amount)],
     ["Committed", record.committed === null ? "Not available to this role" : money(record.committed)],
-    ["Receipt-backed staff expense", record.verifiedExpense === null ? "Not available to this role" : money(record.verifiedExpense)],
+    ["Receipt-backed expense", record.verifiedExpense === null ? "Not available to this role" : money(record.verifiedExpense)],
     ["Uncommitted", record.committed === null ? "Not available to this role" : money(record.amount - record.committed)],
     ["Activated", stamp(record.activated_at)],
     ["Revision reason", record.reason],
