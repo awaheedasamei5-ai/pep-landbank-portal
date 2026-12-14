@@ -36,7 +36,16 @@ create table public.contract_requests (
 create table public.contract_generations (
   id bigint generated always as identity primary key,
   contract_request_id bigint references public.contract_requests(id),
-  lead_id uuid references public.leads(id)
+  lead_id uuid references public.leads(id),
+  pdf_storage_path text, generated_at timestamptz default now(), voided_at timestamptz
+);
+create table public.contracts (
+  id bigint generated always as identity primary key, lead_id uuid references public.leads(id), voided_at timestamptz
+);
+create table public.contract_share_links (
+  id bigint generated always as identity primary key, contract_generation_id bigint references public.contract_generations(id),
+  contract_id bigint references public.contracts(id),
+  lead_id uuid not null references public.leads(id), storage_path text not null, token text not null unique
 );
 create table public.audit_events (
   id bigint generated always as identity primary key, category text, event_type text, severity text,

@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { test } from "node:test";
+
+const token = "0123456789abcdef".repeat(3);
+
+function setup(edge) {
+  const script = readFileSync(new URL(`../supabase/functions/${edge}/index.ts`, import.meta.url), "utf8")
+    .replace(/^import .*;$/gm, "");
+  const state = { deliverable: true, lookups: 0, pdfs: 0, messages: 0 };
+  let handler;
+  const env = { SUPABASE_URL: "https://synthetic.example", SUPABASE_SERVICE_ROLE_KEY: "fixture", ARKESEL_API_KEY: "fixture" };
+  const createClient = () => ({
+    async rpc(name, { p_token }) {
+      assert.equal(name, "resolve_deliverable_contract_link");
+      state.lookups++;
+      return { data: state.deliverable && p_token === token ? "fixture/issued.pdf" : null, error: null };
+    },
+    storage: {
+      from(bucket) {
+        assert.equal(bucket, "contract-pdfs");
+        return { async download() { state.pdfs++; return { data: new Blob(["synthetic PDF"]), error: null }; } };
+      },
+    },
+    from() { return { async insert() {} }; },
+  });
+  const fetch = async () => {
+    state.messages++;
+    return Response.json({ data: [{ id: "synthetic-provider-reference" }] });
+  };
+  new Function("Deno", "createClient", "fetch", stripTypeScriptTypes(script))(
+    { serve(fn) { handler = fn; }, env: { get: (key) => env[key] } }, createClient, fetch,
+  );
+  return { state, handle: (request) => handler(request) };
+}
+
+test("opening a previously resolved download URL revalidates the allocation before reading Storage", async () => {
+  const { state, handle } = setup("get-contract");
+  const resolve = () => handle(new Request("https://synthetic.example/functions/v1/get-contract", {
+    method: "POST", body: JSON.stringify({ token }),
+  }));
+  const result = await resolve();
+  const { url } = await result.json();
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(new URL(url).pathname, "/functions/v1/get-contract");
+  assert.equal(state.pdfs, 0);
+  const before = await handle(new Request(url));
+  assert.equal(await before.text(), "synthetic PDF");
+  assert.equal(before.headers.get("Cache-Control"), "private, no-store");
+
+  state.deliverable = false;
+  assert.equal((await handle(new Request(url))).status, 404);
+  assert.deepEqual(await (await resolve()).json(), { error: "not_found" });
+  assert.equal(state.pdfs, 1);
+});
+
+test("the SMS delivery handler never calls the provider with a closed contract link", async () => {
+  const { state, handle } = setup("send-sms");
+  const send = (message) => handle(new Request("https://synthetic.example/functions/v1/send-sms", {
+    method: "POST", body: JSON.stringify({ to: "0000000000", message }),
+  }));
+  assert.equal((await send(`Contract: https://synthetic.example/contract/${token}.`)).status, 200);
+  state.deliverable = false;
+  assert.equal((await send(`Contract: https://synthetic.example/contract/${token}.`)).status, 409);
+  assert.equal((await send(`Download https://synthetic.example/functions/v1/get-contract?token=${token}&download=1`)).status, 409);
+  assert.equal(state.messages, 1);
+  assert.equal((await send("An independent SMS https://example.test/contract/terms remains deliverable")).status, 200);
+  assert.equal(state.messages, 2);
+});

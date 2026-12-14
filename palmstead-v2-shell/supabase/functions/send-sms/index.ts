@@ -42,6 +42,22 @@ function computeSmsSegments(message: string): { encoding: "gsm7" | "unicode"; me
   return { encoding, messageLength, segmentCount };
 }
 
+function contractTokens(message: string): Set<string> {
+  const tokens = new Set<string>();
+  for (const candidate of message.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
+    let link: URL;
+    try {
+      link = new URL(candidate.replace(/[.,;!?)\]]+$/, ""));
+    } catch {
+      continue;
+    }
+    const shareToken = link.pathname.match(/\/contract\/([a-f0-9]{48})\/?$/i)?.[1];
+    const token = shareToken ?? (link.pathname.endsWith("/functions/v1/get-contract") ? link.searchParams.get("token") : null);
+    if (token) tokens.add(token);
+  }
+  return tokens;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
@@ -69,6 +85,28 @@ Deno.serve(async (req: Request) => {
     }
     const recipients = (Array.isArray(to) ? to : [to]).map(normalizeGhNumber);
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const tokens = contractTokens(String(message));
+    if (tokens.size > 0) {
+      const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (!supabaseUrl || !serviceKey) {
+        return new Response(JSON.stringify({ error: "Contract delivery is unavailable" }), {
+          status: 503,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+      const admin = createClient(supabaseUrl, serviceKey);
+      for (const token of tokens) {
+        const { data, error } = await admin.rpc("resolve_deliverable_contract_link", { p_token: token });
+        if (error || !data) {
+          return new Response(JSON.stringify({
+            error: error ? "Contract delivery is unavailable" : "This contract link is no longer available",
+          }), {
+            status: error ? 503 : 409,
+            headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+          });
+        }
+      }
+    }
     // Real finding (Phase C, docs/plans/48): Arkesel's official webhook
     // payload/signature contract could not be confirmed via public docs;
     // two independent third-party integrations describe an unsigned

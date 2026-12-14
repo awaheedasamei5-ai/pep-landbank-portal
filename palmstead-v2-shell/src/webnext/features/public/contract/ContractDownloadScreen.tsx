@@ -9,7 +9,7 @@ import styles from './ContractDownloadScreen.module.css';
 // docs/plans/29-company-leads-full-system-blueprint.md Phase F -- public,
 // unauthenticated, byte-for-byte structural mirror of
 // ReceiptDownloadScreen/SveReportDownloadScreen: no session, no demoMode,
-// just a short-lived signed Storage URL to open. Icons are lucide-react
+// just a download link that the server revalidates when opened. Icons are lucide-react
 // (not emoji), per the user's explicit instruction for this build.
 export function ContractDownloadScreen() {
   const { token } = useParams<{ token: string }>();
@@ -39,7 +39,7 @@ export function ContractDownloadScreen() {
           <div className={`${styles.card} ${styles.centerState}`}>
             <Link2Off className={styles.centerIcon} aria-hidden="true" />
             <div className={styles.centerTitle}>This link isn&apos;t valid</div>
-            <p className={styles.centerSub}>Double-check the link you were sent, or ask the staff member for a fresh one.</p>
+            <p className={styles.centerSub}>Ask your staff contact to check the contract and send the current link.</p>
           </div>
         )}
 
