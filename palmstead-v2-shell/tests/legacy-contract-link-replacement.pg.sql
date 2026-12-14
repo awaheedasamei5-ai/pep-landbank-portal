@@ -72,6 +72,16 @@ begin
       where generation_id = pdf_id and contract_id = verified_log and reviewed_by = manager_id::uuid and reason = proof) then
     raise exception 'Only the new token should restore access, and retry must reuse it with one recorded review';
   end if;
+  if public.contract_links_are_deliverable_for_sms(array[first_token,first_token]) is distinct from true
+    or public.contract_links_are_deliverable_for_sms(array[first_token,'original-withdrawn-token']) is distinct from false
+    or public.contract_links_are_deliverable_for_sms(array[first_token,null]) is distinct from false
+    or public.contract_links_are_deliverable_for_sms(array[]::text[]) is distinct from false
+    or has_function_privilege('authenticated','public.contract_links_are_deliverable_for_sms(text[])','execute')
+    or has_function_privilege('anon','public.contract_links_are_deliverable_for_sms(text[])','execute')
+    or not has_function_privilege('service_role','public.contract_links_are_deliverable_for_sms(text[])','execute') then
+    raise exception 'The SMS gate must verify the whole batch and allow service-role use only';
+  end if;
+
   -- Rehearse a direct revocation, then roll back this synthetic branch
   -- so the existing issuance-log and allocation checks can still run.
   begin
@@ -95,7 +105,8 @@ begin
     end;
     perform public.revoke_legacy_contract_replacement_link(pdf_id,'Wrong replacement recipient was identified.');
     perform public.revoke_legacy_contract_replacement_link(pdf_id,'Never replace the original reason.');
-    if public.resolve_deliverable_contract_link(first_token) is not null
+    if public.contract_links_are_deliverable_for_sms(array[first_token]) is distinct from false
+      or public.resolve_deliverable_contract_link(first_token) is not null
       or public.resolve_deliverable_contract_link('original-withdrawn-token') is not null
       or not exists (select 1 from public.get_legacy_contract_replacement_audit(pdf_id)
         where revoked_by = manager_id::uuid and revoked_at is not null
