@@ -52,7 +52,7 @@ export function BudgetsPanel() {
           .order("fiscal_year", { ascending: false })
           .order("category"),
         sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
-        sb.rpc("finance_budget_commitments").select("budget_id,committed", { count: "exact" }),
+        sb.rpc("finance_budget_commitments", {}, { count: "exact" }),
         sb
           .from("finance_role_assignments")
           .select("finance_role", { count: "exact" })
