@@ -47,6 +47,13 @@ Deno.serve(async (req: Request) => {
 
   const { data: pdf, error: downloadError } = await admin.storage.from("contract-pdfs").download(path);
   if (downloadError || !pdf) return json({ error: "Could not open the contract file" }, 503);
+
+  // The download can take long enough for an allocation or link to be
+  // revoked. Check that the same PDF is still authorized before serving it.
+  const { data: currentPath, error: recheckError } = await admin.rpc("resolve_deliverable_contract_link", { p_token: token });
+  if (recheckError) return json({ error: "Contract lookup failed" }, 503);
+  if (currentPath !== path) return json({ error: "not_found" }, 404);
+
   return new Response(pdf.stream(), {
     headers: {
       ...headers,
