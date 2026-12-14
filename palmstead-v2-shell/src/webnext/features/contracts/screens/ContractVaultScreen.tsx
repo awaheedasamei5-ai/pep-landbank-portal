@@ -20,7 +20,7 @@ import { friendlyError } from "../../../shared/lib/friendlyError";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { LegacyContractLinkReview } from "../components/LegacyContractLinkReview";
-import { LegacyContractLinkWithdrawal } from "../components/LegacyContractLinkWithdrawal";
+import { LegacyContractLinkHistory, LegacyContractLinkWithdrawal } from "../components/LegacyContractLinkWithdrawal";
 import type { ContractGeneration } from "../../../types/domain";
 
 // NEW page (docs/plans/16-contract-of-sale-build-plan.md §4) -- a real
@@ -38,6 +38,7 @@ export function ContractVaultScreen() {
   const [query, setQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
   const [reviewLegacyLink, setReviewLegacyLink] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<ContractGeneration | null>(null);
   const [shareTarget, setShareTarget] = useState<ContractGeneration | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ContractGeneration | null>(null);
   const [removeReason, setRemoveReason] = useState("");
@@ -134,13 +135,14 @@ export function ContractVaultScreen() {
                         <VaultDownloadButton storagePath={g.pdfStoragePath} />
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex flex-wrap justify-end gap-1">
                           {!g.voidedAt && g.pdfStoragePath && <Button asChild type="button" size="sm" variant="outline"><Link href={g.leadId ? `/dashboard/contract-of-sale/generate?lead=${encodeURIComponent(g.leadId)}&correct=${encodeURIComponent(g.id)}` : `/dashboard/contract-of-sale/generate?copy=${encodeURIComponent(g.id)}`}><Pencil />Correct KYC</Link></Button>}
                           {!g.voidedAt && g.leadId && g.pdfStoragePath && (
                             <Button type="button" size="sm" variant="outline" onClick={() => { setShareTarget(g); shareLink.mutate(g.id); }}>
                               <Link2 />Get download link
                             </Button>
                           )}
+                          {manager && g.leadId && g.pdfStoragePath && <Button type="button" size="sm" variant="outline" onClick={() => setHistoryTarget(g)}>Link history</Button>}
                           {manager && !g.voidedAt && <Button type="button" size="sm" variant="outline" onClick={() => setRemoveTarget(g)}><Trash2 />Remove</Button>}
                         </div>
                       </TableCell>
@@ -170,6 +172,16 @@ export function ContractVaultScreen() {
               {manager && <Button type="button" onClick={() => setReviewLegacyLink(true)}>Review legacy issuance</Button>}
             </DialogFooter>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!historyTarget} onOpenChange={(open) => { if (!open) setHistoryTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Contract link history</DialogTitle>
+            <DialogDescription>Legacy link decisions for {historyTarget?.clientName}.</DialogDescription>
+          </DialogHeader>
+          {manager && historyTarget && <LegacyContractLinkHistory key={historyTarget.id} generationId={historyTarget.id} />}
         </DialogContent>
       </Dialog>
 
