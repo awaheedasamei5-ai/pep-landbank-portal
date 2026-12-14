@@ -24,13 +24,28 @@ export function resolvePipelineContractRequest(
   return { request, issue: null };
 }
 
+function isPendingPreviewRequest(request: ContractRequest | null | undefined): request is ContractRequest {
+  return !!request && request.status === "pending" && !request.generatedAt && !request.contractGenerationId;
+}
+
+export function contractRequestPreviewHref(request: ContractRequest | null | undefined): string | null {
+  return isPendingPreviewRequest(request)
+    ? `/dashboard/contract-of-sale/generate?request=${encodeURIComponent(request.id)}`
+    : null;
+}
+
+export function pipelineContractPreviewHref(requests: readonly ContractRequest[], leadId: string): string | null {
+  const candidate = resolvePipelineContractRequest(requests, leadId, "");
+  return candidate.issue ? null : contractRequestPreviewHref(candidate.request);
+}
+
 // Resolve IDs against the viewer's existing request and lead scopes, never
 // against an estate or lead supplied by the URL.
 export function resolveContractRequestPreview<T extends { id: string }>(
   requests: readonly ContractRequest[], leads: readonly T[], requestId: string,
 ): { request: ContractRequest; lead: T } | null {
   const request = requests.find((candidate) => candidate.id === requestId);
-  if (!request || request.status !== "pending" || request.generatedAt || request.contractGenerationId) return null;
+  if (!isPendingPreviewRequest(request)) return null;
   const lead = leads.find((candidate) => candidate.id === request.leadId);
   return lead ? { request, lead } : null;
 }

@@ -69,3 +69,25 @@ test("preview supports legacy requests with no estate without guessing", () => {
   const legacy = request({ requestedEstate: null });
   assert.deepEqual(resolveContractRequestPreview([legacy], leads, "r1"), { request: legacy, lead: leads[0] });
 });
+
+const { contractRequestPreviewHref, pipelineContractPreviewHref } = await import("../src/webnext/features/contracts/lib/contractRequestIssuance.ts");
+
+test("Pipeline preview only links one pending request for the active client", () => {
+  const current = request({ id: "request & fixture" });
+  const other = request({ leadId: "theirs" });
+  const url = "/dashboard/contract-of-sale/generate?request=request%20%26%20fixture";
+  assert.equal(pipelineContractPreviewHref([other, current], "ours"), url);
+  assert.equal(contractRequestPreviewHref(current), url);
+  assert.equal(pipelineContractPreviewHref([other], "ours"), null);
+  assert.equal(pipelineContractPreviewHref([current, request()], "ours"), null);
+});
+
+test("Pipeline never links an issued, fulfilled or allocation-reversed request", () => {
+  for (const closed of [
+    request({ contractGenerationId: "issued" }), request({ status: "fulfilled" }),
+    request({ status: "allocation_reversed" }),
+  ]) {
+    assert.equal(contractRequestPreviewHref(closed), null);
+    assert.equal(pipelineContractPreviewHref([closed], "ours"), null);
+  }
+});

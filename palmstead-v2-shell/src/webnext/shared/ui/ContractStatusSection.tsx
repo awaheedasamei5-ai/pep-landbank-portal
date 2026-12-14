@@ -10,7 +10,7 @@ import { useContracts } from "../../features/contracts/hooks/useContracts";
 import { useCanFulfilContracts, useCreateContractRequest, useContractRequests } from "../../features/contracts/hooks/useContractRequests";
 import { useKycCompletenessSummary } from "../../features/contracts/hooks/useContractAi";
 import { useSendContractToClient } from "../../features/contracts/hooks/useSendContractToClient";
-import { resolvePipelineContractRequest } from "../../features/contracts/lib/contractRequestIssuance";
+import { pipelineContractPreviewHref, resolvePipelineContractRequest } from "../../features/contracts/lib/contractRequestIssuance";
 import { LeadKycDialog } from "../../features/contracts/components/LeadKycDialog";
 import { friendlyError } from "../lib/friendlyError";
 import { fmtLongDate } from "../lib/format";
@@ -39,6 +39,9 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
 
   const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id && !c.voidedAt);
   const { request: existingRequest, issue: issuanceIssue } = resolvePipelineContractRequest(requests ?? [], lead.id, contractSite);
+  const previewHref = canFulfil && requestsQuery.isSuccess && contractsQuery.isSuccess
+    ? pipelineContractPreviewHref(requests ?? [], lead.id)
+    : null;
   const awaitingReplacement = existingRequest?.status === "allocation_reversed";
   const kycComplete = !!(lead.kyc?.idType && lead.kyc?.idNumber && lead.kyc?.contactName);
 
@@ -141,6 +144,15 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
               onClick={() => createRequest.mutate({ leadId: lead.id, requestedEstate: contractSite || null }, { onSuccess: () => setEstateChoice(null) })}
             >
               {createRequest.isPending ? "Requesting…" : "Request contract"}
+            </Button>
+          )}
+
+          {previewHref && (
+            <Button asChild variant="outline">
+              <Link href={previewHref} prefetch={false}>
+                <FileText className="size-4" aria-hidden="true" />
+                Preview contract
+              </Link>
             </Button>
           )}
 
