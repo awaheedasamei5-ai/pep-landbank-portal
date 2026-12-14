@@ -89,11 +89,17 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   });
   const canBookCompany = demoMode || isManager || companyBookingAccess.data?.view === true;
   const canCreateCompanyLead = demoMode || isManager || companyBookingAccess.data?.create === true;
-  const all = useAllSiteVisits();
+  const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>(fromHomeUpcoming ? 'upcoming' : 'all');
+  const today = new Date().toISOString().slice(0,10);
+  const homeUpcoming = fromHomeUpcoming && queueFilter === 'upcoming';
+  const homeWindow = homeUpcoming ? {
+    ...homeUpcomingVisitsWindow(today), staffKey: isManager ? null : (profile?.key ?? ""),
+  } : undefined;
+  const all = useAllSiteVisits({ upcoming: homeWindow });
   const { data: visits } = all;
   const myVisitCosts = useQuery({
     queryKey: ['mySiteVisitCosts', profile?.key],
-    enabled: !!profile?.key && !demoMode && !isManager,
+    enabled: !!profile?.key && !demoMode && !isManager && !homeUpcoming,
     queryFn: async () => {
       return allPages<{ visit_id: string; amount: number; charge_pool: string; charge_agent_key: string | null }>(
         'staff-pipeline visit costs', (row) => row.visit_id, (from, to, exact) => requireSupabase()
@@ -134,7 +140,6 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const [linkFilter, setLinkFilter] = useState('all');
   const [poolFilter, setPoolFilter] = useState<VisitClientPool | 'all'>('all');
   const [siteFilter, setSiteFilter] = useState('');
-  const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>(fromHomeUpcoming ? 'upcoming' : 'all');
   const period = usePeriodFilter(pipelineRange ?? undefined);
   // Real user ask: "site visit... apps, we would be able to delete
   // logged data from our apps and it effects at the other ends of the
@@ -173,11 +178,6 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
       && (isManager || visitClientPool(v.clientPool,v.leadId)==='personal')))),
     [register.data, staffFilter, fromPipeline, pipelineLeadIds, isManager]);
   const countable = useMemo(() => (visits ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [visits, staffFilter]);
-  const today = new Date().toISOString().slice(0,10);
-  const homeUpcoming = fromHomeUpcoming && queueFilter === 'upcoming';
-  const homeWindow = homeUpcoming ? {
-    until: homeUpcomingVisitsWindow(today).until, staffKey: isManager ? null : (profile?.key ?? ""),
-  } : undefined;
   const queueCounts = {
     upcoming: countable.filter((v) => isUpcomingRegisterVisit(v, today, homeWindow)).length,
     attendance: countable.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < today).length,
@@ -273,7 +273,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         </SiteVisitRouteLink>
       </nav>
 
-      {!isManager && !demoMode && <section className={styles.mySpend} aria-label="My site visit spending">
+      {!isManager && !demoMode && !homeUpcoming && <section className={styles.mySpend} aria-label="My site visit spending">
         <div><p className={styles.mySpendEyebrow}>My pipeline</p><h2>Approved spending on my pipeline visits</h2><p>Company Lead visits stay in the register for follow-up but are not charged to staff. Unlinked and unverified visits are also excluded here.</p></div>
         <div className={styles.mySpendNumbers}>
           <div><span>This month</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.thisMonth.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
@@ -284,7 +284,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         <SiteVisitRouteLink className={styles.mySpendLink} href="/dashboard/site-visits/reports">Explore my visit report <ArrowUpRight size={16} aria-hidden="true" /></SiteVisitRouteLink>
       </section>}
 
-      {isManager && all.isSuccess && (
+      {isManager && !homeUpcoming && all.isSuccess && (
         <>
           <div className={styles.kpiWrap}>
             <PipePillStrip>
@@ -308,7 +308,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
           ] as const).map(([key, label, count]) => (
             <button type="button" key={key} className={`${styles.queueButton} ${queueFilter === key ? styles.queueButtonActive : ''}`}
               aria-pressed={queueFilter === key} onClick={() => { setQueueFilter(key); if (showingCancelled) setOutcomeFilter('all'); }}>
-              <span>{label}</span><strong>{all.isSuccess ? count : '—'}</strong>
+              <span>{label}</span><strong>{all.isSuccess && (!homeUpcoming || key === 'upcoming') ? count : '—'}</strong>
             </button>
           ))}
         </div>

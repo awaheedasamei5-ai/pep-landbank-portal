@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
 import { readVisitRegister } from '../lib/readVisitRegister';
+import { isUpcomingRegisterVisit, type UpcomingVisitScope } from '../lib/upcomingVisitWindow';
 import { mapSiteVisitRow } from '../../../data/mappers';
 import { isMatchingSavedVisit } from '../lib/bookingOutcome';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -42,16 +43,19 @@ export function useSiteVisits({ enabled = true }: { enabled?: boolean } = {}) {
 // to Management or site_visits.view_all, same fact useWeekSiteVisits relies
 // on) -- SiteVisitsScreen uses this instead of useSiteVisits() when a
 // manager picks "All staff" or a specific staff member.
-export function useAllSiteVisits({ cancelled = false, enabled = true } = {}) {
+export function useAllSiteVisits({ cancelled = false, enabled = true, upcoming }: {
+  cancelled?: boolean; enabled?: boolean; upcoming?: UpcomingVisitScope;
+} = {}) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   return useQuery({
-    queryKey: ['siteVisitsAll', 'register', profile?.key, profile?.role, demoMode, cancelled],
+    queryKey: ['siteVisitsAll', 'register', profile?.key, profile?.role, demoMode, cancelled, upcoming?.start, upcoming?.until, upcoming?.staffKey],
     enabled: !!profile?.key && enabled,
     retry: false,
     staleTime: 15_000,
     queryFn: async ({ signal }) => {
-      if (demoMode) return (await getDataSource(true).siteVisits.listAll()).filter(visit => Boolean(visit.deletedAt) === cancelled);
+      if (demoMode) return (await getDataSource(true).siteVisits.listAll()).filter(visit =>
+        upcoming ? isUpcomingRegisterVisit(visit, upcoming.start, upcoming) : Boolean(visit.deletedAt) === cancelled);
       const db = getSupabaseClient();
       if (!db) throw new Error('The Site Visit register is not connected.');
       const rows = await readVisitRegister<Record<string, unknown>>((start, end) => {
@@ -59,8 +63,16 @@ export function useAllSiteVisits({ cancelled = false, enabled = true } = {}) {
           'id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,lead_id,client_pool,attended,deleted_at,rescheduled_at,status',
           { count:'exact' },
         );
-        const visible = cancelled ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null);
-        return visible.order('visit_date', { ascending:false }).order('id').range(start,end).abortSignal(signal);
+        if (upcoming) {
+          // Mirror Home's date and attendance constraints while keeping full
+          // register fields (and their existing RLS) for these rows only.
+          query.is('deleted_at', null).is('attended', null)
+            .gte('visit_date', upcoming.start).lte('visit_date', upcoming.until)
+            .or('status.is.null,status.not.ilike.cancelled');
+          if (upcoming.staffKey !== null) query.eq('agent_key', upcoming.staffKey);
+        } else if (cancelled) query.not('deleted_at', 'is', null);
+        else query.is('deleted_at', null);
+        return query.order('visit_date', { ascending:false }).order('id').range(start,end).abortSignal(signal);
       }, row => typeof row.id === 'string' ? row.id : '');
       return rows.map(mapSiteVisitRow);
     },
