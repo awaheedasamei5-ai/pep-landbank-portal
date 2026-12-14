@@ -85,8 +85,21 @@ Deno.serve(async (req: Request) => {
     }
     const recipients = (Array.isArray(to) ? to : [to]).map(normalizeGhNumber);
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const tokens = contractTokens(String(message));
-    if (tokens.size > 0) {
+    // Real finding (Phase C, docs/plans/48): Arkesel's official webhook
+    // payload/signature contract could not be confirmed via public docs;
+    // two independent third-party integrations describe an unsigned
+    // callback carrying sms_id/status. callback_url is included on every
+    // send on a best-effort basis so delivery events start flowing once the
+    // real field name is confirmed with Arkesel support, if it differs.
+    const callbackUrl = supabaseUrl ? `${supabaseUrl}/functions/v1/arkesel-delivery-webhook` : undefined;
+    const requestBody = JSON.stringify({
+      sender: sender || "Palmstead",
+      message,
+      recipients,
+      ...(callbackUrl ? { callback_url: callbackUrl } : {}),
+    });
+    const tokens = [...contractTokens(String(message))];
+    if (tokens.length > 0) {
       const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
       if (!supabaseUrl || !serviceKey) {
         return new Response(JSON.stringify({ error: "Contract delivery is unavailable" }), {
@@ -95,34 +108,20 @@ Deno.serve(async (req: Request) => {
         });
       }
       const admin = createClient(supabaseUrl, serviceKey);
-      for (const token of tokens) {
-        const { data, error } = await admin.rpc("resolve_deliverable_contract_link", { p_token: token });
-        if (error || !data) {
-          return new Response(JSON.stringify({
-            error: error ? "Contract delivery is unavailable" : "This contract link is no longer available",
-          }), {
-            status: error ? 503 : 409,
-            headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-          });
-        }
+      const { data, error } = await admin.rpc("contract_links_are_deliverable_for_sms", { p_tokens: tokens });
+      if (error || data !== true) {
+        return new Response(JSON.stringify({
+          error: error ? "Contract delivery is unavailable" : "This contract link is no longer available",
+        }), {
+          status: error ? 503 : 409,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
       }
     }
-    // Real finding (Phase C, docs/plans/48): Arkesel's official webhook
-    // payload/signature contract could not be confirmed via public docs;
-    // two independent third-party integrations describe an unsigned
-    // callback carrying sms_id/status. callback_url is included on every
-    // send on a best-effort basis so delivery events start flowing once the
-    // real field name is confirmed with Arkesel support, if it differs.
-    const callbackUrl = supabaseUrl ? `${supabaseUrl}/functions/v1/arkesel-delivery-webhook` : undefined;
     const resp = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
       method: "POST",
       headers: { "api-key": apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sender: sender || "Palmstead",
-        message,
-        recipients,
-        ...(callbackUrl ? { callback_url: callbackUrl } : {}),
-      }),
+      body: requestBody,
     });
     const data = await resp.json().catch(() => ({}));
 

@@ -4,21 +4,28 @@ import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 
 const token = "0123456789abcdef".repeat(3);
+const secondToken = "fedcba9876543210".repeat(3);
 
 function setup(edge) {
   const script = readFileSync(new URL(`../supabase/functions/${edge}/index.ts`, import.meta.url), "utf8")
     .replace(/^import .*;$/gm, "");
   const state = {
     deliverable: true, path: "fixture/issued.pdf", lookupError: null,
-    beforeStorageResponse: async () => {}, lookups: 0, pdfs: 0, messages: 0,
+    beforeStorageResponse: async () => {}, beforeLookup: async () => {}, lookups: 0, pdfs: 0, messages: 0,
   };
   let handler;
   const env = { SUPABASE_URL: "https://synthetic.example", SUPABASE_SERVICE_ROLE_KEY: "fixture", ARKESEL_API_KEY: "fixture" };
   const createClient = () => ({
-    async rpc(name, { p_token }) {
-      assert.equal(name, "resolve_deliverable_contract_link");
+    async rpc(name, args) {
       state.lookups++;
-      return { data: state.deliverable && p_token === token ? state.path : null, error: state.lookupError };
+      await state.beforeLookup(name, args);
+      const isDeliverable = (value) => (value === token && state.deliverable) || value === secondToken;
+      if (name === "contract_links_are_deliverable_for_sms") {
+        assert.ok(Array.isArray(args.p_tokens));
+        return { data: args.p_tokens.every(isDeliverable), error: state.lookupError };
+      }
+      assert.equal(name, "resolve_deliverable_contract_link");
+      return { data: isDeliverable(args.p_token) ? state.path : null, error: state.lookupError };
     },
     storage: {
       from(bucket) {
@@ -108,4 +115,52 @@ test("the SMS delivery handler never calls the provider with a closed contract l
   assert.equal(state.messages, 1);
   assert.equal((await send("An independent SMS https://example.test/contract/terms remains deliverable")).status, 200);
   assert.equal(state.messages, 2);
+});
+
+test("revoking a link during preparation blocks an SMS containing multiple contract links", async () => {
+  const { state, handle } = setup("send-sms");
+  const { promise: checkStarted, resolve: signalCheck } = Promise.withResolvers();
+  const { promise: resumeCheck, resolve: releaseCheck } = Promise.withResolvers();
+  state.beforeLookup = async (name, args) => {
+    // The old handler has already accepted the first link by this point.
+    if (args.p_token === secondToken || name === "contract_links_are_deliverable_for_sms") {
+      signalCheck();
+      await resumeCheck;
+    }
+  };
+
+  const resultPromise = handle(new Request("https://synthetic.example/functions/v1/send-sms", {
+    method: "POST",
+    body: JSON.stringify({
+      to: "0000000000",
+      message: `https://synthetic.example/contract/${token} https://synthetic.example/contract/${secondToken}`,
+    }),
+  }));
+  await checkStarted;
+  state.deliverable = false;
+  releaseCheck();
+
+  const result = await resultPromise;
+  assert.equal(result.status, 409);
+  assert.equal(state.messages, 0);
+  assert.equal(state.lookups, 1);
+});
+
+test("one dispatch check covers all unique links and a database failure prevents provider handoff", async () => {
+  const { state, handle } = setup("send-sms");
+  const checked = [];
+  state.beforeLookup = async (name, args) => checked.push({ name, args });
+  const send = () => handle(new Request("https://synthetic.example/functions/v1/send-sms", {
+    method: "POST",
+    body: JSON.stringify({
+      to: "0000000000",
+      message: `https://synthetic.example/contract/${token} https://synthetic.example/contract/${secondToken} https://synthetic.example/contract/${token}`,
+    }),
+  }));
+  assert.equal((await send()).status, 200);
+  assert.deepEqual(checked, [{ name: "contract_links_are_deliverable_for_sms", args: { p_tokens: [token, secondToken] } }]);
+  assert.equal(state.messages, 1);
+  state.lookupError = new Error("offline");
+  assert.equal((await send()).status, 503);
+  assert.equal(state.messages, 1);
 });
