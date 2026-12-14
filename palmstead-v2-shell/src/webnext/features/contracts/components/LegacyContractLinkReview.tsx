@@ -7,11 +7,13 @@ import { Input } from "@/components/ui/input";
 import { requireSupabase } from "@/lib/supabase.client";
 import { APP_ORIGIN } from "../../../shared/lib/appOrigin";
 import { friendlyError } from "../../../shared/lib/friendlyError";
+import { LegacyContractLinkWithdrawal } from "./LegacyContractLinkWithdrawal";
 import type { ContractGeneration } from "../../../types/domain";
 
 type ReviewLog = { id: string; created_at: string; created_by_name: string | null };
 
 export function LegacyContractLinkReview({ generation }: { generation: ContractGeneration }) {
+  const [withdrawn, setWithdrawn] = useState(false);
   const [logId, setLogId] = useState("");
   const [reason, setReason] = useState("");
   const [opening, setOpening] = useState(false);
@@ -57,8 +59,13 @@ export function LegacyContractLinkReview({ generation }: { generation: ContractG
   if (review.data) {
     return (
       <div className="space-y-2">
-        <p role="status">Review recorded. The existing download link is available again.</p>
-        <Input aria-label="Restored contract link" readOnly value={review.data} onFocus={(event) => event.currentTarget.select()} />
+        {!withdrawn && (
+          <>
+            <p role="status">Review recorded. The existing download link is available again.</p>
+            <Input aria-label="Restored contract link" readOnly value={review.data} onFocus={(event) => event.currentTarget.select()} />
+          </>
+        )}
+        <LegacyContractLinkWithdrawal generationId={generation.id} onWithdrawn={() => setWithdrawn(true)} />
       </div>
     );
   }

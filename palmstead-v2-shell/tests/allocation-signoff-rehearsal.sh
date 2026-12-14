@@ -134,6 +134,8 @@ wait "$replacing_photo"
   -f "$repo/tests/legacy-contract-link-revocation.pg.sql" \
   -f "$repo/supabase/migrations/20261214123446_review_blocked_legacy_contract_link.sql" \
   -f "$repo/tests/legacy-contract-link-review.pg.sql" \
+  -f "$repo/supabase/migrations/20261214144443_withdraw_legacy_contract_link_review.sql" \
+  -f "$repo/tests/legacy-contract-link-withdrawal.pg.sql" \
   -f "$repo/tests/allocation-contract-handoff.pg.sql" -c 'rollback'
 
 "${pg[@]}" "${target[@]}" -f "$repo/tests/allocation-signoff-rpc.pg.sql"
