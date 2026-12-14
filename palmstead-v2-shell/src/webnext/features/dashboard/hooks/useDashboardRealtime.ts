@@ -200,9 +200,13 @@ export function useDashboardRealtime() {
     // an SVE submission/invite created on one device left every other
     // open session's Site Visits/SVE screens stale until a manual
     // refresh, unlike every other app here.
+    const invalidateVisitSchedule = () => {
+      void queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
+      void queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
+      void queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+    };
     const invalidateSiteVisits = () => {
-      queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
-      queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+      invalidateVisitSchedule();
       queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
       queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts'] });
       queryClient.invalidateQueries({ queryKey: ['sveApprovedVisitAllocations'] });
@@ -432,7 +436,12 @@ export function useDashboardRealtime() {
       if (status !== 'SUBSCRIBED') return;
       // A live connection can recover while HTTP stayed online. Catch up on
       // missed payment and lead changes even if focus/network events never fire.
-      if (subscribedBefore) invalidatePaymentChange();
+      if (subscribedBefore) {
+        invalidatePaymentChange();
+        // Changes to the seven-day count or register may also have
+        // happened while the socket was down, even with HTTP online.
+        invalidateVisitSchedule();
+      }
       subscribedBefore = true;
     });
 

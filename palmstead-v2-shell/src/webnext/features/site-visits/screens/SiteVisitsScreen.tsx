@@ -1,10 +1,10 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { usePipelineRegister } from '../../../shared/hooks/useScopedActivity';
 import { pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Download, MessageSquareText, Plus } from 'lucide-react';
 import { SiteVisitRouteLink } from '../components/SiteVisitRouteLink';
 import { requireSupabase } from '@/lib/supabase.client';
@@ -61,7 +61,6 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const navigate = useNavigate();
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  const queryClient = useQueryClient();
   const isManager = profile?.role === 'manager';
   const fromPipeline = pipelineRange !== null;
   const pipelineRegister = usePipelineRegister(isManager ? 'master' : 'staff', !!pipelineRange);
@@ -148,21 +147,6 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   // button anywhere in the app until now.
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
-
-  useEffect(() => {
-    if (!profile?.key || demoMode) return;
-    const db = requireSupabase();
-    const channel = db.channel(`site-visits-list-${profile.key}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'site_visits' }, () => {
-        void queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
-        void queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
-        void queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts', profile.key] });
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'weekly_visit_forms' }, () => {
-        void queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts', profile.key] });
-      }).subscribe();
-    return () => { void db.removeChannel(channel); };
-  }, [profile?.key, demoMode, queryClient]);
 
   function toggle(id: string) {
     setExpanded((prev) => {
