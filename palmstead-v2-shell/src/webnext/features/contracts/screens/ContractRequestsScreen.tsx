@@ -207,6 +207,14 @@ function RequestRow({ request, canFulfil }: { request: ContractRequest; canFulfi
           </Badge>
         </TableCell>
         <TableCell className="text-right">
+          {canFulfil && request.status === "pending" && !request.generatedAt && !request.contractGenerationId && (
+            <Button asChild size="sm" variant="outline" className="mr-2">
+              <Link href={`/dashboard/contract-of-sale/generate?request=${encodeURIComponent(request.id)}`}
+                onClick={(event) => event.stopPropagation()}>
+                Preview contract
+              </Link>
+            </Button>
+          )}
           {canFulfil && request.status === "pending" && (
             <Button
               type="button"

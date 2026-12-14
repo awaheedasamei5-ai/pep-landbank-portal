@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader } from "@/components/page-header";
 import { useAllLeads } from "../../payments/hooks/useLogPayment";
-import { useCanAdministerContracts, useCanFulfilContracts } from "../hooks/useContractRequests";
+import { useCanAdministerContracts, useCanFulfilContracts, useContractRequests } from "../hooks/useContractRequests";
 import { useContracts, useGenerateContract } from "../hooks/useContracts";
 import { useContractTemplates, usePublishedContractTemplateVersions, useContractGenerations } from "../hooks/useContractTemplates";
 import { computeLeadQuotationTotals } from "../../quotation/lib/quotationLogic";
@@ -27,7 +27,9 @@ import { useConsistencyScanSummary, useMissingDataChecklistDraft, type ContractF
 import { useContractDrafts, useDeleteContractDraft, useUpdateContractDraft } from "../hooks/useContractDrafts";
 import { contractFilename, prepareStandardContractPdf, type ContractSite } from "../lib/contractPdf";
 import { friendlyError } from "../../../shared/lib/friendlyError";
-import type { Lead, PlotType, PaymentPlan } from "../../../types/domain";
+import { ESTATES } from "../../../shared/lib/estates";
+import { resolveContractRequestPreview } from "../lib/contractRequestIssuance";
+import type { ContractRequest, Lead, PlotType, PaymentPlan } from "../../../types/domain";
 
 function snapshotMoney(value: string | undefined): number | undefined {
   if (!value) return undefined;
@@ -74,6 +76,7 @@ function walkInFromSnapshot(fields: Record<string, string>, profileKey: string):
 // ContractGeneratorScreen.
 export function ContractGeneratorScreen() {
   const canGenerate = useCanFulfilContracts();
+  const requestId = useSearchParams().get("request");
   const [mode, setMode] = useState<"single" | "group">("single");
 
   if (!canGenerate) {
@@ -83,6 +86,8 @@ export function ContractGeneratorScreen() {
       </div>
     );
   }
+  if (requestId !== null) return <RequestContractPreview key={requestId} requestId={requestId} />;
+
   return <div>
     <div className="mb-4 flex flex-wrap gap-2" aria-label="Purchase type" role="group">
       <Button type="button" variant={mode === "single" ? "default" : "outline"} aria-pressed={mode === "single"} onClick={() => setMode("single")}>Single purchaser</Button>
@@ -90,6 +95,35 @@ export function ContractGeneratorScreen() {
     </div>
     {mode === "group" ? <GroupPurchaseForm /> : <ContractGeneratorInner />}
   </div>;
+}
+
+function RequestContractPreview({ requestId }: { requestId: string }) {
+  const requests = useContractRequests();
+  const leads = useAllLeads();
+  const result = requests.isSuccess && leads.isSuccess
+    ? resolveContractRequestPreview(requests.data, leads.data, requestId)
+    : null;
+  return (
+    <div>
+      <PageHeader title="Preview requested contract" description="Review the client and choose the agreed estate. This preview does not issue a contract or send a text."
+        action={<Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/requests">Back to requests</Link></Button>} />
+      <Card><CardContent className="pt-6">
+        {requests.isError || leads.isError ? (
+          <div role="alert" className="space-y-2">
+            <p>Could not verify the request and client.</p>
+            <Button type="button" variant="outline" onClick={() => { void requests.refetch(); void leads.refetch(); }}>Retry</Button>
+          </div>
+        ) : requests.isPending || leads.isPending ? (
+          <p role="status">Checking the contract request…</p>
+        ) : result ? (
+          <SelectedLeadPreview key={result.lead.id} lead={result.lead} isWalkIn={false} onChange={() => {}}
+            resumeDraftId={null} correctionSourceId={null} previewRequest={result.request} />
+        ) : (
+          <p role="alert">This request is no longer pending or the client is not available to your account.</p>
+        )}
+      </CardContent></Card>
+    </div>
+  );
 }
 
 function ContractGeneratorInner() {
@@ -317,6 +351,7 @@ function SelectedLeadPreview({
   resumeDraftId,
   correctionSourceId,
   copyFields,
+  previewRequest,
 }: {
   lead: Lead;
   isWalkIn: boolean;
@@ -324,6 +359,7 @@ function SelectedLeadPreview({
   resumeDraftId: string | null;
   correctionSourceId: string | null;
   copyFields?: Record<string, string>;
+  previewRequest?: ContractRequest;
 }) {
   const { data: config } = useConfig();
   const canEditLegalText = useCanAdministerContracts();
@@ -382,6 +418,7 @@ function SelectedLeadPreview({
   }));
   const selected = templateOptions.find((o) => o.version.id === templateVersionId) ?? null;
   const siteLayoutValid = contractSite === "royal-palm" || !selected;
+  const estateMismatch = !!(contractSite && previewRequest?.requestedEstate && contractSite !== previewRequest.requestedEstate);
 
   // Real gap fixed here: useUpdateContractDraft existed but was never
   // called anywhere, so resuming a draft and picking a template here
@@ -443,7 +480,7 @@ function SelectedLeadPreview({
       if (oldValue !== undefined && oldValue !== newValue) changes.push({ label, oldValue, newValue });
     }
   }
-  const { data: consistencyNote } = useConsistencyScanSummary(lead.id, changes);
+  const { data: consistencyNote } = useConsistencyScanSummary(lead.id, previewRequest ? [] : changes);
 
   const checklistDraft = useMissingDataChecklistDraft();
   useEffect(() => {
@@ -460,7 +497,7 @@ function SelectedLeadPreview({
   }
 
   function generateNow() {
-    if (!contractSite || (isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
+    if (previewRequest || !contractSite || (isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
     if (selected) {
       generate.mutate(
         {
@@ -484,7 +521,7 @@ function SelectedLeadPreview({
   }
 
   async function previewStandardPdf() {
-    if (!contractSite || !config || selected || !transactionValid || (isWalkIn && !walkInAmountValid)) return;
+    if (!contractSite || estateMismatch || !config || selected || !transactionValid || (isWalkIn && !walkInAmountValid)) return;
     setPreviewError(null);
     setPreviewPending(true);
     try {
@@ -518,15 +555,13 @@ function SelectedLeadPreview({
             {lead.contact} · {lead.plotType} · {(lead.noPlots || 1) / (lead.plotType === "Half Plot" ? 0.5 : 1)} plot(s)
           </div>
         </div>
-        <Button type="button" variant="ghost" size="sm" onClick={onChange}>
-          Change
-        </Button>
+        {!previewRequest && <Button type="button" variant="ghost" size="sm" onClick={onChange}>Change</Button>}
       </div>
 
       <div className="rounded-md border bg-muted/20 p-4 space-y-3">
         <div>
           <p className="text-sm font-medium">Details for this contract</p>
-          <p className="text-xs text-muted-foreground">{isWalkIn ? "Details for this standalone PDF. A replacement keeps the earlier copy in the vault for audit." : "Pricing changes here affect this PDF only. KYC changes are saved to the client record; Payments and Quotation stay unchanged."}</p>
+          <p className="text-xs text-muted-foreground">{previewRequest ? "Changes here apply to this preview only." : isWalkIn ? "Details for this standalone PDF. A replacement keeps the earlier copy in the vault for audit." : "Pricing changes here affect this PDF only. KYC changes are saved to the client record; Payments and Quotation stay unchanged."}</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1"><Label>Plot type</Label><Select value={plotTypeForContract} onValueChange={(v) => setPlotTypeForContract(v as PlotType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Full Plot">Full Plot</SelectItem><SelectItem value="Half Plot">Half Plot</SelectItem></SelectContent></Select></div>
@@ -585,7 +620,7 @@ function SelectedLeadPreview({
         ) : (
           <p className="text-sm text-muted-foreground">KYC details on file.</p>
         )}
-        <Button type="button" variant="outline" size="sm" onClick={() => setKycOpen(true)}>
+        <Button type="button" variant="outline" size="sm" disabled={!!previewRequest} onClick={() => setKycOpen(true)}>
           {hasKyc ? "Edit KYC details" : "Add KYC details"}
         </Button>
       </div>
@@ -599,6 +634,8 @@ function SelectedLeadPreview({
 
       <div className="space-y-1.5">
         <Label htmlFor="contract-estate">Enclave for this contract</Label>
+        {previewRequest && <p className="text-sm">Requested estate: {previewRequest.requestedEstate ? ESTATES[previewRequest.requestedEstate].name : "Not specified"}</p>}
+        {estateMismatch && <p role="alert" className="text-sm text-destructive">Choose the requested estate to preview this contract.</p>}
         <Select value={contractSite} onValueChange={(value) => setContractSite(value as ContractSite)}>
           <SelectTrigger id="contract-estate" aria-required="true" aria-describedby="contract-estate-help" className="w-full sm:w-80"><SelectValue placeholder="Choose the contract estate" /></SelectTrigger>
           <SelectContent>
@@ -609,7 +646,7 @@ function SelectedLeadPreview({
         <p id="contract-estate-help" className="text-xs text-muted-foreground">Choose the estate on the agreed sale. A site visit or quotation proposal does not determine the contract estate. Nova Royal uses its own approved estate record.</p>
       </div>
 
-      <div className="space-y-1.5">
+      {!previewRequest && <div className="space-y-1.5">
         <Label>Document layout</Label>
         <Select value={templateVersionId} onValueChange={setTemplateVersionId}>
           <SelectTrigger className="w-full sm:w-80">
@@ -626,9 +663,9 @@ function SelectedLeadPreview({
         </Select>
         {selected && <p className="text-xs text-muted-foreground">Published templates use their own page layout. Check the preview before issuing.</p>}
         {contractSite && !siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
-      </div>
+      </div>}
 
-      {!selected && canEditLegalText && contractSite !== "nova-royal" && (
+      {!previewRequest && !selected && canEditLegalText && contractSite !== "nova-royal" && (
         <div className="rounded-md border p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><p className="text-sm font-medium">Legal wording for this client</p><p className="text-xs text-muted-foreground">A temporary exception is saved in this client&apos;s PDF only. The company standard stays unchanged.</p></div>
@@ -647,15 +684,15 @@ function SelectedLeadPreview({
 
       <div className="flex flex-wrap gap-2">
         {!selected && (
-          <Button type="button" variant="outline" disabled={!contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
+          <Button type="button" variant="outline" disabled={!contractSite || estateMismatch || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
             <FileDown />
             {previewPending ? "Preparing preview…" : "Preview PDF"}
           </Button>
         )}
-        <Button type="button" disabled={!contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
+        {!previewRequest && <Button type="button" disabled={!contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
           <FileDown />
           {generate.isPending ? "Generating…" : "Generate & download PDF"}
-        </Button>
+        </Button>}
       </div>
       {!selected && <p className="text-xs text-muted-foreground">Preview downloads the exact standard document for review. It does not issue a contract or add a vault record.</p>}
       {previewError && <p className="text-sm text-destructive" role="alert">{previewError}</p>}
@@ -668,7 +705,7 @@ function SelectedLeadPreview({
         </div>
       )}
 
-      <LeadKycDialog lead={{ ...lead, kyc: effectiveKyc }} open={kycOpen} onOpenChange={setKycOpen} onSaved={setKycOverride} allowSkip persist={!isWalkIn} />
+      {!previewRequest && <LeadKycDialog lead={{ ...lead, kyc: effectiveKyc }} open={kycOpen} onOpenChange={setKycOpen} onSaved={setKycOverride} allowSkip persist={!isWalkIn} />}
     </div>
   );
 }

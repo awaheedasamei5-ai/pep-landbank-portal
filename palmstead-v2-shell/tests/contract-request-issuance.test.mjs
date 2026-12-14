@@ -46,3 +46,26 @@ test("a fresh pending request takes precedence over a closed allocation request"
   assert.equal(result.request.id, "r1");
   assert.equal(result.issue, null);
 });
+
+const { resolveContractRequestPreview } = await import("../src/webnext/features/contracts/lib/contractRequestIssuance.ts");
+const leads = [{ id: "ours", name: "Example Buyer" }, { id: "other", name: "Unrelated Buyer" }];
+
+test("preview opens only the selected request's actual client and estate", () => {
+  const wanted = request({ id: "requested", leadId: "ours" });
+  const unrelated = request({ id: "unrelated", leadId: "other", requestedEstate: "royal-palm" });
+  assert.deepEqual(resolveContractRequestPreview([unrelated, wanted], leads, "requested"), { request: wanted, lead: leads[0] });
+});
+
+test("preview refuses an unseen request, unseen client, or closed request", () => {
+  assert.equal(resolveContractRequestPreview([], leads, "r1"), null);
+  assert.equal(resolveContractRequestPreview([request()], [leads[1]], "r1"), null);
+  for (const status of ["allocation_reversed", "fulfilled"]) {
+    assert.equal(resolveContractRequestPreview([request({ status })], leads, "r1"), null);
+  }
+  assert.equal(resolveContractRequestPreview([request({ contractGenerationId: "exists" })], leads, "r1"), null);
+});
+
+test("preview supports legacy requests with no estate without guessing", () => {
+  const legacy = request({ requestedEstate: null });
+  assert.deepEqual(resolveContractRequestPreview([legacy], leads, "r1"), { request: legacy, lead: leads[0] });
+});
