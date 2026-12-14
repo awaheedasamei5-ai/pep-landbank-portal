@@ -28,7 +28,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const [estateChoice, setEstateChoice] = useState<{ leadId: string; site: EstateKey } | null>(null);
   const contractSite = estateChoice?.leadId === lead.id ? estateChoice.site : "";
   const [sendError, setSendError] = useState<string | null>(null);
-  const [sentInfo, setSentInfo] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<{ leadId: string; smsOk: boolean; link: string } | null>(null);
   const contractsQuery = useAllContractsForVault();
   const { data: contracts } = contractsQuery;
   const requestsQuery = useContractRequests();
@@ -49,14 +49,31 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   async function generateAndSend() {
     if (!contractSite || !contractsQuery.isSuccess || !requestsQuery.isSuccess || issuanceIssue || existingContract) return;
     setSendError(null);
-    setSentInfo(null);
+    setDelivery(null);
     try {
       const result = await sendContract.mutateAsync({ lead, contractSite, contractRequestId: existingRequest?.id ?? null });
-      setSentInfo(result.smsOk ? "Contract sent — the client was texted a download link." : "Contract generated, but the SMS could not be sent. Share the link directly.");
+      setDelivery({ leadId: lead.id, smsOk: result.smsOk, link: result.link });
     } catch (e) {
       setSendError(friendlyError(e, "Could not generate and send the contract"));
     }
   }
+
+  const deliveryNotice = delivery?.leadId === lead.id && (
+    <div className="space-y-2 text-sm">
+      <p role="status" className="text-muted-foreground">
+        {delivery.smsOk
+          ? "Contract issued. The SMS provider accepted the client message."
+          : "Contract issued. Client SMS could not be confirmed. You can copy the download link below."}
+      </p>
+      {!delivery.smsOk && (
+        <label className="block space-y-1">
+          <span className="font-medium">Contract download link</span>
+          <input className="w-full rounded-md border bg-background px-3 py-2" readOnly
+            value={delivery.link} onFocus={(event) => event.currentTarget.select()} />
+        </label>
+      )}
+    </div>
+  );
 
   if (existingContract) {
     return (
@@ -77,7 +94,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             Open the Contract Vault to find the issued PDF and issuance log. If the allocation changed, ask Management to review and remove the old records from the active Vault before issuing a replacement.
           </p>
           <Button asChild type="button" variant="outline"><Link href="/dashboard/contract-of-sale/vault">Open Contract Vault</Link></Button>
-          {sentInfo && <p className="text-sm text-muted-foreground">{sentInfo}</p>}
+          {deliveryNotice}
           {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
         </CardContent>
       </Card>
@@ -171,7 +188,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
         </div>
 
         {createRequest.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(createRequest.error, "Could not save the contract request")}</p>}
-        {sentInfo && <p className="text-sm text-muted-foreground">{sentInfo}</p>}
+        {deliveryNotice}
         {sendError && <p className="text-sm text-destructive">{sendError}</p>}
       </CardContent>
 

@@ -83,7 +83,7 @@ export function useSendContractToClient() {
         `Hi ${lead.name.split(' ')[0] || lead.name}, your Contract of Sale is ready. Download it here: ${link}`,
         'contract_ready',
         profile.key,
-      );
+      ).catch(() => false);
 
       // docs/plans/30-master-system-audit-and-unification-plan.md Phase 10 --
       // every other money-adjacent action (allocation requests, payments)
@@ -94,15 +94,20 @@ export function useSendContractToClient() {
       // deduped, alongside an in-app notification.
       const managers = await ds.staff.list().catch(() => []);
       const toManagers = managers.filter((m) => m.role === 'manager');
+      const notice = smsOk
+        ? `${profile.name} issued ${lead.name}'s Contract of Sale. The SMS provider accepted the client message.`
+        : `${profile.name} issued ${lead.name}'s Contract of Sale. Client SMS could not be confirmed.`;
       if (toManagers.length > 0) {
         ds.notifications
-          .notify(profile.key, profile.name, toManagers.map((m) => m.key), `${profile.name} sent ${lead.name}'s Contract of Sale.`, 'contract_sent', 'contract', contract.id)
+          .notify(profile.key, profile.name, toManagers.map((m) => m.key), notice, 'contract_sent', 'contract', contract.id)
           .catch(() => {});
       }
-      const managerPhones = new Set(toManagers.map((m) => m.phone).filter((p): p is string => !!p));
-      if (config.companyPhone) managerPhones.add(config.companyPhone);
-      for (const phone of managerPhones) {
-        ds.sms.send(phone, `${profile.name} sent ${lead.name}'s Contract of Sale.`, 'contract_sent', profile.key).catch(() => {});
+      if (smsOk) {
+        const managerPhones = new Set(toManagers.map((m) => m.phone).filter((p): p is string => !!p));
+        if (config.companyPhone) managerPhones.add(config.companyPhone);
+        for (const phone of managerPhones) {
+          ds.sms.send(phone, notice, 'contract_sent', profile.key).catch(() => {});
+        }
       }
 
       return { token, link, smsOk };
