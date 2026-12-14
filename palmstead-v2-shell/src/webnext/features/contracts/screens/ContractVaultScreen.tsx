@@ -19,6 +19,7 @@ import { APP_ORIGIN } from "../../../shared/lib/appOrigin";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "../../../auth/useSessionStore";
+import { LegacyContractLinkReview } from "../components/LegacyContractLinkReview";
 import type { ContractGeneration } from "../../../types/domain";
 
 // NEW page (docs/plans/16-contract-of-sale-build-plan.md §4) -- a real
@@ -35,6 +36,7 @@ export function ContractVaultScreen() {
   const { data: templates } = useContractTemplates();
   const [query, setQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
+  const [reviewLegacyLink, setReviewLegacyLink] = useState(false);
   const [shareTarget, setShareTarget] = useState<ContractGeneration | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ContractGeneration | null>(null);
   const [removeReason, setRemoveReason] = useState("");
@@ -150,18 +152,20 @@ export function ContractVaultScreen() {
         </CardContent>
       </Card>
 
-      <Dialog open={!!shareTarget} onOpenChange={(open) => { if (!open) { setShareTarget(null); shareLink.reset(); } }}>
+      <Dialog open={!!shareTarget} onOpenChange={(open) => { if (!open) { setShareTarget(null); setReviewLegacyLink(false); shareLink.reset(); } }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Contract download link</DialogTitle>
             <DialogDescription>Share the issued PDF for {shareTarget?.clientName}.</DialogDescription>
           </DialogHeader>
-          {shareLink.isPending && <p role="status" className="text-sm text-muted-foreground">Getting link…</p>}
-          {shareLink.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(shareLink.error, "Could not get the contract download link.")}</p>}
-          {shareLink.data && <Input aria-label="Contract download link" value={shareLink.data} readOnly onFocus={(event) => event.currentTarget.select()} />}
-          {shareLink.isError && shareTarget && (
+          {reviewLegacyLink && manager && shareTarget && <LegacyContractLinkReview generation={shareTarget} />}
+          {!reviewLegacyLink && shareLink.isPending && <p role="status" className="text-sm text-muted-foreground">Getting link…</p>}
+          {!reviewLegacyLink && shareLink.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(shareLink.error, "Could not get the contract download link.")}</p>}
+          {!reviewLegacyLink && shareLink.data && <Input aria-label="Contract download link" value={shareLink.data} readOnly onFocus={(event) => event.currentTarget.select()} />}
+          {!reviewLegacyLink && shareLink.isError && shareTarget && (
             <DialogFooter>
-              <Button type="button" onClick={() => shareLink.mutate(shareTarget.id)}>Try again</Button>
+              <Button type="button" variant="outline" onClick={() => shareLink.mutate(shareTarget.id)}>Try again</Button>
+              {manager && <Button type="button" onClick={() => setReviewLegacyLink(true)}>Review legacy issuance</Button>}
             </DialogFooter>
           )}
         </DialogContent>

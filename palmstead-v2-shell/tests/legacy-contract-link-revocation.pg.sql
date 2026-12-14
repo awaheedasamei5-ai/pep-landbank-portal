@@ -15,8 +15,8 @@ declare
   new_pdf uuid;
   exact_pdf uuid;
   other_pdf uuid;
-  old_log bigint;
-  exact_log bigint;
+  old_log uuid;
+  exact_log uuid;
   revoke_legacy boolean := current_setting('fixture.revoke_legacy_contract_link')::boolean;
 begin
   insert into public.contract_generations(lead_id, pdf_storage_path, generated_at)

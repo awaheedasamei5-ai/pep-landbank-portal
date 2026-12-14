@@ -8,7 +8,7 @@ declare
   issued_request bigint;
   issued_generation uuid;
   manual_generation uuid;
-  metadata_id bigint;
+  metadata_id uuid;
 begin
   select id into strict issued_request from public.contract_requests
   where lead_id = client_id and source = 'allocation' and status = 'pending';
