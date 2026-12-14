@@ -10,7 +10,7 @@ export function useContractDrafts() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   return useQuery({
-    queryKey: ['contractDrafts'],
+    queryKey: ['contractDrafts', profile?.key ?? ''],
     enabled: !!profile,
     queryFn: () => getDataSource(demoMode).contractDrafts.list(),
   });

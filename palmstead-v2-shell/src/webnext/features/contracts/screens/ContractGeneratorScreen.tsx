@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { FileDown, UserPlus, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,8 @@ import { contractFilename, prepareStandardContractPdf, type ContractSite } from 
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import { ESTATES } from "../../../shared/lib/estates";
 import { resolveContractRequestPreview } from "../lib/contractRequestIssuance";
-import type { ContractRequest, Lead, PlotType, PaymentPlan } from "../../../types/domain";
+import { resolveContractDraftResume } from "../lib/contractDraftResume";
+import type { ContractDraft, ContractRequest, Lead, PlotType, PaymentPlan } from "../../../types/domain";
 
 function snapshotMoney(value: string | undefined): number | undefined {
   if (!value) return undefined;
@@ -76,7 +77,9 @@ function walkInFromSnapshot(fields: Record<string, string>, profileKey: string):
 // ContractGeneratorScreen.
 export function ContractGeneratorScreen() {
   const canGenerate = useCanFulfilContracts();
-  const requestId = useSearchParams().get("request");
+  const params = useSearchParams();
+  const requestId = params.get("request");
+  const draftId = params.get("draft");
   const [mode, setMode] = useState<"single" | "group">("single");
 
   if (!canGenerate) {
@@ -87,6 +90,7 @@ export function ContractGeneratorScreen() {
     );
   }
   if (requestId !== null) return <RequestContractPreview key={requestId} requestId={requestId} />;
+  if (draftId !== null) return <ResumeContractDraft key={draftId} draftId={draftId} />;
 
   return <div>
     <div className="mb-4 flex flex-wrap gap-2" aria-label="Purchase type" role="group">
@@ -116,10 +120,40 @@ function RequestContractPreview({ requestId }: { requestId: string }) {
         ) : requests.isPending || leads.isPending ? (
           <p role="status">Checking the contract request…</p>
         ) : result ? (
-          <SelectedLeadPreview key={result.lead.id} lead={result.lead} isWalkIn={false} onChange={() => {}}
-            resumeDraftId={null} correctionSourceId={null} previewRequest={result.request} />
+          <SelectedLeadPreview key={result.lead.id} lead={result.lead} isWalkIn={false}
+            correctionSourceId={null} previewRequest={result.request} />
         ) : (
           <p role="alert">This request is no longer pending or the client is not available to your account.</p>
+        )}
+      </CardContent></Card>
+    </div>
+  );
+}
+
+function ResumeContractDraft({ draftId }: { draftId: string }) {
+  const viewerKey = useSessionStore((state) => state.profile?.key ?? "");
+  const drafts = useContractDrafts();
+  const leads = useAllLeads();
+  const result = drafts.isSuccess && leads.isSuccess
+    ? resolveContractDraftResume(drafts.data, leads.data, draftId, viewerKey)
+    : null;
+  return (
+    <div>
+      <PageHeader title="Resume contract draft" description="This draft stays linked to the client it was saved for."
+        action={<Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/drafts">Back to drafts</Link></Button>} />
+      <Card><CardContent className="pt-6">
+        {drafts.isError || leads.isError ? (
+          <div role="alert" className="space-y-2">
+            <p>Could not verify the saved draft and its client.</p>
+            <Button type="button" variant="outline" onClick={() => { void drafts.refetch(); void leads.refetch(); }}>Retry</Button>
+          </div>
+        ) : drafts.isPending || leads.isPending ? (
+          <p role="status">Loading the saved draft…</p>
+        ) : result ? (
+          <SelectedLeadPreview key={`${result.draft.id}:${result.lead.id}`} lead={result.lead}
+            isWalkIn={false} resumedDraft={result.draft} correctionSourceId={null} />
+        ) : (
+          <p role="alert">This draft or its original client is not available to your account.</p>
         )}
       </CardContent></Card>
     </div>
@@ -129,7 +163,6 @@ function RequestContractPreview({ requestId }: { requestId: string }) {
 function ContractGeneratorInner() {
   const searchParams = useSearchParams();
   const resumeLeadId = searchParams.get("lead");
-  const resumeDraftId = searchParams.get("draft");
   const correctionSourceId = searchParams.get("correct") || searchParams.get("copy");
   const { data: leads } = useAllLeads();
   const { data: generations } = useContractGenerations();
@@ -144,10 +177,7 @@ function ContractGeneratorInner() {
   // with no path at all for someone genuinely not in the database yet.
   const [walkInOpen, setWalkInOpen] = useState(false);
 
-  // Resume-from-draft (docs/plans/16-contract-of-sale-build-plan.md §4) --
-  // the Drafts screen hands over a leadId via the URL; once the real lead
-  // list loads, auto-select it so "Resume" lands exactly where Generate
-  // normally lands after a manual client search.
+  // A regular lead link opens an accessible client without binding a saved draft.
   useEffect(() => {
     if (selectedLead || (correctionSourceId && !generations)) return;
     if (sourceGeneration && !sourceGeneration.leadId) {
@@ -212,7 +242,7 @@ function ContractGeneratorInner() {
               </>
             )
           ) : (
-            <SelectedLeadPreview key={selectedLead.id} lead={selectedLead} isWalkIn={isWalkIn} onChange={reset} resumeDraftId={resumeDraftId} correctionSourceId={correctionSourceId} copyFields={sourceGeneration?.fieldValuesSnapshot} />
+            <SelectedLeadPreview key={selectedLead.id} lead={selectedLead} isWalkIn={isWalkIn} onChange={reset} correctionSourceId={correctionSourceId} copyFields={sourceGeneration?.fieldValuesSnapshot} />
           )}
         </CardContent>
       </Card>
@@ -348,20 +378,21 @@ function SelectedLeadPreview({
   lead,
   isWalkIn,
   onChange,
-  resumeDraftId,
+  resumedDraft,
   correctionSourceId,
   copyFields,
   previewRequest,
 }: {
   lead: Lead;
   isWalkIn: boolean;
-  onChange: () => void;
-  resumeDraftId: string | null;
+  onChange?: () => void;
+  resumedDraft?: ContractDraft;
   correctionSourceId: string | null;
   copyFields?: Record<string, string>;
   previewRequest?: ContractRequest;
 }) {
   const { data: config } = useConfig();
+  const router = useRouter();
   const canEditLegalText = useCanAdministerContracts();
   const generate = useGenerateContract();
   const [previewPending, setPreviewPending] = useState(false);
@@ -430,31 +461,26 @@ function SelectedLeadPreview({
   // -- gated by `restored` so the save-back effect below can never fire
   // on the stale "__standard__" default and clobber a draft's real
   // saved templateId before this restore has had a chance to apply.
-  const { data: drafts } = useContractDrafts();
-  const resumedDraft = resumeDraftId ? (drafts ?? []).find((d) => d.id === resumeDraftId) : null;
+  const resumeDraftId = resumedDraft?.id;
   const [restored, setRestored] = useState(!resumeDraftId);
   useEffect(() => {
-    if (restored || !drafts) return;
+    if (restored || !resumedDraft || (resumedDraft.templateId && !publishedVersions)) return;
     if (resumedDraft?.templateId) {
       const match = templateOptions.find((o) => o.version.templateId === resumedDraft.templateId);
       if (match) setTemplateVersionId(match.version.id);
     }
     setRestored(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restored, drafts, resumedDraft?.templateId, templateOptions.length]);
+  }, [restored, resumedDraft?.templateId, publishedVersions]);
 
-  // Syncs the picked template (and a real ready_to_generate/in_progress
-  // status derived from whether one is actually picked) back onto the
-  // draft row being resumed, same discipline as onGenerateSuccess below
-  // already uses for clearing a finished draft.
-  useEffect(() => {
-    if (!resumeDraftId || !restored) return;
-    const newTemplateId = selected?.version.templateId ?? null;
-    const newStatus = selected ? 'ready_to_generate' : 'in_progress';
-    if (resumedDraft && resumedDraft.templateId === newTemplateId && resumedDraft.status === newStatus) return;
-    updateDraft.mutate({ id: resumeDraftId, patch: { templateId: newTemplateId, status: newStatus } });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resumeDraftId, restored, selected?.version.id]);
+  function changeDraftLayout(value: string) {
+    setTemplateVersionId(value);
+    if (!resumedDraft || !restored) return;
+    const templateId = templateOptions.find((option) => option.version.id === value)?.version.templateId ?? null;
+    const status = templateId ? "ready_to_generate" : "in_progress";
+    if (resumedDraft.templateId === templateId && resumedDraft.status === status) return;
+    updateDraft.mutate({ id: resumedDraft.id, patch: { templateId, status } });
+  }
 
   // docs/plans/17-contract-of-sale-v3-gaps-plan.md Phase 3 -- real amount-
   // paid capture, right in the client-details step before generation, as
@@ -493,11 +519,11 @@ function SelectedLeadPreview({
   // the draft's job is done, so it's cleared rather than left to linger
   // as a stale "in progress" row.
   function onGenerateSuccess() {
-    if (resumeDraftId) deleteDraft.mutate(resumeDraftId);
+    if (resumeDraftId) deleteDraft.mutate(resumeDraftId, { onSuccess: () => router.replace("/dashboard/contract-of-sale/vault") });
   }
 
   function generateNow() {
-    if (previewRequest || !contractSite || (isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
+    if (previewRequest || !restored || !contractSite || (isWalkIn && !walkInAmountValid) || !transactionValid || !siteLayoutValid) return;
     if (selected) {
       generate.mutate(
         {
@@ -521,7 +547,7 @@ function SelectedLeadPreview({
   }
 
   async function previewStandardPdf() {
-    if (!contractSite || estateMismatch || !config || selected || !transactionValid || (isWalkIn && !walkInAmountValid)) return;
+    if (!restored || !contractSite || estateMismatch || !config || selected || !transactionValid || (isWalkIn && !walkInAmountValid)) return;
     setPreviewError(null);
     setPreviewPending(true);
     try {
@@ -555,7 +581,7 @@ function SelectedLeadPreview({
             {lead.contact} · {lead.plotType} · {(lead.noPlots || 1) / (lead.plotType === "Half Plot" ? 0.5 : 1)} plot(s)
           </div>
         </div>
-        {!previewRequest && <Button type="button" variant="ghost" size="sm" onClick={onChange}>Change</Button>}
+        {onChange && <Button type="button" variant="ghost" size="sm" onClick={onChange}>Change</Button>}
       </div>
 
       <div className="rounded-md border bg-muted/20 p-4 space-y-3">
@@ -648,7 +674,7 @@ function SelectedLeadPreview({
 
       {!previewRequest && <div className="space-y-1.5">
         <Label>Document layout</Label>
-        <Select value={templateVersionId} onValueChange={setTemplateVersionId}>
+        <Select value={templateVersionId} onValueChange={changeDraftLayout} disabled={!restored}>
           <SelectTrigger className="w-full sm:w-80">
             <SelectValue />
           </SelectTrigger>
@@ -661,6 +687,8 @@ function SelectedLeadPreview({
             ))}
           </SelectContent>
         </Select>
+        {!restored && <p className="text-sm text-muted-foreground">Waiting for the saved layout to load.</p>}
+        {updateDraft.isError && <p role="alert" className="text-sm text-destructive">The layout change could not be saved to the draft.</p>}
         {selected && <p className="text-xs text-muted-foreground">Published templates use their own page layout. Check the preview before issuing.</p>}
         {contractSite && !siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
       </div>}
@@ -684,12 +712,12 @@ function SelectedLeadPreview({
 
       <div className="flex flex-wrap gap-2">
         {!selected && (
-          <Button type="button" variant="outline" disabled={!contractSite || estateMismatch || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
+          <Button type="button" variant="outline" disabled={!restored || !contractSite || estateMismatch || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={previewStandardPdf}>
             <FileDown />
             {previewPending ? "Preparing preview…" : "Preview PDF"}
           </Button>
         )}
-        {!previewRequest && <Button type="button" disabled={!contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
+        {!previewRequest && <Button type="button" disabled={!restored || !contractSite || previewPending || generate.isPending || !config || !transactionValid || !siteLayoutValid || (isWalkIn && !walkInAmountValid)} onClick={generateNow}>
           <FileDown />
           {generate.isPending ? "Generating…" : "Generate & download PDF"}
         </Button>}

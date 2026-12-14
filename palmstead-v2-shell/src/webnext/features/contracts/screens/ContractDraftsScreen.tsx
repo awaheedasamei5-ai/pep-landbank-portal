@@ -16,6 +16,7 @@ import { useAllLeads } from "../../payments/hooks/useLogPayment";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useContractDrafts, useCreateContractDraft, useDeleteContractDraft } from "../hooks/useContractDrafts";
 import { usePublishedContractTemplateVersions } from "../hooks/useContractTemplates";
+import { contractDraftHref } from "../lib/contractDraftResume";
 import { useDraftReadinessNudge } from "../hooks/useContractAi";
 import { resolveContractFields, resolveSections, findUnresolvedTokens, CONTRACT_FIELD_LABELS, type ContractFieldKey } from "../lib/contractFieldResolver";
 import type { ContractDraft, ContractTemplateVersion, Lead, Config } from "../../../types/domain";
@@ -171,7 +172,7 @@ function DraftRow({
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => router.push(`/dashboard/contract-of-sale/generate?draft=${draft.id}&lead=${draft.leadId ?? ""}`)}
+            onClick={() => router.push(contractDraftHref(draft.id))}
           >
             Resume
           </Button>
@@ -200,7 +201,7 @@ function NewDraftDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     onOpenChange(false);
     setSelectedLead(null);
     setQuery("");
-    router.push(`/dashboard/contract-of-sale/generate?draft=${draft.id}&lead=${selectedLead.id}`);
+    router.push(contractDraftHref(draft.id));
   }
 
   return (
