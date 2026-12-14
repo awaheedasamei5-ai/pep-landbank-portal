@@ -15,6 +15,7 @@ import { friendlyError } from "../../../shared/lib/friendlyError";
 import { PageHeader } from "@/components/page-header";
 import { useLeads } from "../../pipeline/hooks/useLeads";
 import { useContractRequests, useCreateContractRequest, useCanFulfilContracts, useFulfilContractRequest } from "../hooks/useContractRequests";
+import { contractRequestPreviewHref } from "../lib/contractRequestIssuance";
 import { ContractProgressRail } from "../components/ContractProgressRail";
 import type { Lead, ContractRequest } from "../../../types/domain";
 
@@ -183,6 +184,7 @@ function initials(name: string): string {
 
 function RequestRow({ request, canFulfil }: { request: ContractRequest; canFulfil: boolean }) {
   const fulfil = useFulfilContractRequest();
+  const previewHref = canFulfil ? contractRequestPreviewHref(request) : null;
   const [expanded, setExpanded] = useState(false);
   return (
     <>
@@ -207,9 +209,9 @@ function RequestRow({ request, canFulfil }: { request: ContractRequest; canFulfi
           </Badge>
         </TableCell>
         <TableCell className="text-right">
-          {canFulfil && request.status === "pending" && !request.generatedAt && !request.contractGenerationId && (
+          {previewHref && (
             <Button asChild size="sm" variant="outline" className="mr-2">
-              <Link href={`/dashboard/contract-of-sale/generate?request=${encodeURIComponent(request.id)}`}
+              <Link href={previewHref} prefetch={false}
                 onClick={(event) => event.stopPropagation()}>
                 Preview contract
               </Link>
