@@ -10,7 +10,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
-import { budgetCommitmentMap, completeBudgetRows, type BudgetCommitment } from "./finance-budget-completeness";
+import {
+  budgetCommitmentMap,
+  budgetVerifiedExpenseMap,
+  completeBudgetRows,
+  type BudgetCommitment,
+  type BudgetVerifiedExpense,
+} from "./finance-budget-completeness";
 
 type Budget = {
   id: string;
@@ -45,7 +51,7 @@ export function BudgetsPanel() {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [budgets, departments, commitments, roles] = await Promise.all([
+      const [budgets, departments, commitments, expenses, roles] = await Promise.all([
         sb
           .from("finance_budgets")
           .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", { count: "exact" })
@@ -53,6 +59,7 @@ export function BudgetsPanel() {
           .order("category"),
         sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
         sb.rpc("finance_budget_commitments", {}, { count: "exact" }),
+        sb.rpc("finance_budget_verified_expense", {}, { count: "exact" }),
         sb
           .from("finance_role_assignments")
           .select("finance_role", { count: "exact" })
@@ -62,11 +69,13 @@ export function BudgetsPanel() {
       const budgetRows = completeBudgetRows<Budget>(budgets);
       const departmentRows = completeBudgetRows<Department>(departments);
       const commitmentRows = completeBudgetRows<BudgetCommitment>(commitments);
+      const expenseRows = completeBudgetRows<BudgetVerifiedExpense>(expenses);
       const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
       return {
         budgets: budgetRows,
         departments: departmentRows,
         commitments: budgetCommitmentMap(commitmentRows),
+        expenses: budgetVerifiedExpenseMap(expenseRows),
         roles: roleRows,
         canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
         userId: auth.data.user.id,
@@ -108,7 +117,10 @@ export function BudgetsPanel() {
   const departmentName = (id: string) => data?.departments.find((d) => d.id === id)?.name ?? "Department";
   const canShowCommitment = (budget: Budget) =>
     budget.status === "active" && Boolean(canSeeCommitments) && Boolean(data && Object.hasOwn(data.commitments, budget.id));
+  const canShowExpense = (budget: Budget) =>
+    budget.status === "active" && Boolean(canSeeCommitments) && Boolean(data && Object.hasOwn(data.expenses, budget.id));
   const committed = (budget: Budget) => data?.commitments[budget.id] ?? 0;
+  const verifiedExpense = (budget: Budget) => data?.expenses[budget.id] ?? 0;
   const downloadBudget = async (budget: Budget) => {
     try {
       const { buildFinanceBudgetPdf } = await import("./approval-documents");
@@ -116,6 +128,7 @@ export function BudgetsPanel() {
         ...budget,
         department: departmentName(budget.department_id),
         committed: canShowCommitment(budget) ? committed(budget) : null,
+        verifiedExpense: canShowExpense(budget) ? verifiedExpense(budget) : null,
       }).save(`Palmstead-budget-${budget.fiscal_year}-${budget.id.slice(0, 8)}.pdf`);
     } catch {
       setMessage("Could not prepare the budget PDF. Please try again.");
@@ -127,8 +140,9 @@ export function BudgetsPanel() {
         <CardHeader>
           <CardTitle>Department budgets</CardTitle>
           <CardDescription>
-            Annual approved plans and current request commitments. Actual spend and cash movement will appear after
-            settlement is linked; these figures are not bank balances.
+            Annual approved plans, request commitments and receipt-backed staff expenses. Expenses are shown separately
+            because they can settle a commitment; they are not subtracted again from the uncommitted plan. Vendor,
+            transport and payroll spending are not included here. These figures are not bank balances.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -225,13 +239,14 @@ export function BudgetsPanel() {
             </form>
           )}
           <div className="min-w-0 overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-muted/50">
                 <tr>
                   <th className="p-3">Department / category</th>
                   <th className="p-3">Year / revision</th>
                   <th className="p-3 text-right">Plan</th>
                   <th className="p-3 text-right">Committed</th>
+                  <th className="p-3 text-right">Receipt-backed expense</th>
                   <th className="p-3 text-right">Remaining</th>
                   <th className="p-3">Status</th>
                   <th className="p-3">Action</th>
@@ -252,6 +267,9 @@ export function BudgetsPanel() {
                       <td className="p-3 text-right tabular-nums">{money(Number(b.amount))}</td>
                       <td className="p-3 text-right tabular-nums">
                         {canShowCommitment(b) ? money(reserved) : "—"}
+                      </td>
+                      <td className="p-3 text-right tabular-nums">
+                        {canShowExpense(b) ? money(verifiedExpense(b)) : "—"}
                       </td>
                       <td className="p-3 text-right tabular-nums">
                         {canShowCommitment(b) ? money(Number(b.amount) - reserved) : "—"}
