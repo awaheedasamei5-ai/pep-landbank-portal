@@ -9,6 +9,6 @@ export async function loadNovaRoyalContractRecord() {
     headers: { Authorization: `Bearer ${session.access_token}` },
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "The Nova Royal Enclave legal record is unavailable.");
+  if (!response.ok) throw new Error(data.error || "The Nova Royale Enclave legal record is unavailable.");
   return readNovaRoyalLandRecord(data);
 }

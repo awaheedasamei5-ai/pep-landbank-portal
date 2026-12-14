@@ -669,7 +669,7 @@ function SelectedLeadPreview({
           <SelectTrigger id="contract-estate" aria-required="true" aria-describedby="contract-estate-help" className="w-full sm:w-80"><SelectValue placeholder="Choose the contract estate" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="royal-palm">Royal Palm Enclave</SelectItem>
-            <SelectItem value="nova-royal">Nova Royal Enclave</SelectItem>
+            <SelectItem value="nova-royal">Nova Royale Enclave</SelectItem>
           </SelectContent>
         </Select>
         {resumedDraft && <div className="space-y-1">
@@ -697,7 +697,7 @@ function SelectedLeadPreview({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="__standard__">Standard contract{contractSite === "nova-royal" ? " · Nova Royal Enclave" : contractSite === "royal-palm" ? " · Royal Palm Enclave" : ""}</SelectItem>
+            <SelectItem value="__standard__">Standard contract{contractSite === "nova-royal" ? " · Nova Royale Enclave" : contractSite === "royal-palm" ? " · Royal Palm Enclave" : ""}</SelectItem>
             {templateOptions.map((o) => (
               <SelectItem key={o.version.id} value={o.version.id}>
                 {o.templateName} · v{o.version.versionNumber}
@@ -708,7 +708,7 @@ function SelectedLeadPreview({
         {!restored && <p className="text-sm text-muted-foreground">Waiting for the saved layout to load.</p>}
         {updateDraft.isError && <p role="alert" className="text-sm text-destructive">The layout change could not be saved to the draft.</p>}
         {selected && <p className="text-xs text-muted-foreground">Published templates use their own page layout. Check the preview before issuing.</p>}
-        {contractSite && !siteLayoutValid && <p className="text-sm text-destructive">Nova Royal Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
+        {contractSite && !siteLayoutValid && <p className="text-sm text-destructive">Nova Royale Enclave uses the standard ten-page document. Select it above to preview or generate.</p>}
       </div>}
 
       {!previewRequest && !selected && canEditLegalText && contractSite !== "nova-royal" && (

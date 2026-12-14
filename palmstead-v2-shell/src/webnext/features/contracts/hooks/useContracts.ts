@@ -73,7 +73,7 @@ export function useGenerateContract() {
       if (!profile) throw new Error('Not signed in');
 
       if (template) {
-        if (contractSite === 'nova-royal') throw new Error('Choose the standard ten-page document for Nova Royal Enclave.');
+        if (contractSite === 'nova-royal') throw new Error('Choose the standard ten-page document for Nova Royale Enclave.');
         const fieldValues = resolveContractFields(lead, config, amountPaidOverride);
         const resolvedContent = resolveSections(template.content, fieldValues);
         const missing = findUnresolvedTokens(resolvedContent);

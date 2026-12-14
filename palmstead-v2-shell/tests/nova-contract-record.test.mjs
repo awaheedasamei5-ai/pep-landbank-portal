@@ -35,3 +35,20 @@ test('Joint purchasers use one plot and pricing and authority are not inferred',
   {...group,groups:[{...group.groups[0],members:[members[0],members[0]]}]},
  ]) assert.throws(()=>validateGroupPurchase(input));
 });
+test('Nova Royale legal text names the estate and association, and never reuses a prior plan',()=>{
+ const confirmed=validateGroupPurchase({...group,surveyPlanNumber:' y1902 '});
+ assert.equal(confirmed.surveyPlanNumber,'Y1902');
+ const legal=novaRoyalClauses(record,true,confirmed.surveyPlanNumber);
+ assert.match(legal.contractPreamble,/Nova Royale Enclave/);
+ assert.match(legal.contractPreamble,/Survey Plotted Plan No\. Y1902\./);
+ assert.match(legal.contractTerms,/join the Nova Royale Property Owners Association/);
+ assert.match(legal.contractPreamble,/consent of the Head lessors to lease its unexpired interest/);
+ assert.doesNotMatch(legal.contractPreamble,/Head lessors to assign/);
+ const covenant=legal.contractTerms.split('2.2.10 ')[1].split('2.2.11 ')[0];
+ assert.match(covenant,/claims and expenses which may be suffered or incurred by the Vendor or their successors in title/);
+ assert.doesNotMatch(covenant,/incurred by the Purchasers/);
+ assert.match(novaRoyalClauses(record).contractTerms,/suffered or incurred by the Vendor/);
+ assert.doesNotMatch(novaRoyalClauses(record,true).contractPreamble,/Y1902/);
+ assert.throws(()=>validateGroupPurchase({...group,surveyPlanNumber:'Y1902 annexed'}));
+ assert.throws(()=>novaRoyalClauses(record,true,'Y1902 annexed'));
+});

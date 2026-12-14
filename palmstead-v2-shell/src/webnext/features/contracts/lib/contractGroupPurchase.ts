@@ -8,6 +8,7 @@ export type GroupPurchaseInput = {
   agreedPrice: string;
   contactPhone: string;
   contactEmail: string;
+  surveyPlanNumber?: string;
 };
 export type GroupPurchase = Omit<GroupPurchaseInput, 'totalAcres' | 'agreedPrice'> & {
   totalAcres: number; agreedPrice: number;
@@ -52,11 +53,13 @@ export function validateGroupPurchase(input: GroupPurchaseInput): GroupPurchase 
   if (!strictDecimal(input.totalAcres, 4) || totalAcres <= 0 || totalAcres > 40.21) throw new Error('Enter the surveyed total in acres, greater than zero and no more than 40.21.');
   const agreedPrice = Number(input.agreedPrice);
   if (!strictDecimal(input.agreedPrice, 2) || agreedPrice <= 0) throw new Error('Enter the agreed outright price in cedis.');
+  const surveyPlanNumber = (input.surveyPlanNumber || '').trim().toUpperCase();
+  if (surveyPlanNumber && !/^[A-Z0-9][A-Z0-9./-]{0,29}$/.test(surveyPlanNumber)) throw new Error('Enter the survey plan number only.');
   const contactPhone = tidy(input.contactPhone);
   const contactEmail = input.contactEmail.trim();
   if (contactPhone && !/^[+\d][\d -]{6,23}$/.test(contactPhone)) throw new Error('Check the optional contact phone.');
   if (contactEmail && (contactEmail.length > 100 || !/^[\w.+-]+@[\w.-]+\.[A-Za-z]+$/.test(contactEmail))) throw new Error('Check the optional contact email.');
-  return { groups, representative, authorityConfirmed: true, totalAcres, agreedPrice, contactPhone, contactEmail };
+  return { groups, representative, authorityConfirmed: true, totalAcres, agreedPrice, contactPhone, contactEmail, surveyPlanNumber };
 }
 
 export function groupRepresentative(purchase: GroupPurchase) {
