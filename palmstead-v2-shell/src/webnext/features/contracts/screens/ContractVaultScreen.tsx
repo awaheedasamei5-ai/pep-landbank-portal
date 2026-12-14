@@ -27,7 +27,7 @@ import type { ContractGeneration } from "../../../types/domain";
 // blueprint): a template edit after generation can never retroactively
 // change what a past generation shows.
 export function ContractVaultScreen() {
-  const { data: generations, isLoading } = useAllContractsForVault();
+  const { data: generations, isLoading, isError, refetch } = useAllContractsForVault();
   const { data: templates } = useContractTemplates();
   const [query, setQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
@@ -49,7 +49,7 @@ export function ContractVaultScreen() {
 
   return (
     <div>
-      <PageHeader title="Contract vault" description="Download issued PDFs, correct KYC through a replacement contract, or remove an erroneous copy from the active list." />
+      <PageHeader title="Contract vault" description="Download issued PDFs and review issuance logs. To replace a contract, Management can remove the old PDF and its issuance log from the active Vault." />
 
       <Card className="mb-4">
         <CardContent className="pt-6">
@@ -76,13 +76,20 @@ export function ContractVaultScreen() {
             <TableBody>
               {isLoading ? (
                 <TableEmpty colSpan={6} message="Loading…" />
+              ) : isError ? (
+                <TableRow><TableCell colSpan={6}>
+                  <div role="alert" className="flex flex-wrap items-center gap-2">
+                    Could not load the complete Contract Vault.
+                    <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Retry</Button>
+                  </div>
+                </TableCell></TableRow>
               ) : filtered.length === 0 ? (
                 <TableEmpty colSpan={6} message={q ? "No contracts match that search." : "No contracts in this view."} />
               ) : (
                 filtered.map((g) => {
                   const templateName = g.templateId ? (templates ?? []).find((t) => t.id === g.templateId)?.name ?? "Template" : "Standard (legacy document)";
                   return (
-                    <TableRow key={g.id}>
+                    <TableRow key={`${g.isLegacyRecord ? "log" : "pdf"}-${g.id}`}>
                       <TableCell className="font-medium">
                         {g.clientName}
                         {/* docs/plans/17-contract-of-sale-v3-gaps-plan.md Phase 3 -- a
@@ -104,7 +111,7 @@ export function ContractVaultScreen() {
                             {g.versionNumberSnapshot != null && <span className="ml-1 font-mono text-xs text-muted-foreground">v{g.versionNumberSnapshot}</span>}
                           </span>
                         ) : (
-                          <Badge variant="outline">{g.pdfStoragePath ? "Standard PDF" : "Legacy record"}</Badge>
+                          <Badge variant="outline">{g.isLegacyRecord ? "Issuance log" : g.pdfStoragePath ? "Standard PDF" : "Generation record"}</Badge>
                         )}
                       </TableCell>
                       <TableCell>{g.generatedByName}</TableCell>
@@ -131,7 +138,7 @@ export function ContractVaultScreen() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Remove from active vault?</DialogTitle>
-            <DialogDescription>{removeTarget?.isLegacyRecord ? "This older record has no stored PDF. Its audit entry remains available under Show removed." : "The issued PDF is kept in the audit history. This copy will disappear from the active list, and Management can find it under Show removed."}</DialogDescription>
+            <DialogDescription>{removeTarget?.isLegacyRecord ? "This issuance log is kept in the audit history under Show removed. Review any stored PDF for the same issuance separately." : "The issued PDF is kept in the audit history. This copy will disappear from the active list, and Management can find it under Show removed."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="contract-remove-reason">Reason for removal</Label>

@@ -6,7 +6,8 @@ import { CheckCircle2, CircleDashed, FileText, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { useContracts } from "../../features/contracts/hooks/useContracts";
+import { useAllContractsForVault } from "../../features/contracts/hooks/useContractTemplates";
+import { findActiveContractForLead } from "../../features/contracts/lib/contractVaultRecords";
 import { useCanFulfilContracts, useCreateContractRequest, useContractRequests } from "../../features/contracts/hooks/useContractRequests";
 import { useKycCompletenessSummary } from "../../features/contracts/hooks/useContractAi";
 import { useSendContractToClient } from "../../features/contracts/hooks/useSendContractToClient";
@@ -28,7 +29,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const contractSite = estateChoice?.leadId === lead.id ? estateChoice.site : "";
   const [sendError, setSendError] = useState<string | null>(null);
   const [sentInfo, setSentInfo] = useState<string | null>(null);
-  const contractsQuery = useContracts();
+  const contractsQuery = useAllContractsForVault();
   const { data: contracts } = contractsQuery;
   const requestsQuery = useContractRequests();
   const { data: requests } = requestsQuery;
@@ -37,7 +38,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const sendContract = useSendContractToClient();
   const { data: completenessNote } = useKycCompletenessSummary(lead);
 
-  const existingContract = (contracts ?? []).find((c) => c.leadId === lead.id && !c.voidedAt);
+  const existingContract = findActiveContractForLead(contracts, lead.id);
   const { request: existingRequest, issue: issuanceIssue } = resolvePipelineContractRequest(requests ?? [], lead.id, contractSite);
   const previewHref = canFulfil && requestsQuery.isSuccess && contractsQuery.isSuccess
     ? pipelineContractPreviewHref(requests ?? [], lead.id)
@@ -65,7 +66,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             <FileText className="size-4" aria-hidden="true" />
             Contract of Sale
           </CardTitle>
-          <CardDescription>Generated {fmtLongDate(existingContract.createdAt.slice(0, 10))} by {existingContract.createdByName}</CardDescription>
+          <CardDescription>Generated {fmtLongDate(existingContract.generatedAt.slice(0, 10))} by {existingContract.generatedByName}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <Badge variant="outline" className="gap-1">
@@ -73,7 +74,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             On file
           </Badge>
           <p className="text-sm text-muted-foreground">
-            Open the Contract Vault to retrieve the issued PDF. If an earlier issue has no stored PDF in the Vault, use the original rather than generating a replacement.
+            Open the Contract Vault to find the issued PDF and issuance log. If the allocation changed, ask Management to review and remove the old records from the active Vault before issuing a replacement.
           </p>
           <Button asChild type="button" variant="outline"><Link href="/dashboard/contract-of-sale/vault">Open Contract Vault</Link></Button>
           {sentInfo && <p className="text-sm text-muted-foreground">{sentInfo}</p>}
@@ -90,7 +91,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           <FileText className="size-4" aria-hidden="true" />
           Contract of Sale
         </CardTitle>
-        <CardDescription>No contract generated yet for this client.</CardDescription>
+        {contractsQuery.isSuccess && <CardDescription>No active contract on file for this client.</CardDescription>}
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex items-center justify-between rounded-md border p-3 text-sm">
