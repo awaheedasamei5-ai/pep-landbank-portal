@@ -23,9 +23,7 @@ export function useContracts() {
 // optional. Generate() is called plainly with a lead:
 export type GenerateContractInput = {
   lead: Lead;
-  // Omitted/undefined => the standard ten-page document. For an existing
-  // lead this retains the legacy metadata path; a walk-in gets a stored
-  // PDF snapshot because there is no lead row for legacy metadata.
+  // Omitted/undefined uses the standard ten-page document.
   // Provided => the new template studio path: resolve -> render ->
   // upload -> snapshot, per §8 steps 1-3.
   template?: {
@@ -51,9 +49,7 @@ export type GenerateContractInput = {
   contractSite?: ContractSite;
 };
 
-// Builds the branded PDF and downloads it. Without a template, existing
-// leads retain the v1-parity metadata path. Walk-ins store the same ten-page
-// renderer's PDF and resolved-field snapshot in the private vault.
+// Store the issued PDF and its audit records before starting the download.
 //
 // With a template, this is the new §8 generation-time snapshot: every
 // {{token}} in the PUBLISHED version's content is resolved against real
@@ -98,8 +94,6 @@ export function useGenerateContract() {
         }
         const doc = buildContractFromSections(template.templateName, resolvedContent, styleSettings, templateCover);
         const templateDocFilename = contractFilename(lead.name);
-        doc.save(templateDocFilename);
-        logDownload(templateDocFilename, 'pdf', doc.output('datauristring'));
         const ds = getDataSource(demoMode);
         const pdfBlob = doc.output('blob') as Blob;
         const storagePath = isWalkIn
@@ -119,17 +113,10 @@ export function useGenerateContract() {
           generatedBy: profile.key,
           generatedByName: profile.name,
         });
-        // Existing contracts/contract_requests fulfil logic runs
-        // unchanged (§8 step 4) -- the metadata-only row still gets
-        // recorded so anything already reading contracts.list() (the
-        // "Previously generated" list, fulfil status) keeps working.
-        // Skipped for a walk-in: contracts.lead_id is a real, non-null
-        // column with no FK to relax the way contract_generations' was --
-        // there is no real lead.id to honestly record there, and the
-        // Vault (reading contract_generations directly) already shows
-        // every walk-in generation without this metadata-only row.
-        if (isWalkIn) return null;
-        return ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
+        const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
+        doc.save(templateDocFilename);
+        logDownload(templateDocFilename, 'pdf', doc.output('datauristring'));
+        return contract;
       }
 
       const standardLead = isWalkIn ? { ...lead, amtPaid: amountPaidOverride ?? 0 } : lead;
@@ -172,11 +159,12 @@ export function useGenerateContract() {
         generatedBy: profile.key,
         generatedByName: profile.name,
       });
+      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
       doc.save(legacyDocFilename);
       logDownload(legacyDocFilename, 'pdf', doc.output('datauristring'));
-      return ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
+      return contract;
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['contracts'] });
       queryClient.invalidateQueries({ queryKey: ['contractGenerations'] });
     },
