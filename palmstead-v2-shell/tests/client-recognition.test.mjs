@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { recognizeClients, safeOwner, maskedPhone, recognitionNamePattern } from '../src/webnext/features/pipeline/components/recognition/recognition.ts';
+import { recognizeClients, safeOwner, maskedPhone, recognitionNamePattern, recognitionSingleLetterWordPattern } from '../src/webnext/features/pipeline/components/recognition/recognition.ts';
 const fixture = (id, agent, name, contact = '0244000000', extra = {}) => ({ id, agent, name, contact, ...extra });
 const leads = [
   fixture('a','mine','Kwame Mensah','0244001122'),
@@ -73,4 +73,16 @@ test('cold name lookup matches surnames after two letters without accepting user
     return eligible.filter(x => x.agent === owner && x.name.toLowerCase().includes(threshold.slice(1, -1).toLowerCase()));
   };
   assert.deepEqual(recognizeClients(coldFilter('Mens','company'),'Mens','company').map(x=>x.id),['a']);
+});
+
+test('a single literal letter adds a bounded surname or middle-name prefix', () => {
+  assert.equal(recognitionSingleLetterWordPattern(' M '), '% M%');
+  assert.equal(recognitionSingleLetterWordPattern('É'), '% É%');
+  for (const bad of ['', '_', '%', 'M*', 'M,', 'Me', '0', 'A)']) assert.equal(recognitionSingleLetterWordPattern(bad), null, bad);
+  const eligible = [fixture('a','company','Kwame Mensah'), fixture('b','mine','Yaa Mensah'), fixture('c','company','Abel Amankwah')];
+  const seed = recognitionSingleLetterWordPattern('M').slice(1, -1).toLowerCase();
+  const coldCandidates = eligible.filter((lead) => lead.name.toLowerCase().includes(seed));
+  assert.deepEqual(recognizeClients(coldCandidates,'M','company').map((r) => r.id),['a']);
+  const code=readFileSync(new URL('../src/webnext/features/pipeline/components/recognition/useRecognitionSearch.ts',import.meta.url),'utf8');
+  assert.match(code,/wordPattern \? base\(\)\.ilike\('name', wordPattern\).*limit\(12\)\.abortSignal\(signal\)/);
 });

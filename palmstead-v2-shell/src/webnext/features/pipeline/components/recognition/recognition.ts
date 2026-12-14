@@ -22,8 +22,14 @@ export function recognitionQuery(value: string) {
 export function recognitionNamePattern(input: string): string | null {
   const query = input.trim().slice(0, 70).replace(/\s+/g, ' ');
   if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '.’-]*$/u.test(query)) return null;
-  // A single character starts names; two or more may match within a name.
+  // Keep the first-letter name-prefix search separate from the bounded word-prefix lookup.
   return Array.from(query).length === 1 ? `${query}%` : `%${query}%`;
+}
+
+/** Only one literal letter can add a separately capped word-prefix search. */
+export function recognitionSingleLetterWordPattern(input: string): string | null {
+  const letter = input.trim();
+  return /^\p{L}$/u.test(letter) ? `% ${letter}%` : null;
 }
 
 /** Matching never expands the owner set; preserve separate deals with the same name. */
