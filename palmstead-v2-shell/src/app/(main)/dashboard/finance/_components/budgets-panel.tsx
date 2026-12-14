@@ -247,7 +247,7 @@ export function BudgetsPanel() {
                   <th className="p-3 text-right">Plan</th>
                   <th className="p-3 text-right">Committed</th>
                   <th className="p-3 text-right">Receipt-backed expense</th>
-                  <th className="p-3 text-right">Remaining</th>
+                  <th className="p-3 text-right">Uncommitted</th>
                   <th className="p-3">Status</th>
                   <th className="p-3">Action</th>
                 </tr>
