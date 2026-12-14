@@ -5,7 +5,7 @@ declare
   lead_id constant uuid := '20000000-0000-4000-8000-000000000007';
   old_pdf uuid;
   independent_pdf uuid;
-  removed_log bigint;
+  removed_log uuid;
   revoke_on_removal boolean := current_setting('fixture.revoke_issued_link')::boolean;
 begin
   insert into public.contract_generations(lead_id,pdf_storage_path)

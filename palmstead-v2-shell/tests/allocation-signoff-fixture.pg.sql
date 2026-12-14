@@ -40,11 +40,12 @@ create table public.contract_generations (
   pdf_storage_path text, generated_at timestamptz default now(), voided_at timestamptz
 );
 create table public.contracts (
-  id bigint generated always as identity primary key, lead_id uuid references public.leads(id), voided_at timestamptz
+  id uuid default gen_random_uuid() primary key, lead_id uuid references public.leads(id), voided_at timestamptz,
+  created_at timestamptz default now(), created_by_name text
 );
 create table public.contract_share_links (
   id bigint generated always as identity primary key, contract_generation_id uuid references public.contract_generations(id),
-  contract_id bigint references public.contracts(id),
+  contract_id uuid references public.contracts(id),
   lead_id uuid not null references public.leads(id), storage_path text not null,
   token text not null unique default gen_random_uuid()::text, created_by text, created_at timestamptz default now()
 );

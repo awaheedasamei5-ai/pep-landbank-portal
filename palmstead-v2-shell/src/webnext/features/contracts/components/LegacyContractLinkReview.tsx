@@ -1,0 +1,95 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { requireSupabase } from "@/lib/supabase.client";
+import { APP_ORIGIN } from "../../../shared/lib/appOrigin";
+import { friendlyError } from "../../../shared/lib/friendlyError";
+import type { ContractGeneration } from "../../../types/domain";
+
+type ReviewLog = { id: string; created_at: string; created_by_name: string | null };
+
+export function LegacyContractLinkReview({ generation }: { generation: ContractGeneration }) {
+  const [logId, setLogId] = useState("");
+  const [reason, setReason] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [pdfError, setPdfError] = useState("");
+  const logs = useQuery({
+    queryKey: ["legacyContractReviewLogs", generation.id],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc("list_legacy_contract_review_logs", {
+        p_generation_id: generation.id,
+      });
+      if (error) throw error;
+      return (data ?? []) as ReviewLog[];
+    },
+    retry: false,
+  });
+  const review = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await requireSupabase().rpc("review_legacy_contract_link", {
+        p_generation_id: generation.id,
+        p_contract_id: logId,
+        p_reason: reason.trim(),
+      });
+      if (error) throw error;
+      if (typeof data !== "string" || !data) throw new Error("The contract link is unavailable.");
+      return `${APP_ORIGIN}/contract/${data}`;
+    },
+  });
+  async function openPdf() {
+    if (!generation.pdfStoragePath) return;
+    setOpening(true);
+    setPdfError("");
+    try {
+      const { data, error } = await requireSupabase().storage.from("contract-pdfs").createSignedUrl(generation.pdfStoragePath, 60);
+      if (error) throw error;
+      if (data?.signedUrl) window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      setPdfError(friendlyError(error, "Could not open the saved PDF."));
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  if (review.data) {
+    return (
+      <div className="space-y-2">
+        <p role="status">Review recorded. The existing download link is available again.</p>
+        <Input aria-label="Restored contract link" readOnly value={review.data} onFocus={(event) => event.currentTarget.select()} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3 text-sm">
+      {logs.isPending && <p role="status">Checking issuance logs…</p>}
+      {logs.isError && <p role="alert">{friendlyError(logs.error, "Could not check issuance logs.")} <Button size="sm" variant="outline" type="button" onClick={() => void logs.refetch()}>Retry</Button></p>}
+      {logs.isSuccess && logs.data.length === 0 && <p>No active issuance log can be matched through this review.</p>}
+      {!!logs.data?.length && (
+        <>
+          <p>Compare the stored PDF with your issuance records. Restore the link only when you can verify the exact match.</p>
+          <Button size="sm" variant="outline" type="button" disabled={opening} onClick={() => void openPdf()}>{opening ? "Opening…" : "Open saved PDF"}</Button>
+          {pdfError && <p role="alert">{pdfError}</p>}
+          <label className="block space-y-1">
+            <span>Verified issuance log</span>
+            <select className="w-full rounded-md border bg-background p-2" value={logId} onChange={(event) => setLogId(event.target.value)} disabled={review.isPending}>
+              <option value="">Select an active log</option>
+              {logs.data.map((log) => <option key={log.id} value={log.id}>{new Date(log.created_at).toLocaleString()} · {log.created_by_name || "Unknown staff"} · {log.id.slice(0, 8)}</option>)}
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span>How you verified the match</span>
+            <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} disabled={review.isPending} />
+          </label>
+          {review.isError && <p role="alert">{friendlyError(review.error, "Could not restore the contract link.")}</p>}
+          <Button type="button" disabled={!logId || reason.trim().length < 10 || review.isPending} onClick={() => review.mutate()}>
+            {review.isPending ? "Recording review…" : "Record review and restore link"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
