@@ -1,9 +1,15 @@
 .container { container-type:inline-size; min-inline-size:0; display:grid; gap:24px; }
 .deck, .secondary { display:grid; min-inline-size:0; gap:24px; }
 .deck > *, .secondary > * { min-inline-size:0; }
+.newsSlot { --vision-home-news-story-max:clamp(11.75rem,22vw,14rem); }
 .newsSlot:empty { display:none; }
 .metrics { --home-metric-value:clamp(1.35rem,2.65vw,2.15rem); }
-.metrics > div > :is(a,div) { gap:clamp(.35rem,1vw,.65rem); }
+.metrics > div > :is(a,div) {
+  align-items:center;
+  gap:clamp(.35rem,1vw,.65rem);
+  min-block-size:5.15rem;
+  padding-block:clamp(.55rem,1.1vw,.8rem);
+}
 .metrics > div > :is(a,div) > :first-child { flex:1; min-width:0; }
 .metrics > div > :is(a,div) > :first-child > p:first-child { font-size:clamp(.83rem,1.05vw,.98rem); color:var(--vision-soft); font-weight:620; }
 .metrics > div > :is(a,div) > :first-child > p:nth-child(2) { font-size:var(--home-metric-value); line-height:1.1; font-weight:750; }
@@ -19,7 +25,8 @@
     .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(odd) { grid-column:1/4; }
     .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(even) { grid-column:4/8; }
   }
-  .welcomeSlot > *, .newsSlot > * { min-block-size:22.5rem; }
+  .welcomeSlot > * { min-block-size:22.5rem; }
+  .newsSlot > * { min-block-size:17.5rem; }
   .deck > .newsSlot, .secondary > .welcomeSlot { grid-column:span 5; }
   .deck:not(:has(.newsSlot [data-vision-news])) > .metrics { grid-column:1/-1; }
   .newsSlot :global([data-vision-news]) { block-size:100%; }
