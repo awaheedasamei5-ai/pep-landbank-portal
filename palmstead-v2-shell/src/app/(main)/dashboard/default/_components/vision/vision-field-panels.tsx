@@ -10,6 +10,7 @@ import { homeMetricHref, pipelineGroupHref } from "@/lib/palmstead/home-drilldow
 import { useOverviewPipeline } from "@/lib/palmstead/use-manager-overview";
 import { homeUpcomingVisitCountKey, homeUpcomingVisitRowsKey, readHomeUpcomingVisitCount, readHomeUpcomingVisitRows } from "../home-visit-count";
 import { useMissionsDay } from "../home-missions-operations";
+import { homeUpcomingVisitsHref, homeUpcomingVisitsWindow } from "@/webnext/features/site-visits/lib/upcomingVisitWindow";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { visionCountChange, visionMonthWindows } from "./first-row-data";
 import { type HomeDateScope } from "./reference-period";
@@ -76,7 +77,7 @@ const icons=[CalendarDays,MapPin,Navigation];
 export function VisionUpcomingVisits({staffKey,manager}:{staffKey:string;manager:boolean}) {
   const demo=useSessionStore(s=>s.demoMode);
   const start=useMissionsDay();
-  const until=new Date(Date.parse(start+"T00:00:00Z")+6*86_400_000).toISOString().slice(0,10);
+  const {until}=homeUpcomingVisitsWindow(start);
   const scope={agentKey:staffKey,allVisible:manager,start,until};
   const enabled=!!staffKey&&!demo;
   const count=useQuery({queryKey:homeUpcomingVisitCountKey(scope,false),enabled,queryFn:({signal})=>readHomeUpcomingVisitCount(requireSupabase(),scope,signal)});
@@ -103,7 +104,7 @@ export function VisionUpcomingVisits({staffKey,manager}:{staffKey:string;manager
   const list=rows.isSuccess&&!rows.isPaused?rows.data:undefined;
   const total=count.isSuccess&&!count.isPaused?count.data:undefined;
   return <section className={styles.surface} aria-labelledby="vision-visits-title">
-    <header className={styles.panelHeading}><h2 id="vision-visits-title">Upcoming Site Visits</h2><Link href="/dashboard/site-visits" className={styles.panelAction} aria-label="Open Site Visits"><ArrowUpRight size={18} aria-hidden="true"/></Link></header>
+    <header className={styles.panelHeading}><h2 id="vision-visits-title">Upcoming Site Visits</h2><Link href={homeUpcomingVisitsHref} className={styles.panelAction} aria-label="Open upcoming Site Visits"><ArrowUpRight size={18} aria-hidden="true"/></Link></header>
     <p className={styles.visitSubtitle}>{total!==undefined&&<CircleCheck size={15} aria-hidden="true"/>}
     {total===undefined?(manager?"Company schedule":"My schedule"):`${total} ${manager?"company":"of my"} ${total===1?"visit":"visits"} in the next 7 days`}</p>
     {comparison&&<p className={styles.bookingChange}>{manager?"Company bookings":"My bookings"}: <strong>{comparison.current}</strong> this month{comparison.change===null?" · No prior-month baseline":` · ${percent.format(comparison.change/100)} vs same period last month`}</p>}

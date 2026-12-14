@@ -11,17 +11,12 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { homeOpenTaskCountKey, readHomeOpenTaskCount } from "./home-task-count";
 import { getSupabaseClient } from "@/webnext/data/client";
 import { homeUpcomingVisitCountKey, homeUpcomingVisitRowsKey, readHomeUpcomingVisitCount, readHomeUpcomingVisitRows } from "./home-visit-count";
+import { homeUpcomingVisitsHref, homeUpcomingVisitsWindow } from "@/webnext/features/site-visits/lib/upcomingVisitWindow";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
 import { homeGhanaDay } from "./reference-period";
 import { HomeMissionsOperations } from "./home-missions-operations";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-
-function nextWeek(start:string) {
-  const date=new Date(start+"T00:00:00Z");
-  date.setUTCDate(date.getUTCDate()+6);
-  return date.toISOString().slice(0,10);
-}
 
 export function WorkspaceHome({missionsInHeader=false,placement="all"}:{missionsInHeader?:boolean; placement?:"all"|"schedule"|"visits"}={}) {
   const [showVisitRows,setShowVisitRows]=useState(false);
@@ -30,7 +25,7 @@ export function WorkspaceHome({missionsInHeader=false,placement="all"}:{missions
   const access=useNavigationAccess(profile?.key,isManager);
   const canViewSchedule=isManager||access.data?.["operations.todos.view"]===true||access.data?.["operations.meetings.view"]===true;
   const start=homeGhanaDay();
-  const until=nextWeek(start);
+  const {until}=homeUpcomingVisitsWindow(start);
   const demo=useSessionStore(s=>s.demoMode);
   const showMissions=!demo && profile?.active===true && !isManager && access.isSuccess && !access.isPaused && access.data?.["operations.todos.view"]===true;
   const showSchedule=placement!=="visits";
@@ -77,7 +72,7 @@ export function WorkspaceHome({missionsInHeader=false,placement="all"}:{missions
   const visitCount=visits.isSuccess?visits.data:null;
   const tiles=[
     { ready:showSchedule&&canViewSchedule&&!showMissions, id:"tasks", title:"Today and next", icon:CalendarDays, value:taskCount, href:"/dashboard/operations?view=schedule", action:"Open schedule", error:schedule.isError||schedule.isPaused },
-    { ready:showVisits&&!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:"/dashboard/site-visits", action:"Open site visits", error:visits.isError||visits.isPaused },
+    { ready:showVisits&&!!profile?.key, id:"visits", title:"Site visits", icon:MapPin, value:visitCount, href:homeUpcomingVisitsHref, action:"Open upcoming visits", error:visits.isError||visits.isPaused },
   ];
   return <>{showSchedule&&showMissions&&!missionsInHeader&&profile?.key&&<HomeMissionsOperations staffKey={profile.key}/>} {tiles.filter(tile => tile.ready).map(({ id, title, icon: Icon, value, href, action, error }) => (
     <Card key={id} aria-labelledby={`home-service-${id}`} className={`min-w-0 gap-0 border pt-0 shadow-none ${id==="visits"?"min-h-48":""}`}>

@@ -19,6 +19,7 @@ import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { allPages } from '../lib/reportPaging';
 import { belongsToPersonalVisitPool, matchesPersonalVisitCharge, visitClientPool, visitClientPoolLabels, type VisitClientPool } from '../lib/visitClientPool';
 import { leadDestination } from '../lib/leadDestination';
+import { homeUpcomingVisitsWindow, isUpcomingRegisterVisit } from "../lib/upcomingVisitWindow";
 import { visitRegisterReadiness, visitRegisterScope } from '../lib/visitRegisterReadiness';
 import styles from './SiteVisitsScreen.module.css';
 
@@ -42,15 +43,18 @@ export function SiteVisitsScreen() {
   const profile = useSessionStore((s) => s.profile);
   const [urlFilters] = useSearchParams();
   const pipelineRange = pipelineVisitRange(urlFilters);
+  const fromHomeUpcoming = !pipelineRange && urlFilters.get("view") === "upcoming-week";
   const pipelineStaff = pipelineRange && profile?.role === 'manager' ? urlFilters.get('agent') : null;
   return <ScopedSiteVisitsScreen
-    key={visitRegisterScope(profile?.key, profile?.role, pipelineRange, pipelineStaff)}
+    key={`${visitRegisterScope(profile?.key, profile?.role, pipelineRange, pipelineStaff)}:${fromHomeUpcoming}`}
+    fromHomeUpcoming={fromHomeUpcoming}
     pipelineRange={pipelineRange}
     pipelineStaff={pipelineStaff}
   />;
 }
 
-function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
+function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming }: {
+  fromHomeUpcoming: boolean;
   pipelineRange: ReturnType<typeof pipelineVisitRange>;
   pipelineStaff: string | null;
 }) {
@@ -130,7 +134,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
   const [linkFilter, setLinkFilter] = useState('all');
   const [poolFilter, setPoolFilter] = useState<VisitClientPool | 'all'>('all');
   const [siteFilter, setSiteFilter] = useState('');
-  const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>('all');
+  const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>(fromHomeUpcoming ? 'upcoming' : 'all');
   const period = usePeriodFilter(pipelineRange ?? undefined);
   // Real user ask: "site visit... apps, we would be able to delete
   // logged data from our apps and it effects at the other ends of the
@@ -170,8 +174,12 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
     [register.data, staffFilter, fromPipeline, pipelineLeadIds, isManager]);
   const countable = useMemo(() => (visits ?? []).filter((v) => !staffFilter || v.agentKey === staffFilter), [visits, staffFilter]);
   const today = new Date().toISOString().slice(0,10);
+  const homeUpcoming = fromHomeUpcoming && queueFilter === 'upcoming';
+  const homeWindow = homeUpcoming ? {
+    until: homeUpcomingVisitsWindow(today).until, staffKey: isManager ? null : (profile?.key ?? ""),
+  } : undefined;
   const queueCounts = {
-    upcoming: countable.filter((v) => !v.deletedAt && v.attended === null && v.visitDate >= today).length,
+    upcoming: countable.filter((v) => isUpcomingRegisterVisit(v, today, homeWindow)).length,
     attendance: countable.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < today).length,
     rescheduled: countable.filter((v) => !v.deletedAt && !!v.rescheduledAt).length,
   };
@@ -188,7 +196,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
   const filtered = periodMatches.filter((v) => {
     const outcome = v.deletedAt ? 'cancelled' : v.attended === true ? 'attended' : v.attended === false ? 'no-show' : 'unconfirmed';
     const matchesQueue = queueFilter === 'all' || (
-      queueFilter === 'upcoming' ? !v.deletedAt && v.attended === null && v.visitDate >= today :
+      queueFilter === 'upcoming' ? isUpcomingRegisterVisit(v, today, homeWindow) :
       queueFilter === 'attendance' ? !v.deletedAt && v.attended === null && v.visitDate < today :
       !v.deletedAt && !!v.rescheduledAt
     );
@@ -197,6 +205,9 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
       (poolFilter === 'all' || poolFilter === visitClientPool(v.clientPool, v.leadId)) &&
       (!siteFilter || v.site === siteFilter);
   });
+
+  if (homeUpcoming) filtered.sort((a, b) => a.visitDate.localeCompare(b.visitDate)
+    || (a.visitTime ?? "99:99").localeCompare(b.visitTime ?? "99:99") || a.id.localeCompare(b.id));
 
   const thisMonthKey = new Date().toISOString().slice(0, 7);
   const kpis = useMemo(() => {
@@ -287,11 +298,11 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
       )}
 
       <section className={styles.queueSection} aria-label="Visit work queues">
-        <div className={styles.queueHeading}>Work queues <span>Across all dates</span></div>
+        <div className={styles.queueHeading}>Work queues <span>{homeUpcoming ? "Upcoming: next 7 days" : "Across all dates"}</span></div>
         <div className={styles.queueGrid}>
           {([
             ['all', 'All visits', countable.length],
-            ['upcoming', 'Upcoming', queueCounts.upcoming],
+            ['upcoming', homeUpcoming ? 'Upcoming · 7 days' : 'Upcoming', queueCounts.upcoming],
             ['attendance', 'Confirm attendance', queueCounts.attendance],
             ['rescheduled', 'Rescheduled', queueCounts.rescheduled],
           ] as const).map(([key, label, count]) => (
@@ -302,6 +313,11 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
           ))}
         </div>
       </section>
+
+      {homeUpcoming && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+        <span>{isManager ? "Company visits" : "Your own bookings"} for the same seven-day window as Home.</span>
+        <button type="button" className="min-h-9 font-medium underline" onClick={() => navigate("/dashboard/site-visits")}>Open full register</button>
+      </div>}
 
       {pipelineRange && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
         <span role={readiness === 'pipeline-error' ? 'alert' : 'status'}>
@@ -338,7 +354,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff }: {
         </div>
       </details>
 
-      {registerReady && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
+      {registerReady && !homeUpcoming && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
         <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>)}
 
       {readiness === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit records…</p>}
