@@ -8,11 +8,59 @@ import { requireSupabase } from "@/lib/supabase.client";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 
 type Review = {
+  contract_id: string;
   reviewed_at: string;
   reason: string;
+  reviewed_by: string;
+  reviewer_name: string | null;
   withdrawn_at: string | null;
   withdrawal_reason: string | null;
+  withdrawn_by: string | null;
+  withdrawer_name: string | null;
 };
+
+function reviewQueryKey(generationId: string) {
+  return ["legacyContractLinkReview", generationId];
+}
+
+function useLegacyContractLinkAudit(generationId: string) {
+  return useQuery({
+    queryKey: reviewQueryKey(generationId),
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc("get_legacy_contract_link_review_audit", {
+        p_generation_id: generationId,
+      });
+      if (error) throw error;
+      return ((data as Review[] | null) ?? [])[0] ?? null;
+    },
+    retry: false,
+  });
+}
+
+function ReviewDetails({ review }: { review: Review }) {
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="break-all text-muted-foreground">Issuance log {review.contract_id}</p>
+      <p className="break-words">Approved by {review.reviewer_name || review.reviewed_by} · {new Date(review.reviewed_at).toLocaleString()}</p>
+      <p className="break-words">{review.reason}</p>
+      {review.withdrawn_at && (
+        <>
+          <p className="break-words">Withdrawn by {review.withdrawer_name || review.withdrawn_by} · {new Date(review.withdrawn_at).toLocaleString()}</p>
+          <p className="break-words">{review.withdrawal_reason}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function LegacyContractLinkHistory({ generationId }: { generationId: string }) {
+  const review = useLegacyContractLinkAudit(generationId);
+
+  if (review.isPending) return <p role="status" className="text-sm">Loading review history…</p>;
+  if (review.isError) return <p role="alert" className="text-sm">{friendlyError(review.error, "Could not load review history.")} <Button size="sm" type="button" variant="outline" onClick={() => void review.refetch()}>Retry</Button></p>;
+  if (!review.data) return <p className="text-sm text-muted-foreground">No legacy link review was recorded for this PDF.</p>;
+  return <ReviewDetails review={review.data} />;
+}
 
 export function LegacyContractLinkWithdrawal({ generationId, onWithdrawn }: {
   generationId: string;
@@ -21,18 +69,7 @@ export function LegacyContractLinkWithdrawal({ generationId, onWithdrawn }: {
   const [reason, setReason] = useState("");
   const [confirming, setConfirming] = useState(false);
   const queryClient = useQueryClient();
-  const queryKey = ["legacyContractLinkReview", generationId];
-  const review = useQuery({
-    queryKey,
-    queryFn: async () => {
-      const { data, error } = await requireSupabase().rpc("get_legacy_contract_link_review", {
-        p_generation_id: generationId,
-      });
-      if (error) throw error;
-      return ((data as Review[] | null) ?? [])[0] ?? null;
-    },
-    retry: false,
-  });
+  const review = useLegacyContractLinkAudit(generationId);
   const withdraw = useMutation({
     mutationFn: async () => {
       const { error } = await requireSupabase().rpc("withdraw_legacy_contract_link_review", {
@@ -43,7 +80,7 @@ export function LegacyContractLinkWithdrawal({ generationId, onWithdrawn }: {
     },
     onSuccess: () => {
       onWithdrawn();
-      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: reviewQueryKey(generationId) });
     },
   });
   if (withdraw.isSuccess) return <p role="status" className="text-sm">Review withdrawn. The customer link is blocked.</p>;
@@ -52,11 +89,8 @@ export function LegacyContractLinkWithdrawal({ generationId, onWithdrawn }: {
 
   return (
     <div className="space-y-2 border-t pt-3 text-sm">
-      <p className="text-muted-foreground">Legacy review recorded {new Date(review.data.reviewed_at).toLocaleString()}.</p>
-      <p className="break-words">{review.data.reason}</p>
-      {review.data.withdrawn_at ? (
-        <p className="break-words">Withdrawn {new Date(review.data.withdrawn_at).toLocaleString()} · {review.data.withdrawal_reason}</p>
-      ) : confirming ? (
+      <ReviewDetails review={review.data} />
+      {review.data.withdrawn_at ? null : confirming ? (
         <>
           <p>Withdrawal permanently blocks this customer link.</p>
           <label className="block space-y-1">
