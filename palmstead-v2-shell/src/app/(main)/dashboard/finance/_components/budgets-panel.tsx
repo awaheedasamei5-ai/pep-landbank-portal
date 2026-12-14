@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { budgetCommitmentMap, completeBudgetRows, type BudgetCommitment } from "./finance-budget-completeness";
 
 type Budget = {
   id: string;
@@ -23,7 +24,6 @@ type Budget = {
   created_by: string;
   activated_at: string | null;
 };
-type Request = { department_id: string | null; needed_by: string; category: string; amount: number; status: string };
 type Department = { id: string; name: string; active: boolean };
 
 const money = (amount: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(amount);
@@ -45,27 +45,30 @@ export function BudgetsPanel() {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [budgets, departments, requests, roles] = await Promise.all([
+      const [budgets, departments, commitments, roles] = await Promise.all([
         sb
           .from("finance_budgets")
-          .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at")
+          .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", { count: "exact" })
           .order("fiscal_year", { ascending: false })
           .order("category"),
-        sb.from("finance_departments").select("id,name,active").order("name"),
-        sb.from("finance_requests").select("department_id,needed_by,category,amount,status").eq("status", "approved"),
+        sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
+        sb.rpc("finance_budget_commitments").select("budget_id,committed", { count: "exact" }),
         sb
           .from("finance_role_assignments")
-          .select("finance_role")
+          .select("finance_role", { count: "exact" })
           .eq("profile_id", auth.data.user.id)
           .is("revoked_at", null),
       ]);
-      for (const result of [budgets, departments, requests, roles]) if (result.error) throw result.error;
+      const budgetRows = completeBudgetRows<Budget>(budgets);
+      const departmentRows = completeBudgetRows<Department>(departments);
+      const commitmentRows = completeBudgetRows<BudgetCommitment>(commitments);
+      const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
       return {
-        budgets: (budgets.data ?? []) as Budget[],
-        departments: (departments.data ?? []) as Department[],
-        requests: (requests.data ?? []) as Request[],
-        roles: roles.data ?? [],
-        canActivate: (roles.data ?? []).some((r) => r.finance_role === "finance_head"),
+        budgets: budgetRows,
+        departments: departmentRows,
+        commitments: budgetCommitmentMap(commitmentRows),
+        roles: roleRows,
+        canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
         userId: auth.data.user.id,
       };
     },
@@ -103,22 +106,16 @@ export function BudgetsPanel() {
   const canSeeCommitments =
     manager || data?.canActivate || data?.roles?.some((role) => role.finance_role === "department_head");
   const departmentName = (id: string) => data?.departments.find((d) => d.id === id)?.name ?? "Department";
-  const committed = (budget: Budget) =>
-    data?.requests
-      .filter(
-        (r) =>
-          r.department_id === budget.department_id &&
-          Number(r.needed_by.slice(0, 4)) === budget.fiscal_year &&
-          r.category.toLowerCase() === budget.category.toLowerCase(),
-      )
-      .reduce((sum, r) => sum + Number(r.amount), 0) ?? 0;
+  const canShowCommitment = (budget: Budget) =>
+    budget.status === "active" && Boolean(canSeeCommitments) && Boolean(data && Object.hasOwn(data.commitments, budget.id));
+  const committed = (budget: Budget) => data?.commitments[budget.id] ?? 0;
   const downloadBudget = async (budget: Budget) => {
     try {
       const { buildFinanceBudgetPdf } = await import("./approval-documents");
       buildFinanceBudgetPdf({
         ...budget,
         department: departmentName(budget.department_id),
-        committed: budget.status === "active" && canSeeCommitments ? committed(budget) : null,
+        committed: canShowCommitment(budget) ? committed(budget) : null,
       }).save(`Palmstead-budget-${budget.fiscal_year}-${budget.id.slice(0, 8)}.pdf`);
     } catch {
       setMessage("Could not prepare the budget PDF. Please try again.");
@@ -146,7 +143,7 @@ export function BudgetsPanel() {
               {message}
             </p>
           )}
-          {manager && (
+          {manager && !query.isError && (
             <form
               className="grid gap-3 rounded-lg border p-4 md:grid-cols-2 xl:grid-cols-5"
               onSubmit={(event) => {
@@ -254,10 +251,10 @@ export function BudgetsPanel() {
                       </td>
                       <td className="p-3 text-right tabular-nums">{money(Number(b.amount))}</td>
                       <td className="p-3 text-right tabular-nums">
-                        {b.status === "active" && canSeeCommitments ? money(reserved) : "—"}
+                        {canShowCommitment(b) ? money(reserved) : "—"}
                       </td>
                       <td className="p-3 text-right tabular-nums">
-                        {b.status === "active" && canSeeCommitments ? money(Number(b.amount) - reserved) : "—"}
+                        {canShowCommitment(b) ? money(Number(b.amount) - reserved) : "—"}
                       </td>
                       <td className="p-3 capitalize">{b.status}</td>
                       <td className="p-3">
@@ -282,7 +279,7 @@ export function BudgetsPanel() {
                 })}
               </tbody>
             </table>
-            {!data?.budgets.length && (
+            {!query.isLoading && !query.isError && !data?.budgets.length && (
               <p className="p-5 text-sm text-muted-foreground">
                 No budgets yet. Management can create a draft after setting up departments; a separate Head of Finance
                 activates it.
@@ -294,3 +291,4 @@ export function BudgetsPanel() {
     </div>
   );
 }
+
