@@ -8,19 +8,29 @@ const token = "0123456789abcdef".repeat(3);
 function setup(edge) {
   const script = readFileSync(new URL(`../supabase/functions/${edge}/index.ts`, import.meta.url), "utf8")
     .replace(/^import .*;$/gm, "");
-  const state = { deliverable: true, lookups: 0, pdfs: 0, messages: 0 };
+  const state = {
+    deliverable: true, path: "fixture/issued.pdf", lookupError: null,
+    beforeStorageResponse: async () => {}, lookups: 0, pdfs: 0, messages: 0,
+  };
   let handler;
   const env = { SUPABASE_URL: "https://synthetic.example", SUPABASE_SERVICE_ROLE_KEY: "fixture", ARKESEL_API_KEY: "fixture" };
   const createClient = () => ({
     async rpc(name, { p_token }) {
       assert.equal(name, "resolve_deliverable_contract_link");
       state.lookups++;
-      return { data: state.deliverable && p_token === token ? "fixture/issued.pdf" : null, error: null };
+      return { data: state.deliverable && p_token === token ? state.path : null, error: state.lookupError };
     },
     storage: {
       from(bucket) {
         assert.equal(bucket, "contract-pdfs");
-        return { async download() { state.pdfs++; return { data: new Blob(["synthetic PDF"]), error: null }; } };
+        return {
+          async download(path) {
+            assert.equal(path, "fixture/issued.pdf");
+            state.pdfs++;
+            await state.beforeStorageResponse();
+            return { data: new Blob(["synthetic PDF"]), error: null };
+          },
+        };
       },
     },
     from() { return { async insert() {} }; },
@@ -53,6 +63,37 @@ test("opening a previously resolved download URL revalidates the allocation befo
   assert.equal((await handle(new Request(url))).status, 404);
   assert.deepEqual(await (await resolve()).json(), { error: "not_found" });
   assert.equal(state.pdfs, 1);
+});
+
+test("revocation while Storage is reading the PDF prevents the response from delivering it", async () => {
+  const { state, handle } = setup("get-contract");
+  const { promise: storageStarted, resolve: startStorage } = Promise.withResolvers();
+  const { promise: finishStorage, resolve: releaseStorage } = Promise.withResolvers();
+  state.beforeStorageResponse = async () => {
+    startStorage();
+    await finishStorage;
+  };
+
+  const response = handle(new Request(`https://synthetic.example/functions/v1/get-contract?token=${token}&download=1`));
+  await storageStarted;
+  state.deliverable = false;
+  releaseStorage();
+
+  const result = await response;
+  assert.equal(result.status, 404);
+  assert.deepEqual(await result.json(), { error: "not_found" });
+  assert.equal(state.lookups, 2);
+});
+
+test("a changed file or a failed second lookup must not release the previously read PDF", async () => {
+  for (const [status, patch] of [[404, { path: "fixture/changed.pdf" }], [503, { lookupError: new Error("offline") }]]) {
+    const { state, handle } = setup("get-contract");
+    state.beforeStorageResponse = async () => Object.assign(state, patch);
+    const result = await handle(new Request(`https://synthetic.example/functions/v1/get-contract?token=${token}&download=1`));
+    assert.equal(result.status, status);
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(result.headers.get("Content-Disposition"), null);
+  }
 });
 
 test("the SMS delivery handler never calls the provider with a closed contract link", async () => {
