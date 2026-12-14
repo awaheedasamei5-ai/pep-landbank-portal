@@ -5,11 +5,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
+import { completeRequestPage, REQUEST_PAGE_SIZE } from "./finance-request-page";
 import { RequestSettlementPanel } from "./request-settlement-panel";
 
 type Request = {
@@ -46,6 +47,7 @@ const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) &&
 export function RequestsPanel() {
   const qc = useQueryClient();
   const profileKey = useSessionStore((state) => state.profile?.key);
+  const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [category, setCategory] = useState("");
   const [purpose, setPurpose] = useState("");
@@ -56,7 +58,7 @@ export function RequestsPanel() {
   const [decisionNote, setDecisionNote] = useState("");
   const [message, setMessage] = useState("");
   const query = useQuery({
-    queryKey: ["finance-requests", profileKey],
+    queryKey: ["finance-requests", profileKey, page],
     enabled: Boolean(profileKey),
     queryFn: async () => {
       const sb = requireSupabase();
@@ -67,9 +69,11 @@ export function RequestsPanel() {
           .from("finance_requests")
           .select(
             "id,requester_id,department_id,route,category,purpose,amount,needed_by,status,revision,workflow_version,created_at,approved_budget_revision,approved_at",
+            { count: "exact" },
           )
           .order("created_at", { ascending: false })
-          .limit(200),
+          .order("id", { ascending: false })
+          .range(page * REQUEST_PAGE_SIZE, (page + 1) * REQUEST_PAGE_SIZE - 1),
         sb.from("profiles").select("id,name").eq("active", true).order("name"),
         sb.from("finance_departments").select("id,name").eq("active", true),
         sb
@@ -87,8 +91,11 @@ export function RequestsPanel() {
       ]);
       for (const result of [requests, people, departments, roles, memberships, direct, ownProfile])
         if (result.error) throw result.error;
+      const requestPage = completeRequestPage<Request>(requests, page);
       return {
-        requests: (requests.data ?? []) as Request[],
+        requests: requestPage.rows,
+        requestCount: requestPage.count,
+        requestPages: requestPage.pages,
         people: (people.data ?? []) as Person[],
         departments: (departments.data ?? []) as Department[],
         roles: roles.data ?? [],
@@ -114,7 +121,7 @@ export function RequestsPanel() {
   });
   const mutation = useMutation({
     mutationFn: async (
-      action: { kind: "save" } | { kind: "transition"; id: string; revision: number; action: string },
+      action: { kind: "save"; isNew: boolean } | { kind: "transition"; id: string; revision: number; action: string },
     ) => {
       const sb = requireSupabase();
       const result =
@@ -135,7 +142,7 @@ export function RequestsPanel() {
             });
       if (result.error) throw result.error;
       return action.kind === "save"
-        ? { kind: "save", id: result.data as string }
+        ? { kind: "save", id: result.data as string, isNew: action.isNew }
         : { kind: "transition", id: action.id };
     },
     onSuccess: async (result) => {
@@ -151,6 +158,7 @@ export function RequestsPanel() {
           : "Decision recorded in the request history.",
       );
       if (result.kind === "save") {
+        if (result.isNew) setPage(0);
         setEditingId(null);
         setEditingRevision(null);
         setCategory("");
@@ -218,7 +226,7 @@ export function RequestsPanel() {
               className="flex flex-col gap-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                mutation.mutate({ kind: "save" });
+                mutation.mutate({ kind: "save", isNew: !editingId });
               }}
             >
               <div className="flex flex-col gap-1">
@@ -302,7 +310,9 @@ export function RequestsPanel() {
         <Card>
           <CardHeader>
             <CardTitle>Request register</CardTitle>
-            <CardDescription>Only requests you are authorized to see are listed.</CardDescription>
+            <CardDescription>
+              Only requests you are authorized to see are listed. {data ? `${data.requestCount} total` : ""}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex max-h-[35rem] flex-col gap-1 overflow-y-auto">
             {query.isLoading && <p className="text-sm text-muted-foreground">Loading requests…</p>}
@@ -311,7 +321,7 @@ export function RequestsPanel() {
                 {query.error.message}
               </p>
             )}
-            {!data?.requests.length && !query.isLoading && (
+            {data?.requestCount === 0 && !query.isLoading && (
               <p className="text-sm text-muted-foreground">No requests yet. Save a draft to begin.</p>
             )}
             {data?.requests.map((r) => (
@@ -332,6 +342,17 @@ export function RequestsPanel() {
               </button>
             ))}
           </CardContent>
+          {data && data.requestCount > 0 && (
+            <CardFooter className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">Page {page + 1} of {data.requestPages}</span>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="outline" disabled={page === 0 || query.isFetching}
+                  onClick={() => { setSelectedId(null); setPage((current) => current - 1); }}>Previous</Button>
+                <Button type="button" size="sm" variant="outline" disabled={page + 1 >= data.requestPages || query.isFetching}
+                  onClick={() => { setSelectedId(null); setPage((current) => current + 1); }}>Next</Button>
+              </div>
+            </CardFooter>
+          )}
         </Card>
       </div>
       <Card className="min-w-0">
