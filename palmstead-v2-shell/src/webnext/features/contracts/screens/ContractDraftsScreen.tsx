@@ -16,6 +16,9 @@ import { useAllLeads } from "../../payments/hooks/useLogPayment";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useContractDrafts, useCreateContractDraft, useDeleteContractDraft } from "../hooks/useContractDrafts";
 import { usePublishedContractTemplateVersions } from "../hooks/useContractTemplates";
+import { readContractDraftEstate } from "../lib/contractDraftEstate";
+import { ESTATES, ESTATE_KEYS, type EstateKey } from "../../../shared/lib/estates";
+import { friendlyError } from "../../../shared/lib/friendlyError";
 import { contractDraftHref } from "../lib/contractDraftResume";
 import { useDraftReadinessNudge } from "../hooks/useContractAi";
 import { resolveContractFields, resolveSections, findUnresolvedTokens, CONTRACT_FIELD_LABELS, type ContractFieldKey } from "../lib/contractFieldResolver";
@@ -28,7 +31,7 @@ import type { ContractDraft, ContractTemplateVersion, Lead, Config } from "../..
 // re-implementing KYC/pricing/template-pick logic a second time here.
 export function ContractDraftsScreen() {
   const profile = useSessionStore((s) => s.profile);
-  const { data: drafts, isLoading } = useContractDrafts();
+  const { data: drafts, isLoading, isError, refetch } = useContractDrafts();
   const { data: leads } = useAllLeads();
   const { data: config } = useConfig();
   const { data: publishedVersions } = usePublishedContractTemplateVersions();
@@ -64,6 +67,13 @@ export function ContractDraftsScreen() {
             <TableBody>
               {isLoading ? (
                 <TableEmpty colSpan={4} message="Loading…" />
+              ) : isError ? (
+                <TableRow><TableCell colSpan={4}>
+                  <div role="alert" className="flex flex-wrap items-center gap-2">
+                    Could not load contract drafts.
+                    <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Retry</Button>
+                  </div>
+                </TableCell></TableRow>
               ) : mine.length === 0 ? (
                 <TableEmpty colSpan={4} message="No drafts yet — start one from here or from Generate." />
               ) : (
@@ -82,7 +92,7 @@ export function ContractDraftsScreen() {
         </CardContent>
       </Card>
 
-      {others.length > 0 && (
+      {!isError && others.length > 0 && (
         <Card className="mt-6">
           <CardContent className="pt-6">
             <p className="mb-3 text-sm font-medium text-muted-foreground">Other staff&apos;s drafts</p>
@@ -98,7 +108,10 @@ export function ContractDraftsScreen() {
               <TableBody>
                 {others.map((d) => (
                   <TableRow key={d.id}>
-                    <TableCell className="font-medium">{d.clientName}</TableCell>
+                    <TableCell className="font-medium">
+                      {d.clientName}
+                      <DraftEstateLabel draft={d} />
+                    </TableCell>
                     <TableCell>{d.createdByName}</TableCell>
                     <TableCell>
                       <Badge variant={d.status === "ready_to_generate" ? "secondary" : "outline"}>{d.status === "ready_to_generate" ? "Ready" : "In progress"}</Badge>
@@ -115,6 +128,13 @@ export function ContractDraftsScreen() {
       <NewDraftDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
   );
+}
+
+function DraftEstateLabel({ draft }: { draft: ContractDraft }) {
+  const estate = readContractDraftEstate(draft.fieldValues);
+  return <div className="mt-0.5 whitespace-normal text-xs text-muted-foreground">
+    {estate ? ESTATES[estate].name : "Estate not set"}
+  </div>;
 }
 
 function DraftRow({
@@ -153,6 +173,7 @@ function DraftRow({
     <TableRow>
       <TableCell className="font-medium">
         <div>{draft.clientName}</div>
+        <DraftEstateLabel draft={draft} />
         {!draft.templateId ? (
           <div className="mt-0.5 text-xs text-muted-foreground">No template picked yet</div>
         ) : missingLabels.length > 0 ? (
@@ -191,25 +212,41 @@ function NewDraftDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   const create = useCreateContractDraft();
   const [query, setQuery] = useState("");
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const [estate, setEstate] = useState<EstateKey | "">("");
 
   const q = query.trim().toLowerCase();
   const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
 
-  async function create_() {
-    if (!selectedLead) return;
-    const draft = await create.mutateAsync({ leadId: selectedLead.id, clientName: selectedLead.name });
-    onOpenChange(false);
+  function resetDialog() {
     setSelectedLead(null);
     setQuery("");
-    router.push(contractDraftHref(draft.id));
+    setEstate("");
+    create.reset();
+  }
+
+  function createDraft() {
+    if (!selectedLead || create.isPending) return;
+    create.mutate({
+      leadId: selectedLead.id,
+      clientName: selectedLead.name,
+      fieldValues: estate ? { contractSite: estate } : {},
+    }, { onSuccess: (draft) => {
+      onOpenChange(false);
+      resetDialog();
+      router.push(contractDraftHref(draft.id));
+    } });
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(nextOpen) => {
+      if (create.isPending) return;
+      if (!nextOpen) resetDialog();
+      onOpenChange(nextOpen);
+    }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New draft</DialogTitle>
-          <DialogDescription>Pick a client to start a contract you'll finish later.</DialogDescription>
+          <DialogDescription>Pick a client and, if agreed, the estate. This saves a draft without issuing a contract.</DialogDescription>
         </DialogHeader>
         {!selectedLead ? (
           <div className="space-y-2">
@@ -226,15 +263,28 @@ function NewDraftDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
             )}
           </div>
         ) : (
-          <div className="flex items-center justify-between rounded-md border px-3 py-2">
-            <span className="font-medium">{selectedLead.name}</span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedLead(null)}>
-              Change
-            </Button>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between rounded-md border px-3 py-2">
+              <span className="font-medium">{selectedLead.name}</span>
+              <Button type="button" variant="ghost" size="sm" disabled={create.isPending}
+                onClick={() => { setSelectedLead(null); setEstate(""); create.reset(); }}>
+                Change
+              </Button>
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="new-draft-estate" className="block text-sm font-medium">Estate</label>
+              <select id="new-draft-estate" className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                value={estate} disabled={create.isPending}
+                onChange={(event) => setEstate(ESTATE_KEYS.find((key) => key === event.target.value) ?? "")}>
+                <option value="">Not set</option>
+                {ESTATE_KEYS.map((key) => <option key={key} value={key}>{ESTATES[key].name}</option>)}
+              </select>
+            </div>
           </div>
         )}
+        {create.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(create.error, "Could not create the draft. Please try again.")}</p>}
         <DialogFooter>
-          <Button type="button" disabled={!selectedLead || create.isPending} onClick={create_}>
+          <Button type="button" disabled={!selectedLead || create.isPending} onClick={createDraft}>
             {create.isPending ? "Creating…" : "Create draft"}
           </Button>
         </DialogFooter>
