@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
-import { Download, Pencil, Trash2, Vault as VaultIcon } from "lucide-react";
+import { Download, Link2, Pencil, Trash2, Vault as VaultIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,9 @@ import { TableEmpty } from "@/components/table-empty";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/page-header";
 import { useAllContractsForVault, useContractTemplates, useRemoveContractFromActiveVault, useRemoveLegacyContractFromActiveVault } from "../hooks/useContractTemplates";
+import { getDataSource } from "../../../data/source";
+import { APP_ORIGIN } from "../../../shared/lib/appOrigin";
+import { friendlyError } from "../../../shared/lib/friendlyError";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import type { ContractGeneration } from "../../../types/domain";
@@ -31,9 +35,16 @@ export function ContractVaultScreen() {
   const { data: templates } = useContractTemplates();
   const [query, setQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
+  const [shareTarget, setShareTarget] = useState<ContractGeneration | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ContractGeneration | null>(null);
   const [removeReason, setRemoveReason] = useState("");
   const manager = useSessionStore((state) => state.profile?.role === "manager");
+  const shareLink = useMutation({
+    mutationFn: async (generationId: string) => {
+      const token = await getDataSource().contractShareLinks.ensureForGeneration(generationId);
+      return `${APP_ORIGIN}/contract/${token}`;
+    },
+  });
   const removeFromVault = useRemoveContractFromActiveVault();
   const removeLegacy = useRemoveLegacyContractFromActiveVault();
 
@@ -122,6 +133,11 @@ export function ContractVaultScreen() {
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
                           {!g.voidedAt && g.pdfStoragePath && <Button asChild type="button" size="sm" variant="outline"><Link href={g.leadId ? `/dashboard/contract-of-sale/generate?lead=${encodeURIComponent(g.leadId)}&correct=${encodeURIComponent(g.id)}` : `/dashboard/contract-of-sale/generate?copy=${encodeURIComponent(g.id)}`}><Pencil />Correct KYC</Link></Button>}
+                          {!g.voidedAt && g.leadId && g.pdfStoragePath && (
+                            <Button type="button" size="sm" variant="outline" onClick={() => { setShareTarget(g); shareLink.mutate(g.id); }}>
+                              <Link2 />Get download link
+                            </Button>
+                          )}
                           {manager && !g.voidedAt && <Button type="button" size="sm" variant="outline" onClick={() => setRemoveTarget(g)}><Trash2 />Remove</Button>}
                         </div>
                       </TableCell>
@@ -133,6 +149,23 @@ export function ContractVaultScreen() {
           </Table>
         </CardContent>
       </Card>
+
+      <Dialog open={!!shareTarget} onOpenChange={(open) => { if (!open) { setShareTarget(null); shareLink.reset(); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Contract download link</DialogTitle>
+            <DialogDescription>Share the issued PDF for {shareTarget?.clientName}.</DialogDescription>
+          </DialogHeader>
+          {shareLink.isPending && <p role="status" className="text-sm text-muted-foreground">Getting link…</p>}
+          {shareLink.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(shareLink.error, "Could not get the contract download link.")}</p>}
+          {shareLink.data && <Input aria-label="Contract download link" value={shareLink.data} readOnly onFocus={(event) => event.currentTarget.select()} />}
+          {shareLink.isError && shareTarget && (
+            <DialogFooter>
+              <Button type="button" onClick={() => shareLink.mutate(shareTarget.id)}>Try again</Button>
+            </DialogFooter>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!removeTarget} onOpenChange={(open) => { if (!open) closeRemove(); }}>
         <DialogContent>

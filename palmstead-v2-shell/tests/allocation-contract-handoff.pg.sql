@@ -10,7 +10,7 @@ declare
   fulfilled_history bigint;
   manual_request bigint;
   client_request bigint;
-  generation_id bigint;
+  generation_id uuid;
 begin
   select id into strict stale_request from public.contract_requests
   where lead_id = client_id and source = 'allocation' and note like 'Auto-requested: plot(s) P7 allocated to %'

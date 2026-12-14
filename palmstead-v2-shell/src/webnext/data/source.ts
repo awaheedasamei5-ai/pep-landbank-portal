@@ -857,6 +857,7 @@ export interface DataSource {
       agentKey: string,
       createdBy: string,
       createdByName: string,
+      issuedGenerationId: string,
     ): Promise<Contract>;
   };
   // Real table `contract_drafts` (docs/plans/16-contract-of-sale-build-plan.md
@@ -962,15 +963,8 @@ export interface DataSource {
       decidedByName: string,
     ): Promise<ContractApproval>;
   };
-  // docs/plans/29-company-leads-full-system-blueprint.md Phase F -- real
-  // table `contract_share_links` (new, mirrors `receipt_share_links`
-  // exactly: closed-to-anon RLS, resolved only via the get-contract edge
-  // function's service role). Exactly one of contractGenerationId/
-  // contractId is set -- the template-studio generate path writes a
-  // contract_generations row, the v1-parity path writes a contracts row,
-  // and a share link can point at either one's stored PDF.
   contractShareLinks: {
-    create(input: { contractGenerationId: string | null; contractId: string | null; leadId: string; storagePath: string; createdBy: string }): Promise<string>;
+    ensureForGeneration(generationId: string): Promise<string>;
   };
   // docs/plans/42-urgent-bug-fixes-oct31.md -- same real pattern as
   // contractShareLinks/contractGenerations.uploadPdf, purpose-built for
@@ -3285,7 +3279,7 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return mapContractRow(data);
       },
-      async create(leadId, clientName, agentKey, createdBy, createdByName) {
+      async create(leadId, clientName, agentKey, createdBy, createdByName, issuedGenerationId) {
         const { data, error } = await requireClient()
           .from("contracts")
           .insert({
@@ -3294,6 +3288,7 @@ function createLiveDataSource(): DataSource {
             agent_key: agentKey,
             created_by: createdBy,
             created_by_name: createdByName,
+            issued_generation_id: issuedGenerationId,
           })
           .select()
           .single();
@@ -3611,20 +3606,13 @@ function createLiveDataSource(): DataSource {
       },
     },
     contractShareLinks: {
-      async create(input) {
-        const { data, error } = await requireClient()
-          .from('contract_share_links')
-          .insert({
-            contract_generation_id: input.contractGenerationId,
-            contract_id: input.contractId,
-            lead_id: input.leadId,
-            storage_path: input.storagePath,
-            created_by: input.createdBy,
-          })
-          .select('token')
-          .single();
+      async ensureForGeneration(generationId) {
+        const { data, error } = await requireClient().rpc("ensure_issued_contract_share_link", {
+          p_generation_id: generationId,
+        });
         if (error) throw error;
-        return data.token as string;
+        if (typeof data !== "string" || !data) throw new Error("The contract download link is unavailable.");
+        return data;
       },
     },
     quotationPdfs: {

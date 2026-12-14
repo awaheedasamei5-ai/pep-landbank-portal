@@ -100,7 +100,7 @@ export function useGenerateContract() {
           ? `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`
           : `${lead.id}/${template.templateVersionId}-${Date.now()}.pdf`;
         const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
-        await ds.contractGenerations.create({
+        const generation = await ds.contractGenerations.create({
           contractRequestId: contractRequestId ?? null,
           leadId: isWalkIn ? null : lead.id,
           clientName: lead.name,
@@ -113,7 +113,7 @@ export function useGenerateContract() {
           generatedBy: profile.key,
           generatedByName: profile.name,
         });
-        const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
+        const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
         doc.save(templateDocFilename);
         logDownload(templateDocFilename, 'pdf', doc.output('datauristring'));
         return contract;
@@ -146,7 +146,7 @@ export function useGenerateContract() {
       }
       const ds = getDataSource(demoMode);
       const uploadedPath = await ds.contractGenerations.uploadPdf(`${lead.id}/standard-${crypto.randomUUID()}.pdf`, doc.output('blob') as Blob);
-      await ds.contractGenerations.create({
+      const generation = await ds.contractGenerations.create({
         contractRequestId: contractRequestId ?? null,
         leadId: lead.id,
         clientName: lead.name,
@@ -159,7 +159,7 @@ export function useGenerateContract() {
         generatedBy: profile.key,
         generatedByName: profile.name,
       });
-      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
+      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
       doc.save(legacyDocFilename);
       logDownload(legacyDocFilename, 'pdf', doc.output('datauristring'));
       return contract;

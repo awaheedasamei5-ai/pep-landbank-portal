@@ -10,7 +10,7 @@ create function auth.uid() returns uuid language sql stable
 as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 create table public.profiles (id uuid primary key, agent_key text, name text, role text, active boolean);
 create table public.app_config (allocation_threshold_pct numeric);
-create table public.leads (id uuid primary key, no_plots numeric, deleted_at timestamptz,
+create table public.leads (id uuid primary key, no_plots numeric, deleted_at timestamptz, agent_key text,
   amt_paid numeric not null default 600, grand_total numeric not null default 1000);
 create table storage.buckets (id text primary key, public boolean not null);
 create table storage.objects (bucket_id text references storage.buckets(id), name text, metadata jsonb, primary key (bucket_id, name));
@@ -31,10 +31,10 @@ create table public.plots (
 create table public.contract_requests (
   id bigint generated always as identity primary key, lead_id uuid references public.leads(id),
   client_name text, requested_by text, requested_by_name text, note text, source text, status text default 'pending',
-  created_at timestamptz not null default now(), contract_generation_id bigint
+  created_at timestamptz not null default now(), contract_generation_id uuid
 );
 create table public.contract_generations (
-  id bigint generated always as identity primary key,
+  id uuid default gen_random_uuid() primary key,
   contract_request_id bigint references public.contract_requests(id),
   lead_id uuid references public.leads(id),
   pdf_storage_path text, generated_at timestamptz default now(), voided_at timestamptz
@@ -43,9 +43,10 @@ create table public.contracts (
   id bigint generated always as identity primary key, lead_id uuid references public.leads(id), voided_at timestamptz
 );
 create table public.contract_share_links (
-  id bigint generated always as identity primary key, contract_generation_id bigint references public.contract_generations(id),
+  id bigint generated always as identity primary key, contract_generation_id uuid references public.contract_generations(id),
   contract_id bigint references public.contracts(id),
-  lead_id uuid not null references public.leads(id), storage_path text not null, token text not null unique
+  lead_id uuid not null references public.leads(id), storage_path text not null,
+  token text not null unique default gen_random_uuid()::text, created_by text, created_at timestamptz default now()
 );
 create table public.audit_events (
   id bigint generated always as identity primary key, category text, event_type text, severity text,

@@ -7,6 +7,7 @@ import { findActiveContractForLead, listContractVaultRecords } from '../lib/cont
 import { resolvePipelineContractRequest } from '../lib/contractRequestIssuance';
 import { resolveContractFields } from '../lib/contractFieldResolver';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
+import { friendlyErrorObj } from '../../../shared/lib/friendlyError';
 import type { Lead } from '../../../types/domain';
 
 // docs/plans/29-company-leads-full-system-blueprint.md Section 7.6/Phase F
@@ -64,18 +65,16 @@ export function useSendContractToClient() {
         generatedBy: profile.key,
         generatedByName: profile.name,
       });
+      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
       if (contractRequestId) {
         await ds.contractRequests.markGenerated(contractRequestId, generation.id);
       }
-
-      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name);
-      const token = await ds.contractShareLinks.create({
-        contractGenerationId: generation.id,
-        contractId: null,
-        leadId: lead.id,
-        storagePath: uploadedPath,
-        createdBy: profile.key,
-      });
+      let token: string;
+      try {
+        token = await ds.contractShareLinks.ensureForGeneration(generation.id);
+      } catch (cause) {
+        throw Object.assign(friendlyErrorObj('The contract was saved. Open the Contract Vault and choose Get download link to try again.'), { cause });
+      }
       const link = `${APP_ORIGIN}/contract/${token}`;
 
       const smsOk = await ds.sms.send(
