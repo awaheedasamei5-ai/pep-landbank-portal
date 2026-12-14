@@ -10,27 +10,26 @@
 .metrics > div > :is(a,div) > :first-child > p:nth-child(2)[data-long-value] { font-size:clamp(1.05rem,2vw,1.62rem); }
 @container (min-width: 54rem) {
   .deck, .secondary { grid-template-columns:repeat(12,minmax(0,1fr)); gap:18px; }
-  .welcomeSlot { grid-column:span 5; }
-  .deck > .metrics { grid-column:span 7; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:1fr; gap:18px; }
-  .deck > .metrics > div { grid-column:auto; }
-  .deck > .metrics > div:nth-child(1), .deck > .metrics > div:nth-child(3) { grid-column:1; }
-  .deck > .metrics > div:nth-child(2), .deck > .metrics > div:nth-child(4) { grid-column:2; }
+  .deck:has(.newsSlot [data-vision-news]) > .metrics { grid-column:span 7; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:1fr; gap:18px; }
+  .deck:has(.newsSlot [data-vision-news]) > .metrics > div { grid-column:auto; }
+  .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(1), .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(3) { grid-column:1; }
+  .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(2), .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(4) { grid-column:2; }
   @supports (grid-template-columns:subgrid) {
-    .deck > .metrics { grid-template-columns:subgrid; }
-    .deck > .metrics > div:nth-child(odd) { grid-column:1/4; }
-    .deck > .metrics > div:nth-child(even) { grid-column:4/8; }
+    .deck:has(.newsSlot [data-vision-news]) > .metrics { grid-template-columns:subgrid; }
+    .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(odd) { grid-column:1/4; }
+    .deck:has(.newsSlot [data-vision-news]) > .metrics > div:nth-child(even) { grid-column:4/8; }
   }
   .welcomeSlot > *, .newsSlot > * { min-block-size:22.5rem; }
-  .newsSlot { grid-column:span 5; }
+  .deck > .newsSlot, .secondary > .welcomeSlot { grid-column:span 5; }
+  .deck:not(:has(.newsSlot [data-vision-news])) > .metrics { grid-column:1/-1; }
   .newsSlot :global([data-vision-news]) { block-size:100%; }
   .satisfactionSlot { grid-column:span 3; }
   .pipelineSlot { grid-column:span 4; }
-  .secondary:not(:has(.newsSlot [data-vision-news])) .satisfactionSlot, .secondary:not(:has(.newsSlot [data-vision-news])) .pipelineSlot { grid-column:span 6; }
 }
 @container (min-width:38rem) and (max-width:53.999rem) {
   .secondary { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .newsSlot { grid-column:1/-1; }
+  .secondary > .welcomeSlot { grid-column:1/-1; }
 }
 @container (max-width:37.999rem) {
-  .deck .welcomeSlot > article { min-block-size:clamp(11rem,48vw,17rem); padding:clamp(.85rem,4.5vw,1.35rem); }
+  .secondary .welcomeSlot > article { min-block-size:clamp(11rem,48vw,17rem); padding:clamp(.85rem,4.5vw,1.35rem); }
 }

@@ -40,13 +40,13 @@ export function VisionHomeLayout({motionPaused,headerSearch,headerUtilities,side
     </header>
     <div className={top.container}>
       <div className={top.deck}>
-        <div className={top.welcomeSlot}>{welcome}</div>
+        <div className={top.newsSlot}>{news}</div>
         <section className={`${styles.metrics} ${top.metrics}`} aria-label="Pipeline and payment summary">
           {metrics.map((metric,index)=><div key={index} className={styles.metric}>{metric}</div>)}
         </section>
       </div>
-      <section className={top.secondary} aria-label="Company News, customer satisfaction and pipeline">
-        <div className={top.newsSlot}>{news}</div>
+      <section className={top.secondary} aria-label="Welcome, customer satisfaction and pipeline">
+        <div className={top.welcomeSlot}>{welcome}</div>
         <div className={top.satisfactionSlot}>{satisfaction}</div>
         <div className={top.pipelineSlot}>{pipeline}</div>
       </section>
