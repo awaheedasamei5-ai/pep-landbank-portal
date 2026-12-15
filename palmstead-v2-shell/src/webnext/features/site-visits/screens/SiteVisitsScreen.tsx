@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useGhanaBusinessDay } from '../../../shared/hooks/useGhanaBusinessDay';
 import { usePipelineRegister } from '../../../shared/hooks/useScopedActivity';
 import { pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
 import { useQuery } from '@tanstack/react-query';
@@ -89,7 +90,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const canBookCompany = demoMode || isManager || companyBookingAccess.data?.view === true;
   const canCreateCompanyLead = demoMode || isManager || companyBookingAccess.data?.create === true;
   const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>(fromHomeUpcoming ? 'upcoming' : 'all');
-  const today = new Date().toISOString().slice(0,10);
+  const today = useGhanaBusinessDay();
   const homeUpcoming = fromHomeUpcoming && queueFilter === 'upcoming';
   const homeWindow = homeUpcoming ? {
     ...homeUpcomingVisitsWindow(today), staffKey: isManager ? null : (profile?.key ?? ""),
@@ -190,19 +191,22 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
       (!siteFilter || v.site === siteFilter);
   });
 
-  if (homeUpcoming) filtered.sort((a, b) => a.visitDate.localeCompare(b.visitDate)
-    || (a.visitTime ?? "99:99").localeCompare(b.visitTime ?? "99:99") || a.id.localeCompare(b.id));
+  const visitOrder = (a: (typeof countable)[number], b: (typeof countable)[number]) =>
+    a.visitDate.localeCompare(b.visitDate)
+    || (a.visitTime ?? '99:99').localeCompare(b.visitTime ?? '99:99')
+    || a.id.localeCompare(b.id);
+  if (homeUpcoming) filtered.sort(visitOrder);
 
-  const thisMonthKey = new Date().toISOString().slice(0, 7);
+  const thisMonthKey = today.slice(0, 7);
   const kpis = useMemo(() => {
     const list = countable;
     return {
       total: list.length,
       thisMonth: list.filter((v) => v.visitDate.slice(0, 7) === thisMonthKey).length,
       attended: list.filter((v) => !v.deletedAt && v.attended === true).length,
-      unconfirmed: list.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < new Date().toISOString().slice(0, 10)).length,
+      unconfirmed: list.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < today).length,
     };
-  }, [countable, thisMonthKey]);
+  }, [countable, thisMonthKey, today]);
   const mySpend = useMemo(() => {
     const owned = (visits ?? []).filter((visit) => belongsToPersonalVisitPool(visit, profile?.key) && !visit.deletedAt && visit.attended === true);
     const byId = new Map(owned.map((visit) => [visit.id, visit]));
@@ -218,26 +222,15 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const viewKey = JSON.stringify([staffFilter,q,outcomeFilter,linkFilter,poolFilter,siteFilter,queueFilter,period.range]);
   const visibleLimit = registerWindow.key === viewKey ? registerWindow.limit : 24;
   const costsReady = all.isSuccess && myVisitCosts.isSuccess;
-  return (
-    <div className={styles.wrap}>
-      <div className={styles.head}>
-        <div>
-          <h1 className={styles.title}>Site visit records</h1>
-          <p className={styles.sub}>
-            {readiness === 'visit-error' ? 'Visit records unavailable' : readiness === 'pipeline-error' ? 'Linked visit records unavailable' : !registerReady ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
-          </p>
-        </div>
-        <div className={styles.bookingActions}>
-          {canBookCompany && <SiteVisitRouteLink className={styles.companyBookingBtn} href="/dashboard/site-visits/new?pool=company">
-            <Building2 size={16} aria-hidden="true" /> Book for a Company Lead
-          </SiteVisitRouteLink>}
-          <SiteVisitRouteLink className={styles.addBtn} href="/dashboard/site-visits/new">
-            <Plus size={16} aria-hidden="true" /> Log visit
-          </SiteVisitRouteLink>
-        </div>
-      </div>
-
-      <nav className={styles.quickActions} aria-label="Site visit analysis">
+  // Reuse the register already authorized for this viewer; never fetch another person's bookings for the shortcut.
+  const nextVisit = !fromPipeline && !showingCancelled && all.isSuccess && !all.isPaused
+    ? countable.reduce<(typeof countable)[number] | undefined>((first, visit) => {
+        const canOpen = isManager || demoMode || visit.agentKey === profile?.key;
+        return canOpen && isUpcomingRegisterVisit(visit, today, homeWindow)
+          && (!first || visitOrder(visit, first) < 0) ? visit : first;
+      }, undefined)
+    : undefined;
+  const tools = <nav className={styles.quickActions} aria-label="Site visit analysis">
         {hasSveAccess && (
           <SiteVisitRouteLink className={styles.quickAction} href="/dashboard/site-visits/experience">
             <span className={styles.quickActionIcon}><MessageSquareText size={20} aria-hidden="true" /></span>
@@ -255,9 +248,8 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
           <span className={styles.quickActionCopy}><strong>Manager duties, reports & leave</strong><small>Confirmed duties, backup cover, visit reports and earned leave</small></span>
           <ArrowUpRight size={18} className={styles.quickActionArrow} aria-hidden="true" />
         </SiteVisitRouteLink>
-      </nav>
-
-      {!isManager && !demoMode && !homeUpcoming && <section className={styles.mySpend} aria-label="My site visit spending">
+      </nav>;
+  const spending = !isManager && !demoMode && !homeUpcoming && <section className={styles.mySpend} aria-label="My site visit spending">
         <div><p className={styles.mySpendEyebrow}>My pipeline</p><h2>Approved spending on my pipeline visits</h2><p>Company Lead visits stay in the register for follow-up but are not charged to staff. Unlinked and unverified visits are also excluded here.</p></div>
         <div className={styles.mySpendNumbers}>
           <div><span>This month</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.thisMonth.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
@@ -266,9 +258,8 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         </div>
         {myVisitCosts.error && <p role="alert">Could not load approved visit costs. <button type="button" className={styles.clearBtn} onClick={() => void myVisitCosts.refetch()}>Retry costs</button></p>}
         <SiteVisitRouteLink className={styles.mySpendLink} href="/dashboard/site-visits/reports">Explore my visit report <ArrowUpRight size={16} aria-hidden="true" /></SiteVisitRouteLink>
-      </section>}
-
-      {isManager && !homeUpcoming && all.isSuccess && (
+      </section>;
+  const visitTotals = isManager && !homeUpcoming && all.isSuccess && (
         <>
           <div className={styles.kpiWrap}>
             <PipePillStrip>
@@ -279,7 +270,37 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
             </PipePillStrip>
           </div>
         </>
-      )}
+      );
+  return (
+    <div className={styles.wrap}>
+      <div className={styles.head}>
+        <div>
+          <h1 className={styles.title}>Site visit records</h1>
+          <p className={styles.sub}>
+            {readiness === 'visit-error' ? 'Visit records unavailable' : readiness === 'pipeline-error' ? 'Linked visit records unavailable' : !registerReady ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
+          </p>
+        </div>
+        <div className={styles.bookingActions}>
+          <SiteVisitRouteLink className={styles.addBtn} href="/dashboard/site-visits/new">
+            <Plus size={16} aria-hidden="true" /> Log visit
+          </SiteVisitRouteLink>
+          {canBookCompany && <SiteVisitRouteLink className={styles.companyBookingBtn} href="/dashboard/site-visits/new?pool=company">
+            <Building2 size={16} aria-hidden="true" /> Book for a Company Lead
+          </SiteVisitRouteLink>}
+        </div>
+      </div>
+
+      <div className={styles.desktopTools}>{tools}{spending}</div>
+      {nextVisit && <section className={styles.nextMobile} aria-label="Next visit">
+        <div><span className={styles.nextEyebrow}>Next visit</span><strong>{nextVisit.name}</strong><small>{formatVisitDate(nextVisit.visitDate)}{nextVisit.visitTime ? ` · ${nextVisit.visitTime}` : ''}{nextVisit.site ? ` · ${nextVisit.site}` : ''}</small></div>
+        <SiteVisitRouteLink className={styles.nextOpen} href={`/dashboard/site-visits/${encodeURIComponent(nextVisit.id)}`}>Open visit <ArrowUpRight size={15} aria-hidden="true" /></SiteVisitRouteLink>
+      </section>}
+      <details className={styles.mobileTools}>
+        <summary>Reports, duties &amp; visit tools</summary>
+        {tools}{spending}{visitTotals}
+      </details>
+
+      <div className={styles.desktopTools}>{visitTotals}</div>
 
       <section className={styles.queueSection} aria-label="Visit work queues">
         <div className={styles.queueHeading}>Work queues <span>{homeUpcoming ? "Upcoming: next 7 days" : "Across all dates"}</span></div>
@@ -489,7 +510,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         onClick={() => setRegisterWindow({key:viewKey,limit:visibleLimit+24})}>Show more visits ({Math.min(visibleLimit,filtered.length)} of {filtered.length})</button>}
       {registerReady && filtered.length === 0 && (
         <p className={styles.emptyMsg}>
-          {byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
+          {homeUpcoming && byStaff.length === 0 ? 'No upcoming visits in the next 7 days.' : byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
         </p>
       )}
     </div>
