@@ -204,13 +204,13 @@ export function useDashboardRealtime() {
       void queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
       void queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
       void queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+      void queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
     };
     const invalidateSiteVisits = () => {
       invalidateVisitSchedule();
       queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
       queryClient.invalidateQueries({ queryKey: ['mySiteVisitCosts'] });
       queryClient.invalidateQueries({ queryKey: ['sveApprovedVisitAllocations'] });
-      queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
       // Phase 8 (C2.10) -- Smart Insights' new site-visit-unlogged digest.
       queryClient.invalidateQueries({ queryKey: ['smartInsightsSiteVisits'] });
     };

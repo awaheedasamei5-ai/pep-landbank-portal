@@ -14,7 +14,7 @@ import { homeUpcomingVisitCountKey, homeUpcomingVisitRowsKey, readHomeUpcomingVi
 import { homeUpcomingVisitsHref, homeUpcomingVisitsWindow } from "@/webnext/features/site-visits/lib/upcomingVisitWindow";
 import { useSessionStore } from "@/webnext/auth/useSessionStore";
 import { getDataSource } from "@/webnext/data/source";
-import { homeGhanaDay } from "./reference-period";
+import { useGhanaBusinessDay } from "@/webnext/shared/hooks/useGhanaBusinessDay";
 import { HomeMissionsOperations } from "./home-missions-operations";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -24,7 +24,7 @@ export function WorkspaceHome({missionsInHeader=false,placement="all"}:{missions
   const isManager=profile?.role==="manager" && profile.active===true;
   const access=useNavigationAccess(profile?.key,isManager);
   const canViewSchedule=isManager||access.data?.["operations.todos.view"]===true||access.data?.["operations.meetings.view"]===true;
-  const start=homeGhanaDay();
+  const start=useGhanaBusinessDay();
   const {until}=homeUpcomingVisitsWindow(start);
   const demo=useSessionStore(s=>s.demoMode);
   const showMissions=!demo && profile?.active===true && !isManager && access.isSuccess && !access.isPaused && access.data?.["operations.todos.view"]===true;

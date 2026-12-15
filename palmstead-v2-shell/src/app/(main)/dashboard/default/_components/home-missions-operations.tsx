@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
-import { useEffect, useState } from "react";
+import { useGhanaBusinessDay } from "@/webnext/shared/hooks/useGhanaBusinessDay";
 import { homeOpenTaskCountKey, readHomeOpenTaskCount } from "./home-task-count";
 import { homeGhanaDay } from "./reference-period";
 import { useQuery } from "@tanstack/react-query";
@@ -25,31 +25,7 @@ export function useHomeMissionsViewer(){
 }
 
 const MAX_DAY_TASKS=200;
-export function useMissionsDay(){
-  const [day,setDay]=useState(homeGhanaDay);
-  useEffect(()=>{
-    let timer:number|undefined;
-    const refresh=()=>{
-      window.clearTimeout(timer);
-      const now=new Date();
-      const current=homeGhanaDay(now);
-      setDay(current);
-      if(document.visibilityState!=="visible")return;
-      // Africa/Accra is UTC; update on the date boundary and recheck on return.
-      const next=Date.parse(current+"T00:00:00Z")+86_400_000;
-      timer=window.setTimeout(refresh,Math.max(250,next-now.getTime()));
-    };
-    refresh();
-    document.addEventListener("visibilitychange",refresh);
-    window.addEventListener("focus",refresh);
-    return ()=>{
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange",refresh);
-      window.removeEventListener("focus",refresh);
-    };
-  },[]);
-  return day;
-}
+export const useMissionsDay = useGhanaBusinessDay;
 
 export function HomeMissionsOperations({staffKey,questHabit=false,satisfaction}:{staffKey:string;questHabit?:boolean;satisfaction?:React.ReactNode}){
   const day=useMissionsDay();
