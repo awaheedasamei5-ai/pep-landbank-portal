@@ -37,6 +37,7 @@ type BudgetDocument = {
   reason: string;
   activated_at: string | null;
   committed: number | null;
+  verifiedExpense: number | null;
 };
 
 const money = (amount: number) => `GHS ${amount.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -156,6 +157,7 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
     ["Status", pretty(record.status).toUpperCase()],
     ["Planned amount", money(record.amount)],
     ["Committed", record.committed === null ? "Not available to this role" : money(record.committed)],
+    ["Receipt-backed expense", record.verifiedExpense === null ? "Not available to this role" : money(record.verifiedExpense)],
     ["Uncommitted", record.committed === null ? "Not available to this role" : money(record.amount - record.committed)],
     ["Activated", stamp(record.activated_at)],
     ["Revision reason", record.reason],
@@ -163,7 +165,8 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(85, 95, 104);
-  doc.text("Commitments are approved requests. Actual expenditure and cash settlement are separate records.", 17, 241, { maxWidth: 175 });
+  doc.text("Receipt-backed expense is reviewed staff spending dated in this fiscal year. It may settle a commitment and is not subtracted again from Uncommitted. Vendor, transport and payroll spending are excluded.", 17, 239, { maxWidth: 175 });
   footer(doc);
   return doc;
 }
+

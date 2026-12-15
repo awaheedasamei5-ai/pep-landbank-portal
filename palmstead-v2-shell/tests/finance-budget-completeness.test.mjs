@@ -1,5 +1,6 @@
 import {
   budgetCommitmentMap,
+  budgetVerifiedExpenseMap,
   completeBudgetRows,
 } from "../src/app/(main)/dashboard/finance/_components/finance-budget-completeness.ts";
 import assert from "node:assert/strict";
@@ -30,5 +31,21 @@ test("budget commitments reject malformed and duplicate aggregate rows", () => {
       ]),
     /could not be verified/,
   );
+  assert.throws(() => budgetCommitmentMap([{ budget_id: "a", committed: "" }]), /could not be verified/);
+  assert.throws(() => budgetCommitmentMap([{ budget_id: "a", committed: "99999999999999999.00" }]), /could not be verified/);
+});
+
+test("receipt-backed expense totals are complete and reject duplicates", () => {
+  const rows = completeBudgetRows({
+    data: [{ budget_id: "a", verified_expense: "75.25" }],
+    count: 1,
+    error: null,
+  });
+  assert.equal(budgetVerifiedExpenseMap(rows).a, 75.25);
+  assert.throws(() => budgetVerifiedExpenseMap([{ budget_id: "a", verified_expense: "unknown" }]), /could not be verified/);
+  assert.throws(() => budgetVerifiedExpenseMap([
+    { budget_id: "a", verified_expense: 1 },
+    { budget_id: "a", verified_expense: 2 },
+  ]), /could not be verified/);
 });
 
