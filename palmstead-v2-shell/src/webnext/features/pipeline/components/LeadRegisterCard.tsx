@@ -52,12 +52,12 @@ export function LeadRegisterCard({ lead, onOpen, selection, actions, children, v
         <StageBadge stage={lead.stage} />
         {lead.leadSource && <span className={styles.sourceTag}>{lead.leadSource}</span>}
       </div>
-      {isPipeline && <p className="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-muted-foreground"><span>{lead.contact || 'No contact'}</span><span>{lead.plotType || 'Plot not specified'}</span></p>}
-      <dl className={styles.amounts}>
+      {isPipeline && <p className={styles.pipelineContact}><span>{lead.contact || 'No contact'}</span><span>{lead.plotType || 'Plot not specified'}</span></p>}
+      <dl className={`${styles.amounts}${isPipeline ? ` ${styles.pipelineAmounts}` : ''}`}>
         <div><dt>Lead value</dt><dd>{ghs(lead.grandTotal)}</dd></div>
         <div><dt>Balance due</dt><dd>{ghs(Math.max(lead.grandTotal - lead.amtPaid, 0))}</dd></div>
+        {isPipeline && <div><dt>Paid</dt><dd>{ghs(lead.amtPaid)}</dd></div>}
       </dl>
-      {isPipeline && <p className="text-xs tabular-nums text-muted-foreground">Paid <strong className="ml-1 font-semibold text-foreground">{ghs(lead.amtPaid)}</strong></p>}
       {!isPipeline && (lead.nextAction || overdue) && <div className={styles.nextAction}>
         <span className={styles.nextActionLabel}>{overdue && <AlertTriangle size={14} aria-hidden="true" />}{overdue ? 'Overdue follow-up' : 'Next action'}</span>
         {lead.nextAction && <span>{lead.nextAction}</span>}

@@ -4,6 +4,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Archive, BarChart3, Download, Eye, FileText, Pencil, Phone, Receipt, Upload, UserPlus } from 'lucide-react';
 import { ghs } from '../../../shared/lib/format';
+import { MobileStageSelect, RegisterActionBar } from '../../pipeline/components/MobileRegisterControls';
+import controls from '../../pipeline/components/MobileRegisterControls.module.css';
 import { PipelineRegisterSearch } from '../../pipeline/components/PipelineRegisterSearch';
 import { useClientRegisterNavigation } from '../../pipeline/hooks/useClientRegisterNavigation';
 import { LeadRegisterCard } from '../../pipeline/components/LeadRegisterCard';
@@ -209,6 +211,18 @@ export function CompanyLeadsScreen() {
     clearBulk();
   }
 
+  const registerReports = <>
+          <button type="button" className={`${reportButton} border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300`} onClick={() => navigate('/dashboard/company-leads/calls')}>
+            <Phone className="size-4" aria-hidden="true" /> Call Log
+          </button>
+          <button type="button" className={`${reportButton} border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300`} onClick={() => navigate('/dashboard/company-leads/analytics')}>
+            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
+          </button>
+          <button type="button" className={`${reportButton} border-violet-500/25 bg-violet-500/5 text-violet-700 dark:text-violet-300`} onClick={() => navigate('/dashboard/company-leads/reports')}>
+            <FileText className="size-4" aria-hidden="true" /> Sales report
+          </button>
+  </>;
+
   return (
     <div className={`${styles.pageRow} ${hasDetailOpen ? styles.pageRowSplit : ''}`}>
     <div className={`${styles.wrap} ${hasDetailOpen ? `${styles.wrapHiddenMobile} ${styles.wrapWithDrawer}` : ''}`}>
@@ -235,9 +249,8 @@ export function CompanyLeadsScreen() {
           allocationReadyHref={signalHref('allocation-ready')}
         />
       ) : <section aria-label="Company Leads client register">
-      <section aria-label="Company Leads register tools" className="mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath + '?view=register', agentKeyOverride: 'company' } })}>+ Add lead</button>
+      <section aria-label="Company Leads register tools" className={`mb-4 grid gap-2 rounded-xl border bg-card p-3 sm:p-4 ${controls.shell}`}>
+        <RegisterActionBar add={<button type="button" className={styles.addBtn} onClick={() => navigate('/dashboard/pipeline/new', { state: { returnTo: basePath + '?view=register', agentKeyOverride: 'company' } })}>+ Add lead</button>}>
           {canManage && <button type="button" className={styles.addBtn} aria-expanded={showImport} aria-controls="company-leads-import" onClick={() => setShowImport((value) => !value)}>
             <Upload className="size-4" aria-hidden="true" /> Import workbook
           </button>}
@@ -247,7 +260,8 @@ export function CompanyLeadsScreen() {
           {canManage && <button type="button" className={styles.addBtn} aria-expanded={showArchive} aria-controls="company-leads-archive" onClick={() => setShowArchive((value) => !value)}>
             <Archive className="size-4" aria-hidden="true" /> Archive leads
           </button>}
-        </div>
+          <div className={controls.mobileOnly} role="group" aria-label="Company Leads reports">{registerReports}</div>
+        </RegisterActionBar>
         {canManage && <div id="company-leads-import" hidden={!showImport}>{showImport && <StaffPipelineImportCard companyOnly />}</div>}
         {downloadCompanyLeads.isError && <p role="alert" className={styles.emptyMsg}>{friendlyError(downloadCompanyLeads.error, 'Could not build the export.')}</p>}
       </section>
@@ -256,19 +270,9 @@ export function CompanyLeadsScreen() {
         <p className="mt-1 text-sm text-muted-foreground">Select leads in the register, then choose Archive. This is not permanent deletion.</p>
       </section>}
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${controls.searchRow}`}>
         <div className="min-w-0 flex-1 basis-64"><PipelineRegisterSearch value={query} onChange={setQuery} /></div>
-        <div className="flex min-w-0 flex-wrap gap-2" aria-label="Company Leads reports">
-          <button type="button" className={`${reportButton} border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300`} onClick={() => navigate('/dashboard/company-leads/calls')}>
-            <Phone className="size-4" aria-hidden="true" /> Call Log
-          </button>
-          <button type="button" className={`${reportButton} border-teal-500/25 bg-teal-500/5 text-teal-700 dark:text-teal-300`} onClick={() => navigate('/dashboard/company-leads/analytics')}>
-            <BarChart3 className="size-4" aria-hidden="true" /> Analytics
-          </button>
-          <button type="button" className={`${reportButton} border-violet-500/25 bg-violet-500/5 text-violet-700 dark:text-violet-300`} onClick={() => navigate('/dashboard/company-leads/reports')}>
-            <FileText className="size-4" aria-hidden="true" /> Sales report
-          </button>
-        </div>
+        <div className={`flex min-w-0 flex-wrap gap-2 ${controls.desktopOnly}`} aria-label="Company Leads reports">{registerReports}        </div>
       </div>
       {signal && <div className="mb-3 flex flex-wrap items-center gap-2 px-1 text-sm">
         <strong>{signal === 'high-priority' ? 'High priority' : 'Allocation ready'}</strong>
@@ -276,8 +280,9 @@ export function CompanyLeadsScreen() {
         <button type="button" className="min-h-11 px-2 text-primary underline" onClick={clearSignal}>Clear dashboard filter</button>
       </div>}
 
-      <div className={styles.stageTabsRow}>
-      <div className={styles.stageTabs}>
+      <div className={`${styles.stageTabsRow} ${controls.stageRow}`}>
+      <MobileStageSelect stage={filters.stage} onStage={(stage) => setFilters((current) => ({ ...current, stage }))} />
+      <div className={`${styles.stageTabs} ${controls.desktopOnly}`}>
         <button type="button" className={`${styles.stageTab} ${filters.stage === '' ? styles.stageTabOn : ''}`} onClick={() => setFilters((f) => ({ ...f, stage: '' }))}>
           All
         </button>

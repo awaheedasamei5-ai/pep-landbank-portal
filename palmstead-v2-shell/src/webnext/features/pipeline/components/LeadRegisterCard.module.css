@@ -87,3 +87,16 @@
 }
 .action svg { flex: 0 0 auto; color: var(--c-accent); }
 .action:disabled { opacity: .65; cursor: not-allowed; }
+
+.pipelineContact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--c-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pipelineAmounts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr)); }
