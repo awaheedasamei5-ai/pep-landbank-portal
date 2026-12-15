@@ -1,7 +1,7 @@
 "use client";
 
 import { jsPDF } from 'jspdf';
-import { ESTATES, visitEstateName } from '../../../shared/lib/estates';
+import { ESTATES, visitDestinationLabel, visitEstateName } from '../../../shared/lib/estates';
 import { sitePdfCheckRow, sitePdfFields, sitePdfHeader, sitePdfLabeledPair, sitePdfSectionBar, SITE_MUTED, SITE_NAVY } from './sitePdfPrimitives';
 import { sanitizePdfText } from '../../../shared/lib/pdfText';
 import { pdfGeneratedStamp } from '../../../shared/lib/pdfReport';
@@ -24,7 +24,7 @@ function visitDateText(value: string) {
 export function buildSiteVisitFormPdf(rec: SiteVisit, logoDataUri: string | null, generatedByName?: string | null): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
-  let y = sitePdfHeader(doc, 'SITE VISIT REQUEST FORM', logoDataUri, visitEstateName(rec.site) === ESTATES['royal-palm'].name ? ESTATES['royal-palm'].visitDestination : visitEstateName(rec.site) ?? '');
+  let y = sitePdfHeader(doc, 'SITE VISIT REQUEST FORM', logoDataUri, visitEstateName(rec.site) === ESTATES['royal-palm'].name ? ESTATES['royal-palm'].visitDestination : visitEstateName(rec.site) ? visitDestinationLabel(rec.site) : '');
   y += 6;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
@@ -74,7 +74,7 @@ export function buildSiteVisitFormPdf(rec: SiteVisit, logoDataUri: string | null
   h1 = sitePdfLabeledPair(doc, 12, y, 88, 'Visit date', visitDateText(rec.visitDate));
   h2 = sitePdfLabeledPair(doc, 108, y, 88, 'Visit time (Ghana)', rec.visitTime);
   y += Math.max(h1,h2) * 5 + 7;
-  h1 = sitePdfLabeledPair(doc, 12, y, 184, 'Visit site', rec.site);
+  h1 = sitePdfLabeledPair(doc, 12, y, 184, 'Visit site', visitDestinationLabel(rec.site));
   y += h1 * 5 + 7;
 
   h1 = sitePdfLabeledPair(doc, 12, y, 88, 'Number of client accompaniment', rec.people);

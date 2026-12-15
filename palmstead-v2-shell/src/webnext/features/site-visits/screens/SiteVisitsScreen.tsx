@@ -15,7 +15,8 @@ import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
 import { PeriodFilterBar } from '../../../shared/ui/PeriodFilterBar';
 import { inPeriodRange, usePeriodFilter } from '../../../shared/lib/periodFilter';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
-import { nextVisitSlotMs } from '../lib/nextVisitSlot';
+import { visitDestinationLabel } from '../../../shared/lib/estates';
+import { nextVisitSlotMs, visitSlotClock } from '../lib/nextVisitSlot';
 import { useMobileVisitSlotClock } from '../hooks/useMobileVisitSlotClock';
 import { useAllSiteVisits, useCancelSiteVisit } from '../hooks/useSiteVisits';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
@@ -173,7 +174,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
     rescheduled: countable.filter((v) => !v.deletedAt && !!v.rescheduledAt).length,
   };
   const scopedVisits = pipelineRange ? byStaff.filter((v) => inPeriodRange(v.visitDate, pipelineRange)) : byStaff;
-  const sites = [...new Set(scopedVisits.map((v) => v.site.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const sites = [...new Set(scopedVisits.map((v) => visitDestinationLabel(v.site).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const q = deferredQuery.trim().toLowerCase();
   const searched = q ? scopedVisits.filter((v) => v.name.toLowerCase().includes(q) || v.contact.includes(q)) : scopedVisits;
   // Real user ask: "the tile list format of the data is not sustainable
@@ -193,7 +194,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
     return matchesQueue && (outcomeFilter === 'all' || outcomeFilter === outcome) &&
       (linkFilter === 'all' || (linkFilter === 'linked' ? !!v.leadId : !v.leadId)) &&
       (poolFilter === 'all' || poolFilter === visitClientPool(v.clientPool, v.leadId)) &&
-      (!siteFilter || v.site === siteFilter);
+      (!siteFilter || visitDestinationLabel(v.site).trim() === siteFilter);
   });
 
   const visitOrder = (a: (typeof countable)[number], b: (typeof countable)[number]) =>
@@ -390,7 +391,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
               <span className={styles.rowMain}>
                 <span className={styles.name}>{v.name}</span>
                 <span className={styles.meta}>{visitClientPoolLabels[pool]}</span>
-                {(v.site || v.plot) && <span className={styles.location}>{[v.site, v.plot].filter(Boolean).join(' · ')}</span>}
+                {(v.site || v.plot) && <span className={styles.location}>{[visitDestinationLabel(v.site), v.plot].filter(Boolean).join(' · ')}</span>}
                 {(v.contact || v.agentName) && <span className={styles.meta}>{[v.contact, v.agentName].filter(Boolean).join(' · ')}</span>}
               </span>
               <span className={styles.status} data-outcome={outcome}>{outcomeLabel}</span>
@@ -543,9 +544,10 @@ function NextMobileVisit({ visits, today, homeWindow, staffKey }: {
     }
   }
   if (!nextVisit) return null;
+  const clock = visitSlotClock(nextVisit.visitTime);
   return (
     <section className={styles.nextMobile} aria-label="Next visit">
-        <div><span className={styles.nextEyebrow}>Next visit</span><strong>{nextVisit.name}</strong><small>{formatVisitDate(nextVisit.visitDate)}{nextVisit.visitTime ? ` · ${nextVisit.visitTime.slice(0, 5)} Ghana time` : ''}{nextVisit.site ? ` · ${nextVisit.site}` : ''}</small></div>
+        <div><span className={styles.nextEyebrow}>Next visit</span><strong>{nextVisit.name}</strong><small>{formatVisitDate(nextVisit.visitDate)}{clock ? ` · ${clock} Ghana time` : ''}{nextVisit.site ? ` · ${visitDestinationLabel(nextVisit.site)}` : ''}</small></div>
         <SiteVisitRouteLink className={styles.nextOpen} href={`/dashboard/site-visits/${encodeURIComponent(nextVisit.id)}`}>Open visit <ArrowUpRight size={15} aria-hidden="true" /></SiteVisitRouteLink>
       </section>
   );

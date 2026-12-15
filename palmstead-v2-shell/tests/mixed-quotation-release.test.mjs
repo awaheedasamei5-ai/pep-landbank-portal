@@ -8,7 +8,7 @@ import {
   verifyMixedQuoteOriginal,
 } from "../src/webnext/features/quotation/lib/mixedQuoteOriginal.ts";
 import { assertNewQuotationReconciles } from "../src/webnext/features/quotation/lib/quotationExportCheck.ts";
-import { visitEstateName } from "../src/webnext/shared/lib/estates.ts";
+import { visitDestinationLabel, visitEstateName } from "../src/webnext/shared/lib/estates.ts";
 
 const resolution = registerHooks({
   resolve(specifier, context, next) {
@@ -100,5 +100,8 @@ test("new exports require balanced totals and an accurate closing balance", () =
 test("Site Visits recognize the existing destination and Nova estate name", () => {
   assert.equal(visitEstateName("Royal Palm Enclave, Tsopoli"), "Royal Palm Enclave");
   assert.equal(visitEstateName(" nova royal enclave "), "Nova Royal Enclave");
+  assert.equal(visitEstateName("Nova Royale Enclave"), "Nova Royal Enclave");
+  assert.equal(visitDestinationLabel(" nova royal enclave "), "Nova Royale Enclave");
+  assert.equal(visitDestinationLabel("Royal Palm Enclave, Tsopoli"), "Royal Palm Enclave, Tsopoli");
   assert.equal(visitEstateName("Unlisted destination"), undefined);
 });

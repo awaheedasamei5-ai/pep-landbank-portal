@@ -21,6 +21,9 @@ const expires = Math.floor(Date.now() / 1000) + 3600;
 const jwt = ['eyJhbGciOiJIUzI1NiJ9', Buffer.from(JSON.stringify({ exp: expires, sub: uid, role: 'authenticated' })).toString('base64url'), 'local-only'].join('.');
 const profile = { id: uid, agent_key: 'lab-a', name: 'Fictional Staff', role: 'agent', active: true, email: 'lab-a@example.test' };
 const session = { access_token: jwt, refresh_token: 'fixture-only', token_type: 'bearer', expires_in: 3600, expires_at: expires, user: { id: uid, role: 'authenticated', email: profile.email, app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '2026-01-01' } };
+const tomorrowDate = new Date(Date.now() + 86400000);
+const tomorrow = tomorrowDate.toISOString().slice(0, 10);
+const tomorrowWeekday = new Intl.DateTimeFormat('en', {weekday: 'long', timeZone: 'Africa/Accra'}).format(tomorrowDate);
 const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.name, name: 'Fictional Client', contact: '0000000000', site: 'Fictional site', visit_date: '2026-01-03', status: 'Pending', created_at: '2026-01-02T08:00:00Z' };
 
 (async () => {
@@ -28,8 +31,8 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
     executablePath: process.env.BOOKING_CHROMIUM || undefined,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'],
   });
-  async function scenario({ mode, detail = false, register = false, reducedMotion = false, query = '', companyView = false, existingCompany = false }, run) {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: reducedMotion ? 'reduce' : 'no-preference', serviceWorkers: 'block' });
+  async function scenario({ mode, detail = false, register = false, fromShortcut = false, nextSlots = false, width = 390, reducedMotion = false, query = '', companyView = false, existingCompany = false }, run) {
+    const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true, timezoneId: "Africa/Accra", reducedMotion: reducedMotion ? 'reduce' : 'no-preference', serviceWorkers: 'block' });
     const calls = { booking: 0, sms: [], attendance: 0, payloads: [], companyCreates: [], exactLeadReads: 0 };
     let didAttend;
     let responseRelease, directoryRelease;
@@ -46,7 +49,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       const url = new URL(request.url());
       if (url.origin === origin) return ['GET', 'HEAD'].includes(request.method()) ? route.continue() : route.abort();
       if (url.origin !== api) return route.abort();
-      const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS,PATCH', 'content-range': '0-0/1' };
+      const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS,PATCH', 'access-control-expose-headers': 'content-range', 'content-range': '0-0/1' };
       const respond = (json, status = 200) => route.fulfill({ status, headers, json });
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       const table = url.pathname.split('/').at(-1);
@@ -66,6 +69,10 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
         if (mode === 'rejected' && attempt === 1) return respond({ code: '23514', message: 'fixture rejection' }, 400);
         return respond({ ...visit, ...payload, id: visitId, ...(mode === 'wrong-pool' ? { client_pool: 'personal' } : {}) }, 201);
       }
+      if (table === 'site_visits' && nextSlots) return route.fulfill({ status: 200, headers: {...headers, 'content-range':'0-1/2'}, json: [
+        {...visit, visit_date: tomorrow, visit_time: tomorrowWeekday + ' 9:00am', site: 'Nova Royal Enclave', name: 'Fictional Early Visit'},
+        {...visit, id: 'b0000000-0000-4000-8000-000000000004', visit_date: tomorrow, visit_time: '10:00:00', site: 'Nova Royale Enclave', name: 'Fictional Later Visit'},
+      ] });
       if (table === 'site_visits') return respond(detail ? [{ ...visit, attended: didAttend ?? null }] : []);
       if (table === 'send-sms') {
         calls.sms.push(request.postDataJSON());
@@ -94,8 +101,15 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
     });
     const page = await context.newPage();
     try {
-      const response = await page.goto(origin + path + (detail ? '/' + visitId : register ? '' : '/new' + query), { timeout: 120000 });
+      const response = await page.goto(origin + path + (detail ? '/' + visitId : nextSlots ? '?view=upcoming-week' : register || fromShortcut ? '' : '/new' + query), { timeout: 120000 });
       assert.equal(response.status(), 200);
+      if (fromShortcut) {
+        const shortcut = page.getByRole('link', { name: 'Log visit', exact: true });
+        await expect(shortcut).toBeVisible();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await shortcut.tap();
+        await expect(page).toHaveURL(origin + path + '/new');
+      }
       await run(page, calls, responseRelease, directoryRelease);
     } catch (error) {
       console.error(await page.locator('body').innerText().catch(() => ''), calls);
@@ -106,7 +120,8 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       await context.close();
     }
   }
-  const press = async (page) => {
+  const chooseDestination = (page) => page.getByRole('combobox', { name: 'Visit destination' }).selectOption({label:'Royal Palm Enclave, Tsopoli'});
+  const press = async (page, checkDestination = false) => {
     await expect(page.getByLabel('Full name')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Submit request' })).toBeDisabled();
     await page.getByRole('radio', { name: /Not assigned/ }).check();
@@ -120,12 +135,29 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
     await expect(calendar.getByRole('button', { name: /^Monday/ }).first()).toBeDisabled();
     await date.press('Escape');
     await expect(date).toBeFocused();
+    if (checkDestination) {
+      await page.getByRole('button', { name: 'Submit request' }).tap();
+      await expect(page.getByRole('alert').filter({hasText: 'Choose a visit destination.'})).toBeVisible();
+    }
+    await chooseDestination(page);
     await page.getByRole('button', { name: 'Submit request' }).click({ timeout: 30000 });
   };
   const heading = (page) => page.getByRole('heading', { name: 'Visit request saved' });
   try {
-    await scenario({ mode: 'saved' }, async (page, calls, release, releaseDirectory) => {
-      await press(page);
+    await scenario({ nextSlots: true, width: 320 }, async (page, calls) => {
+      const next = page.getByRole('region', {name:'Next visit'});
+      await expect(next.getByText('Fictional Early Visit')).toBeVisible({timeout:30000});
+      await expect(next.getByText(/09:00 Ghana time · Nova Royale Enclave/)).toBeVisible();
+      await expect(next.getByRole('link', {name:'Open visit'})).toHaveAttribute('href', path + '/' + visitId);
+      await page.getByText('More filters', {exact: true}).tap();
+      const sites = page.getByRole('combobox', {name:'Filter site'});
+      await expect(sites.getByRole('option', {name:'Nova Royale Enclave', exact:true})).toHaveCount(1);
+      await sites.selectOption({label:'Nova Royale Enclave'});
+      await expect(page.getByText('Fictional Later Visit', {exact:true})).toBeVisible();
+      assert.equal(calls.booking, 0);
+    });
+    await scenario({ mode: 'saved', fromShortcut: true, width: 320 }, async (page, calls, release, releaseDirectory) => {
+      await press(page, true);
       await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled();
       await expect(heading(page)).toHaveCount(0);
       assert.equal(calls.sms.length, 0);
@@ -138,8 +170,11 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       assert.equal(calls.booking, 1);
       // The manager directory is deliberately still held.
       await expect.poll(() => calls.sms.length).toBe(1);
-      assert.match(calls.sms[0].message, /We'll confirm shortly/);
-      assert.match(calls.sms[0].message, /Sunday 12:00/);
+      assert.equal(calls.payloads[0].site, 'Royal Palm Enclave, Tsopoli');
+      assert.equal(calls.payloads[0].client_pool, 'unlinked');
+      assert.equal(calls.payloads[0].lead_id, null);
+      assert.match(calls.sms[0].message, /We'll confirm your booking shortly/);
+      assert.match(calls.sms[0].message, /Visit slot: .* at 12:00 Ghana time/);
       releaseDirectory();
       const pdfEvent = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Download request form (PDF)' }).click();
@@ -152,7 +187,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       await page.getByRole('radio', { name: /Personal client/ }).check();
       await expect(page.getByLabel('Full name')).toHaveValue('');
       await expect(page.getByLabel('Contact')).toHaveValue('');
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     });
     await scenario({ mode: 'rejected', reducedMotion: true }, async (page, calls, release) => {
       await press(page);
@@ -161,6 +196,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       await expect(heading(page)).toHaveCount(0);
       await expect(page.getByLabel('Full name')).toHaveValue(visit.name);
       assert.equal(calls.sms.length, 0);
+      await chooseDestination(page);
       await page.getByRole('button', { name: 'Submit request' }).click();
       await expect(heading(page)).toBeVisible();
       const svgShape = await page.locator('svg.lucide-check :is(path, polyline)').first().evaluate((shape) => getComputedStyle(shape).animationName);
@@ -182,12 +218,23 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       await expect(page.getByLabel('Contact')).toHaveValue(visit.contact);
       await expect(page.getByText('Linked to an existing Company Leads record.', { exact: false })).toBeVisible();
       assert.equal(calls.exactLeadReads, 1);
+      await page.getByRole('combobox', { name: 'Visit destination' }).selectOption({ label: 'Nova Royale Enclave' });
       await page.getByRole('button', { name: 'Submit request' }).click();
       release();
       await expect(heading(page)).toBeVisible();
       assert.equal(calls.payloads[0].client_pool, 'company');
       assert.equal(calls.payloads[0].agent_key, profile.agent_key);
       assert.equal(calls.payloads[0].lead_id, companyLeadId);
+      assert.equal(calls.payloads[0].site, 'Nova Royal Enclave');
+      await expect(page.getByText(/Fictional Client · .* · Nova Royale Enclave/)).toBeVisible();
+      const pdf = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Download request form (PDF)' }).click();
+      const file = await pdf;
+      if (process.env.BOOKING_PDFTOTEXT) {
+        const rendered = require('node:child_process').execFileSync(process.env.BOOKING_PDFTOTEXT, [await file.path(), '-'], { encoding: 'utf8' });
+        assert.match(rendered, /Nova Royale Enclave/i);
+        assert.doesNotMatch(rendered, /Nova Royal Enclave/i);
+      }
       await expect(page.getByRole('link', { name: 'Done' })).toHaveAttribute('href', `/dashboard/company-leads/${companyLeadId}`);
     });
     await scenario({ mode: 'saved', query: `?leadId=${companyLeadId}` }, async (page, calls) => {
@@ -219,6 +266,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       assert.equal(calls.booking, 0);
       await page.getByRole('radio', { name: /Company client/ }).check();
       await page.getByRole('combobox', { name: /Choose the pipeline record/ }).selectOption(companyLeadId);
+      await chooseDestination(page);
       await page.getByRole('button', { name: 'Submit request' }).click();
       release();
       await expect(heading(page)).toBeVisible();
@@ -238,7 +286,8 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
         await expect(companyOption).toBeChecked();
         await page.getByLabel('Contact').fill(visit.contact);
         await expect(page.getByRole('checkbox', { name: /Add Fictional to Company Leads/ })).toHaveCount(0);
-        await page.getByRole('button', { name: 'Submit request' }).click();
+        await chooseDestination(page);
+      await page.getByRole('button', { name: 'Submit request' }).click();
         release();
         if (mode === 'saved') {
           await expect(heading(page)).toBeVisible();
@@ -265,7 +314,7 @@ const visit = { id: visitId, agent_key: profile.agent_key, agent_name: profile.n
       assert.equal(calls.attendance, 1);
       await expect(page.getByRole('link', { name: 'Open authorization for this date' })).toHaveAttribute('href', '/dashboard/site-visit-authorization?date=2026-01-03');
     });
-    console.log('PASS: fictional pending booking, held notification lookup, double-submit, PDF, reset, rejection/retry, reduced motion, lost response, Company owner readback, view-only Company booking, unavailable exact lead, signed-in attendance and exact-date Authorization link.');
+    console.log('PASS: earliest mobile booking slot, fictional pending booking, held notification lookup, double-submit, PDF, reset, rejection/retry, reduced motion, lost response, Company owner readback, view-only Company booking, unavailable exact lead, signed-in attendance and exact-date Authorization link.');
   } finally {
     await browser.close();
   }

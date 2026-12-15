@@ -21,6 +21,7 @@ import { useSetSiteVisitAttendance } from '@/webnext/features/sve-management/hoo
 import { getDataSource } from '@/webnext/data/source';
 import { mapSiteVisitRow } from '@/webnext/data/mappers';
 import type { SiteVisit } from '@/webnext/types/domain';
+import { visitDestinationLabel } from '@/webnext/shared/lib/estates';
 import { leadDestination } from '@/webnext/features/site-visits/lib/leadDestination';
 
 function Field({ label, value }: { label: string; value: string | number | null | undefined }) {
@@ -182,7 +183,7 @@ export function SiteVisitDetailScreen() {
     {!query.isLoading && !query.error && !visit && <Card><CardContent className="pt-6"><h1 className="text-xl font-semibold">Visit unavailable</h1><p className="mt-2 text-sm text-muted-foreground">This visit does not exist or your account cannot access it.</p></CardContent></Card>}
     {visit && !query.error && <>
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0"><p className="text-sm font-medium text-primary">Site visit record</p><h1 className="break-words text-2xl font-semibold tracking-tight md:text-3xl">{visit.name}</h1><p className="mt-1 text-sm text-muted-foreground">{visit.visitDate}{visit.visitTime ? ` at ${visit.visitTime}` : ''} · {visit.site}</p></div>
+        <div className="min-w-0"><p className="text-sm font-medium text-primary">Site visit record</p><h1 className="break-words text-2xl font-semibold tracking-tight md:text-3xl">{visit.name}</h1><p className="mt-1 text-sm text-muted-foreground">{visit.visitDate}{visit.visitTime ? ` at ${visit.visitTime}` : ''} · {visitDestinationLabel(visit.site)}</p></div>
         <div className="flex flex-wrap gap-2"><Badge variant="outline">{outcome(visit)}</Badge><Badge variant="secondary">{clientPoolLabel}</Badge><Badge variant="outline">{visit.leadId ? 'Linked to pipeline' : 'No linked lead'}</Badge></div>
       </header>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -193,7 +194,7 @@ export function SiteVisitDetailScreen() {
       </div>
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         <Card><CardHeader><CardTitle>Client and visit request</CardTitle></CardHeader><CardContent><dl>
-          <Field label="Client contact" value={visit.contact} /><Field label="Site" value={visit.site} /><Field label="Plot of interest" value={visit.plot} /><Field label="Visit purpose" value={visit.purpose} /><Field label="Lead source" value={visit.source} /><Field label="Accompanying people" value={visit.accompanied} />
+          <Field label="Client contact" value={visit.contact} /><Field label="Site" value={visitDestinationLabel(visit.site)} /><Field label="Plot of interest" value={visit.plot} /><Field label="Visit purpose" value={visit.purpose} /><Field label="Lead source" value={visit.source} /><Field label="Accompanying people" value={visit.accompanied} />
         </dl><Button className="mt-4" variant="outline" disabled={formPdf.isPending} onClick={() => {
           if (pdfLock.current) return;
           pdfLock.current = true;

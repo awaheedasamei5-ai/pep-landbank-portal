@@ -26,7 +26,7 @@ import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { previewGrandTotal } from '../../pipeline/lib/pipelineLogic';
-import { VISIT_DESTINATIONS } from '../../../shared/lib/estates';
+import { VISIT_DESTINATIONS, visitDestinationLabel } from '../../../shared/lib/estates';
 import type { SiteVisit, PlotType } from '../../../types/domain';
 import styles from './AddSiteVisitScreen.module.css';
 
@@ -445,7 +445,7 @@ export function AddSiteVisitScreen() {
           <div className={styles.confirmCheck}><Check className="size-6" aria-hidden="true" /></div>
           <h1 className={styles.title} tabIndex={-1} ref={confirmationHeading}>Visit request saved</h1>
           <p className={styles.sub}>
-            {confirmedVisit.name} · {fmtLongDate(confirmedVisit.visitDate)} {confirmedVisit.visitTime ? `at ${confirmedVisit.visitTime}` : ''} · {confirmedVisit.site}
+            {confirmedVisit.name} · {fmtLongDate(confirmedVisit.visitDate)} {confirmedVisit.visitTime ? `at ${confirmedVisit.visitTime}` : ''} · {visitDestinationLabel(confirmedVisit.site)}
           </p>
           <p className={styles.confirmNote}>
             {confirmedVisit.status.toLowerCase() === 'pending' ? 'This request is awaiting confirmation.' : 'Open the visit record to check its current status.'}
@@ -660,7 +660,7 @@ export function AddSiteVisitScreen() {
               <label className={styles.label} htmlFor="site-visit-site">Visit destination</label>
               <select id="site-visit-site" className={styles.select} aria-required="true" aria-invalid={Boolean(errors.site)} aria-describedby={errors.site ? 'site-visit-site-error' : undefined} {...register('site')}>
                 <option value="" disabled>Choose a visit destination</option>
-                {VISIT_DESTINATIONS.map(destination => <option key={destination} value={destination}>{destination}</option>)}
+                {VISIT_DESTINATIONS.map(destination => <option key={destination} value={destination}>{visitDestinationLabel(destination)}</option>)}
               </select>
               {errors.site && <div id="site-visit-site-error" role="alert" className={styles.err}>{errors.site.message}</div>}
             </div>

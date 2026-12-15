@@ -10,6 +10,13 @@ export const VISIT_DESTINATIONS = [ESTATES['royal-palm'].visitDestination, ESTAT
 export function visitEstateName(value: string): string | undefined {
   const cleaned = value.trim().toLowerCase();
   return ESTATE_KEYS.map(key => ESTATES[key]).find(estate =>
-    [estate.name, estate.visitDestination].some(label => label.toLowerCase() === cleaned)
+    [estate.name, estate.visitDestination, visitDestinationLabel(estate.visitDestination)].some(label => label.toLowerCase() === cleaned)
   )?.name;
+}
+
+// Keep existing booking values stable for historical rows and API writes.
+export function visitDestinationLabel(value: string): string {
+  const cleaned = value.trim().toLowerCase();
+  return cleaned === ESTATES['nova-royal'].visitDestination.toLowerCase() ||
+    cleaned === 'nova royale enclave' ? 'Nova Royale Enclave' : value;
 }
