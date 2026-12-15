@@ -28,6 +28,7 @@ const keys={
  week:['siteVisitsAll','register','staff-a','agent',false,false,today,'2026-12-20','staff-a'],
  history:['siteVisitsAll','register','staff-a','agent',false,false],
  own:['siteVisits','staff-a'],
+ linked:['siteVisitsForLead','fictional-lead','staff-a','agent',false],
  other:['weekSiteVisits','home-upcoming-count','staff-b',false,today,'2026-12-20',false],
  unrelated:['profiles']
 };
@@ -37,7 +38,7 @@ function setup(t){
  const profile={key:'staff-a',role:'agent'};
  let onStatus;
  let row={id:'fixture-visit',agentKey:profile.key,visitDate:today,attended:null,status:'Pending',deletedAt:null};
- const managed=new Set(['home','preview','week','history','own']);
+ const managed=new Set(['home','preview','week','history','own','linked']);
  function view(scope){
    if(scope==='other')return 'other cache';
    if(scope==='unrelated')return 'unrelated cache';
@@ -81,4 +82,13 @@ test('reconnect catches an update missed while HTTP stayed available',async t=>{
  e.connect('CHANNEL_ERROR');e.change({visitDate:'2026-12-21'});
  assert.equal(e.cache.getQueryData(keys.home),1);
  e.connect('SUBSCRIBED');await check(e,0);
+});
+
+test('linked Pipeline visit clears after reconnect when the booking was cancelled',async t=>{
+ const e=setup(t);e.connect('SUBSCRIBED');
+ assert.equal(e.cache.getQueryData(keys.linked).length,1);
+ e.connect('CHANNEL_ERROR');e.change({deletedAt:today});
+ assert.equal(e.cache.getQueryData(keys.linked).length,1);
+ e.connect('SUBSCRIBED');await check(e,0);
+ assert.deepEqual(e.cache.getQueryData(keys.linked),[]);
 });

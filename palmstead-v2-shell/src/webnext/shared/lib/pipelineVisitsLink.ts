@@ -9,8 +9,16 @@ export function pipelineVisitRange(search:Pick<URLSearchParams,"get">) {
   const from=search.get("from"),to=search.get("to");
   return isDay(from)&&isDay(to)&&from<=to ? {from,to}:null;
 }
-export function pipelineVisitsHref(range:{from:string;to:string}, staffKey?:string) {
+export function pipelineVisitsHref(range:{from:string;to:string}, staffKey?:string, leadCohort=false) {
   const search=new URLSearchParams({fromPipeline:"attended",from:range.from,to:range.to});
   if(staffKey)search.set("agent",staffKey);
+  if(leadCohort)search.set("balanceScope","added");
   return `/dashboard/site-visits?${search}`;
+}
+
+export function pipelineVisitReturnHref(range:{from:string;to:string}, staffKey?:string|null, leadCohort=false) {
+  const search=new URLSearchParams({view:"dashboard",report:`${range.from}..${range.to}`});
+  if(staffKey)search.set("agent",staffKey);
+  if(leadCohort)search.set("balanceScope","added");
+  return `/dashboard/pipeline?${search}`;
 }

@@ -14,6 +14,8 @@ const b={id:id(2),agent_key:'fixture-b',name:'Staff B',role:'agent',email:'b@exa
 const m={id:id(3),agent_key:'fixture-m',name:'Manager M',role:'manager',email:'m@example.test',active:true};
 const actors=[a,b,m];
 const picked=process.env.PALMSTEAD_PIPELINE_ACTOR;
+const mobileRegister=process.env.PALMSTEAD_PIPELINE_MOBILE_REGISTER==='1';
+const visitHandoff=process.env.PALMSTEAD_PIPELINE_VISIT_HANDOFF==='1';
 const leanCheck=process.env.PALMSTEAD_PIPELINE_REGISTER_LEAN==='1';
 const baseline=process.env.PALMSTEAD_PIPELINE_REGISTER_BASELINE==='1';
 const syntheticNote='Fictional private bookkeeping narrative '.repeat(16);
@@ -37,7 +39,7 @@ const rows=[
  const browser=await chromium.launch({executablePath:process.env.PALMSTEAD_PIPELINE_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking']});
  try{
  for(const actor of picked?actors.filter(actor=>actor.agent_key===picked):[a,m,b]){
-  const context=await browser.newContext({viewport:actor===m?{width:1440,height:960}:{width:390,height:844},serviceWorkers:'block',reducedMotion:profileNavigation?'no-preference':'reduce'});
+  const context=await browser.newContext({viewport:mobileRegister||visitHandoff?{width:320,height:844}:actor===m?{width:1440,height:960}:{width:390,height:844},serviceWorkers:'block',reducedMotion:profileNavigation?'no-preference':'reduce'});
   const exp=Math.floor(Date.now()/1000)+3600;
   const token=['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({exp,sub:actor.id,role:'authenticated'})).toString('base64url'),'local-only'].join('.');
   const session={access_token:token,refresh_token:'local-only',token_type:'bearer',expires_in:3600,expires_at:exp,user:{id:actor.id,email:actor.email,app_metadata:{},user_metadata:{},role:'authenticated',aud:'authenticated'}};
@@ -76,6 +78,18 @@ const rows=[
     writes.push(row.id);
     return send(row);
    }
+   if(mobileRegister && table==='activity_log' && req.method()==='POST'){
+    const payload=req.postDataJSON();
+    assert.equal(payload.agent_key,actor.agent_key);
+    assert.equal(payload.agent_name,actor.name);
+    assert.ok(rows.some(row=>row.id===payload.lead_id&&row.name===payload.client&&(row.agent_key===actor.agent_key||row.agent_key==='company'||actor===m)));
+    assert.equal(payload.note,'Fictional mobile call');
+    assert.equal(payload.action,'Call');
+    assert.equal(payload.method,'Phone');
+    assert.equal('call_started_at' in payload,false);
+    writes.push(payload.lead_id);
+    return send({...payload,id:id(889),created_at:'2026-12-15T12:00:00Z'},201);
+   }
    if(req.method()!=='GET')return send({message:'Fixture blocks all mutations'},405);
    const select=url.searchParams.get('select');
    const read={table,owner,exact,leadId,select};
@@ -105,6 +119,22 @@ const rows=[
     read.payloadBytes=Buffer.byteLength(JSON.stringify(result));
     return visible(result);
    }
+   if(visitHandoff && table==='site_visits'){
+    const make=(key,name,lead,visit_date,options={})=>({id:id(key),name,lead_id:id(lead),agent_key:a.agent_key,agent_name:a.name,
+      visit_date,site:'Fixture Estate',visit_time:'09:00:00',client_pool:'personal',attended:true,deleted_at:null,status:'Pending',...options});
+    const visits=[
+     make(501,'Aster attended fixture',101,'2026-12-10'),
+     make(502,'Aster upcoming fixture',101,'2026-12-13',{attended:null}),
+     make(503,'Aster outside date fixture',101,'2026-12-22'),
+     make(504,'Other pipeline attended fixture',102,'2026-12-10',{agent_key:b.agent_key}),
+     make(505,'Unlinked attended fixture',999,'2026-12-10',{lead_id:null}),
+     make(506,'Cancelled attended fixture',101,'2026-12-11',{deleted_at:'2026-12-12T00:00:00Z'}),
+    ];
+    return visible(visits.filter(v=>(actor===m||v.agent_key===actor.agent_key)
+      &&(!leadId||leadId.includes(v.lead_id))
+      &&(!url.searchParams.get('client_pool')||url.searchParams.get('client_pool')==='eq.'+v.client_pool)
+      &&(!url.searchParams.get('deleted_at')||!v.deleted_at)));
+   }
    if(table==='payments'&&timing&&leadId==='eq.'+timing.leadId){
     timing.payments.push(Date.now());
     await sleep(180);
@@ -119,6 +149,120 @@ const rows=[
    return visible([]);
   });
   const page=await context.newPage();
+  if(visitHandoff){
+   assert.ok(actor===a||actor===m,'use the intended Staff or Management fixture');
+   const range='2026-12-01..2026-12-14';
+   const suffix=actor===m?'&agent=fixture-a&balanceScope=added':'';
+   await page.goto(origin+'/dashboard/pipeline?view=dashboard&report='+range+suffix,{timeout:100000});
+   await expect(page.getByRole('heading',{name:actor===m?'Master Pipeline':'My pipeline',exact:true})).toBeVisible({timeout:35000});
+   const card=page.getByRole('link',{name:'Attended site visits: 1, view records',exact:true});
+   await expect(card).toBeVisible({timeout:20000});
+   await card.click();
+   await expect(page).toHaveURL(/\/dashboard\/site-visits\?fromPipeline=attended/);
+   await expect(page.getByText('1 linked attended visit',{exact:true})).toBeVisible({timeout:20000});
+   await expect(page.getByText('Aster attended fixture',{exact:true})).toBeVisible();
+   for(const name of ['Aster upcoming fixture','Aster outside date fixture','Other pipeline attended fixture','Unlinked attended fixture','Cancelled attended fixture'])
+    await expect(page.getByText(name,{exact:true})).toHaveCount(0);
+   await expect(page.getByRole('region',{name:'Visit work queues'})).toHaveCount(0);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+   await page.getByRole('link',{name:'Back to Pipeline',exact:true}).click();
+   await expect(page.getByRole('link',{name:'Attended site visits: 1, view records',exact:true})).toBeVisible({timeout:20000});
+   const restored=new URL(page.url()).searchParams;
+   assert.equal(restored.get('report'),range);
+   assert.equal(restored.get('view'),'dashboard');
+   assert.equal(restored.get('agent'),actor===m?'fixture-a':null);
+   assert.equal(restored.get('balanceScope'),actor===m?'added':null);
+   assert.deepEqual(writes,[]);
+   console.log(`PIPELINE_SITE_VISITS_HANDOFF_PASS ${actor.role}: count, dates, scope and return path; no writes`);
+   await context.close();
+   continue;
+  }
+  if(mobileRegister) {
+   for(const workspace of actor===b?['pipeline']:['pipeline','company-leads']){
+    const company=workspace==='company-leads';
+    const target=company?rows[2]:actor===b?rows[5]:rows[0];
+    const title=company?'Company Leads':actor===m?'Master Pipeline':'My pipeline';
+    await page.goto(origin+'/dashboard/'+workspace+'?view=register',{timeout:100000});
+    await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible({timeout:35000});
+    const search=page.getByRole('searchbox',{name:'Search leads by name or contact'});
+    const tools=page.getByRole('button',{name:'Tools',exact:true});
+    const add=page.getByRole('button',{name:/Add lead/});
+    const stage=page.getByRole('combobox',{name:'Lead stage'});
+    await expect(search).toHaveCount(1);
+    await expect(add).toBeVisible();
+    await expect(stage).toHaveValue('');
+    if(actor===m){
+     const toggle=page.getByRole('button',{name:/Current theme: .*Click to cycle themes/});
+     for(let i=0;i<3 && (await page.locator('html').getAttribute('data-theme-mode'))!=='dark';i++) await toggle.click();
+     await expect(page.locator('html')).toHaveAttribute('data-theme-mode','dark');
+     for(const control of [add,tools,stage]){
+      const contrast=await control.evaluate(el=>{
+       const style=getComputedStyle(el), cx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+       const luminance=color=>{
+        cx.clearRect(0,0,1,1);
+        cx.fillStyle=color;
+        cx.fillRect(0,0,1,1);
+        const channels=Array.from(cx.getImageData(0,0,1,1).data).slice(0,3).map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+        return channels[0]*0.2126+channels[1]*0.7152+channels[2]*0.0722;
+       };
+       const a=luminance(style.color), b=luminance(style.backgroundColor);
+       return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+      });
+      assert.ok(contrast>=4.5,`Dark-mode control contrast measured ${contrast.toFixed(2)}`);
+     }
+    }
+    await expect(page.getByRole('button',{name:'Export workbook'})).toHaveCount(0);
+    for(const element of [search,tools,add,stage,page.getByRole('button',{name:'Filters',exact:true})])
+      assert.ok((await element.boundingBox()).height>=44);
+    await tools.focus();
+    await page.keyboard.press('Enter');
+    await expect(tools).toHaveAttribute('aria-expanded','true');
+    await expect(page.getByRole('button',{name:'Export workbook'})).toBeVisible();
+    if(company&&actor!==m){
+     await expect(page.getByRole('button',{name:'Import workbook'})).toHaveCount(0);
+     await expect(page.getByRole('button',{name:'Archive leads'})).toHaveCount(0);
+    }
+    await tools.click();
+    await page.getByRole('button',{name:'Filters',exact:true}).click();
+    await expect(page.getByText('Priority',{exact:true}).first()).toBeVisible();
+    await search.fill(target.contact);
+    await expect(page.getByRole('button',{name:target.name,exact:true})).toBeVisible({timeout:15000});
+    await stage.selectOption(target.stage==='1'?'4':'1');
+    await expect(page.getByRole('button',{name:target.name,exact:true})).toHaveCount(0);
+    await stage.selectOption('');
+    const log=page.getByRole('button',{name:`Log a call with ${target.name}`,exact:true});
+    await log.click();
+    const dialog=page.getByRole('dialog',{name:`Log contact · ${target.name}`,exact:true});
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Exact call time is unknown').check();
+    await dialog.getByRole('textbox',{name:/note/i}).fill('Fictional mobile call');
+    await dialog.getByRole('button',{name:'Log call',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+    assert.equal(writes.at(-1),target.id);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+    if(actor===m){
+     await page.setViewportSize({width:1440,height:960});
+     await expect(page.getByRole('table')).toBeVisible();
+     await expect(tools).toHaveCount(0);
+     await expect(stage).toHaveCount(0);
+     await expect(page.getByRole('button',{name:'Export workbook'})).toBeVisible();
+     await page.setViewportSize({width:320,height:844});
+    }
+    // Go through the actual add form and use its own Back action; no new
+    // leads are submitted. Company and Personal/Master must not swap scope.
+    const writesBeforeAdd=writes.length;
+    await add.click();
+    await expect(page).toHaveURL(origin+'/dashboard/pipeline/new',{timeout:35000});
+    await expect(page.getByRole('heading',{name:company?'Add to Company Leads':'Add to pipeline',exact:true})).toBeVisible({timeout:35000});
+    await page.getByRole('button',{name:'Back',exact:true}).click();
+    await expect(page).toHaveURL(origin+'/dashboard/'+workspace+'?view=register',{timeout:35000});
+    await expect(add).toBeVisible();
+    assert.equal(writes.length,writesBeforeAdd,'entering or leaving the add form must not write a lead');
+    console.log(`MOBILE_PIPELINE_PASS ${actor.role} ${workspace}; correct Add scope and return path`);
+   }
+   await context.close();
+   continue;
+  }
   if(registerSync){
    assert.ok(actor===a||actor===m,'choose one fixture with editing permissions');
    const company=process.env.PALMSTEAD_PIPELINE_REGISTER_WORKSPACE==='company-leads';
