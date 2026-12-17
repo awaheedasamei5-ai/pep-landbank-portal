@@ -43,3 +43,9 @@ test("budget PDF does not reveal restricted aggregates", () => {
   assert.match(contents, /No authorized monthly distribution is available/);
 });
 
+test("budget PDF flags an unreconciled receipt instead of printing a spend figure", () => {
+  const contents = buildFinanceBudgetPdf({ ...sample, expenseIssue: true, verifiedExpense: null }).output();
+  assert.match(contents, /Posting needs review/);
+  assert.doesNotMatch(contents, /\(GHS 25\.50\) Tj/);
+});
+

@@ -34,6 +34,7 @@ type Budget = {
 };
 type Department = { id: string; name: string; active: boolean };
 type BudgetMonth = { budget_id: string; month_number: number; amount: number };
+type ReceiptIntegrity = { budget_id: string; receipt_count: number; unreconciled_count: number; receipt_amount: number };
 
 const money = (amount: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(amount);
 const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && Number(value) > 0;
@@ -58,7 +59,7 @@ export function BudgetsPanel() {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [budgets, departments, commitments, expenses, roles, monthRecords] = await Promise.all([
+      const [budgets, departments, commitments, expenses, roles, monthRecords, integrity] = await Promise.all([
         sb
           .from("finance_budgets")
           .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", {
@@ -75,6 +76,7 @@ export function BudgetsPanel() {
           .eq("profile_id", auth.data.user.id)
           .is("revoked_at", null),
         sb.from("finance_budget_months").select("budget_id,month_number,amount", { count: "exact" }),
+        sb.rpc("finance_budget_receipt_integrity", {}, { count: "exact" }),
       ]);
       const budgetRows = completeBudgetRows<Budget>(budgets);
       const departmentRows = completeBudgetRows<Department>(departments);
@@ -82,6 +84,25 @@ export function BudgetsPanel() {
       const expenseRows = completeBudgetRows<BudgetVerifiedExpense>(expenses);
       const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
       const monthRows = completeBudgetRows<BudgetMonth>(monthRecords);
+      const integrityRows = completeBudgetRows<ReceiptIntegrity>(integrity);
+      const integrityByBudget: Record<string, ReceiptIntegrity> = Object.create(null);
+      for (const row of integrityRows) {
+        if (!row.budget_id || Object.hasOwn(integrityByBudget, row.budget_id) ||
+          !Number.isSafeInteger(Number(row.receipt_count)) || !Number.isSafeInteger(Number(row.unreconciled_count)) ||
+          Number(row.receipt_count) < 0 || Number(row.unreconciled_count) < 0 ||
+          Number(row.unreconciled_count) > Number(row.receipt_count) ||
+          !Number.isFinite(Number(row.receipt_amount)) || Number(row.receipt_amount) < 0) {
+          throw new Error("The budget receipt review could not be verified. Refresh before using these figures.");
+        }
+        integrityByBudget[row.budget_id] = row;
+      }
+      for (const row of expenseRows) {
+        const checked = integrityByBudget[row.budget_id];
+        if (!checked || Number(checked.unreconciled_count) !== 0 ||
+          Number(row.verified_expense) !== Number(checked.receipt_amount)) {
+          throw new Error("The budget expense and receipt journal disagree. Refresh before using these figures.");
+        }
+      }
       const monthsByBudget: Record<string, (number | null)[]> = {};
       for (const row of monthRows) {
         const amount = Number(row.amount);
@@ -111,6 +132,7 @@ export function BudgetsPanel() {
         expenses: budgetVerifiedExpenseMap(expenseRows),
         roles: roleRows,
         monthsByBudget,
+        integrityByBudget,
         canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
         userId: auth.data.user.id,
       };
@@ -119,7 +141,7 @@ export function BudgetsPanel() {
   const mutation = useMutation({
     mutationFn: async (action: { kind: "create" | "activate" | "distribute"; id?: string }) => {
       const sb = requireSupabase();
-      let result;
+      let result: { error: { message: string } | null } = { error: null };
       if (action.kind === "create") {
         result = await sb.rpc("finance_create_distributed_budget", {
           p_department_id: departmentId,
@@ -171,6 +193,13 @@ export function BudgetsPanel() {
     Boolean(data && Object.hasOwn(data.expenses, budget.id));
   const committed = (budget: Budget) => data?.commitments[budget.id] ?? 0;
   const verifiedExpense = (budget: Budget) => data?.expenses[budget.id] ?? 0;
+  const hasUnreconciledExpense = (budget: Budget) =>
+    Number(data?.integrityByBudget[budget.id]?.unreconciled_count ?? 0) > 0;
+  const expenseLabel = (budget: Budget) => {
+    if (hasUnreconciledExpense(budget)) return "Posting needs review";
+    if (canShowExpense(budget)) return money(verifiedExpense(budget));
+    return "—";
+  };
   const createTotal = monthlyBudgetTotal(createMonths);
   const annualCents = amountToCents(amount);
   const createDistributionValid = annualCents !== null && annualCents > 0 && createTotal === annualCents;
@@ -194,6 +223,7 @@ export function BudgetsPanel() {
         department: departmentName(budget.department_id),
         committed: canShowCommitment(budget) ? committed(budget) : null,
         verifiedExpense: canShowExpense(budget) ? verifiedExpense(budget) : null,
+        expenseIssue: hasUnreconciledExpense(budget),
         monthlyPlan: data?.monthsByBudget[budget.id] ?? null,
       }).save(`Palmstead-budget-${budget.fiscal_year}-${budget.id.slice(0, 8)}.pdf`);
     } catch {
@@ -385,7 +415,7 @@ export function BudgetsPanel() {
                       <td className="p-3 text-right tabular-nums">{money(Number(b.amount))}</td>
                       <td className="p-3 text-right tabular-nums">{canShowCommitment(b) ? money(reserved) : "—"}</td>
                       <td className="p-3 text-right tabular-nums">
-                        {canShowExpense(b) ? money(verifiedExpense(b)) : "—"}
+                        {expenseLabel(b)}
                       </td>
                       <td className="p-3 text-right tabular-nums">
                         {canShowCommitment(b) ? money(Number(b.amount) - reserved) : "—"}
