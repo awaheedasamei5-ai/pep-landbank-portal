@@ -18,7 +18,7 @@ import { useAuthStore } from '@/stores/auth/auth-store';
 import { useSessionStore } from '@/webnext/auth/useSessionStore';
 import { useDownloadSiteVisitFormPdf } from '@/webnext/features/site-visits/hooks/useSiteVisitFormPdf';
 import { useLinkSiteVisitToLead } from '@/webnext/features/site-visits/hooks/useSiteVisits';
-import { useSetSiteVisitAttendance } from '@/webnext/features/sve-management/hooks/useSveManagement';
+import { SiteVisitAttendanceRejected, useSetSiteVisitAttendance } from '@/webnext/features/sve-management/hooks/useSveManagement';
 import { getDataSource } from '@/webnext/data/source';
 import { mapSiteVisitRow } from '@/webnext/data/mappers';
 import type { SiteVisit } from '@/webnext/types/domain';
@@ -225,13 +225,22 @@ export function SiteVisitDetailScreen() {
         return;
       }
       submitted = true;
-      await saveAttendance.mutateAsync({ siteVisitId: fresh.id, attended: attendanceChoice });
+      await saveAttendance.mutateAsync({ siteVisitId: fresh.id, attended: attendanceChoice, expected: fresh });
       if (controller.signal.aborted) return;
       setAttendanceDraft(null);
       setAttendanceSaved(true);
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted && (!timedOut || attendanceCheck.current !== controller)) return;
       setAttendanceDraft(null);
+      if (error instanceof SiteVisitAttendanceRejected) {
+        setAttendanceError(error.result === 'changed'
+          ? 'The visit changed while you were saving. Attendance was not recorded. Review the updated visit and choose again.'
+          : error.result === 'too_early'
+            ? 'The scheduled date or time has not arrived in Ghana. Attendance was not recorded.'
+            : 'This visit is no longer available to this account. Attendance was not recorded.');
+        if (error.result !== 'too_early') void queryClient.invalidateQueries({ queryKey: visitQueryKey });
+        return;
+      }
       setAttendanceError(submitted
         ? 'Could not confirm that attendance saved. Check your connection, then refresh this record before trying again.'
         : 'Could not verify the current visit. Attendance was not saved. Refresh and try again.');

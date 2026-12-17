@@ -525,12 +525,38 @@ export function useDownloadSveSubmissionPdf() {
 // entries jsonb), so marking it here just re-fetches the visits list
 // (useSveVisits), which DayReportEditor already reads to render each
 // entry's live attended value.
+export class SiteVisitAttendanceRejected extends Error {
+  constructor(public readonly result: 'changed' | 'too_early' | 'unavailable') {
+    super('Attendance was not recorded.');
+  }
+}
+
+type AttendanceWrite = {
+  siteVisitId: string;
+  attended: boolean;
+  expected?: Pick<SiteVisit, 'visitDate' | 'visitTime' | 'agentKey' | 'attended'>;
+};
+
 export function useSetSiteVisitAttendance() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ siteVisitId, attended }: { siteVisitId: string; attended: boolean }) =>
-      getDataSource(demoMode).sve.setVisitAttendance(siteVisitId, attended),
+    mutationFn: async ({ siteVisitId, attended, expected }: AttendanceWrite) => {
+      if (!expected || demoMode) return getDataSource(demoMode).sve.setVisitAttendance(siteVisitId, attended);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Site visits are unavailable.');
+      const { data, error } = await client.rpc('set_site_visit_attendance_for_snapshot', {
+        p_site_visit_id: siteVisitId,
+        p_attended: attended,
+        p_expected_date: expected.visitDate,
+        p_expected_time: expected.visitTime ?? null,
+        p_expected_agent: expected.agentKey,
+        p_expected_attended: expected.attended ?? null,
+      });
+      if (error) throw error;
+      if (data === 'changed' || data === 'too_early' || data === 'unavailable') throw new SiteVisitAttendanceRejected(data);
+      if (data !== 'saved') throw new Error('Could not verify the attendance result.');
+    },
     onSuccess: () => {
       // Attendance is stored on site_visits, so every visit view must
       // refresh immediately after the Experience decision is saved.
