@@ -8,14 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { amountToCents, BUDGET_MONTHS, evenBudgetMonths, monthlyBudgetTotal } from "@/lib/finance/budget-months";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
+
 import {
+  type BudgetCommitment,
+  type BudgetVerifiedExpense,
   budgetCommitmentMap,
   budgetVerifiedExpenseMap,
   completeBudgetRows,
-  type BudgetCommitment,
-  type BudgetVerifiedExpense,
 } from "./finance-budget-completeness";
 
 type Budget = {
@@ -31,6 +33,7 @@ type Budget = {
   activated_at: string | null;
 };
 type Department = { id: string; name: string; active: boolean };
+type BudgetMonth = { budget_id: string; month_number: number; amount: number };
 
 const money = (amount: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(amount);
 const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && Number(value) > 0;
@@ -44,6 +47,10 @@ export function BudgetsPanel() {
   const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
+  const [createMonths, setCreateMonths] = useState<string[]>(Array(12).fill(""));
+  const [showCreateMonths, setShowCreateMonths] = useState(false);
+  const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null);
+  const [editMonths, setEditMonths] = useState<string[]>(Array(12).fill(""));
   const [message, setMessage] = useState("");
   const query = useQuery({
     queryKey: ["finance-budgets"],
@@ -51,10 +58,12 @@ export function BudgetsPanel() {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [budgets, departments, commitments, expenses, roles] = await Promise.all([
+      const [budgets, departments, commitments, expenses, roles, monthRecords] = await Promise.all([
         sb
           .from("finance_budgets")
-          .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", { count: "exact" })
+          .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", {
+            count: "exact",
+          })
           .order("fiscal_year", { ascending: false })
           .order("category"),
         sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
@@ -65,49 +74,86 @@ export function BudgetsPanel() {
           .select("finance_role", { count: "exact" })
           .eq("profile_id", auth.data.user.id)
           .is("revoked_at", null),
+        sb.from("finance_budget_months").select("budget_id,month_number,amount", { count: "exact" }),
       ]);
       const budgetRows = completeBudgetRows<Budget>(budgets);
       const departmentRows = completeBudgetRows<Department>(departments);
       const commitmentRows = completeBudgetRows<BudgetCommitment>(commitments);
       const expenseRows = completeBudgetRows<BudgetVerifiedExpense>(expenses);
       const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
+      const monthRows = completeBudgetRows<BudgetMonth>(monthRecords);
+      const monthsByBudget: Record<string, (number | null)[]> = {};
+      for (const row of monthRows) {
+        const amount = Number(row.amount);
+        if (
+          !row.budget_id ||
+          !Number.isInteger(row.month_number) ||
+          row.month_number < 1 ||
+          row.month_number > 12 ||
+          !Number.isFinite(amount) ||
+          amount < 0 ||
+          !Number.isSafeInteger(Math.round(amount * 100)) ||
+          amount !== Math.round(amount * 100) / 100
+        ) {
+          throw new Error("The monthly budget plan could not be verified. Refresh before using it.");
+        }
+        const months = monthsByBudget[row.budget_id] ?? Array(12).fill(null);
+        if (months[row.month_number - 1] !== null) {
+          throw new Error("The monthly budget plan has duplicate months.");
+        }
+        months[row.month_number - 1] = amount;
+        monthsByBudget[row.budget_id] = months;
+      }
       return {
         budgets: budgetRows,
         departments: departmentRows,
         commitments: budgetCommitmentMap(commitmentRows),
         expenses: budgetVerifiedExpenseMap(expenseRows),
         roles: roleRows,
+        monthsByBudget,
         canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
         userId: auth.data.user.id,
       };
     },
   });
   const mutation = useMutation({
-    mutationFn: async (action: { kind: "create" | "activate"; id?: string }) => {
+    mutationFn: async (action: { kind: "create" | "activate" | "distribute"; id?: string }) => {
       const sb = requireSupabase();
-      const result =
-        action.kind === "create"
-          ? await sb.rpc("finance_create_budget", {
-              p_department_id: departmentId,
-              p_fiscal_year: Number(year),
-              p_category: category.trim(),
-              p_amount: Number(amount),
-              p_reason: reason.trim(),
-            })
-          : await sb.rpc("finance_activate_budget", { p_budget_id: action.id });
+      let result;
+      if (action.kind === "create") {
+        result = await sb.rpc("finance_create_distributed_budget", {
+          p_department_id: departmentId,
+          p_fiscal_year: Number(year),
+          p_category: category.trim(),
+          p_amount: Number(amount),
+          p_reason: reason.trim(),
+          p_monthly_amounts: createMonths.map(Number),
+        });
+      } else if (action.kind === "distribute") {
+        result = await sb.rpc("finance_set_budget_months", {
+          p_budget_id: action.id,
+          p_amounts: editMonths.map(Number),
+        });
+      } else {
+        result = await sb.rpc("finance_activate_budget", { p_budget_id: action.id });
+      }
       if (result.error) throw result.error;
       return action.kind;
     },
     onSuccess: async (kind) => {
       await qc.invalidateQueries({ queryKey: ["finance-budgets"] });
-      setMessage(
-        kind === "create" ? "Draft created. A different Head of Finance must activate it." : "Budget activated.",
-      );
+      if (kind === "create")
+        setMessage("Draft created with its monthly plan. A different Head of Finance must activate it.");
+      if (kind === "distribute") setMessage("Draft monthly plan saved.");
+      if (kind === "activate") setMessage("Budget activated.");
       if (kind === "create") {
         setCategory("");
         setAmount("");
         setReason("");
+        setCreateMonths(Array(12).fill(""));
+        setShowCreateMonths(false);
       }
+      if (kind === "distribute") setEditingBudgetId(null);
     },
     onError: (error) => setMessage(error instanceof Error ? error.message : "Could not save budget."),
   });
@@ -116,11 +162,30 @@ export function BudgetsPanel() {
     manager || data?.canActivate || data?.roles?.some((role) => role.finance_role === "department_head");
   const departmentName = (id: string) => data?.departments.find((d) => d.id === id)?.name ?? "Department";
   const canShowCommitment = (budget: Budget) =>
-    budget.status === "active" && Boolean(canSeeCommitments) && Boolean(data && Object.hasOwn(data.commitments, budget.id));
+    budget.status === "active" &&
+    Boolean(canSeeCommitments) &&
+    Boolean(data && Object.hasOwn(data.commitments, budget.id));
   const canShowExpense = (budget: Budget) =>
-    budget.status === "active" && Boolean(canSeeCommitments) && Boolean(data && Object.hasOwn(data.expenses, budget.id));
+    budget.status === "active" &&
+    Boolean(canSeeCommitments) &&
+    Boolean(data && Object.hasOwn(data.expenses, budget.id));
   const committed = (budget: Budget) => data?.commitments[budget.id] ?? 0;
   const verifiedExpense = (budget: Budget) => data?.expenses[budget.id] ?? 0;
+  const createTotal = monthlyBudgetTotal(createMonths);
+  const annualCents = amountToCents(amount);
+  const createDistributionValid = annualCents !== null && annualCents > 0 && createTotal === annualCents;
+  const editingBudget = data?.budgets.find((budget) => budget.id === editingBudgetId);
+  const editingTotal = monthlyBudgetTotal(editMonths);
+  const editingCents = editingBudget ? Math.round(Number(editingBudget.amount) * 100) : null;
+  const hasCompleteDistribution = (budget: Budget) => {
+    const months = data?.monthsByBudget[budget.id];
+    return (
+      months?.length === 12 &&
+      months.every((value) => value !== null) &&
+      Math.round(months.reduce<number>((sum, value) => sum + (value ?? 0), 0) * 100) ===
+        Math.round(Number(budget.amount) * 100)
+    );
+  };
   const downloadBudget = async (budget: Budget) => {
     try {
       const { buildFinanceBudgetPdf } = await import("./approval-documents");
@@ -129,6 +194,7 @@ export function BudgetsPanel() {
         department: departmentName(budget.department_id),
         committed: canShowCommitment(budget) ? committed(budget) : null,
         verifiedExpense: canShowExpense(budget) ? verifiedExpense(budget) : null,
+        monthlyPlan: data?.monthsByBudget[budget.id] ?? null,
       }).save(`Palmstead-budget-${budget.fiscal_year}-${budget.id.slice(0, 8)}.pdf`);
     } catch {
       setMessage("Could not prepare the budget PDF. Please try again.");
@@ -229,10 +295,62 @@ export function BudgetsPanel() {
                   required
                 />
               </div>
+              <Button type="button" variant="outline" className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
+                aria-expanded={showCreateMonths} onClick={() => setShowCreateMonths((current) => !current)}>
+                {showCreateMonths ? "Hide monthly plan" : "Set monthly plan · required"}
+              </Button>
+              {showCreateMonths && <fieldset className="min-w-0 rounded-md border p-3 md:col-span-2 xl:col-span-5">
+                <legend className="px-1 text-sm font-medium">Monthly plan</legend>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">
+                    Enter each month, or explicitly spread the annual amount evenly.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!validAmount(amount)}
+                    onClick={() => setCreateMonths(evenBudgetMonths(amount) ?? Array(12).fill(""))}
+                  >
+                    Spread evenly
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  {BUDGET_MONTHS.map((month, index) => (
+                    <div className="flex flex-col gap-1" key={month}>
+                      <Label htmlFor={`create-budget-month-${index}`}>{month} · GHS</Label>
+                      <Input
+                        id={`create-budget-month-${index}`}
+                        inputMode="decimal"
+                        value={createMonths[index]}
+                        onChange={(event) =>
+                          setCreateMonths((current) =>
+                            current.map((value, i) => (i === index ? event.target.value : value)),
+                          )
+                        }
+                        required
+                        aria-invalid={createMonths[index] !== "" && amountToCents(createMonths[index]) === null}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-sm tabular-nums" role="status">
+                  Monthly total: {createTotal === null ? "Complete all twelve amounts" : money(createTotal / 100)}
+                  {annualCents !== null && createTotal !== null && createTotal !== annualCents
+                    ? ` · ${money(Math.abs(annualCents - createTotal) / 100)} ${createTotal < annualCents ? "to allocate" : "over plan"}`
+                    : ""}
+                </p>
+              </fieldset>}
               <Button
                 type="submit"
                 className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
-                disabled={mutation.isPending || !departmentId || !validAmount(amount) || reason.trim().length < 3}
+                disabled={
+                  mutation.isPending ||
+                  !departmentId ||
+                  !validAmount(amount) ||
+                  reason.trim().length < 3 ||
+                  !createDistributionValid
+                }
               >
                 Create draft budget
               </Button>
@@ -265,9 +383,7 @@ export function BudgetsPanel() {
                         {b.fiscal_year} · v{b.revision}
                       </td>
                       <td className="p-3 text-right tabular-nums">{money(Number(b.amount))}</td>
-                      <td className="p-3 text-right tabular-nums">
-                        {canShowCommitment(b) ? money(reserved) : "—"}
-                      </td>
+                      <td className="p-3 text-right tabular-nums">{canShowCommitment(b) ? money(reserved) : "—"}</td>
                       <td className="p-3 text-right tabular-nums">
                         {canShowExpense(b) ? money(verifiedExpense(b)) : "—"}
                       </td>
@@ -277,19 +393,36 @@ export function BudgetsPanel() {
                       <td className="p-3 capitalize">{b.status}</td>
                       <td className="p-3">
                         <div className="flex flex-wrap gap-2">
-                        {b.status === "draft" && data.canActivate && b.created_by !== data.userId ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={mutation.isPending}
-                            onClick={() => mutation.mutate({ kind: "activate", id: b.id })}
-                          >
-                            Activate
+                          {b.status === "draft" && manager ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={mutation.isPending}
+                              onClick={() => {
+                                setEditingBudgetId(b.id);
+                                setEditMonths(
+                                  (data.monthsByBudget[b.id] ?? Array(12).fill(null)).map((value) =>
+                                    value === null ? "" : Number(value).toFixed(2),
+                                  ),
+                                );
+                              }}
+                            >
+                              Edit months
+                            </Button>
+                          ) : null}
+                          {b.status === "draft" && data.canActivate && b.created_by !== data.userId ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={mutation.isPending || !hasCompleteDistribution(b)}
+                              onClick={() => mutation.mutate({ kind: "activate", id: b.id })}
+                            >
+                              Activate
+                            </Button>
+                          ) : null}
+                          <Button size="sm" variant="outline" onClick={() => downloadBudget(b)}>
+                            PDF
                           </Button>
-                        ) : null}
-                        <Button size="sm" variant="outline" onClick={() => downloadBudget(b)}>
-                          PDF
-                        </Button>
                         </div>
                       </td>
                     </tr>
@@ -304,6 +437,54 @@ export function BudgetsPanel() {
               </p>
             )}
           </div>
+          {manager && editingBudget && editingBudget.status === "draft" && (
+            <form
+              className="flex flex-col gap-3 rounded-lg border p-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                mutation.mutate({ kind: "distribute", id: editingBudget.id });
+              }}
+            >
+              <div>
+                <h3 className="font-medium">
+                  Edit monthly plan · {departmentName(editingBudget.department_id)} / {editingBudget.category}
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  Annual amount {money(Number(editingBudget.amount))}. Only the draft distribution can change.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                {BUDGET_MONTHS.map((month, index) => (
+                  <div className="flex flex-col gap-1" key={month}>
+                    <Label htmlFor={`edit-budget-month-${index}`}>{month} · GHS</Label>
+                    <Input
+                      id={`edit-budget-month-${index}`}
+                      inputMode="decimal"
+                      value={editMonths[index]}
+                      onChange={(event) =>
+                        setEditMonths((current) =>
+                          current.map((value, i) => (i === index ? event.target.value : value)),
+                        )
+                      }
+                      required
+                      aria-invalid={editMonths[index] !== "" && amountToCents(editMonths[index]) === null}
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="text-sm tabular-nums" role="status">
+                Monthly total: {editingTotal === null ? "Complete all twelve amounts" : money(editingTotal / 100)}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={mutation.isPending || editingTotal !== editingCents}>
+                  Save monthly plan
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setEditingBudgetId(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
         </CardContent>
       </Card>
     </div>
