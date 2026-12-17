@@ -22,6 +22,7 @@ import { getDataSource } from '@/webnext/data/source';
 import { mapSiteVisitRow } from '@/webnext/data/mappers';
 import type { SiteVisit } from '@/webnext/types/domain';
 import { leadDestination } from '@/webnext/features/site-visits/lib/leadDestination';
+import { findVisitLeadMatches, visitLeadOwners, visitLeadSearchFilter, visitLeadSearchInput } from '@/webnext/features/site-visits/lib/visitLeadSearch';
 
 function Field({ label, value }: { label: string; value: string | number | null | undefined }) {
   return <div className="min-w-0 border-b border-border/60 py-3 last:border-0">
@@ -89,25 +90,32 @@ export function SiteVisitDetailScreen() {
   const canCreateCompanyLead = canViewCompanyLead && (demoMode || profile?.role === 'manager' || companyAccess.data?.create === true);
   const canCreateLeadFromVisit = !!visit && !visit.deletedAt && (profile?.role === 'manager' || visit.agentKey === profile?.key);
   const allowPersonal = clientPool !== 'company';
-  const eligibleLeads = useQuery({
-    queryKey: ['siteVisitEligibleLeads', visit?.id, visit?.agentKey, profile?.key, profile?.role, allowPersonal, canViewCompanyLead],
-    enabled: !!visit && !visit.leadId && canCreateLeadFromVisit && !demoMode && (allowPersonal || canViewCompanyLead),
-    queryFn: async () => {
-      const keys = [...(allowPersonal ? [visit!.agentKey] : []), ...(canViewCompanyLead ? ['company'] : [])];
-      const { data, error } = await requireSupabase().from('leads')
-        .select('id,name,contact,agent_key').in('agent_key', [...new Set(keys)])
-        .is('deleted_at', null).order('name').order('id');
-      if (error) throw error;
-      return (data ?? []) as { id: string; name: string; contact: string | null; agent_key: string }[];
-    },
-  });
   const [leadSearch, setLeadSearch] = useState('');
+  const [settledLeadSearch, setSettledLeadSearch] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState('');
   const [leadLinkError, setLeadLinkError] = useState('');
+  const searchInput = visitLeadSearchInput(leadSearch);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledLeadSearch(searchInput), 160);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+  const owners = visitLeadOwners(visit?.agentKey ?? '', allowPersonal, canViewCompanyLead);
+  const searchFilter = visitLeadSearchFilter(searchInput);
+  const searchReady = !!visit && !visit.leadId && canCreateLeadFromVisit && !demoMode && !!owners.length && !!searchFilter;
+  const searchKey = searchReady ? searchInput : '';
+  const currentSearch = searchReady && searchInput === settledLeadSearch;
+  const eligibleLeads = useQuery({
+    queryKey: ['siteVisitEligibleLeads', visit?.id, profile?.key, profile?.role, owners, searchKey],
+    enabled: currentSearch,
+    retry: false,
+    queryFn: ({ signal }) => findVisitLeadMatches(requireSupabase(), owners, searchFilter!, signal),
+  });
+  const searchingLeads = searchReady && (!currentSearch || eligibleLeads.isFetching);
+  const searchError = currentSearch && eligibleLeads.isError;
+  const currentMatches = currentSearch && eligibleLeads.isSuccess && !searchingLeads ? eligibleLeads.data : undefined;
+  const matchingLeads = currentMatches?.rows ?? [];
+  const selectedLead = matchingLeads.find((lead) => lead.id === selectedLeadId);
   const linkExistingLead = useLinkSiteVisitToLead();
-  const matchingLeads = (eligibleLeads.data ?? []).filter((lead) =>
-    `${lead.name} ${lead.contact ?? ''}`.toLocaleLowerCase().includes(leadSearch.trim().toLocaleLowerCase()));
-  const selectedLead = eligibleLeads.data?.find((lead) => lead.id === selectedLeadId);
   async function attachExistingLead() {
     if (!visit || !canCreateLeadFromVisit || !selectedLead || visit.leadId || linkLock.current) return;
     if (!(allowPersonal && selectedLead.agent_key === visit.agentKey) && !(selectedLead.agent_key === 'company' && canViewCompanyLead)) return;
@@ -247,16 +255,19 @@ export function SiteVisitDetailScreen() {
                   <p className="font-medium">Already in a pipeline?</p>
                   <p className="mt-1 text-xs text-muted-foreground">Choose the exact lead. Only records that match the visit’s client source and your access are shown.</p>
                   <label className="mt-3 grid gap-1 text-xs">Find existing lead
-                    <input type="search" className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm" value={leadSearch} onChange={(event) => { setLeadSearch(event.target.value); setSelectedLeadId(''); }} placeholder="Client name or phone" />
+                    <input type="search" maxLength={70} className="h-12 min-w-0 rounded-md border bg-background px-3 text-sm md:h-9" value={leadSearch} onChange={(event) => { setLeadSearch(event.target.value); setSelectedLeadId(''); setLeadLinkError(''); }} placeholder="Client name or phone" />
                   </label>
                   <label className="mt-3 grid gap-1 text-xs">Choose matching lead
-                    <select className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm" value={selectedLeadId} onChange={(event) => setSelectedLeadId(event.target.value)} disabled={eligibleLeads.isLoading || !!eligibleLeads.error}>
+                    <select className="h-12 min-w-0 rounded-md border bg-background px-3 text-sm md:h-9" value={selectedLeadId} onChange={(event) => setSelectedLeadId(event.target.value)} disabled={!matchingLeads.length || linkExistingLead.isPending}>
                       <option value="">Select a lead</option>
-                      {matchingLeads.slice(0, 50).map((lead) => <option key={lead.id} value={lead.id}>{lead.name} · {lead.agent_key === 'company' ? 'Company Leads' : 'Staff pipeline'}{lead.contact ? ` · ${lead.contact}` : ''}</option>)}
+                      {matchingLeads.map((lead) => <option key={lead.id} value={lead.id}>{lead.name} · {lead.agent_key === 'company' ? 'Company Leads' : 'Staff pipeline'}{lead.contact ? ` · ${lead.contact}` : ''}</option>)}
                     </select>
                   </label>
-                  {matchingLeads.length > 50 && <p className="mt-1 text-xs text-muted-foreground">Showing the first 50 matches. Refine your search to find a specific lead.</p>}
-                  {eligibleLeads.error && <p role="alert" className="mt-2 text-xs text-destructive">Could not load eligible leads. <button type="button" className="underline" onClick={() => void eligibleLeads.refetch()}>Retry lead search</button></p>}
+                  {!searchFilter && <p className="mt-1 text-xs text-muted-foreground">Enter a name or at least three digits from the stored phone number.</p>}
+                  {searchingLeads && <p role="status" className="mt-1 text-xs text-muted-foreground">Searching eligible leads…</p>}
+                  {currentMatches && !matchingLeads.length && <p role="status" className="mt-1 text-xs text-muted-foreground">No matching leads. Check the name or try the phone number as stored.</p>}
+                  {currentMatches?.more && <p className="mt-1 text-xs text-muted-foreground">Showing the first 30 matches. Refine your search to find the exact lead.</p>}
+                  {searchError && <p role="alert" className="mt-2 text-xs text-destructive">Could not search eligible leads. <button type="button" className="underline" onClick={() => void eligibleLeads.refetch()}>Retry lead search</button></p>}
                   <Button type="button" className="mt-3" disabled={!selectedLead || linkExistingLead.isPending} onClick={() => void attachExistingLead()}>{linkExistingLead.isPending ? 'Linking…' : 'Link selected lead'}</Button>
                   {leadLinkError && <p role="alert" className="mt-2 text-xs text-destructive">{leadLinkError}</p>}
                 </div>}
