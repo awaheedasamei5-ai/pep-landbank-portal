@@ -1,70 +1,78 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, FileCheck2, FilePlus2, FileText, Inbox, Layers, PenTool, Vault as VaultIcon, FileBarChart } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ArrowRight, ChevronRight, FileCheck2, FilePlus2, FileText, Inbox, Layers, PenTool, Vault as VaultIcon, FileBarChart } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/page-header";
-import { StatCard } from "@/components/stat-card";
-import { useSessionStore } from "../../../auth/useSessionStore";
 import { useContractRequests, useCanAdministerContracts } from "../hooks/useContractRequests";
-import { useContractTemplates } from "../hooks/useContractTemplates";
-import { useContractDrafts } from "../hooks/useContractDrafts";
 
-const NAV: { href: string; title: string; description: string; icon: typeof FileText; managerOnly?: boolean }[] = [
-  { href: "/dashboard/contract-of-sale/generate", title: "Generate", description: "Search a client, capture KYC, generate the branded PDF.", icon: FileText },
-  { href: "/dashboard/contract-of-sale/drafts", title: "Drafts", description: "Resume a contract you started but haven't generated yet.", icon: FilePlus2 },
-  { href: "/dashboard/contract-of-sale/requests", title: "Requests", description: "The real request/fulfil queue — any staff can ask, Management fulfils.", icon: Inbox },
-  { href: "/dashboard/contract-of-sale/vault", title: "Vault", description: "Every contract ever issued, with its real stored PDF.", icon: VaultIcon },
-  { href: "/dashboard/contract-of-sale/templates", title: "Templates", description: "Template Studio — draft, version, publish.", icon: Layers, managerOnly: true },
-  { href: "/dashboard/contract-of-sale/clauses", title: "Clause library", description: "Reusable clauses, organized by real clause group.", icon: FileCheck2, managerOnly: true },
-  { href: "/dashboard/contract-of-sale/style", title: "Style & text", description: "Fonts, typography and branding for the generated PDF.", icon: PenTool, managerOnly: true },
-  { href: "/dashboard/contract-of-sale/reports", title: "Reports", description: "Production, outstanding, turnaround and more — on demand.", icon: FileBarChart, managerOnly: true },
-];
+const ROOT = "/dashboard/contract-of-sale";
+const WORKSPACE = [
+  { path: "drafts", title: "Saved Drafts", description: "Pick up an unfinished contract.", icon: FilePlus2 },
+  { path: "requests", title: "Contract Requests", description: "Track and review contract requests.", icon: Inbox },
+  { path: "vault", title: "Contract Vault", description: "Find issued PDFs and create corrections.", icon: VaultIcon },
+] as const;
+const MANAGEMENT = [
+  { path: "templates", title: "Templates", icon: Layers },
+  { path: "clauses", title: "Clause library", icon: FileCheck2 },
+  { path: "style", title: "Style & text", icon: PenTool },
+  { path: "reports", title: "Reports", icon: FileBarChart },
+] as const;
 
 export function ContractsHubScreen() {
-  const profile = useSessionStore((s) => s.profile);
   const canManage = useCanAdministerContracts();
-  const { data: requests } = useContractRequests();
-  const { data: templates } = useContractTemplates();
-  const { data: drafts } = useContractDrafts();
-
-  const pending = (requests ?? []).filter((r) => r.status === "pending").length;
-  const myDrafts = (drafts ?? []).filter((d) => d.createdBy === profile?.key).length;
-  const publishedTemplates = (templates ?? []).filter((t) => t.isActive).length;
+  const requests = useContractRequests();
+  const pending = requests.isSuccess ? requests.data.filter((request) => request.status === "pending").length : null;
 
   return (
-    <div>
-      <PageHeader title="Contract of Sale" description="Every feature of the Contract of Sale workflow, as its own page." />
+    <div className="space-y-6">
+      <PageHeader title="Contract of Sale" description="Prepare, review and find contracts in one place." />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard label="Pending requests" value={pending} icon={Inbox} />
-        <StatCard label="My drafts" value={myDrafts} icon={FilePlus2} />
-        <StatCard label="Active templates" value={publishedTemplates} icon={Layers} />
-      </div>
+      <Link href={ROOT + "/generate"} className="group flex min-h-20 items-center gap-3 rounded-xl bg-primary p-4 text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:min-h-24 md:gap-4 md:px-6">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary-foreground/15">
+          <FileText className="size-5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-base font-semibold md:text-lg">Start a contract</span>
+          <span className="block text-sm">Choose a client and preview the PDF.</span>
+        </span>
+        <ArrowRight className="size-5 shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
+      </Link>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {NAV.filter((n) => !n.managerOnly || canManage).map((n) => {
-          const Icon = n.icon;
-          return (
-            <Link key={n.href} href={n.href} className="group">
-              <Card className="h-full transition-colors group-hover:border-primary/50">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-9 items-center justify-center rounded-md bg-primary/10 text-primary">
-                      <Icon className="size-4.5" />
-                    </span>
-                    <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                  </div>
-                  <CardTitle className="mt-2">{n.title}</CardTitle>
-                  <CardDescription>{n.description}</CardDescription>
-                </CardHeader>
-                <CardContent />
-              </Card>
+      <nav className="space-y-2" aria-labelledby="contract-workspace-title">
+        <h2 id="contract-workspace-title" className="text-base font-semibold">Your contract workspace</h2>
+        <Card className="gap-0 divide-y overflow-hidden py-0 md:grid md:grid-cols-3 md:divide-y-0 md:divide-x">
+          {WORKSPACE.map(({ path, title, description, icon: Icon }) => (
+            <Link key={path} href={ROOT + "/" + path} className="group flex min-h-16 min-w-0 items-center gap-3 px-3 py-3 hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:items-start md:px-4 md:py-5">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <Icon className="size-4.5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{title}</span>
+                <span className="block text-xs leading-relaxed text-muted-foreground">{description}</span>
+                {path === "requests" && pending !== null && pending > 0 && (
+                  <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{pending} pending</span>
+                )}
+              </span>
+              <ChevronRight className="size-4 shrink-0 self-center text-muted-foreground" aria-hidden="true" />
             </Link>
-          );
-        })}
-      </div>
+          ))}
+        </Card>
+      </nav>
+
+      {canManage && (
+        <nav aria-labelledby="contract-tools-title" className="space-y-2">
+          <h2 id="contract-tools-title" className="text-base font-semibold">Management tools</h2>
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {MANAGEMENT.map(({ path, title, icon: Icon }) => (
+              <Link key={path} href={ROOT + "/" + path} className="flex min-h-12 min-w-0 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                {title}
+              </Link>
+            ))}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }
-
