@@ -28,6 +28,6 @@ test("the view has scoped Retry and does not expose filtered cards or counts bef
   assert.match(src, /pipelineRange && profile\?\.role === 'manager' \? urlFilters\.get\('agent'\) : null/);
   assert.match(src, /registerReady && filtered\.slice/);
   assert.match(src, /registerReady && filtered\.length === 0/);
-  assert.match(src, /void pipelineRegister\.refetch\(\)\}>Retry linked visits/);
+  assert.match(src, /void attendedLeadOwners\.refetch\(\)\}>Retry linked visits/);
   assert.match(src, /visitClientPool\(v\.clientPool,v\.leadId\)==='personal'/);
 });

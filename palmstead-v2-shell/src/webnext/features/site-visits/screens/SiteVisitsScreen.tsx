@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { usePipelineRegister } from '../../../shared/hooks/useScopedActivity';
+import { sortedIds } from '../../../shared/lib/scopedEngagementRead';
 import { pipelineVisitDetailHref, pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Download, MessageSquareText, Plus } from 'lucide-react';
@@ -19,6 +19,7 @@ import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { allPages } from '../lib/reportPaging';
 import { belongsToPersonalVisitPool, matchesPersonalVisitCharge, visitClientPool, visitClientPoolLabels, type VisitClientPool } from '../lib/visitClientPool';
 import { leadDestination } from '../lib/leadDestination';
+import { readAttendedPipelineLeadOwners } from '../lib/readAttendedPipelineLeadOwners';
 import { homeUpcomingVisitsWindow, isUpcomingRegisterVisit } from "../lib/upcomingVisitWindow";
 import { visitRegisterReadiness, visitRegisterScope } from '../lib/visitRegisterReadiness';
 import styles from './SiteVisitsScreen.module.css';
@@ -63,10 +64,6 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const demoMode = useSessionStore((s) => s.demoMode);
   const isManager = profile?.role === 'manager';
   const fromPipeline = pipelineRange !== null;
-  const pipelineRegister = usePipelineRegister(isManager ? 'master' : 'staff', !!pipelineRange);
-  const pipelineLeadIds = useMemo(() => pipelineRange && pipelineRegister.data
-    ? new Set(pipelineRegister.data.filter(lead=>!pipelineStaff || lead.agent===pipelineStaff).map(lead=>lead.id)) : null,
-    [pipelineRange?.from, pipelineRange?.to, pipelineRegister.data, pipelineStaff]);
   // Real user ask (2026-09-11): "give all staff full access to the site
   // visit experience app" -- was manager + elias/emmanuel/elizabeth only,
   // same leftover-pilot scope SveManagementScreen's own gate had, opened
@@ -96,6 +93,23 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   } : undefined;
   const all = useAllSiteVisits({ upcoming: homeWindow, attendedPipeline: pipelineRange ?? undefined });
   const { data: visits } = all;
+  const attendedLeadIds = useMemo(() => fromPipeline && all.isSuccess
+    ? sortedIds((visits ?? []).flatMap((visit) => visit.leadId &&
+      (isManager || visitClientPool(visit.clientPool, visit.leadId) === 'personal') ? [visit.leadId] : []))
+    : [], [fromPipeline, all.isSuccess, visits, isManager]);
+  const attendedLeadOwners = useQuery({
+    // The same prefixes as Pipeline keep edits, transfers, and reconnect
+    // invalidation working. Dates and ID sets never share unverified results.
+    queryKey: [isManager ? 'leadsAll' : 'leads', profile?.key, profile?.role, 'visit-membership',
+      pipelineRange?.from, pipelineRange?.to, pipelineStaff, attendedLeadIds],
+    enabled: fromPipeline && all.isSuccess && !!profile?.key && !!profile.active,
+    retry: false,
+    queryFn: ({ signal }) => attendedLeadIds.length
+      ? readAttendedPipelineLeadOwners(requireSupabase(), attendedLeadIds, profile!, pipelineStaff, signal)
+      : Promise.resolve({} as Record<string, string>),
+  });
+  const pipelineLeadIds = useMemo(() => attendedLeadOwners.isSuccess && profile?.active
+    ? new Set(Object.keys(attendedLeadOwners.data)) : null, [attendedLeadOwners.isSuccess, attendedLeadOwners.data, profile?.active]);
   const myVisitCosts = useQuery({
     queryKey: ['mySiteVisitCosts', profile?.key],
     enabled: !!profile?.key && !demoMode && !isManager && !homeUpcoming && !fromPipeline,
@@ -111,7 +125,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const linkedLeadIds = useMemo(() => [...new Set((visits ?? []).filter(visit=>expanded.has(visit.id)).map((visit) => visit.leadId).filter((id): id is string => !!id))].sort(), [visits, expanded]);
   const leadOwners = useQuery({
     queryKey: ['site-visit-lead-owners', profile?.key, profile?.role, linkedLeadIds],
-    enabled: !!profile?.key && !demoMode && linkedLeadIds.length > 0,
+    enabled: !!profile?.key && !demoMode && !fromPipeline && linkedLeadIds.length > 0,
     queryFn: async () => {
       const owners: Record<string, string> = {};
       for (let index = 0; index < linkedLeadIds.length; index += 100) {
@@ -132,7 +146,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const showingCancelled = !fromPipeline && outcomeFilter === 'cancelled';
   const cancelled = useAllSiteVisits({ cancelled:true, enabled:showingCancelled });
   const register = showingCancelled ? cancelled : all;
-  const readiness = visitRegisterReadiness(register, fromPipeline ? pipelineRegister : undefined);
+  const readiness = visitRegisterReadiness(register, fromPipeline ? attendedLeadOwners : undefined);
   const registerReady = readiness === 'ready';
   const [registerWindow, setRegisterWindow] = useState({ key:'', limit:24 });
   const [formDownload, setFormDownload] = useState<{visitId:string; status:'preparing'|'started'|'error'} | null>(null);
@@ -306,10 +320,10 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
       {pipelineRange && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
         <strong>{formatVisitDate(pipelineRange.from)} to {formatVisitDate(pipelineRange.to)} (Ghana)</strong>
         <span role={readiness === 'pipeline-error' ? 'alert' : 'status'}>
-          {readiness === 'pipeline-error' ? "Could not verify the linked Pipeline visits." : !pipelineRegister.isSuccess ? "Checking linked Pipeline visits…" : "Attended visits linked to the selected Pipeline."}
+          {readiness === 'pipeline-error' ? "Could not verify the linked Pipeline visits." : !attendedLeadOwners.isSuccess ? "Checking linked Pipeline visits…" : "Attended visits linked to the selected Pipeline."}
         </span>
-        {(pipelineRegister.isError || pipelineRegister.isPaused) && <button type="button" className="min-h-9 font-medium underline"
-          disabled={pipelineRegister.isFetching && !pipelineRegister.isPaused} onClick={()=>void pipelineRegister.refetch()}>Retry linked visits</button>}
+        {(attendedLeadOwners.isError || attendedLeadOwners.isPaused) && <button type="button" className="min-h-9 font-medium underline"
+          disabled={attendedLeadOwners.isFetching && !attendedLeadOwners.isPaused} onClick={()=>void attendedLeadOwners.refetch()}>Retry linked visits</button>}
         <button type="button" className="min-h-9 font-medium underline" onClick={()=>navigate("/dashboard/site-visits")}>Show all Site Visits</button>
       </div>}
       <div className={styles.filterRow}>
@@ -348,7 +362,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         const isOpen = expanded.has(v.id);
         const pool = visitClientPool(v.clientPool, v.leadId);
         const mayOpenRecord = isManager || demoMode || v.agentKey === profile?.key;
-        const visibleLeadOwner = v.leadId ? leadOwners.data?.[v.leadId] : undefined;
+        const visibleLeadOwner = v.leadId ? (fromPipeline ? attendedLeadOwners.data : leadOwners.data)?.[v.leadId] : undefined;
         const leadRoute = v.leadId && (demoMode || visibleLeadOwner === profile?.key || visibleLeadOwner === 'company' || isManager)
           ? (demoMode ? `/dashboard/pipeline/${v.leadId}` : leadDestination(v.leadId, visibleLeadOwner))
           : null;
@@ -407,10 +421,10 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                       navigate(leadRoute);
                     }}
                   >
-                    View {leadOwners.data?.[v.leadId ?? ''] === 'company' ? 'Company Lead' : 'pipeline lead'} →
+                    View {visibleLeadOwner === 'company' ? 'Company Lead' : 'pipeline lead'} →
                   </button>
                 ) : v.leadId ? (
-                  <p className={styles.detailValue}>{leadOwners.isLoading ? 'Checking linked lead…' : 'Linked lead unavailable to this account.'}</p>
+                  <p className={styles.detailValue}>{(fromPipeline ? attendedLeadOwners.isLoading : leadOwners.isLoading) ? 'Checking linked lead…' : 'Linked lead unavailable to this account.'}</p>
                 ) : (v.agentKey === profile?.key || isManager) ? (<>
                   {pool !== 'company' && <button
                     type="button"
