@@ -3,12 +3,9 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FilePlus2, Sparkles, Trash2 } from "lucide-react";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FilePlus2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { TableEmpty } from "@/components/table-empty";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -23,6 +20,7 @@ import { readContractDraftEstate } from "../lib/contractDraftEstate";
 import { ESTATES, ESTATE_KEYS, type EstateKey } from "../../../shared/lib/estates";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import { contractDraftHref } from "../lib/contractDraftResume";
+import { ContractDraftCard } from "../components/ContractDraftCard";
 import { useDraftReadinessNudge } from "../hooks/useContractAi";
 import { resolveContractFields, resolveSections, findUnresolvedTokens, CONTRACT_FIELD_LABELS, type ContractFieldKey } from "../lib/contractFieldResolver";
 import type { ContractDraft, ContractTemplateVersion, Lead, Config } from "../../../types/domain";
@@ -49,10 +47,10 @@ export function ContractDraftsScreen() {
   return (
     <div>
       <PageHeader
-        title="Drafts"
+        title="Saved Drafts"
         description="Contracts you've started but haven't generated yet."
         action={
-          <Button onClick={() => setCreateOpen(true)}>
+          <Button className="min-h-12 md:min-h-9" onClick={() => setCreateOpen(true)}>
             <FilePlus2 />
             New draft
           </Button>
@@ -63,99 +61,48 @@ export function ContractDraftsScreen() {
         <CardContent className="space-y-3 pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><h2 className="text-base font-semibold">My private drafts</h2><p className="text-sm text-muted-foreground">Incomplete contract details are visible only to you.</p></div>
-            <Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/generate">Start in the generator</Link></Button>
+            <Button asChild variant="outline" className="min-h-12 md:min-h-9"><Link href="/dashboard/contract-of-sale/generate">Open generator</Link></Button>
           </div>
           {privateDrafts.isPending && <p role="status" className="text-sm">Loading private drafts…</p>}
           {privateDrafts.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">The private drafts could not be loaded. <Button type="button" variant="outline" onClick={() => void privateDrafts.refetch()}>Retry</Button></div>}
           {privateDrafts.isSuccess && !privateDrafts.data?.length && <p className="text-sm text-muted-foreground">No private drafts saved yet.</p>}
-          {privateDrafts.data?.map((draft) => <div key={draft.id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3">
-            <div>
-              <p className="font-medium">{(draft.leadId && leads?.find((lead) => lead.id === draft.leadId)?.name) || (draft.leadId ? draft.title : "Standalone purchaser draft")}</p>
-              <p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Accra", dateStyle: "medium", timeStyle: "short" }).format(new Date(draft.updatedAt))}</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button asChild variant="outline"><Link href={contractDraftHref(draft.id)}>Resume</Link></Button>
-              <ConfirmDialog trigger={<Button type="button" variant="outline" disabled={discardPrivate.isPending}>Discard draft</Button>}
-                title="Discard this private draft?" description="Only this draft is removed. No issued contract or Pipeline record changes."
-                confirmLabel="Discard draft" onConfirm={() => discardPrivate.mutateAsync({ id: draft.id, updatedAt: draft.updatedAt }).then(() => undefined)} />
-            </div>
-          </div>)}
-          {discardPrivate.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(discardPrivate.error, "This draft was not discarded.")}</p>}
+          {!!privateDrafts.data?.length && <ul aria-label="Private drafts" className="space-y-2">
+            {privateDrafts.data.map((draft) => <ContractDraftCard key={draft.id}
+              title={(draft.leadId && leads?.find((lead) => lead.id === draft.leadId)?.name) || (draft.leadId ? draft.title : "Standalone purchaser draft")}
+              updatedAt={draft.updatedAt}
+              resumeHref={contractDraftHref(draft.id)}
+              discardDisabled={discardPrivate.isPending}
+              onDiscard={() => discardPrivate.mutateAsync({ id: draft.id, updatedAt: draft.updatedAt })}
+            />)}
+          </ul>}
         </CardContent>
       </Card>
 
       <Card>
-        <CardContent className="pt-6">
-          <h2 className="mb-3 text-base font-semibold">Earlier drafts</h2>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Client</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Last updated</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableEmpty colSpan={4} message="Loading…" />
-              ) : isError ? (
-                <TableRow><TableCell colSpan={4}>
-                  <div role="alert" className="flex flex-wrap items-center gap-2">
-                    Could not load contract drafts.
-                    <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Retry</Button>
-                  </div>
-                </TableCell></TableRow>
-              ) : mine.length === 0 ? (
-                <TableEmpty colSpan={4} message="No drafts yet — start one from here or from Generate." />
-              ) : (
-                mine.map((d) => (
-                  <DraftRow
-                    key={d.id}
-                    draft={d}
-                    lead={leads?.find((l) => l.id === d.leadId) ?? null}
-                    config={config ?? null}
-                    publishedVersions={publishedVersions ?? []}
-                  />
-                ))
-              )}
-            </TableBody>
-          </Table>
+        <CardContent className="space-y-3">
+          <h2 className="text-base font-semibold">Earlier drafts</h2>
+          {isLoading ? <p role="status" className="text-sm text-muted-foreground">Loading earlier drafts…</p> :
+            isError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">Could not load earlier drafts.
+              <Button type="button" variant="outline" onClick={() => void refetch()}>Retry</Button>
+            </div> :
+            mine.length === 0 ? <p className="text-sm text-muted-foreground">No earlier drafts of your own.</p> :
+            <ul aria-label="Earlier drafts" className="space-y-2">{mine.map((d) => <DraftRow
+              key={d.id} draft={d} lead={leads?.find((l) => l.id === d.leadId) ?? null}
+              config={config ?? null} publishedVersions={publishedVersions ?? []}
+            />)}</ul>}
         </CardContent>
       </Card>
 
-      {!isError && others.length > 0 && (
-        <Card className="mt-6">
-          <CardContent className="pt-6">
-            <p className="mb-3 text-sm font-medium text-muted-foreground">Other staff&apos;s drafts</p>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Client</TableHead>
-                  <TableHead>Started by</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Last updated</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {others.map((d) => (
-                  <TableRow key={d.id}>
-                    <TableCell className="font-medium">
-                      {d.clientName}
-                      <DraftEstateLabel draft={d} />
-                    </TableCell>
-                    <TableCell>{d.createdByName}</TableCell>
-                    <TableCell>
-                      <Badge variant={d.status === "ready_to_generate" ? "secondary" : "outline"}>{d.status === "ready_to_generate" ? "Ready" : "In progress"}</Badge>
-                    </TableCell>
-                    <TableCell>{d.updatedAt.slice(0, 10)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+      {!isError && others.length > 0 && <Card className="mt-4">
+        <CardContent className="space-y-3">
+          <h2 className="text-base font-semibold">Other staff’s earlier drafts</h2>
+          <ul aria-label="Other staff’s earlier drafts" className="space-y-2">
+            {others.map((draft) => <ContractDraftCard key={draft.id} title={draft.clientName} updatedAt={draft.updatedAt} status={<DraftStatus draft={draft} />}
+              subtitle={<><DraftEstateLabel draft={draft} /><span>Started by {draft.createdByName}</span></>}
+            />)}
+          </ul>
+        </CardContent>
+      </Card>}
 
       <NewDraftDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
@@ -180,7 +127,6 @@ function DraftRow({
   config: Config | null;
   publishedVersions: ContractTemplateVersion[];
 }) {
-  const router = useRouter();
   const del = useDeleteContractDraft();
 
   // Draft-readiness nudge (docs/plans/16-contract-of-sale-build-plan.md
@@ -202,40 +148,23 @@ function DraftRow({
   const { data: nudge } = useDraftReadinessNudge(firstName, missingLabels);
 
   return (
-    <TableRow>
-      <TableCell className="font-medium">
-        <div>{draft.clientName}</div>
+    <ContractDraftCard
+      title={draft.clientName} updatedAt={draft.updatedAt} status={<DraftStatus draft={draft} />}
+      subtitle={<>
         <DraftEstateLabel draft={draft} />
-        {!draft.templateId ? (
-          <div className="mt-0.5 text-xs text-muted-foreground">No template picked yet</div>
-        ) : missingLabels.length > 0 ? (
-          <div className="mt-0.5 flex items-start gap-1 text-xs text-muted-foreground">
-            <Sparkles className="mt-0.5 size-3 shrink-0" />
-            <span>{nudge ?? `Still needs: ${missingLabels.join(", ")}`}</span>
-          </div>
-        ) : null}
-      </TableCell>
-      <TableCell>
-        <Badge variant={draft.status === "ready_to_generate" ? "secondary" : "outline"}>{draft.status === "ready_to_generate" ? "Ready" : "In progress"}</Badge>
-      </TableCell>
-      <TableCell>{draft.updatedAt.slice(0, 10)}</TableCell>
-      <TableCell className="text-right">
-        <div className="flex justify-end gap-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => router.push(contractDraftHref(draft.id))}
-          >
-            Resume
-          </Button>
-          <Button type="button" size="icon-sm" variant="ghost" aria-label="Delete draft" disabled={del.isPending} onClick={() => del.mutate(draft.id)}>
-            <Trash2 />
-          </Button>
-        </div>
-      </TableCell>
-    </TableRow>
+        {!draft.templateId ? <p className="mt-0.5">No template picked yet</p> : missingLabels.length > 0 && <p className="mt-0.5 flex items-start gap-1">
+          <Sparkles className="mt-0.5 size-3 shrink-0" aria-hidden="true" />{nudge ?? `Still needs: ${missingLabels.join(", ")}`}
+        </p>}
+      </>}
+      resumeHref={contractDraftHref(draft.id)} earlier discardDisabled={del.isPending}
+      onDiscard={() => del.mutateAsync(draft.id)}
+    />
   );
+}
+
+function DraftStatus({ draft }: { draft: ContractDraft }) {
+  const ready = draft.status === "ready_to_generate";
+  return <Badge variant={ready ? "secondary" : "outline"}>{ready ? "Ready" : "In progress"}</Badge>;
 }
 
 function NewDraftDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -282,11 +211,11 @@ function NewDraftDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         </DialogHeader>
         {!selectedLead ? (
           <div className="space-y-2">
-            <Input placeholder="Search any client by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Input aria-label="Search client name or contact" placeholder="Search any client by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
             {matches.length > 0 && (
               <div className="divide-y rounded-md border">
                 {matches.map((l) => (
-                  <button key={l.id} type="button" className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-muted/60" onClick={() => setSelectedLead(l)}>
+                  <button key={l.id} type="button" className="flex min-h-12 w-full flex-col items-start px-3 py-2 text-left hover:bg-muted/60" onClick={() => setSelectedLead(l)}>
                     <span className="font-medium">{l.name}</span>
                     <span className="text-xs text-muted-foreground">{l.contact}</span>
                   </button>
