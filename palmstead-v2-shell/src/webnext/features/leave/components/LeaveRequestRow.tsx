@@ -1,16 +1,14 @@
 "use client";
 
-import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
-import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
+import { PlannedLeaveSendHint } from './PlannedLeaveSendHint';
+import { usePlannedLeaveSend } from '../hooks/usePlannedLeaveSend';
 
 import Link from 'next/link';
 import { AlertTriangle, ArrowRight, FileText, Send, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { useSendPlannedLeave, useDeletePlannedLeave } from '../hooks/useLeaveRequests';
+import { useDeletePlannedLeave } from '../hooks/useLeaveRequests';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
-import { leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
-import { leaveErrorMessage } from '../lib/leaveErrors';
 import type { LeaveRequest } from '../../../types/domain';
 import styles from '../screens/LeaveScreen.module.css';
 
@@ -33,12 +31,10 @@ export const STATUS_CLASS: Record<LeaveRequest['status'], string> = {
 // list -- extracted from LeaveScreen.tsx (same real markup/behavior, not
 // rewritten) so both pages render identically rather than drifting.
 export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
-  const sendPlanned = useSendPlannedLeave();
+  const action = usePlannedLeaveSend(request);
   const remove = useDeletePlannedLeave();
   const downloadLetter = useDownloadLeaveLetterPdf();
-  const submission = scheduledLeaveSubmission(request.dates, leavePlanningDay());
-  const closures = useLeaveHolidays();
-  const heldDates = existingLeaveClosureDates(request, closures.isSuccess ? closures.data : undefined);
+  const submission = action.state?.submission;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
@@ -46,14 +42,11 @@ export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
         <div className="text-sm font-medium">
           {request.daysCount} day{request.daysCount === 1 ? '' : 's'} · {request.dates.toSorted().join(', ')}
         </div>
-        {heldDates.length > 0 ? <p role="status" className="mt-1 text-xs font-medium text-destructive">
-          Dates need review: {heldDates.join(', ')}. Edit your dates before sending. Your plan and letter are still saved.
-        </p> : submission && <p className="mt-1 text-xs text-muted-foreground">
-          {submission.state === "expired" ? "Start date passed. Review or change these dates before sending." :
-           submission.state === "due" ? "Due for submission. Not yet sent to Management." :
+        {submission && !action.review && <p className="mt-1 text-xs text-muted-foreground">
+          {submission.state === "due" ? "Due for submission. Not yet sent to Management." :
            `Scheduled to send ${submission.target}, seven days before the first leave date.`}
         </p>}
-        {sendPlanned.isError && <p role="alert" className="mt-1 text-sm text-destructive">{leaveErrorMessage(sendPlanned.error)}</p>}
+        <PlannedLeaveSendHint action={action} />
         <div className="mt-1 flex flex-wrap gap-3">
           {request.letterText && (
             <Button variant="link" size="sm" className="h-auto px-0" disabled={downloadLetter.isPending} onClick={() => downloadLetter.mutate(request)}>
@@ -67,12 +60,14 @@ export function PlannedLeaveRow({ request }: { request: LeaveRequest }) {
         </div>
       </div>
       <div className="flex gap-1">
-        <Button variant="ghost" size="icon-sm" aria-label="Send to Management now" disabled={sendPlanned.isPending || heldDates.length > 0 || submission?.state === "expired"} onClick={() => sendPlanned.mutate(request.id)}>
+        {action.review ? <Button asChild variant="outline" size="sm">
+          <Link href={`/dashboard/leave/requests/${request.id}/edit`}>Edit dates</Link>
+        </Button> : <Button variant="ghost" size="icon-sm" aria-label="Send to Management now" disabled={!action.canSend || remove.isPending} onClick={action.send}>
           <Send />
-        </Button>
+        </Button>}
         <ConfirmDialog
           trigger={
-            <Button variant="ghost" size="icon-sm" aria-label="Delete request">
+            <Button variant="ghost" size="icon-sm" aria-label="Delete request" disabled={action.pending || remove.isPending}>
               <Trash2 />
             </Button>
           }

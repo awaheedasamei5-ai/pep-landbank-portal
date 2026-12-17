@@ -10,9 +10,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PageHeader } from '@/components/page-header';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PlannedLeaveSendHint } from '../components/PlannedLeaveSendHint';
+import { usePlannedLeaveSend } from '../hooks/usePlannedLeaveSend';
 import { StatusBadge } from '../components/StatusBadge';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { useDeletePlannedLeave, useLeaveRequest, useLeaveRequestLogs, useSendPlannedLeave } from '../hooks/useLeaveRequests';
+import { useDeletePlannedLeave, useLeaveRequest, useLeaveRequestLogs } from '../hooks/useLeaveRequests';
 import { useLeaveHolidays } from '../hooks/useLeaveHolidays';
 import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
 import { useDownloadLeaveLetterPdf } from '../hooks/useLeaveLetterPdf';
@@ -40,10 +42,10 @@ export function LeaveRequestDetailScreen() {
   const historyQuery = useLeaveRequestLogs(request?.id ?? null);
   const logs = historyQuery.isSuccess && !historyQuery.isPaused ? historyQuery.data : [];
   const downloadLetter = useDownloadLeaveLetterPdf();
-  const sendPlanned = useSendPlannedLeave();
+  const send = usePlannedLeaveSend(request);
   const remove = useDeletePlannedLeave();
   const [actionError, setActionError] = useState<string | null>(null);
-  const actionPending = sendPlanned.isPending || remove.isPending;
+  const actionPending = send.pending || remove.isPending;
 
   const isMine = request && profile && request.agentKey === profile.key;
 
@@ -125,6 +127,7 @@ export function LeaveRequestDetailScreen() {
             <CardContent className="grid gap-4 pt-6">
               {request.status === 'approved' && !request.deductQuota && <p className="text-sm text-muted-foreground">Not counted against the annual quota (Management&apos;s call).</p>}
               {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
+              {isMine && request.status === 'planned' && <PlannedLeaveSendHint action={send} />}
               <div className="flex flex-wrap gap-2">
                 {request.letterText && (
                   <Button variant="outline" disabled={downloadLetter.isPending} onClick={() => downloadLetter.mutate(request)}>
@@ -140,20 +143,13 @@ export function LeaveRequestDetailScreen() {
                         Edit dates
                       </Link>
                     </Button>
-                    <Button disabled={actionPending || heldDates.length > 0} onClick={() => {
+                    {!send.review && <Button disabled={actionPending || !send.canSend} onClick={() => {
                       setActionError(null);
-                      sendPlanned.mutate(request.id, { onError: (error) => {
-                        if (error && typeof error === 'object' && 'code' in error && error.code === 'PLV01') {
-                          setActionError('A closure was added to these dates. Edit the dates before sending.');
-                          void closures.refetch();
-                        } else {
-                          setActionError('Sending was not confirmed. Check the current status before trying again.');
-                        }
-                      } });
+                      return send.send();
                     }}>
                       <Send />
-                      {sendPlanned.isPending ? 'Sending…' : 'Send to Management now'}
-                    </Button>
+                      {send.pending ? 'Sending…' : 'Send to Management now'}
+                    </Button>}
                     <ConfirmDialog
                       trigger={
                         <Button variant="destructive" disabled={actionPending}>

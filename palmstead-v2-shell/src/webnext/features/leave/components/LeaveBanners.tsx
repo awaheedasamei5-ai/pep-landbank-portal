@@ -1,26 +1,31 @@
 "use client";
 
+import Link from 'next/link';
+import { Button } from '@/components/ui/button';
+import { PlannedLeaveSendHint } from './PlannedLeaveSendHint';
+import { usePlannedLeaveSend } from '../hooks/usePlannedLeaveSend';
 import { BellRing } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { SubmitButton } from '@/components/submit-button';
-import { useConfirmLeaveUsed, useSendPlannedLeave } from '../hooks/useLeaveRequests';
+import { useConfirmLeaveUsed } from '../hooks/useLeaveRequests';
 import type { LeaveRequest } from '../../../types/domain';
 import { leaveErrorMessage } from '../lib/leaveErrors';
 
 export function DueSoonBanner({ request }: { request: LeaveRequest }) {
-  const sendPlanned = useSendPlannedLeave();
-  const firstDate = request.dates[0] ?? '';
+  const action = usePlannedLeaveSend(request);
   return (
     <Alert>
       <BellRing />
       <AlertDescription>
-        Your planned leave starting {firstDate} is due for automatic submission. You can send it to Management now.
-        {sendPlanned.isError && <p role="alert" className="mt-2 text-destructive">{leaveErrorMessage(sendPlanned.error)}</p>}
+        {action.review ? 'Your planned leave needs review.' : `Your planned leave starting ${action.state?.firstDate} is due for automatic submission.`}
+        <PlannedLeaveSendHint action={action} />
       </AlertDescription>
       <AlertAction>
-        <SubmitButton size="sm" loading={sendPlanned.isPending} onClick={() => sendPlanned.mutate(request.id)}>
+        {action.review ? <Button asChild size="sm" variant="outline">
+          <Link href={`/dashboard/leave/requests/${request.id}/edit`}>Edit dates</Link>
+        </Button> : <SubmitButton size="sm" disabled={!action.canSend} loading={action.pending} onClick={action.send}>
           Send now
-        </SubmitButton>
+        </SubmitButton>}
       </AlertAction>
     </Alert>
   );
