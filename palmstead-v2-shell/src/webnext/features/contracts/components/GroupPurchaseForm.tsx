@@ -1,15 +1,20 @@
 "use client";
-import { useState } from "react";
-import { FileDown, Plus, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { Eye, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
-import { prepareGroupContractPdf } from "../lib/contractPdf";
+import { useCanAdministerContracts } from "../hooks/useContractRequests";
+import { contractClauseOptions, prepareGroupContractPdf } from "../lib/contractPdf";
+import type { ContractClauseOverrides } from "../lib/contractClauseOverrides";
+import { ContractPdfPreview } from "./ContractPdfPreview";
 import { MAX_GROUP_PLOTS, MAX_MEMBERS_PER_PLOT, type GroupMember, type PlotPurchase } from "../lib/contractGroupPurchase";
 
 type Row = PlotPurchase & { key: number };
+const groupFilename = "Nova-Royale-Enclave-Group-Contract.pdf";
 const blankMember = (): GroupMember => ({ name: "", ghanaCard: "" });
 const blankRow = (key: number): Row => ({ key, plot: "", address: "", members: [blankMember()] });
 
@@ -26,6 +31,18 @@ export function GroupPurchaseForm() {
   const [contactEmail, setEmail] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const isPreparing = useRef(false);
+  const [preview, setPreview] = useState<Uint8Array | null>(null);
+  const canEditClauses = useCanAdministerContracts();
+  const [clauseId, setClauseId] = useState("");
+  const [clauseSearch, setClauseSearch] = useState("");
+  const [clauseOverrides, setClauseOverrides] = useState<ContractClauseOverrides>({});
+  const clauseOptions = canEditClauses && config ? contractClauseOptions("nova-royal", config, true) : [];
+  const activeClause = clauseOptions.find((option) => option.id === clauseId);
+  const matchingClauses = clauseOptions.filter((option) => {
+    const query = clauseSearch.trim().toLowerCase();
+    return !query || `${option.group} ${option.marker} ${option.text}`.toLowerCase().includes(query) || option.id === clauseId;
+  });
 
   const update = (key: number, fn: (row: Row) => Row) => {
     setRows(previous => previous.map(row => row.key === key ? fn(row) : row));
@@ -38,25 +55,47 @@ export function GroupPurchaseForm() {
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!config || pending) return;
+    if (!config || isPreparing.current) return;
+    isPreparing.current = true;
     setError(""); setPending(true);
     try {
       const pdf = await prepareGroupContractPdf({
         groups: rows, representative, authorityConfirmed: confirmed, totalAcres, agreedPrice, contactPhone, contactEmail, surveyPlanNumber,
-      }, config);
-      pdf.save("Nova-Royale-Enclave-Group-Contract.pdf");
+      }, config, canEditClauses ? clauseOverrides : undefined);
+      setPreview(new Uint8Array(pdf.output("arraybuffer")));
     } catch (err) {
       setError(err instanceof Error ? err.message : "The contract could not be prepared.");
-    } finally { setPending(false); }
+    } finally {
+      isPreparing.current = false;
+      setPending(false);
+    }
+  }
+
+  function downloadReviewedGroupPdf() {
+    if (!preview) return;
+    const bytes = preview.slice();
+    const url = URL.createObjectURL(new Blob([bytes.buffer], { type: "application/pdf" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = groupFilename;
+    document.body.appendChild(anchor);
+    try {
+      anchor.click();
+    } finally {
+      anchor.remove();
+      // Allow slower mobile download managers to acquire the blob first.
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    }
   }
 
   return <Card>
     <CardHeader>
       <CardTitle>Nova Royale Enclave group purchase</CardTitle>
-      <p className="text-sm text-muted-foreground">Add one entry per plot. For a shared plot, list all its purchasers together. This form supports outright payments and downloads one PDF without saving purchaser IDs to PALMSTEAD or sending anything to clients.</p>
+      <p className="text-sm text-muted-foreground">Add one entry per plot. For a shared plot, list all its purchasers together. This form supports outright payments. Review the PDF in Palmstead before downloading it. It does not save purchaser IDs, create a vault entry or send anything to clients.</p>
     </CardHeader>
     <CardContent>
-      <form onSubmit={submit} className="space-y-5" autoComplete="off">
+      <form onSubmit={submit} autoComplete="off">
+        <fieldset className="min-w-0 space-y-5" disabled={pending}>
         {rows.map((row, rowIndex) => <fieldset key={row.key} className="min-w-0 space-y-3 rounded-lg border p-3 sm:p-4">
           <legend className="px-1 text-sm font-semibold">Plot {rowIndex + 1}</legend>
           <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
@@ -85,9 +124,36 @@ export function GroupPurchaseForm() {
           <Label className="grid gap-2">Contact email (optional)<Input type="email" value={contactEmail} onChange={e => setEmail(e.target.value)} /></Label>
         </div>
         <Label className="items-start gap-2 font-normal"><input className="mt-1" type="checkbox" required checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> I checked the purchasers’ names and Ghana Card details, and confirmed the named representative can act for the others.</Label>
+        {canEditClauses && config && (
+          <details className="rounded-lg border bg-card p-3 sm:p-4">
+            <summary className="cursor-pointer py-2 text-sm font-semibold">Edit clauses for this group contract</summary>
+            <div className="space-y-3 pt-2">
+              <p className="text-xs text-muted-foreground">Changes apply only to this PDF. Keep the bracketed land fields intact. The payment wording is calculated separately from the agreed price.</p>
+              <Label className="grid gap-2">Find a clause
+                <Input value={clauseSearch} onChange={(event) => setClauseSearch(event.target.value)} />
+              </Label>
+              <Label className="grid gap-2">Clause to edit
+                <select className="min-h-12 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={clauseId} onChange={(event) => setClauseId(event.target.value)}>
+                  <option value="">Select a clause</option>
+                  {matchingClauses.map((option) => <option key={option.id} value={option.id}>{option.group} · {option.marker}</option>)}
+                </select>
+              </Label>
+              {matchingClauses.length === 0 && <p className="text-xs text-muted-foreground">No matching clauses.</p>}
+              {activeClause && <>
+                <Label className="grid gap-2">Wording for {activeClause.marker}
+                  <Textarea rows={5} value={clauseOverrides[activeClause.id] ?? activeClause.text} onChange={(event) => setClauseOverrides((previous) => ({ ...previous, [activeClause.id]: event.target.value }))} />
+                </Label>
+                <Button type="button" variant="outline" onClick={() => setClauseOverrides((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== activeClause.id)))}>Restore original wording</Button>
+              </>}
+              <p className="text-xs text-muted-foreground">{Object.keys(clauseOverrides).length} clauses changed</p>
+            </div>
+          </details>
+        )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <Button type="submit" disabled={!config || pending}><FileDown />{pending ? "Preparing PDF…" : "Download group contract PDF"}</Button>
+        <Button type="submit" disabled={!config || pending}><Eye />{pending ? "Preparing PDF…" : "Preview group contract"}</Button>
+        </fieldset>
       </form>
+      {preview && <ContractPdfPreview pdf={preview} filename={groupFilename} onClose={() => setPreview(null)} onDownload={downloadReviewedGroupPdf} />}
     </CardContent>
   </Card>;
 }

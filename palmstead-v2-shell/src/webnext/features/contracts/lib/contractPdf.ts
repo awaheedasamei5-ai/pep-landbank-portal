@@ -3,10 +3,12 @@ import { fmtLongDate } from '../../../shared/lib/format';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { computeLeadQuotationTotals, pricingFor } from '../../quotation/lib/quotationLogic';
 import type { Config, Lead } from '../../../types/domain';
-import { novaRoyalClauses, type NovaRoyalLandRecord } from './novaRoyalLegal';
+import { applyContractClauseOverrides, listContractClauseOptions, type ContractClauseOverrides, type ContractLegalText } from './contractClauseOverrides';
+import { novaRoyalClauses, novaRoyalClauseTemplate, type NovaRoyalLandRecord } from './novaRoyalLegal';
 import { drawNovaRoyalCoverBenefits } from './novaRoyalCover';
 import { loadNovaRoyalContractRecord } from './readNovaRoyalContractRecord';
 import { groupRepresentative, validateGroupPurchase, type GroupPurchase, type GroupPurchaseInput } from './contractGroupPurchase';
+import { contractPaymentPdfFields, contractRegistrationPdfFields, type ContractPdfRenderOptions } from './contractPaymentPdfOptions';
 
 // Faithful port of index.html's Contract of Sale document (index.html:
 // 17794-18136) -- a long, multi-page legal contract, not just a summary:
@@ -402,7 +404,11 @@ export const CONTRACT_SITES: Record<ContractSite, string> = {
   'nova-royal': 'Nova Royale Enclave',
 };
 
-export async function prepareStandardContractPdf(lead: Lead, config: Config, acresOverride?: number, site: ContractSite = 'royal-palm'): Promise<jsPDF> {
+export function contractClauseOptions(site: ContractSite, config: ContractLegalText, group = false) {
+  return listContractClauseOptions(site === 'nova-royal' ? novaRoyalClauseTemplate(group) : config);
+}
+
+export async function prepareStandardContractPdf(lead: Lead, config: Config, acresOverride?: number, site: ContractSite = 'royal-palm', clauseOverrides?: ContractClauseOverrides, renderOptions?: ContractPdfRenderOptions): Promise<jsPDF> {
   let cover: string | null = null;
   try {
     cover = site === 'nova-royal'
@@ -415,10 +421,10 @@ export async function prepareStandardContractPdf(lead: Lead, config: Config, acr
   const wordmark = config.contractWordmarkImage || (await loadImageAsDataUri('/trulander-wordmark.png'));
   const fontBase64 = await loadContractFontBase64();
   const novaRecord = site === 'nova-royal' ? await loadNovaRoyalContractRecord() : undefined;
-  return buildContractOfSalePdf(lead, config, cover, wordmark, acresOverride, fontBase64, novaRecord);
+  return buildContractOfSalePdf(lead, config, cover, wordmark, acresOverride, fontBase64, novaRecord, undefined, clauseOverrides, renderOptions);
 }
 
-export async function prepareGroupContractPdf(input: GroupPurchaseInput, config: Config): Promise<jsPDF> {
+export async function prepareGroupContractPdf(input: GroupPurchaseInput, config: Config, clauseOverrides?: ContractClauseOverrides): Promise<jsPDF> {
   const group = validateGroupPurchase(input);
   const person = groupRepresentative(group);
   const lead: Lead = {
@@ -433,13 +439,18 @@ export async function prepareGroupContractPdf(input: GroupPurchaseInput, config:
     loadContractFontBase64(),
     loadNovaRoyalContractRecord(),
   ]);
-  return buildContractOfSalePdf(lead, config, cover, wordmark, group.totalAcres, font, novaRecord, group);
+  return buildContractOfSalePdf(lead, config, cover, wordmark, group.totalAcres, font, novaRecord, group, clauseOverrides);
 }
 
-export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri: string | null, wordmarkDataUri: string | null, acresOverride?: number, fontBase64?: string, novaRecord?: NovaRoyalLandRecord, group?: GroupPurchase): jsPDF {
+export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri: string | null, wordmarkDataUri: string | null, acresOverride?: number, fontBase64?: string, novaRecord?: NovaRoyalLandRecord, group?: GroupPurchase, clauseOverrides?: ContractClauseOverrides, renderOptions?: ContractPdfRenderOptions): jsPDF {
   if (group && !novaRecord) throw new Error('Group purchase currently requires the Nova Royale legal record.');
   if (novaRecord && !coverDataUri) throw new Error('The Nova Royale contract cover is required.');
-  const legal = novaRecord ? novaRoyalClauses(novaRecord, Boolean(group), group?.surveyPlanNumber) : config;
+  const groupPurchase = Boolean(group);
+  const template = applyContractClauseOverrides(novaRecord ? novaRoyalClauseTemplate(groupPurchase) : config, clauseOverrides);
+  const legal = novaRecord ? novaRoyalClauses(novaRecord, groupPurchase, group?.surveyPlanNumber, template) : template;
+  // Company defaults must still match the reference. Per-client edits can
+  // run longer than a reference page; contractBody supplies numbered pages.
+  const hasClauseEdits = Boolean(clauseOverrides && Object.keys(clauseOverrides).length);
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   if (fontBase64) {
     doc.addFileToVFS('SortsMillGoudy-Regular.ttf', fontBase64);
@@ -451,6 +462,9 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   const t = computeLeadQuotationTotals(config, lead);
   const depositPct = t.net ? Math.round((t.deposit / t.net) * 1000) / 10 : 0;
   const planLabel = lead.paymentPlan === 'Full Payment' ? 'Outright' : lead.paymentPlan;
+  if (group && (renderOptions?.payment || renderOptions?.registration)) throw new Error('The approved group contract uses a separate registration and payment layout.');
+  const paymentFields = renderOptions?.payment ? contractPaymentPdfFields({ payment: renderOptions.payment }, t.grand, planLabel === 'Outright') : undefined;
+  const registration = contractRegistrationPdfFields(renderOptions?.registration);
   const vendorName = (config.quoteCompanyName || 'Trulander JSF Limited').toUpperCase();
   const vendorAddress = contractAddress(config.contractCompanyAddress || 'Post Office Box CO 3644 Tema');
   const purchaserAddress = contractAddress(lead.kyc?.address || lead.address || lead.kyc?.location || '');
@@ -612,7 +626,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     contractField(doc, 108, y, 86, 'PHONE', lead.contact || '');
     y += 12;
     doc.text('ID TYPE:', 14, y);
-    contractCheckRow(doc, 34, y, pageW, ['Voters', 'Passport', 'Ghana Card', "Driver's License"], k.idType || '');
+    contractCheckRow(doc, 34, y, pageW, ['Voters', 'Passport', 'Ghana Card', "Driver's License"], /^(voter.?s? id|voter.?s?)$/i.test(k.idType || '') ? 'Voters' : k.idType || '');
     y += 9;
     contractField(doc, 14, y, pageW - 28, 'ID NO.', k.idNumber || '');
     y += 9;
@@ -666,7 +680,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += 10;
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
-  contractCheckRow(doc, 14, y, pageW, ['1. Cheque', '2. Bank deposit', '3. Momo', '5. Bank Transfer'], '');
+  contractCheckRow(doc, 14, y, pageW, ['1. Cheque', '2. Bank deposit', '3. Momo', '5. Bank Transfer'], registration.paymentCheckbox);
   y += 10;
   doc.text('All cheques should be written in the name of "' + vendorName + '"', 14, y);
   y += 10;
@@ -678,9 +692,9 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += hdLines.length * 5.5 + 6;
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
-  y = contractCheckRow(doc, 14, y, pageW, ['1.Facebook', '2. Instagram', '3. LinkedIn', '4. Google', '5. TikTok', '6. Website'], '') + 2;
-  y = contractCheckRow(doc, 14, y, pageW, ['7.Friends and Relatives', '8. Sales Executive'], '') + 2;
-  contractField(doc, 14, y, pageW - 28, 'Name of Sales Executive', '');
+  y = contractCheckRow(doc, 14, y, pageW, ['1.Facebook', '2. Instagram', '3. LinkedIn', '4. Google', '5. TikTok', '6. Website'], registration.referralCheckbox) + 2;
+  y = contractCheckRow(doc, 14, y, pageW, ['7.Friends and Relatives', '8. Sales Executive'], registration.referralCheckbox) + 2;
+  contractField(doc, 14, y, pageW - 28, 'Name of Sales Executive', registration.salesExecutive);
   y += 14;
 
   setContractFont(doc, 'bold');
@@ -696,14 +710,15 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', group ? String(group.groups.length) : qtyOfType + ' x ' + (lead.plotType || 'Full Plot'));
   y += 10;
   contractField(doc, 14, y, 86, 'Agreed price GHS', contractMoney(t.grand).replace('GHS ', ''));
-  contractField(doc, 108, y, 86, 'Amount paid GHS', group ? '' : contractMoney(lead.amtPaid).replace('GHS ', ''));
+  contractField(doc, 108, y, 86, 'Amount paid GHS', group ? '' : paymentFields?.amountPaidField ?? contractMoney(lead.amtPaid).replace('GHS ', ''));
   y += 10;
   contractField(doc, 14, y, pageW - 28, 'Amount in words', '');
   y += 10;
-  contractField(doc, 14, y, pageW - 28, '', '');
+  contractField(doc, 14, y, pageW - 28, '', paymentFields?.statusAndBalance ?? '');
   y += 10;
-  contractField(doc, 14, y, 86, 'Final payment date', planLabel === 'Outright' ? '' : 'within ' + t.planMonths + ' months of deposit');
-  contractField(doc, 108, y, 86, 'Amount due monthly: GHS', t.monthlyDue ? contractMoney(t.monthlyDue).replace('GHS ', '') : '');
+  const showDefaultInstallmentFields = paymentFields?.showDefaultInstallmentFields ?? true;
+  contractField(doc, 14, y, 86, 'Final payment date', planLabel === 'Outright' || !showDefaultInstallmentFields ? '' : 'within ' + t.planMonths + ' months of deposit');
+  contractField(doc, 108, y, 86, 'Amount due monthly: GHS', showDefaultInstallmentFields && t.monthlyDue ? contractMoney(t.monthlyDue).replace('GHS ', '') : '');
   y += 15;
 
   setContractFont(doc, 'bold');
@@ -755,7 +770,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += 8;
   ({ y, n } = contractBody(doc, y, n, (legal.contractPreamble || '').replace('{ACRES}', String(acres))));
   ({ y, n } = contractLeadBoldPara(doc, y, n, 'NOW THEREFORE,', ' in consideration of the foregoing and the terms set forth in this Agreement, the receipt and sufficiency of which is hereby acknowledged, and intending to be legally bound hereby, the Parties agree as follows:'));
-  assertReferencePage(n, 5 + extraKycPages, 'The opening clauses');
+  if (!hasClauseEdits) assertReferencePage(n, 5 + extraKycPages, 'The opening clauses');
 
   // ---- 1. Definitions and Interpretation (editable, static) ----
   // Reference document starts Section 1 on its own fresh page (page 6)
@@ -765,7 +780,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   n++;
   y = contractNewPage(doc, n);
   ({ y, n } = contractBody(doc, y, n, legal.contractDefinitions || ''));
-  assertReferencePage(n, 6 + extraKycPages, 'Definitions');
+  if (!hasClauseEdits) assertReferencePage(n, 6 + extraKycPages, 'Definitions');
 
   // ---- 1.3 The Transaction (dynamic, computed from this lead) ----
   // Reference also force-breaks here -- "IT IS NOW MUTUALLY agreed..." opens page 7.
@@ -783,14 +798,14 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     'Indentures shall be released to the Purchasers after final payment unless explicitly agreed.',
   ] : [
     'The consideration for ' + acres + ' Acres of land (more or less) is hereby agreed at ' + (t.discountTotal > 0 ? 'a discounted amount of ' : '') + contractMoney(t.grand) + '.',
-    planLabel === 'Outright'
+    paymentFields?.transactionPaymentClause ?? (planLabel === 'Outright'
       ? 'The Purchaser agrees to pay the full consideration of ' + contractMoney(t.grand) + ' on the execution of this contract.'
-      : 'The Purchaser agrees to pay on the execution of this contract a deposit of ' + contractMoney(t.deposit) + ' which constitutes approximately ' + depositPct + '% of the net price. The remaining balance shall be spread over ' + (CONTRACT_MONTH_WORDS[t.planMonths] || t.planMonths) + ' (' + t.planMonths + ') monthly installments.',
-    ...(planLabel === 'Outright' ? [] : ['Monthly installment payments of ' + contractMoney(t.monthlyDue) + ' shall be made over ' + (CONTRACT_MONTH_WORDS[t.planMonths] || t.planMonths) + ' (' + t.planMonths + ') months. The final installment shall be adjusted to settle any rounding balance.']),
+      : 'The Purchaser agrees to pay on the execution of this contract a deposit of ' + contractMoney(t.deposit) + ' which constitutes approximately ' + depositPct + '% of the net price. The remaining balance shall be spread over ' + (CONTRACT_MONTH_WORDS[t.planMonths] || t.planMonths) + ' (' + t.planMonths + ') monthly installments.'),
+    ...(planLabel === 'Outright' || !showDefaultInstallmentFields ? [] : ['Monthly installment payments of ' + contractMoney(t.monthlyDue) + ' shall be made over ' + (CONTRACT_MONTH_WORDS[t.planMonths] || t.planMonths) + ' (' + t.planMonths + ') months. The final installment shall be adjusted to settle any rounding balance.']),
     'All Payments shall be made via the Companies designated payment platforms and shall be in the name ' + vendorName + '. All Payment shall be duly receipted.',
     'Upon ' + (planLabel === 'Outright' ? 'receipt of the full consideration of ' + contractMoney(t.grand) : 'receipt of the agreed initial deposit of ' + contractMoney(t.deposit)) + ', ' + (config.quoteCompanyName || 'Trulander JSF Limited') + ' shall allocate the said Land with reference above to the Purchaser.',
     'Indentures shall be released to Purchaser after final payment unless explicitly agreed.',
-    ...(planLabel === 'Outright' ? [] : ['All monthly installments shall be due on the fifth (5th) day of each month.']),
+    ...((paymentFields?.hasRemainingInstallments ?? (planLabel !== 'Outright')) ? ['All monthly installments shall be due on the fifth (5th) day of each month.'] : []),
   ];
   const transactionItems = ['1.3 THE TRANSACTION', ...transactionClauses.map((clause, index) => `1.3.${index + 1} ${clause}`)].join('\n\n');
   ({ y, n } = contractBody(doc, y, n, transactionItems));
@@ -804,18 +819,18 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   // after Management edits clause wording.
   const termsChunks = splitClausesBeforeMarkers(legal.contractTerms || '', ['2.2 ', '3. ']);
   ({ y, n } = contractBody(doc, y, n, termsChunks[0] || ''));
-  assertReferencePage(n, 7 + extraKycPages, 'The transaction and vendor warranties');
+  if (!hasClauseEdits) assertReferencePage(n, 7 + extraKycPages, 'The transaction and vendor warranties');
   if (termsChunks[1]) {
     n++;
     y = contractNewPage(doc, n);
     ({ y, n } = contractBody(doc, y, n, termsChunks[1]));
-    assertReferencePage(n, 8 + extraKycPages, 'Purchaser warranties');
+    if (!hasClauseEdits) assertReferencePage(n, 8 + extraKycPages, 'Purchaser warranties');
   }
   if (termsChunks[2]) {
     n++;
     y = contractNewPage(doc, n);
     ({ y, n } = contractBody(doc, y, n, termsChunks[2], true));
-    assertReferencePage(n, 9 + extraKycPages, 'Final terms');
+    if (!hasClauseEdits) assertReferencePage(n, 9 + extraKycPages, 'Final terms');
     y += 8;
     if (y > pageH - 24) {
       n++;

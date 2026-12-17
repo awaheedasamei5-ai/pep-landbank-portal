@@ -22,6 +22,8 @@ const nextConfig = {
   serverExternalPackages: ["pdfjs-dist"],
   outputFileTracingIncludes: {
     "/api/internal/holiday-sync": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
+    "/api/contract-pdf-worker.mjs": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"],
+    "/api/contract-pdf-runtime.mjs": ["./node_modules/pdfjs-dist/legacy/build/pdf.min.mjs"],
   },
   // Real fix for the "Compiling... freezes the tab" complaint: the React
   // Compiler's Babel transform runs on every file on every dev compile,

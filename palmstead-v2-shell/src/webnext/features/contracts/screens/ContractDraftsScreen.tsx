@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FilePlus2, Sparkles, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -14,6 +16,7 @@ import { PageHeader } from "@/components/page-header";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { useAllLeads } from "../../payments/hooks/useLogPayment";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
+import { useContractWorkspaceDrafts, useDeleteContractWorkspaceDraft } from "../hooks/useContractWorkspaceDraft";
 import { useContractDrafts, useCreateContractDraft, useDeleteContractDraft } from "../hooks/useContractDrafts";
 import { usePublishedContractTemplateVersions } from "../hooks/useContractTemplates";
 import { readContractDraftEstate } from "../lib/contractDraftEstate";
@@ -37,7 +40,10 @@ export function ContractDraftsScreen() {
   const { data: publishedVersions } = usePublishedContractTemplateVersions();
   const [createOpen, setCreateOpen] = useState(false);
 
-  const mine = (drafts ?? []).filter((d) => d.createdBy === profile?.key);
+  const privateDrafts = useContractWorkspaceDrafts();
+  const discardPrivate = useDeleteContractWorkspaceDraft();
+  const privateIds = new Set(privateDrafts.data?.map((draft) => draft.id));
+  const mine = (drafts ?? []).filter((d) => d.createdBy === profile?.key && !privateIds.has(d.id));
   const others = (drafts ?? []).filter((d) => d.createdBy !== profile?.key);
 
   return (
@@ -53,8 +59,34 @@ export function ContractDraftsScreen() {
         }
       />
 
+      <Card className="mb-4">
+        <CardContent className="space-y-3 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="text-base font-semibold">My private drafts</h2><p className="text-sm text-muted-foreground">Incomplete contract details are visible only to you.</p></div>
+            <Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/generate">Start in the generator</Link></Button>
+          </div>
+          {privateDrafts.isPending && <p role="status" className="text-sm">Loading private drafts…</p>}
+          {privateDrafts.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">The private drafts could not be loaded. <Button type="button" variant="outline" onClick={() => void privateDrafts.refetch()}>Retry</Button></div>}
+          {privateDrafts.isSuccess && !privateDrafts.data?.length && <p className="text-sm text-muted-foreground">No private drafts saved yet.</p>}
+          {privateDrafts.data?.map((draft) => <div key={draft.id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3">
+            <div>
+              <p className="font-medium">{(draft.leadId && leads?.find((lead) => lead.id === draft.leadId)?.name) || (draft.leadId ? draft.title : "Standalone purchaser draft")}</p>
+              <p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Accra", dateStyle: "medium", timeStyle: "short" }).format(new Date(draft.updatedAt))}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline"><Link href={contractDraftHref(draft.id)}>Resume</Link></Button>
+              <ConfirmDialog trigger={<Button type="button" variant="outline" disabled={discardPrivate.isPending}>Discard draft</Button>}
+                title="Discard this private draft?" description="Only this draft is removed. No issued contract or Pipeline record changes."
+                confirmLabel="Discard draft" onConfirm={() => discardPrivate.mutateAsync({ id: draft.id, updatedAt: draft.updatedAt }).then(() => undefined)} />
+            </div>
+          </div>)}
+          {discardPrivate.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(discardPrivate.error, "This draft was not discarded.")}</p>}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardContent className="pt-6">
+          <h2 className="mb-3 text-base font-semibold">Earlier drafts</h2>
           <Table>
             <TableHeader>
               <TableRow>
