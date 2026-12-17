@@ -31,6 +31,7 @@ import { ContractIndividualClauses } from "../components/ContractIndividualClaus
 import type { ContractClauseOverrides } from "../lib/contractClauseOverrides";
 import { useContractDrafts, useDeleteContractDraft } from "../hooks/useContractDrafts";
 import { useContractWorkspaceDraft, useDeleteContractWorkspaceDraft, useSaveContractWorkspaceDraft } from "../hooks/useContractWorkspaceDraft";
+import { contractDraftReference } from "../lib/contractDraftReference";
 import { contractClauseOptions, type ContractSite } from "../lib/contractPdf";
 import { friendlyError } from "../../../shared/lib/friendlyError";
 import { ESTATES } from "../../../shared/lib/estates";
@@ -512,6 +513,7 @@ function SelectedLeadPreview({
   // on the stale "__standard__" default and clobber a draft's real
   // saved templateId before this restore has had a chance to apply.
   const resumeDraftId = savedIdentity?.id;
+  const privateReference = savedIdentity?.updatedAt ? contractDraftReference(savedIdentity.id) : null;
   const [restored, setRestored] = useState(!resumedDraft?.id);
   useEffect(() => {
     if (restored || !resumedDraft || (resumedDraft.templateId && !publishedVersions)) return;
@@ -673,6 +675,7 @@ function SelectedLeadPreview({
           <p className="text-sm font-medium">Not ready to issue?</p>
           <p className="text-xs text-muted-foreground">Save incomplete details privately and resume later. This does not issue a PDF or update Pipeline.</p>
           {savedIdentity && <p className="text-xs text-muted-foreground" role="status">{savedDraftKey && savedDraftKey !== draftKey ? "You have changes not saved to the draft." : "Saved draft available under Drafts."}</p>}
+          {privateReference && <p className="text-xs text-muted-foreground">Draft reference: <span className="font-mono font-semibold text-foreground">{privateReference}</span></p>}
           {saveDraft.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(saveDraft.error, "The draft was not saved. Your entries are still on this page.")}</p>}
           {draftCleanupFailed && <p role="status" className="text-sm">The PDF is in the Vault, but the draft could not be cleared. Do not issue another copy.</p>}
         </div>

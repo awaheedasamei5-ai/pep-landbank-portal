@@ -15,6 +15,7 @@ import { useContractDrafts, useDeleteContractDraft } from "../hooks/useContractD
 import { usePublishedContractTemplateVersions } from "../hooks/useContractTemplates";
 import { readContractDraftEstate } from "../lib/contractDraftEstate";
 import { ESTATES } from "../../../shared/lib/estates";
+import { contractDraftReference } from "../lib/contractDraftReference";
 import { contractDraftHref } from "../lib/contractDraftResume";
 import { ContractDraftCard } from "../components/ContractDraftCard";
 import { useDraftReadinessNudge } from "../hooks/useContractAi";
@@ -63,6 +64,7 @@ export function ContractDraftsScreen() {
             {privateDrafts.data.map((draft) => <ContractDraftCard key={draft.id}
               title={(draft.leadId && leads?.find((lead) => lead.id === draft.leadId)?.name) || (draft.leadId ? draft.title : "Standalone purchaser draft")}
               updatedAt={draft.updatedAt}
+              reference={contractDraftReference(draft.id)}
               resumeHref={contractDraftHref(draft.id)}
               discardDisabled={discardPrivate.isPending}
               onDiscard={() => discardPrivate.mutateAsync({ id: draft.id, updatedAt: draft.updatedAt })}

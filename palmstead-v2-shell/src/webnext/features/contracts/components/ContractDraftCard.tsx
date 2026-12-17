@@ -11,10 +11,11 @@ import { friendlyError } from "../../../shared/lib/friendlyError";
 
 const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Accra", dateStyle: "medium", timeStyle: "short" });
 
-export function ContractDraftCard({ title, updatedAt, subtitle, status, resumeHref, onDiscard, discardDisabled, earlier = false }: {
+export function ContractDraftCard({ title, updatedAt, subtitle, status, reference, resumeHref, onDiscard, discardDisabled, earlier = false }: {
   title: string;
   updatedAt: string;
   subtitle?: ReactNode;
+  reference?: string | null;
   status?: ReactNode;
   resumeHref?: string;
   onDiscard?: () => Promise<unknown>;
@@ -27,6 +28,7 @@ export function ContractDraftCard({ title, updatedAt, subtitle, status, resumeHr
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><FileText className="size-4" aria-hidden="true" /></span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-1.5"><h3 className="break-words text-sm font-semibold">{title}</h3>{status}</div>
+        {reference && <p className="mt-0.5 text-xs text-muted-foreground">Draft reference: <span className="font-mono font-semibold text-foreground">{reference}</span></p>}
         {subtitle && <div className="mt-0.5 break-words text-xs text-muted-foreground">{subtitle}</div>}
       </div>
     </div>
@@ -38,12 +40,12 @@ export function ContractDraftCard({ title, updatedAt, subtitle, status, resumeHr
       {resumeHref && <Button asChild variant="outline" className="min-h-12 flex-1 justify-between md:min-h-9 md:flex-none">
         <Link href={resumeHref}>Resume <ArrowRight className="size-4" aria-hidden="true" /></Link>
       </Button>}
-      {onDiscard && <DiscardDraftButton earlier={earlier} disabled={discardDisabled} discard={onDiscard} />}
+      {onDiscard && <DiscardDraftButton reference={reference} earlier={earlier} disabled={discardDisabled} discard={onDiscard} />}
     </div>}
   </li>;
 }
 
-function DiscardDraftButton({ discard, earlier, disabled }: { discard: () => Promise<unknown>; earlier: boolean; disabled?: boolean }) {
+function DiscardDraftButton({ discard, earlier, disabled, reference }: { discard: () => Promise<unknown>; earlier: boolean; disabled?: boolean; reference?: string | null }) {
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -60,7 +62,7 @@ function DiscardDraftButton({ discard, earlier, disabled }: { discard: () => Pro
     <DialogContent className="sm:max-w-md">
       <DialogHeader>
         <DialogTitle>{earlier ? "Discard this earlier draft?" : "Discard this private draft?"}</DialogTitle>
-        <DialogDescription>Only this draft is removed. No issued contract or Pipeline record changes.</DialogDescription>
+        <DialogDescription>{reference && <>Draft reference: {reference}. </>}Only this draft is removed. No issued contract or Pipeline record changes.</DialogDescription>
       </DialogHeader>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       <DialogFooter>
