@@ -1,8 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 
-import { BUDGET_MONTHS } from "@/lib/finance/budget-months";
-
 type ApprovalEvent = {
   event_type: string;
   from_status: string | null;
@@ -42,6 +40,7 @@ type BudgetDocument = {
   verifiedExpense: number | null;
   monthlyPlan: (number | null)[] | null;
 };
+const pdfBudgetMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const money = (amount: number) =>
   `GHS ${amount.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -216,12 +215,14 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
       startY: y + 4,
       margin: { left: 17, right: 17, bottom: 23 },
       head: [["Month", "Plan", "Month", "Plan"]],
-      body: BUDGET_MONTHS.slice(0, 6).map((month, index) => [
-        month,
-        money(monthly[index] ?? 0),
-        BUDGET_MONTHS[index + 6],
-        money(monthly[index + 6] ?? 0),
-      ]),
+      body: pdfBudgetMonths
+        .slice(0, 6)
+        .map((month, index) => [
+          month,
+          money(monthly[index] ?? 0),
+          pdfBudgetMonths[index + 6],
+          money(monthly[index + 6] ?? 0),
+        ]),
       theme: "striped",
       headStyles: { fillColor: [18, 35, 49], fontSize: 8 },
       styles: { font: "helvetica", fontSize: 8, cellPadding: 2.5 },
