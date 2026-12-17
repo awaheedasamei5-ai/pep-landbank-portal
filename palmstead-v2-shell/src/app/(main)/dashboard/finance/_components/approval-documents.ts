@@ -38,6 +38,7 @@ type BudgetDocument = {
   activated_at: string | null;
   committed: number | null;
   verifiedExpense: number | null;
+  expenseIssue?: boolean;
   monthlyPlan: (number | null)[] | null;
 };
 const pdfBudgetMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -176,6 +177,9 @@ export function buildFinanceRequestPdf(record: RequestDocument) {
 
 export function buildFinanceBudgetPdf(record: BudgetDocument) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
+  let expenseText = "Not available to this role";
+  if (record.expenseIssue) expenseText = "Posting needs review";
+  else if (record.verifiedExpense !== null) expenseText = money(record.verifiedExpense);
   cover(doc, "Department budget", record.id.slice(0, 8).toUpperCase(), "Annual plan and monthly distribution");
   let y = keyValues(
     doc,
@@ -187,10 +191,7 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
       ["Status", pretty(record.status).toUpperCase()],
       ["Planned amount", money(record.amount)],
       ["Committed", record.committed === null ? "Not available to this role" : money(record.committed)],
-      [
-        "Receipt-backed expense",
-        record.verifiedExpense === null ? "Not available to this role" : money(record.verifiedExpense),
-      ],
+      ["Receipt-backed expense", expenseText],
       [
         "Uncommitted",
         record.committed === null ? "Not available to this role" : money(record.amount - record.committed),
