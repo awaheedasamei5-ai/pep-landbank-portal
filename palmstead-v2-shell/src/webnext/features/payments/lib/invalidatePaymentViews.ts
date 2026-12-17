@@ -19,6 +19,8 @@ export function invalidatePaymentLinkedPipeline(qc: QueryClient): Promise<void> 
 export function invalidatePaymentEvidence(qc: QueryClient): Promise<void> {
   return Promise.all([
     invalidatePrefixes(qc, ['payments', 'finance-overview', 'finance-lead-search', 'report-payments', 'payment-correction-links', 'data-check-financial']),
+    // The Vision Home charts and receipt checks use independent, scoped caches.
+    invalidatePrefixes(qc, ['vision-home-payments-received', 'vision-home-sales', 'vision-home-fully-paid-receipts']),
     qc.invalidateQueries({
       queryKey: ['homeInsight'],
       predicate: (query) => ['leads', 'outstanding', 'fully-paid'].includes(String(query.queryKey[1])),

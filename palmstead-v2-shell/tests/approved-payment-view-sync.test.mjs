@@ -52,21 +52,33 @@ const keys = {
   foreign360: ['payments', 'client360', 'fixture-manager', 'manager', false, ['unrelated-record']],
   clientRelated: ['clientRelatedData', 'fixture-manager', 'manager', ['fictional'], false],
 
+  received: ['vision-home-payments-received', 'manager', 'fixture-manager', '2026-12-01', '2026-12-17'],
+  priorReceived: ['vision-home-payments-received', 'manager', 'fixture-manager', '2026-11-01', '2026-11-17'],
+  visionCurrent: ['vision-home-sales', 'fixture-manager', true, 'selected-month', '2026-12-01', '2026-12-17'],
+  visionPrior: ['vision-home-sales', 'fixture-manager', true, 'selected-month', '2025-12-01', '2025-12-17'],
+  visionRolling: ['vision-home-sales', 'fixture-manager', true, 'rolling-year', '2026-01-01', '2026-12-17'],
+  visionFullyPaid: ['vision-home-fully-paid-receipts', 'manager', 'fixture-manager', [{id:'fictional'}]],
+  visionOwn: ['vision-home-payments-received', 'agent', 'fixture-agent', '2026-12-01', '2026-12-17'],
+  visionLeadCount: ['vision-home-leads-count', 'manager', 'fixture-manager', '2026-12-01', '2026-12-17'],
+  visionInactive: ['vision-home-sales', 'fixture-manager', true, 'selected-month', '2026-10-01', '2026-10-31'],
   sales: ['salesReportData', 'master', 'fixture-manager', 'manager'],
   unrelated: ['profiles'],
   inactive: ['salesReportData', 'mine', 'another-fixture', 'agent'],
 };
 
-function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPaymentId } = {}) {
+const visionAffected = ['received', 'priorReceived', 'visionCurrent', 'visionPrior', 'visionRolling', 'visionFullyPaid'];
+const inactiveScopes = new Set(['inactive', 'visionInactive']);
+function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPaymentId, initialPaid = 0 } = {}) {
   const cache = new QueryClient({ defaultOptions: { queries: { staleTime: 60000, retry: false } } });
   const cancel = [], cleanups = [], subscriptions = [], needed = [], mutations = [];
-  let afterPaid = 0, subscribed, onReportDone;
+  let afterPaid = initialPaid, subscribed, onReportDone;
   const reportGate = new Promise((resolve) => { onReportDone = resolve; });
   const view = scope => scope === 'own' ? [] : scope === 'unrelated' ? 'unrelated' :
-    scope === 'queue' ? (afterPaid ? [] : ['fictional-payment']) : afterPaid;
+    scope === 'queue' ? (afterPaid ? [] : ['fictional-payment']) :
+    scope === 'visionOwn' ? 120 : scope === 'visionLeadCount' ? 14 : afterPaid;
   for (const [scope, queryKey] of Object.entries(keys)) {
     cache.setQueryData(queryKey, view(scope));
-    if (scope === 'inactive') continue;
+    if (inactiveScopes.has(scope)) continue;
     const observer = new QueryObserver(cache, {
       queryKey, queryFn: async () => {
         needed.push(scope);
@@ -89,6 +101,12 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPay
         assert.equal(body.p_payment_id, 'fictional-payment');
         mutations.push(name);
         if (fail) return { error: fail === true ? new Error('not posted in fixture') : fail };
+        return { error: null };
+      }
+      if (name === 'finance_void_client_payment') {
+        assert.deepEqual(body, { p_payment_id: 'fictional-payment', p_reason: 'Fictional void' });
+        mutations.push(name);
+        afterPaid = 0;
         return { error: null };
       }
       assert.equal(name, voidedPaymentId ? 'finance_approve_corrected_client_payment' : 'approve_payment');
@@ -121,7 +139,7 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPay
 async function assertFresh(env) {
   env.onReportDone();
   await new Promise(resolve => setImmediate(resolve));
-  for (const scope of ['finance', 'financeReport', 'master', 'company', 'detail', 'payments', 'sales', 'dataCheck']) {
+  for (const scope of ['finance', 'financeReport', 'master', 'company', 'detail', 'payments', 'sales', 'dataCheck', ...visionAffected]) {
     assert.equal(env.cache.getQueryData(keys[scope]), 700, `${scope} reflects the same posted amount`);
   }
   assert.deepEqual(env.cache.getQueryData(keys.queue), []);
@@ -129,6 +147,10 @@ async function assertFresh(env) {
   assert.equal(env.cache.getQueryData(keys.unrelated), 'unrelated');
   assert.ok(!env.needed.includes('unrelated') && !env.needed.includes('inactive'));
   assert.equal(env.cache.getQueryState(keys.inactive).isInvalidated, true);
+  assert.equal(env.cache.getQueryState(keys.visionInactive).isInvalidated, true);
+  assert.ok(!env.needed.includes('visionInactive') && !env.needed.includes('visionLeadCount'));
+  assert.equal(env.cache.getQueryData(keys.visionLeadCount), 14);
+  assert.equal(env.cache.getQueryData(keys.visionOwn), 120, 'staff retain their own scoped total');
 }
 
 test('confirmed Finance approval refreshes scoped views without realtime or waiting for Sales', async t => {
@@ -160,6 +182,19 @@ test('corrected approval sends the original payment and refreshes the allocation
   assert.equal(e.cache.getQueryState(allocationKey).isInvalidated, true);
   assert.equal(e.cache.getQueryState(correctionsKey).isInvalidated, true);
   await assertFresh(e);
+});
+
+test('voiding a posted payment refreshes active Home charts and receipts without manual reload', async t => {
+  const e = environment(t, { initialPaid: 700 });
+  await useVoidClientPayment().mutate({ id: 'fictional-payment', reason: 'Fictional void' });
+  e.onReportDone();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(e.mutations, ['finance_void_client_payment']);
+  for (const scope of visionAffected) {
+    assert.ok(e.needed.includes(scope), scope);
+    assert.equal(e.cache.getQueryData(keys[scope]), 0, scope);
+  }
+  assert.equal(e.cache.getQueryData(keys.visionOwn), 120);
 });
 
 test('an event in a second Management session rereads scoped evidence and reports', async t => {
