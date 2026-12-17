@@ -48,6 +48,10 @@ function setup(name, { failsAt, clientSms = true } = {}) {
   };
   const mutation = loadMutation(name, {
     useSessionStore: (select) => select({ profile }),
+    useCanFulfilContracts: () => true,
+    useCanAdministerContracts: () => true,
+    downloadBlob: () => actions.push("download PDF"),
+    arrayBufferToDataUri: () => "fixture PDF",
     useConfig: () => ({ data: { contractCoverImage: "fixture" } }),
     useQueryClient: () => ({ invalidateQueries() {} }),
     useLogDownload: () => () => actions.push("log download"),
@@ -113,4 +117,31 @@ test("a failed share-link creation never starts a client or Management SMS", asy
   await assert.rejects(flow.generate(), /The contract was saved.*Get download link/);
   assert.deepEqual(flow.actions, ["upload PDF", "record PDF", "log issuance", "create share link"]);
   assert.deepEqual(flow.notices, []);
+});
+
+test("a reviewed PDF is exactly the file stored and downloaded; an edited input must be reviewed again", async () => {
+  const actions = [];
+  const pdf = new Blob(["the reviewed fixture"]);
+  const profile = { key: "manager", name: "Fixture Manager" };
+  const input = { lead, contractSite: "royal-palm", isWalkIn: true };
+  const mutation = loadMutation("useGenerateContract", {
+    useCanFulfilContracts: () => true, useCanAdministerContracts: () => true,
+    useSessionStore: (select) => select({profile}), useConfig: () => ({data:{}}),
+    useQueryClient: () => ({invalidateQueries(){}}),
+    useLogDownload: () => () => actions.push("log download"),
+    arrayBufferToDataUri: () => "fixture PDF",
+    downloadBlob: (file) => { assert.equal(file, pdf); actions.push("download"); },
+    prepareStandardContractPdf: () => assert.fail("Do not render over reviewed bytes."),
+    getDataSource: () => ({
+      contractGenerations: {
+        uploadPdf: async (_,file) => { assert.equal(file, pdf); actions.push("upload"); return "fixture-path"; },
+        create: async () => { actions.push("record"); return {id:"fixture"}; },
+      },
+    }),
+  });
+  const reviewedDocument = {pdf, filename:"fixture.pdf", fieldValues:{}, contentSnapshot:[], inputKey:JSON.stringify(input)};
+  await assert.rejects(mutation.mutationFn({...input, lead:{...lead, name:"Changed"}, reviewedDocument}), /changed after review/);
+  assert.deepEqual(actions,[]);
+  await mutation.mutationFn({...input, reviewedDocument});
+  assert.deepEqual(actions,["upload","record","download","log download"]);
 });

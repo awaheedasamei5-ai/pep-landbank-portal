@@ -64,7 +64,7 @@ export function ContractVaultScreen() {
 
   return (
     <div>
-      <PageHeader title="Contract vault" description="Download issued PDFs and review issuance logs. To replace a contract, Management can remove the old PDF and its issuance log from the active Vault." />
+      <PageHeader title="Contract vault" description="Download issued PDFs and review issuance logs. To replace a contract, Management can remove the old copy from the active Vault without losing its audit record." />
 
       <Card className="mb-4">
         <CardContent className="pt-6">
@@ -116,6 +116,7 @@ export function ContractVaultScreen() {
                             Walk-in
                           </Badge>
                         )}
+                        {g.fieldValuesSnapshot.revisionOfGenerationId && <Badge variant="outline" className="ml-2">Corrected copy</Badge>}
                         {g.voidedAt && <Badge variant="secondary" className="ml-2">Removed</Badge>}
                         {g.voidedAt && <p className="mt-1 text-xs text-muted-foreground">Removed {g.voidedAt.slice(0, 10)} · {g.voidReason}</p>}
                       </TableCell>
@@ -136,14 +137,14 @@ export function ContractVaultScreen() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex flex-wrap justify-end gap-1">
-                          {!g.voidedAt && g.pdfStoragePath && <Button asChild type="button" size="sm" variant="outline"><Link href={g.leadId ? `/dashboard/contract-of-sale/generate?lead=${encodeURIComponent(g.leadId)}&correct=${encodeURIComponent(g.id)}` : `/dashboard/contract-of-sale/generate?copy=${encodeURIComponent(g.id)}`}><Pencil />Correct KYC</Link></Button>}
+                          {!g.voidedAt && g.pdfStoragePath && <Button asChild type="button" size="sm" variant="outline"><Link href={g.leadId ? `/dashboard/contract-of-sale/generate?lead=${encodeURIComponent(g.leadId)}&correct=${encodeURIComponent(g.id)}` : `/dashboard/contract-of-sale/generate?copy=${encodeURIComponent(g.id)}`}><Pencil />Create corrected copy</Link></Button>}
                           {!g.voidedAt && g.leadId && g.pdfStoragePath && (
                             <Button type="button" size="sm" variant="outline" onClick={() => { setShareTarget(g); shareLink.mutate(g.id); }}>
                               <Link2 />Get download link
                             </Button>
                           )}
                           {manager && g.leadId && g.pdfStoragePath && <Button type="button" size="sm" variant="outline" onClick={() => setHistoryTarget(g)}>Link history</Button>}
-                          {manager && !g.voidedAt && <Button type="button" size="sm" variant="outline" onClick={() => setRemoveTarget(g)}><Trash2 />Remove</Button>}
+                          {manager && !g.voidedAt && <Button type="button" size="sm" variant="outline" onClick={() => setRemoveTarget(g)}><Trash2 />Remove from active list</Button>}
                         </div>
                       </TableCell>
                     </TableRow>

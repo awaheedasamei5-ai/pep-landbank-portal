@@ -32,14 +32,7 @@ export function readNovaRoyalLandRecord(value: unknown): NovaRoyalLandRecord {
   return result;
 }
 
-export function novaRoyalClauses(record: NovaRoyalLandRecord, group = false, surveyPlanNumber = '') {
-  const recordFields = readNovaRoyalLandRecord(record);
-  const plan = surveyPlanNumber.trim().toUpperCase();
-  if (plan && !/^[A-Z0-9][A-Z0-9./-]{0,29}$/.test(plan)) throw new Error('Enter the survey plan number only.');
-  const preamble = NOVA_ROYAL_PREAMBLE
-    .replace('{SURVEY_PLAN}', plan || '________________')
-    .replace('{PLOT_REFERENCES}', group ? ' comprising the plots listed in the Schedule,' : '')
-    .replace(/\{(LESSOR|REPRESENTATIVE|TITLE|DEED|LODGMENT)\}/g, (_, field: string) => recordFields[field.toLowerCase() as keyof NovaRoyalLandRecord]);
+export function novaRoyalClauseTemplate(group = false) {
   const parties = (text: string) => group ? text : text
     .replace(/Purchasers have /g, 'Purchaser has ')
     .replace(/Purchasers make /g, 'Purchaser makes ')
@@ -54,8 +47,22 @@ export function novaRoyalClauses(record: NovaRoyalLandRecord, group = false, sur
     .replace(/satisfy themselves/g, 'complete the Purchaser’s review')
     .replace(/their own satisfaction/g, 'the Purchaser’s own satisfaction');
   return {
-    contractPreamble: preamble,
+    contractPreamble: NOVA_ROYAL_PREAMBLE,
     contractDefinitions: parties(NOVA_ROYAL_DEFINITIONS),
     contractTerms: parties(NOVA_ROYAL_TERMS),
+  };
+}
+
+export function novaRoyalClauses(record: NovaRoyalLandRecord, group = false, surveyPlanNumber = '', template = novaRoyalClauseTemplate(group)) {
+  const recordFields = readNovaRoyalLandRecord(record);
+  const plan = surveyPlanNumber.trim().toUpperCase();
+  if (plan && !/^[A-Z0-9][A-Z0-9./-]{0,29}$/.test(plan)) throw new Error('Enter the survey plan number only.');
+  const preamble = template.contractPreamble
+    .replace(/\{SURVEY_PLAN\}/g, () => plan || '________________')
+    .replace(/\{PLOT_REFERENCES\}/g, () => group ? ' comprising the plots listed in the Schedule,' : '')
+    .replace(/\{(LESSOR|REPRESENTATIVE|TITLE|DEED|LODGMENT)\}/g, (_, field: string) => recordFields[field.toLowerCase() as keyof NovaRoyalLandRecord]);
+  return {
+    ...template,
+    contractPreamble: preamble,
   };
 }

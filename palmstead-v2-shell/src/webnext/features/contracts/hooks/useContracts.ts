@@ -1,12 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
+import { readContractLedgerForReview } from '../lib/readContractLedgerForReview';
+import { resolveContractPayment, sameContractPayment, type ContractPaymentResult } from '../lib/contractPaymentBasis';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
 import { useLogDownload } from '../../../shared/hooks/useLogDownload';
+import { arrayBufferToDataUri, downloadBlob } from '../../../shared/lib/download';
 import { contractFilename, prepareStandardContractPdf, type ContractSite } from '../lib/contractPdf';
+import type { ContractClauseOverrides } from '../lib/contractClauseOverrides';
 import { buildContractFromSections } from '../lib/contractSectionsPdf';
 import { resolveContractFields, resolveSections, findUnresolvedTokens } from '../lib/contractFieldResolver';
+import { useCanAdministerContracts, useCanFulfilContracts } from './useContractRequests';
 import type { Config, ContractSection, Lead } from '../../../types/domain';
 
 export function useContracts() {
@@ -44,124 +50,157 @@ export type GenerateContractInput = {
   // used both for a walk-in's typed-in figure and for re-stating an
   // existing lead's current real amount at generation time.
   amountPaidOverride?: number;
+  payment?: Extract<ContractPaymentResult, { kind: 'ready' }>;
+  registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string };
   acresOverride?: number;
   legalOverride?: Pick<Config, 'contractPreamble' | 'contractDefinitions' | 'contractTerms'>;
   contractSite?: ContractSite;
+  revisionOfGenerationId?: string | null;
+  reviewedDocument?: PreparedContractDocument;
+  clauseOverrides?: ContractClauseOverrides;
 };
 
-// Store the issued PDF and its audit records before starting the download.
-//
-// With a template, this is the new §8 generation-time snapshot: every
-// {{token}} in the PUBLISHED version's content is resolved against real
-// lead/KYC data, blocked by a plain-English missing-fields guard if any
-// token survives unresolved, the resulting content_snapshot is rendered
-// with the same renderer the editor's own Preview uses (byte-identical
-// layout), uploaded to the private contract-pdfs bucket, and recorded as
-// a real content-bearing contract_generations row -- never a live FK back
-// to the mutable template, so later template edits can never retroactively
-// alter what a past generation shows (Documenso's own snapshot-by-deep-
-// copy discipline, adopted directly).
+
+export type PreparedContractDocument = {
+  pdf: Blob;
+  filename: string;
+  fieldValues: Record<string, string>;
+  contentSnapshot: ContractSection[];
+  inputKey: string;
+};
+
+export function contractDocumentInputKey(input: GenerateContractInput): string {
+  const { reviewedDocument: _reviewedDocument, ...fields } = input;
+  return JSON.stringify(fields);
+}
+
+export function usePrepareContractDocument() {
+  const demoMode = useSessionStore((s) => s.demoMode);
+  const canEditLegalText = useCanAdministerContracts();
+  const canFulfil = useCanFulfilContracts();
+  const { data: config } = useConfig();
+
+  return async (input: GenerateContractInput): Promise<PreparedContractDocument> => {
+    const { lead, template, payment, registration, acresOverride, legalOverride, clauseOverrides, contractSite = 'royal-palm' } = input;
+    const amountPaidOverride = payment ? payment.paidPesewas / 100 : input.amountPaidOverride;
+    if (!config) throw new Error('Contract settings are not loaded.');
+    if (!canFulfil) throw new Error('Your account cannot prepare contracts.');
+    if (payment?.source === 'manual-linked' && !canEditLegalText) {
+      throw new Error('Only Management can enter a separate contract-only amount for an existing client.');
+    }
+    if (clauseOverrides && (!canEditLegalText || template)) {
+      throw new Error('Clause edits require Management and the standard estate layout.');
+    }
+    if (legalOverride && (!canEditLegalText || template || contractSite !== 'royal-palm')) {
+      throw new Error('These terms cannot be edited with your account or this document layout.');
+    }
+
+    const effectiveLead = { ...lead, ...(amountPaidOverride != null ? { amtPaid: amountPaidOverride } : {}) };
+    const effectiveConfig = legalOverride ? { ...config, ...legalOverride } : config;
+    const fieldValues: Record<string, string> = {
+      ...resolveContractFields(effectiveLead, effectiveConfig, amountPaidOverride),
+      ...(acresOverride != null ? { landAcres: String(acresOverride) } : {}),
+      kycDob: lead.kyc?.dob ?? '',
+      kycEmail: lead.kyc?.email ?? '',
+      kycLocation: lead.kyc?.location ?? '',
+      kycContactEmail: lead.kyc?.contactEmail ?? '',
+      kycContactRelation: lead.kyc?.contactRelation ?? '',
+      kycContactAddress: lead.kyc?.contactAddress ?? '',
+      kycLandUsageDetail: lead.kyc?.landUsageDetail ?? '',
+      contractSite,
+      registrationPaymentMethod: registration?.paymentMethod ?? '',
+      registrationReferral: registration?.referral ?? '',
+      registrationSalesExecutive: registration?.salesExecutive ?? '',
+      ...(clauseOverrides ? { contractClauseOverrides: JSON.stringify(clauseOverrides) } : {}),
+      ...(payment ? {
+        paymentSource: payment.source,
+        paymentState: payment.state,
+        paymentVerifiedAt: payment.checkedAt ?? '',
+        paymentManualReason: payment.manualReason ?? '',
+      } : {}),
+    };
+    const filename = contractFilename(lead.name, contractSite);
+    const inputKey = contractDocumentInputKey(input);
+    if (!template) {
+      const doc = await prepareStandardContractPdf(effectiveLead, effectiveConfig, acresOverride, contractSite, clauseOverrides, { payment, registration });
+      return { pdf: doc.output('blob'), filename, fieldValues, contentSnapshot: [], inputKey };
+    }
+    if (contractSite === 'nova-royal') throw new Error('Choose the standard estate layout for Nova Royale Enclave.');
+    const contentSnapshot = resolveSections(template.content, fieldValues);
+    const missing = findUnresolvedTokens(contentSnapshot);
+    if (missing.length) {
+      throw Object.assign(new Error(`Fill in these fields before preparing this layout: ${missing.join(', ')}.`), { missingKeys: missing });
+    }
+    const styleSettings = await getDataSource(demoMode).contractStyleSettings.get();
+    let cover: string | null = null;
+    try { cover = config.contractCoverImage || (await loadImageAsDataUri('/contract-cover.jpg')); }
+    catch { /* Existing optional cover handling. */ }
+    const doc = buildContractFromSections(template.templateName, contentSnapshot, styleSettings, cover);
+    return { pdf: doc.output('blob'), filename, fieldValues, contentSnapshot, inputKey };
+  };
+}
+
+// Preview and issuance use the same document builder. Only issuance writes to
+// the Vault or downloads a file. The new record may reference, but never rewrites,
+// the original issued generation.
 export function useGenerateContract() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
-  const { data: config } = useConfig();
+  const prepare = usePrepareContractDocument();
+  const canFulfil = useCanFulfilContracts();
+  const canEdit = useCanAdministerContracts();
   const queryClient = useQueryClient();
   const logDownload = useLogDownload();
   return useMutation({
-    mutationFn: async ({ lead, template, contractRequestId, isWalkIn, amountPaidOverride, acresOverride, legalOverride, contractSite = 'royal-palm' }: GenerateContractInput) => {
-      if (!config) throw new Error('Config not loaded yet');
-      if (!profile) throw new Error('Not signed in');
-
-      if (template) {
-        if (contractSite === 'nova-royal') throw new Error('Choose the standard ten-page document for Nova Royale Enclave.');
-        const fieldValues = resolveContractFields(lead, config, amountPaidOverride);
-        const resolvedContent = resolveSections(template.content, fieldValues);
-        const missing = findUnresolvedTokens(resolvedContent);
-        if (missing.length > 0) {
-          // CONTRACT_OF_SALE_BLUEPRINT.md §9 capability 4 -- carries the
-          // real missing-key list on the error itself so the UI can hand
-          // it straight to the AI checklist drafter without re-deriving
-          // it (the deterministic message below is already useful and
-          // shown instantly; the AI phrasing is a progressive add-on).
-          throw Object.assign(new Error(`Can't generate yet -- missing: ${missing.join(', ')}. Fill these in (KYC details or config) and try again.`), { missingKeys: missing });
-        }
-        const styleSettings = await getDataSource(demoMode).contractStyleSettings.get();
-        let templateCover: string | null = null;
-        try {
-          templateCover = config.contractCoverImage || (await loadImageAsDataUri('/contract-cover.jpg'));
-        } catch {
-          // Missing cover image shouldn't stop the contract from generating.
-        }
-        const doc = buildContractFromSections(template.templateName, resolvedContent, styleSettings, templateCover);
-        const templateDocFilename = contractFilename(lead.name);
-        const ds = getDataSource(demoMode);
-        const pdfBlob = doc.output('blob') as Blob;
-        const storagePath = isWalkIn
-          ? `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`
-          : `${lead.id}/${template.templateVersionId}-${Date.now()}.pdf`;
-        const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
-        const generation = await ds.contractGenerations.create({
-          contractRequestId: contractRequestId ?? null,
-          leadId: isWalkIn ? null : lead.id,
-          clientName: lead.name,
-          templateId: template.templateId,
-          templateVersionId: template.templateVersionId,
-          versionNumberSnapshot: template.versionNumber,
-          contentSnapshot: resolvedContent,
-          fieldValuesSnapshot: fieldValues,
-          pdfStoragePath: uploadedPath,
-          generatedBy: profile.key,
-          generatedByName: profile.name,
-        });
-        const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
-        doc.save(templateDocFilename);
-        logDownload(templateDocFilename, 'pdf', doc.output('datauristring'));
-        return contract;
+    mutationFn: async (input: GenerateContractInput) => {
+      const { lead, template, contractRequestId, isWalkIn, revisionOfGenerationId } = input;
+      if (!profile || !canFulfil) throw new Error('Your account cannot issue contracts.');
+      if (!canEdit && (input.legalOverride || input.clauseOverrides || input.payment?.source === 'manual-linked')) {
+        throw new Error('The selected contract override requires Management.');
       }
-
-      const standardLead = isWalkIn ? { ...lead, amtPaid: amountPaidOverride ?? 0 } : lead;
-      const standardConfig = legalOverride ? { ...config, ...legalOverride } : config;
-      const doc = await prepareStandardContractPdf(standardLead, standardConfig, acresOverride, contractSite);
-      const legacyDocFilename = contractFilename(lead.name, contractSite);
-      if (isWalkIn) {
-        const ds = getDataSource(demoMode);
-        const storagePath = `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`;
-        const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, doc.output('blob') as Blob);
-        await ds.contractGenerations.create({
-          contractRequestId: null,
-          leadId: null,
-          clientName: lead.name,
-          templateId: null,
-          templateVersionId: null,
-          versionNumberSnapshot: null,
-          contentSnapshot: [],
-          fieldValuesSnapshot: { ...resolveContractFields(standardLead, standardConfig, amountPaidOverride), contractSite },
-          pdfStoragePath: uploadedPath,
-          generatedBy: profile.key,
-          generatedByName: profile.name,
-        });
-        doc.save(legacyDocFilename);
-        logDownload(legacyDocFilename, 'pdf', doc.output('datauristring'));
-        return null;
+      if (input.reviewedDocument && input.reviewedDocument.inputKey !== contractDocumentInputKey(input)) {
+        throw new Error('The document changed after review. Preview it again.');
       }
       const ds = getDataSource(demoMode);
-      const uploadedPath = await ds.contractGenerations.uploadPdf(`${lead.id}/standard-${crypto.randomUUID()}.pdf`, doc.output('blob') as Blob);
+      if (revisionOfGenerationId) {
+        const source = (await ds.contractGenerations.list()).find((row) => row.id === revisionOfGenerationId);
+        if (!source || source.voidedAt || !source.pdfStoragePath || source.leadId !== (isWalkIn ? null : lead.id)) {
+          throw new Error('The original contract is no longer available for correction.');
+        }
+      }
+
+      if (input.payment?.source === 'approved-ledger') {
+        const client = getSupabaseClient();
+        if (!client || isWalkIn) throw new Error('The Finance source is no longer available.');
+        const snapshot = await readContractLedgerForReview(client, lead.id);
+        const purpose = input.payment.state === 'deposit' || input.payment.state === 'installment' ? input.payment.state : 'partial';
+        const current = resolveContractPayment({ agreedTotal: input.payment.totalPesewas / 100, leadId: lead.id, basis: { kind: 'ledger', snapshot, purpose } });
+        if (!sameContractPayment(input.payment, current)) throw new Error('Payments changed after review. Refresh Finance and preview the contract again.');
+      }
+      const { pdf, filename, fieldValues, contentSnapshot } = input.reviewedDocument ?? await prepare(input);
+      const storagePath = isWalkIn
+        ? `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`
+        : `${lead.id}/${template?.templateVersionId ?? 'standard'}-${crypto.randomUUID()}.pdf`;
+      const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdf);
       const generation = await ds.contractGenerations.create({
         contractRequestId: contractRequestId ?? null,
-        leadId: lead.id,
+        leadId: isWalkIn ? null : lead.id,
         clientName: lead.name,
-        templateId: null,
-        templateVersionId: null,
-        versionNumberSnapshot: null,
-        contentSnapshot: [],
-        fieldValuesSnapshot: { ...resolveContractFields(standardLead, standardConfig, amountPaidOverride), contractSite },
+        templateId: template?.templateId ?? null,
+        templateVersionId: template?.templateVersionId ?? null,
+        versionNumberSnapshot: template?.versionNumber ?? null,
+        contentSnapshot,
+        fieldValuesSnapshot: {
+          ...fieldValues,
+          ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
+        },
         pdfStoragePath: uploadedPath,
         generatedBy: profile.key,
         generatedByName: profile.name,
       });
-      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
-      doc.save(legacyDocFilename);
-      logDownload(legacyDocFilename, 'pdf', doc.output('datauristring'));
+      const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
+      downloadBlob(pdf, filename);
+      logDownload(filename, 'pdf', arrayBufferToDataUri(await pdf.arrayBuffer(), 'application/pdf'));
       return contract;
     },
     onSettled: () => {
@@ -170,4 +209,3 @@ export function useGenerateContract() {
     },
   });
 }
-
