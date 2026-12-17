@@ -10,6 +10,7 @@ import { mapSiteVisitRow } from '../../../data/mappers';
 import { isMatchingSavedVisit } from '../lib/bookingOutcome';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { VisitRescheduleConflict, type VisitScheduleSnapshot } from '../lib/rescheduleVisit';
 import { bookingTransportMessage } from '../lib/bookingTransportMessage';
 import { fmtLongDate } from '../../site-visit-auth/lib/siteVisitAuthLogic';
 import { isoPlusDays, today } from '../../../shared/lib/format';
@@ -253,9 +254,9 @@ export function useRescheduleSiteVisit() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, newDate, newTime }: { id: string; newDate: string; newTime: string | null }) => {
+    mutationFn: async ({ expected, newDate, newTime }: { expected: VisitScheduleSnapshot; newDate: string; newTime: string | null }) => {
       const ds = getDataSource(demoMode);
-      const updated = await ds.siteVisits.reschedule(id, newDate, newTime, profile?.key ?? '', profile?.name ?? '');
+      const updated = await ds.siteVisits.reschedule(expected, newDate, newTime, profile?.key ?? '', profile?.name ?? '');
       const clientSmsRequested = Boolean(updated.contact);
       if (updated.contact) {
         void ds.sms.send(
@@ -278,11 +279,19 @@ export function useRescheduleSiteVisit() {
       }
       return { ...updated, clientSmsRequested };
     },
+    retry: false,
+    onError: (error, input) => {
+      if (error instanceof VisitRescheduleConflict) {
+        void queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+        void queryClient.invalidateQueries({ queryKey: ['site-visit-detail', input.expected.id] });
+      }
+    },
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
       queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
+      queryClient.invalidateQueries({ queryKey: ['site-visit-detail', updated.id] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
       if (updated.leadId) queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead', updated.leadId] });
     },

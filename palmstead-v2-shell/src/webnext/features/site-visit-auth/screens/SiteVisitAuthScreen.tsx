@@ -1,14 +1,15 @@
 "use client";
 import { visitClientPool, visitClientPoolLabels } from '../../site-visits/lib/visitClientPool';
 
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ArrowLeft, Calendar, CircleCheck, Download, X } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, authorizationCalendarDate, authorizationStageLabel, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, shiftAuthorizationDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
 import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useStartWeeklyVisitForm, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
-import { isCompanyVisitSlotConflict } from '../../site-visits/lib/bookingOutcome';
+import { canRetryRejectedVisitBooking, isCompanyVisitSlotConflict } from '../../site-visits/lib/bookingOutcome';
+import { canRescheduleVisit, isSameVisitSlot, siteVisitClockValue, VisitRescheduleConflict, visitScheduleSnapshot, type VisitScheduleSnapshot } from '../../site-visits/lib/rescheduleVisit';
 import { useCancelSiteVisit, useRescheduleSiteVisit } from '../../site-visits/hooks/useSiteVisits';
 import { useDownloadSiteVisitAuthPdf } from '../hooks/useSiteVisitAuthPdf';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -39,7 +40,7 @@ export function SiteVisitAuthScreen() {
   const selectedDay = current ? current.day : requested?.day;
   function jumpToDate(value: string) {
     const date = authorizationCalendarDate(value);
-    if (date) setSelection({ routeKey, ...date });
+    if (date) { setVisitNotice(null); setSelection({ routeKey, ...date }); }
   }
 
   const days = allowedDayIsos(weekStart);
@@ -56,11 +57,11 @@ export function SiteVisitAuthScreen() {
     useWeeklyVisitForm(weekStart, activeDay, !!selectedDay || !!weekVisits);
   const startForm = useStartWeeklyVisitForm();
   const [startError, setStartError] = useState<{ date: string; text: string } | null>(null);
-  const [visitNotice, setVisitNotice] = useState<{ date: string; text: string } | null>(null);
+  const [visitNotice, setVisitNotice] = useState<{ date: string; text: string; error: boolean } | null>(null);
   const visits = datesWithVisits.get(activeDay) ?? [];
   const authoritative = !visitsLoading && !formLoading && !visitsError && !formError && !!weekVisits;
   const actionable = authoritative && !visitsFetching && !formFetching;
-  const showVisitNotice = (text: string) => setVisitNotice({ date: activeDay, text });
+  const showVisitNotice = (text: string, error = false) => setVisitNotice({ date: activeDay, text, error });
 
   if (!canView) {
     return (
@@ -72,6 +73,7 @@ export function SiteVisitAuthScreen() {
   }
 
   function shiftWeek(deltaDays: number) {
+    setVisitNotice(null);
     setSelection({ routeKey, weekStart: shiftAuthorizationDate(weekStart, deltaDays), day: null });
   }
 
@@ -124,7 +126,8 @@ export function SiteVisitAuthScreen() {
       {(formLoading || visitsLoading) && <p role="status" className={styles.emptyMsg}>Loading authorization…</p>}
       {visitsError && <p role="alert" className={styles.errorMsg}>Could not verify this week&apos;s visits. <button type="button" onClick={() => void retryVisits()}>Try again</button></p>}
       {formError && <p role="alert" className={styles.errorMsg}>Could not verify this day&apos;s authorization. <button type="button" onClick={() => void retryForm()}>Try again</button></p>}
-      {visitNotice?.date === activeDay && <ActionSuccess>{visitNotice.text}</ActionSuccess>}
+      {visitNotice && (visitNotice.date === activeDay || visitNotice.error) &&
+        (visitNotice.error ? <p role="alert" className={styles.errorMsg}>{visitNotice.text}</p> : <ActionSuccess>{visitNotice.text}</ActionSuccess>)}
       {authoritative && !form && <section className={styles.weekCard} aria-label="Authorization not started">
         <div className={styles.sectitle}>No cost authorization started for {fmtLongDate(activeDay)}</div>
         <p className={styles.sectionIntro}>{visits.length === 0
@@ -153,7 +156,7 @@ function ActionSuccess({ children }: { children: string }) {
 
 function FormBody({ form, visits, activeDay, isManager, ready, initialView, onVisitAction }: {
   form: WeeklyVisitForm; visits: SiteVisit[]; activeDay: string; isManager: boolean; ready: boolean;
-  initialView: 'bookings' | 'costs'; onVisitAction: (text: string) => void;
+  initialView: 'bookings' | 'costs'; onVisitAction: (text: string, error?: boolean) => void;
 }) {
   const saveCosts = useSaveWeeklyVisitCosts();
   const approveEstimate = useApproveWeeklyVisitEstimate();
@@ -411,23 +414,28 @@ type VisitCardMode = 'none' | 'menu' | 'cancel' | 'reschedule';
 // "Reschedule" (pick a new date, the visit moves there and is tagged
 // Rescheduled). Both close over the same visit; reschedule additionally
 // surfaces the previous date so a reviewer can see what changed.
-function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCancel: boolean; onConfirmed: (text: string) => void }) {
+function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCancel: boolean; onConfirmed: (text: string, error?: boolean) => void }) {
   const profile = useSessionStore((s) => s.profile);
   const cancelVisit = useCancelSiteVisit();
   const rescheduleVisit = useRescheduleSiteVisit();
   const [mode, setMode] = useState<VisitCardMode>('none');
   const [reason, setReason] = useState('');
   const [newDate, setNewDate] = useState(visit.visitDate);
-  const [newTime, setNewTime] = useState(visit.visitTime ?? '');
+  const [newTime, setNewTime] = useState(() => siteVisitClockValue(visit.visitTime));
+  const [rescheduleExpected, setRescheduleExpected] = useState<VisitScheduleSnapshot | null>(null);
+  const moveLock = useRef(false);
+  const dateInput = useId();
+  const timeInput = useId();
   const [error, setError] = useState<string | null>(null);
-  const canManageVisit = canCancel && (profile?.role === 'manager' || profile?.key === visit.agentKey);
+  const canManageVisit = canCancel && canRescheduleVisit(visit) && (profile?.role === 'manager' || profile?.key === visit.agentKey);
   const accompanied = accompaniedText(visit.people, visit.accompanied);
 
   function reset() {
     setMode('none');
     setReason('');
     setNewDate(visit.visitDate);
-    setNewTime(visit.visitTime ?? '');
+    setNewTime(siteVisitClockValue(visit.visitTime));
+    setRescheduleExpected(null);
     setError(null);
   }
 
@@ -446,22 +454,47 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
     }
   }
 
+  function startReschedule() {
+    setRescheduleExpected(visitScheduleSnapshot(visit));
+    setNewDate(visit.visitDate);
+    setNewTime(siteVisitClockValue(visit.visitTime));
+    setError(null);
+    setMode('reschedule');
+  }
+
   async function confirmReschedule() {
+    if (!rescheduleExpected || !canManageVisit || moveLock.current) return;
     setError(null);
     if (!newDate) {
       setError('Pick the new date.');
       return;
     }
+    const time = newTime.trim() || null;
+    if (isSameVisitSlot(rescheduleExpected, newDate, time)) {
+      setError('Choose a different date or time before moving this visit.');
+      return;
+    }
+    moveLock.current = true;
     try {
-      const result = await rescheduleVisit.mutateAsync({ id: visit.id, newDate, newTime: newTime.trim() || null });
+      const result = await rescheduleVisit.mutateAsync({ expected: rescheduleExpected, newDate, newTime: time });
       reset();
       onConfirmed(result.clientSmsRequested
         ? 'Visit moved. Client SMS requested; delivery is not confirmed.'
         : 'Visit moved. No client SMS was requested; contact the client directly.');
-    } catch (e) {
-      setError(isCompanyVisitSlotConflict(e)
-        ? 'This Company Lead already has a visit at that estate and time. Choose a different slot.'
-        : friendlyError(e, 'Failed to reschedule this visit'));
+    } catch (error) {
+      if (error instanceof VisitRescheduleConflict) {
+        reset();
+        onConfirmed(error.message, true);
+      } else if (isCompanyVisitSlotConflict(error)) {
+        setError('This Company Lead already has a visit at that estate and time. Choose a different slot.');
+      } else if (canRetryRejectedVisitBooking(error)) {
+        setError(friendlyError(error, 'Could not reschedule this visit. Check the new date and time.'));
+      } else {
+        reset();
+        onConfirmed('Could not confirm whether the visit moved. Check the latest booking before trying again. No confirmation was sent.', true);
+      }
+    } finally {
+      moveLock.current = false;
     }
   }
 
@@ -499,7 +532,7 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
       {mode === 'menu' && (
         <div className={styles.cancelBox}>
           <div className={styles.menuBox}>
-            <button type="button" className={styles.menuOption} onClick={() => setMode('reschedule')}>
+            <button type="button" className={styles.menuOption} onClick={startReschedule}>
               <Calendar className="inline size-4" aria-hidden="true" /> Reschedule to another day
             </button>
             <button type="button" className={`${styles.menuOption} ${styles.menuOptionDanger}`} onClick={() => setMode('cancel')}>
@@ -530,18 +563,18 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
 
       {mode === 'reschedule' && (
         <div className={styles.cancelBox}>
-          <label className={styles.fieldHint}>New date</label>
-          <input className={styles.input} type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} />
-          <label className={styles.fieldHint} style={{ marginTop: 8, display: 'block' }}>
-            New time (optional)
+          <label htmlFor={dateInput} className={styles.fieldHint}>New date</label>
+          <input id={dateInput} className={styles.input} type="date" disabled={rescheduleVisit.isPending} value={newDate} onChange={(e) => setNewDate(e.target.value)} />
+          <label htmlFor={timeInput} className={styles.fieldHint} style={{ marginTop: 8, display: 'block' }}>
+            New time (optional, Ghana time)
           </label>
-          <input className={styles.input} type="time" value={newTime} onChange={(e) => setNewTime(e.target.value)} />
+          <input id={timeInput} className={styles.input} type="time" step="1" disabled={rescheduleVisit.isPending} value={newTime} onChange={(e) => setNewTime(e.target.value)} />
           {error && <p role="alert" className={styles.errorMsg}>{error}</p>}
           <div className={styles.confirmRow}>
-            <button type="button" className={styles.cancelBtn} onClick={reset}>
+            <button type="button" className={styles.cancelBtn} disabled={rescheduleVisit.isPending} onClick={reset}>
               Back
             </button>
-            <button type="button" className={styles.finalizeBtn} style={{ flex: 1 }} disabled={rescheduleVisit.isPending} onClick={confirmReschedule}>
+            <button type="button" className={styles.finalizeBtn} style={{ flex: 1 }} disabled={rescheduleVisit.isPending || !canManageVisit} onClick={confirmReschedule}>
               {rescheduleVisit.isPending ? 'Rescheduling…' : 'Move this visit'}
             </button>
           </div>

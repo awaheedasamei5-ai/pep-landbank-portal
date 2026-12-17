@@ -1,4 +1,5 @@
 import { dayReportEstateHeading } from "../features/sve-management/lib/dayReportEstate";
+import { writeRescheduledSiteVisit, type VisitScheduleSnapshot } from "../features/site-visits/lib/rescheduleVisit";
 import { requireLeaveSelectionYear } from "../features/leave/lib/leaveDates";
 import { reconcileDayEntries } from "../features/sve-management/lib/reconcileDayEntries";
 import { joinSveFeedbackRecords, readAllSveRows, readSveConversionVisits } from "../features/sve-management/lib/sveVisitReadPlan";
@@ -697,7 +698,7 @@ export interface DataSource {
     // per-lead Site Visits section, both keyed off the same real
     // site_visits.lead_id FK -- no separate propagation write needed).
     reschedule(
-      id: string,
+      expected: VisitScheduleSnapshot,
       newDate: string,
       newTime: string | null,
       rescheduledBy: string,
@@ -2933,30 +2934,10 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return mapSiteVisitRow(data);
       },
-      async reschedule(id, newDate, newTime, rescheduledBy, rescheduledByName) {
-        const client = requireClient();
-        const { data: existing, error: readErr } = await client
-          .from("site_visits")
-          .select("visit_date")
-          .eq("id", id)
-          .single();
-        if (readErr) throw readErr;
-        const { data, error } = await client
-          .from("site_visits")
-          .update({
-            visit_date: newDate,
-            visit_time: newTime,
-            status: "Rescheduled",
-            previous_visit_date: existing?.visit_date ?? null,
-            rescheduled_at: new Date().toISOString(),
-            rescheduled_by: rescheduledBy,
-            rescheduled_by_name: rescheduledByName,
-          })
-          .eq("id", id)
-          .select()
-          .single();
-        if (error) throw error;
-        return mapSiteVisitRow(data);
+      async reschedule(expected, newDate, newTime, rescheduledBy, rescheduledByName) {
+        return mapSiteVisitRow(await writeRescheduledSiteVisit(
+          requireClient(), expected, newDate, newTime, { key: rescheduledBy, name: rescheduledByName },
+        ));
       },
       async linkToLead(id, leadId) {
         // A second link attempt must never replace a visit's existing client.
