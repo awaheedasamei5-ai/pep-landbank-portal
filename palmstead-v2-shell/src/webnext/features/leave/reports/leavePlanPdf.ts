@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { LeaveHoliday, LeaveRequest } from '../../../types/domain';
 import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
-import { exactLeaveCalendarDays } from '../lib/leavePlanningDates';
+import { exactLeaveCalendarDays, leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
 
 export type PlanScope = { kind: 'team' } | { kind: 'personal'; key: string; name: string };
 
@@ -11,9 +11,9 @@ const ink: [number, number, number] = [19, 36, 55];
 const accent: [number, number, number] = [0, 106, 95];
 const muted: [number, number, number] = [73, 91, 108];
 const statusLabels = { planned: 'Planned', pending: 'Awaiting approval', approved: 'Approved' } as const;
-type PlanStatus = (typeof statusLabels)[keyof typeof statusLabels] | 'Dates need review';
+type PlanStatus = (typeof statusLabels)[keyof typeof statusLabels] | 'Dates need review' | 'Start date passed';
 
-export function monthlyLeavePlan(requests: readonly LeaveRequest[], closures: readonly LeaveHoliday[], year: number, scope: PlanScope) {
+export function monthlyLeavePlan(requests: readonly LeaveRequest[], closures: readonly LeaveHoliday[], year: number, scope: PlanScope, asOfDay = leavePlanningDay()) {
   const months = monthNames.map((name) => ({ name, rows: [] as { name: string; dates: string[]; status: PlanStatus }[] }));
   for (const request of requests) {
     if (scope.kind === 'personal' && request.agentKey !== scope.key) continue;
@@ -22,7 +22,9 @@ export function monthlyLeavePlan(requests: readonly LeaveRequest[], closures: re
     if (scope.kind === 'team' && (request.status === 'planned' || held)) continue;
     const dates = exactLeaveCalendarDays(request.dates).filter((date) => date.startsWith(year + '-'));
     if (!dates.length) continue;
-    const status = held ? 'Dates need review' : statusLabels[request.status];
+    const expired = scope.kind === 'personal' && request.status === 'planned' &&
+      scheduledLeaveSubmission(request.dates, asOfDay)?.state === 'expired';
+    const status = expired ? 'Start date passed' : held ? 'Dates need review' : statusLabels[request.status];
     for (const [index, month] of months.entries()) {
       const inMonth = dates.filter((date) => Number(date.slice(5, 7)) === index + 1);
       if (inMonth.length) month.rows.push({ name: request.agentName?.trim() || 'Name not recorded', dates: inMonth, status });
@@ -53,7 +55,7 @@ export function createLeavePlanPdf(
     doc.addFont(file, 'Palmstead', weight);
   }
 
-  const months = monthlyLeavePlan(requests, closures, year, scope);
+  const months = monthlyLeavePlan(requests, closures, year, scope, leavePlanningDay(generatedAt));
   const entries = months.reduce((n, month) => n + month.rows.length, 0);
   const monthsUsed = months.filter((month) => month.rows.length).length;
   let cursor = 58;
@@ -94,9 +96,9 @@ export function createLeavePlanPdf(
   doc.setFont('Palmstead', 'normal'); doc.setTextColor(...muted);
   const context = scope.kind === 'team'
     ? ['Pending and approved annual leave only. Only approved entries are confirmed.', 'Private plans, dates under review, emergency leave and Site Visit leave are not shown.']
-    : ['Planned, pending and approved annual leave. Only approved entries are confirmed.', 'Emergency and Site Visit leave are not shown.'];
+    : ['Planned, pending and approved annual leave. Only approved entries are confirmed.', 'Drafts marked Start date passed need new dates before sending.', 'Emergency and Site Visit leave are not shown.'];
   doc.text(context, margin, cursor, { lineHeightFactor: 1.5 });
-  cursor += 13;
+  cursor += scope.kind === 'personal' ? 17 : 13;
 
   for (const month of months) {
     if (cursor > height - (month.rows.length ? 42 : 27)) {
@@ -131,7 +133,7 @@ export function createLeavePlanPdf(
       didParseCell: ({ cell, section, column }) => {
         if (section !== 'body' || column.index !== 3) return;
         if (cell.raw === 'Approved') { cell.styles.textColor = [0, 106, 80]; cell.styles.fontStyle = 'bold'; }
-        if (cell.raw === 'Dates need review') { cell.styles.textColor = [155, 59, 24]; cell.styles.fontStyle = 'bold'; }
+        if (cell.raw === 'Dates need review' || cell.raw === 'Start date passed') { cell.styles.textColor = [155, 59, 24]; cell.styles.fontStyle = 'bold'; }
       },
     });
     const lastTable = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable;
