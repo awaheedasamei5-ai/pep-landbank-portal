@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Eye, FileDown, UserPlus, ExternalLink } from "lucide-react";
+import { Eye, FileDown, UserPlus, ExternalLink, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -228,10 +228,10 @@ function ContractGeneratorInner() {
 
   return (
     <div>
-      <PageHeader title="Generate Contract" description="Search a client and generate their branded Contract of Sale PDF — the full legal document, pricing, KYC and all." />
+      <PageHeader title="Generate Contract" description="Find a client or start a standalone contract. Review the PDF before issuing." />
 
       <Card className="mb-6">
-        <CardContent className="pt-6">
+        <CardContent className="px-3 pt-4 sm:px-6 sm:pt-6">
           {!selectedLead ? (
             walkInOpen ? (
               <WalkInClientForm
@@ -244,11 +244,15 @@ function ContractGeneratorInner() {
               />
             ) : (
               <>
-                <Input placeholder="Search any client by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <Label htmlFor="contract-client-search">Find an existing client</Label>
+                <div className="relative mt-2">
+                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input id="contract-client-search" type="search" className="min-h-12 pl-9 text-base md:min-h-9 md:text-sm" placeholder="Name or phone number" value={query} onChange={(e) => setQuery(e.target.value)} />
+                </div>
                 {matches.length > 0 && (
                   <div className="mt-2 divide-y rounded-md border">
                     {matches.map((l) => (
-                      <button key={l.id} type="button" className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-muted/60" onClick={() => setSelectedLead(l)}>
+                      <button key={l.id} type="button" className="flex min-h-12 w-full min-w-0 flex-col items-start justify-center break-all px-3 py-2 text-left hover:bg-muted/60 sm:break-normal" onClick={() => setSelectedLead(l)}>
                         <span className="font-medium">{l.name}</span>
                         <span className="text-xs text-muted-foreground">
                           {l.contact} · {l.plotType} · {l.paymentPlan}
@@ -259,9 +263,9 @@ function ContractGeneratorInner() {
                 )}
                 {q && matches.length === 0 && <p className="mt-2 text-sm text-muted-foreground">No clients match &quot;{query}&quot;.</p>}
                 <div className="mt-3 border-t pt-3">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setWalkInOpen(true)}>
+                  <Button className="min-h-12 w-full justify-start sm:min-h-9 sm:w-auto" type="button" variant="outline" onClick={() => setWalkInOpen(true)}>
                     <UserPlus />
-                    New client — not in the system yet
+                    New standalone client
                   </Button>
                 </div>
               </>
@@ -292,6 +296,7 @@ function ContractGeneratorInner() {
 // Lead's own fields being non-optional.
 function WalkInClientForm({ onCancel, onSubmit }: { onCancel: () => void; onSubmit: (lead: Lead) => void }) {
   const profile = useSessionStore((s) => s.profile);
+  const fields = useId();
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [address, setAddress] = useState("");
@@ -322,28 +327,28 @@ function WalkInClientForm({ onCancel, onSubmit }: { onCancel: () => void; onSubm
   return (
     <div className="space-y-4">
       <div>
-        <p className="text-sm font-medium">New client — not in the system yet</p>
+        <p className="text-sm font-medium">New standalone client</p>
         <p className="text-xs text-muted-foreground">
-          For someone with no real Pipeline record. This generates a standalone contract — it will never appear in Pipeline, Payments, or reports tied to a lead.
+          For someone not in Pipeline. This does not create a Pipeline client or record a payment.
         </p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 max-md:[&_input]:min-h-12 max-md:[&_input]:text-base max-md:[&_[role=combobox]]:min-h-12 max-md:[&_[role=combobox]]:text-base sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label>Full name</Label>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Kwabena Mensah" />
+          <Label htmlFor={fields + "name"}>Full name</Label>
+          <Input id={fields + "name"} value={name} onChange={(e) => setName(e.target.value)} placeholder="Kwabena Mensah" />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="walkin-phone">Contact, if known</Label>
-          <Input id="walkin-phone" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="024XXXXXXX" />
+          <Input id="walkin-phone" type="tel" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="024XXXXXXX" />
         </div>
         <div className="space-y-1.5 sm:col-span-2">
-          <Label>Address</Label>
-          <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="East Legon, Accra" />
+          <Label htmlFor={fields + "address"}>Address</Label>
+          <Input id={fields + "address"} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="East Legon, Accra" />
         </div>
         <div className="space-y-1.5">
-          <Label>Plot type</Label>
+          <Label htmlFor={fields + "plot"}>Plot type</Label>
           <Select value={plotType} onValueChange={(v) => setPlotType(v as PlotType)}>
-            <SelectTrigger className="w-full">
+            <SelectTrigger id={fields + "plot"} className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -353,13 +358,13 @@ function WalkInClientForm({ onCancel, onSubmit }: { onCancel: () => void; onSubm
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Number of plots</Label>
-          <Input type="number" min={1} value={noPlots} onChange={(e) => setNoPlots(e.target.value)} />
+          <Label htmlFor={fields + "count"}>Number of plots</Label>
+          <Input id={fields + "count"} inputMode="numeric" type="number" min={1} value={noPlots} onChange={(e) => setNoPlots(e.target.value)} />
         </div>
         <div className="space-y-1.5 sm:col-span-2">
-          <Label>Payment plan</Label>
+          <Label htmlFor={fields + "plan"}>Payment plan</Label>
           <Select value={paymentPlan} onValueChange={(v) => setPaymentPlan(v as PaymentPlan)}>
-            <SelectTrigger className="w-full sm:w-60">
+            <SelectTrigger id={fields + "plan"} className="w-full sm:w-60">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -373,10 +378,10 @@ function WalkInClientForm({ onCancel, onSubmit }: { onCancel: () => void; onSubm
         </div>
       </div>
       <div className="flex gap-2">
-        <Button type="button" disabled={!valid} onClick={submit}>
+        <Button className="min-h-12 flex-1 sm:flex-none" type="button" disabled={!valid} onClick={submit}>
           Continue
         </Button>
-        <Button type="button" variant="ghost" onClick={onCancel}>
+        <Button className="min-h-12" type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -646,10 +651,10 @@ function SelectedLeadPreview({
   return (
     <div className="space-y-4">
       {correctionSourceId && <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">Update this contract and review a new PDF. The earlier issued PDF stays in the vault for audit; Management can remove it from the active list without deleting it.</div>}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="font-medium">{lead.name}</span>
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="break-words font-semibold">{lead.name}</span>
             {isWalkIn && (
               <Badge variant="outline" title="Generated directly, never added to Pipeline">
                 Walk-in — not linked to Pipeline
@@ -660,7 +665,7 @@ function SelectedLeadPreview({
             {lead.contact} · {lead.plotType} · {(lead.noPlots || 1) / (lead.plotType === "Half Plot" ? 0.5 : 1)} plot(s)
           </div>
         </div>
-        {onChange && <Button type="button" variant="ghost" size="sm" onClick={onChange}>Change</Button>}
+        {onChange && <Button className="min-h-12 shrink-0 sm:min-h-8" type="button" variant="ghost" size="sm" onClick={onChange}>Change<span className="sr-only"> client</span></Button>}
       </div>
 
       {!previewRequest && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3">
@@ -671,7 +676,7 @@ function SelectedLeadPreview({
           {saveDraft.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(saveDraft.error, "The draft was not saved. Your entries are still on this page.")}</p>}
           {draftCleanupFailed && <p role="status" className="text-sm">The PDF is in the Vault, but the draft could not be cleared. Do not issue another copy.</p>}
         </div>
-        <Button className="min-h-12" type="button" variant="outline" disabled={!restored || saveDraft.isPending || generate.isPending || draftCleanupFailed || savedDraftKey === draftKey} onClick={() => void saveWorkspaceDraft()}>{saveDraft.isPending ? "Saving…" : "Save as draft"}</Button>
+        <Button className="min-h-12 w-full sm:w-auto" type="button" variant="outline" disabled={!restored || saveDraft.isPending || generate.isPending || draftCleanupFailed || savedDraftKey === draftKey} onClick={() => void saveWorkspaceDraft()}>{saveDraft.isPending ? "Saving…" : "Save as draft"}</Button>
       </div>}
       <ContractWorkspaceSections initialSection={correctionSourceId ? "purchaser" : undefined} sections={[
         { id: "estate", title: "Estate & plots", description: "Choose the property and confirm the land details for this sale.", content: <div className="space-y-4">
@@ -766,7 +771,7 @@ function SelectedLeadPreview({
           </Label>
           {totals && <p className="font-medium">Agreed price: {ghs(totals.grand)}</p>}
           {paymentCapable && <div className="space-y-3">
-            {!isWalkIn && <div className="flex flex-wrap gap-2" aria-label="Payment source" role="group">
+            {!isWalkIn && <div className="grid gap-2 sm:flex sm:flex-wrap [&_button]:min-h-12 [&_button]:whitespace-normal" aria-label="Payment source" role="group">
               <Button type="button" variant={paymentMode === "ledger" ? "default" : "outline"} aria-pressed={paymentMode === "ledger"} onClick={() => { if (paymentMode !== "ledger") { setLedger(null); setLedgerState("loading"); setPaymentMode("ledger"); } }}>Approved Finance payments</Button>
               {canEditLegalText && <Button type="button" variant={paymentMode === "manual" ? "default" : "outline"} aria-pressed={paymentMode === "manual"} onClick={() => setPaymentMode("manual")}>Enter for this contract</Button>}
             </div>}
@@ -817,8 +822,8 @@ function SelectedLeadPreview({
             <input className="mt-1 size-4" type="checkbox" checked={approvedReview === reviewKey} onChange={(e) => setApprovedReview(e.target.checked ? reviewKey : null)} />
             I reviewed the PDF and confirm the purchaser details, agreed price and wording for this copy.
           </Label>}
-          <div className="flex flex-wrap gap-2">
-            <Button className="min-h-12" type="button" variant="outline" disabled={!documentReady || previewPending || generate.isPending} onClick={previewDocument}>
+          <div className="grid gap-2 sm:flex sm:flex-wrap">
+            <Button className="min-h-12 whitespace-normal" type="button" variant="outline" disabled={!documentReady || previewPending || generate.isPending} onClick={previewDocument}>
               <Eye />
               {previewPending ? "Preparing preview…" : "Preview in Palmstead"}
             </Button>
