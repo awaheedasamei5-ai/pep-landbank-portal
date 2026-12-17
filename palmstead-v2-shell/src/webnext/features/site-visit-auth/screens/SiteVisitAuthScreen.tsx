@@ -8,6 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, authorizationCalendarDate, authorizationStageLabel, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, shiftAuthorizationDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
 import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useStartWeeklyVisitForm, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
+import { isCompanyVisitSlotConflict } from '../../site-visits/lib/bookingOutcome';
 import { useCancelSiteVisit, useRescheduleSiteVisit } from '../../site-visits/hooks/useSiteVisits';
 import { useDownloadSiteVisitAuthPdf } from '../hooks/useSiteVisitAuthPdf';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -458,7 +459,9 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
         ? 'Visit moved. Client SMS requested; delivery is not confirmed.'
         : 'Visit moved. No client SMS was requested; contact the client directly.');
     } catch (e) {
-      setError(friendlyError(e, 'Failed to reschedule this visit'));
+      setError(isCompanyVisitSlotConflict(e)
+        ? 'This Company Lead already has a visit at that estate and time. Choose a different slot.'
+        : friendlyError(e, 'Failed to reschedule this visit'));
     }
   }
 

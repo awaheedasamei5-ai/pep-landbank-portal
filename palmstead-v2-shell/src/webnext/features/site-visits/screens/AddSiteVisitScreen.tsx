@@ -9,7 +9,7 @@ import { ArrowLeft, Building2, Check, CircleHelp, Download, UserRound } from 'lu
 import { useSearchParams } from 'next/navigation';
 import { z } from 'zod';
 import { useCreateSiteVisit, findDuplicateVisit } from '../hooks/useSiteVisits';
-import { canRetryRejectedVisitBooking, recordedClientPool, type BookingClientPool } from '../lib/bookingOutcome';
+import { canRetryRejectedVisitBooking, isCompanyVisitSlotConflict, recordedClientPool, type BookingClientPool } from '../lib/bookingOutcome';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { DayLockedCalendar } from '../components/DayLockedCalendar';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -425,7 +425,9 @@ export function AddSiteVisitScreen() {
       setConfirmedNewLeadCreated(Boolean(newLead));
       setConfirmedVisit(rec);
     } catch (e) {
-      if (canRetryRejectedVisitBooking(e)) {
+      if (isCompanyVisitSlotConflict(e)) {
+        setSaveError('This Company Lead already has a visit at that estate and time. Check Site Visits or choose a different slot.');
+      } else if (canRetryRejectedVisitBooking(e)) {
         setSaveError(friendlyError(e, 'The request was not saved. Check the details and try again.'));
       } else {
         setUnverifiedSave(true);

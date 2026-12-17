@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canRetryRejectedVisitBooking, isMatchingSavedVisit, recordedClientPool } from '../src/webnext/features/site-visits/lib/bookingOutcome.ts';
+import { canRetryRejectedVisitBooking, isCompanyVisitSlotConflict, isMatchingSavedVisit, recordedClientPool } from '../src/webnext/features/site-visits/lib/bookingOutcome.ts';
 
 const draft = { name: 'Fictional staff client', site: 'Fictional site', visitDate: '2026-12-10' };
 const saved = { ...draft, agentKey: 'fixture-owner', id: 'fictional-visit' };
@@ -48,4 +48,14 @@ test('saved pool and selected lead must match before a checkmark or notification
   assert.equal(isMatchingSavedVisit({ ...companySaved, clientPool: undefined }, company, 'fixture-owner', false), false);
   assert.equal(isMatchingSavedVisit(companySaved, { ...draft, clientPool: 'company' }, 'fixture-owner', false), false);
   assert.equal(isMatchingSavedVisit({ ...saved, clientPool: 'company' }, { ...draft, clientPool: 'company' }, 'fixture-owner', false), true);
+});
+
+
+test('only the exact Company Lead slot conflict gets the booking-specific message', () => {
+  const constraint = 'site_visits_company_lead_exact_slot_uidx';
+  assert.equal(isCompanyVisitSlotConflict({code:'23505',constraint}),true);
+  assert.equal(isCompanyVisitSlotConflict({code:'23505',message:`duplicate key value violates unique constraint "${constraint}"`}),true);
+  assert.equal(isCompanyVisitSlotConflict({code:'23505',message:'duplicate key value violates unique constraint "unrelated"'}),false);
+  assert.equal(isCompanyVisitSlotConflict({code:'23514',constraint}),false);
+  assert.equal(isCompanyVisitSlotConflict(null),false);
 });

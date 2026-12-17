@@ -1,3 +1,10 @@
+export function isCompanyVisitSlotConflict(error: unknown): boolean {
+  const problem = error as { code?: unknown; message?: unknown; constraint?: unknown } | null;
+  const constraint = 'site_visits_company_lead_exact_slot_uidx';
+  return problem?.code === '23505' && (problem.constraint === constraint ||
+    (typeof problem.message === 'string' && problem.message.includes(`"${constraint}"`)));
+}
+
 // A validation/permission rejection is safe to correct and retry. Anything
 // without a definitive rollback response might have committed before the
 // browser lost the reply and must not prompt a blind second submission.

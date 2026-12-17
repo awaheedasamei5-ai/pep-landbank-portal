@@ -17,6 +17,7 @@ import { requireSupabase } from '@/lib/supabase.client';
 import { useAuthStore } from '@/stores/auth/auth-store';
 import { useSessionStore } from '@/webnext/auth/useSessionStore';
 import { useDownloadSiteVisitFormPdf } from '@/webnext/features/site-visits/hooks/useSiteVisitFormPdf';
+import { isCompanyVisitSlotConflict } from '@/webnext/features/site-visits/lib/bookingOutcome';
 import { useLinkSiteVisitToLead } from '@/webnext/features/site-visits/hooks/useSiteVisits';
 import { SiteVisitAttendanceRejected, useSetSiteVisitAttendance } from '@/webnext/features/sve-management/hooks/useSveManagement';
 import { getDataSource } from '@/webnext/data/source';
@@ -132,8 +133,10 @@ export function SiteVisitDetailScreen() {
         queryClient.invalidateQueries({ queryKey: ['site-visit-detail', visit.id] }),
         queryClient.invalidateQueries({ queryKey: ['site-visit-report'] }),
       ]);
-    } catch {
-      setLeadLinkError('Could not link this lead. The visit may already have been linked or your access may have changed. Refresh and try again.');
+    } catch (error) {
+      setLeadLinkError(isCompanyVisitSlotConflict(error)
+        ? 'This Company Lead already has a visit at that estate and time. The existing booking was not changed.'
+        : 'Could not link this lead. The visit may already have been linked or your access may have changed. Refresh and try again.');
     } finally {
       linkLock.current = false;
     }
