@@ -1110,7 +1110,7 @@ export function SiteVisitsSection({ lead }: { lead: Lead }) {
       <div className={styles.sectionHeadRow}>
         <h2 className={styles.sectionTitle}>Site visits</h2>
         <SiteVisitRouteLink
-          className={styles.editLink}
+          className={`${styles.editLink} ${styles.siteVisitBookingLink}`}
           href={`/dashboard/site-visits/new?leadId=${encodeURIComponent(lead.id)}`}
         >
           Log a visit

@@ -249,6 +249,18 @@
   padding: 0;
 }
 
+@media (width < 768px) {
+  .siteVisitBookingLink {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 48px;
+    min-width: 48px;
+    padding-inline: 8px;
+  }
+}
+
 .readRow {
   display: flex;
   align-items: center;
