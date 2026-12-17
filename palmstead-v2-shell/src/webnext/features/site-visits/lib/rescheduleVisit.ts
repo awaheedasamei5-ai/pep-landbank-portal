@@ -21,9 +21,11 @@ export function visitScheduleSnapshot(visit: VisitScheduleSnapshot): VisitSchedu
   return { id, agentKey, visitDate, visitTime, rescheduledAt, leadId, attended, status, deletedAt };
 }
 
-export function canRescheduleVisit(visit: VisitScheduleSnapshot) {
+export function canEditVisitSchedule(visit: VisitScheduleSnapshot) {
   return !visit.deletedAt && !/^(?:cancelled|canceled)$/i.test(visit.status.trim());
 }
+
+export const canRescheduleVisit = canEditVisitSchedule;
 
 export function isSameVisitSlot(visit: VisitScheduleSnapshot, newDate: string, newTime: string | null) {
   const current = siteVisitClockValue(visit.visitTime);
@@ -31,27 +33,12 @@ export function isSameVisitSlot(visit: VisitScheduleSnapshot, newDate: string, n
     (current ? current === siteVisitClockValue(newTime) : !visit.visitTime?.trim() && !newTime);
 }
 
-export async function writeRescheduledSiteVisit(
-  db: NonNullable<ReturnType<typeof import('../../../data/client').getSupabaseClient>>,
-  expected: VisitScheduleSnapshot,
-  newDate: string,
-  newTime: string | null,
-  actor: { key: string; name: string },
-  now = new Date().toISOString(),
-): Promise<Record<string, unknown>> {
-  if (!canRescheduleVisit(expected)) throw new VisitRescheduleConflict();
-  if (isSameVisitSlot(expected, newDate, newTime)) throw new Error('The new visit slot is unchanged.');
-  // One conditional update under the existing RLS rules. PostgreSQL checks
-  // these predicates again if another writer changes or cancels the visit.
-  let request = db.from('site_visits').update({
-    visit_date: newDate,
-    visit_time: newTime,
-    status: 'Rescheduled',
-    previous_visit_date: expected.visitDate,
-    rescheduled_at: now,
-    rescheduled_by: actor.key,
-    rescheduled_by_name: actor.name,
-  }).eq('id', expected.id).is('deleted_at', null).eq('agent_key', expected.agentKey)
+type VisitClient = NonNullable<ReturnType<typeof import('../../../data/client').getSupabaseClient>>;
+
+/** Site Visit writes must still match the active schedule captured by the screen. */
+export function updateCurrentVisitSchedule(db: VisitClient, expected: VisitScheduleSnapshot, patch: Record<string, unknown>) {
+  let request = db.from('site_visits').update(patch)
+    .eq('id', expected.id).is('deleted_at', null).eq('agent_key', expected.agentKey)
     .eq('visit_date', expected.visitDate);
   request = expected.visitTime === null ? request.is('visit_time', null) : request.eq('visit_time', expected.visitTime);
   request = expected.rescheduledAt === null ? request.is('rescheduled_at', null) : request.eq('rescheduled_at', expected.rescheduledAt);
@@ -59,7 +46,28 @@ export async function writeRescheduledSiteVisit(
   request = expected.attended === null ? request.is('attended', null) : request.eq('attended', expected.attended);
   // Older rows with null status are displayed as Pending by the mapper.
   request = expected.status === 'Pending' ? request.or('status.eq.Pending,status.is.null') : request.eq('status', expected.status);
-  const { data, error } = await request.select().maybeSingle();
+  return request.select().maybeSingle();
+}
+
+export async function writeRescheduledSiteVisit(
+  db: VisitClient,
+  expected: VisitScheduleSnapshot,
+  newDate: string,
+  newTime: string | null,
+  actor: { key: string; name: string },
+  now = new Date().toISOString(),
+): Promise<Record<string, unknown>> {
+  if (!canEditVisitSchedule(expected)) throw new VisitRescheduleConflict();
+  if (isSameVisitSlot(expected, newDate, newTime)) throw new Error('The new visit slot is unchanged.');
+  const { data, error } = await updateCurrentVisitSchedule(db, expected, {
+    visit_date: newDate,
+    visit_time: newTime,
+    status: 'Rescheduled',
+    previous_visit_date: expected.visitDate,
+    rescheduled_at: now,
+    rescheduled_by: actor.key,
+    rescheduled_by_name: actor.name,
+  });
   if (error) throw error;
   if (!data) throw new VisitRescheduleConflict();
   if (data.id !== expected.id || data.agent_key !== expected.agentKey || data.visit_date !== newDate ||

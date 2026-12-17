@@ -1,4 +1,5 @@
 import { dayReportEstateHeading } from "../features/sve-management/lib/dayReportEstate";
+import { writeCancelledSiteVisit } from "../features/site-visits/lib/cancelVisit";
 import { writeRescheduledSiteVisit, type VisitScheduleSnapshot } from "../features/site-visits/lib/rescheduleVisit";
 import { requireLeaveSelectionYear } from "../features/leave/lib/leaveDates";
 import { reconcileDayEntries } from "../features/sve-management/lib/reconcileDayEntries";
@@ -688,7 +689,7 @@ export interface DataSource {
     // never a hard DELETE -- real site_visits_del RLS would allow a hard
     // delete, but that would destroy the cost/history record the spec
     // explicitly says must survive.
-    cancel(id: string, reason: string, deletedBy: string, deletedByName: string): Promise<SiteVisit>;
+    cancel(expected: VisitScheduleSnapshot, reason: string, deletedBy: string, deletedByName: string): Promise<SiteVisit>;
     // Real user ask (2026-09-12): the Site Visit Authorization list's
     // delete icon should offer "Remove completely" (the existing cancel()
     // above) OR "Reschedule" -- moving the same visit to a new date/time
@@ -2919,20 +2920,10 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return (data ?? []).map(mapSiteVisitRow);
       },
-      async cancel(id, reason, deletedBy, deletedByName) {
-        const { data, error } = await requireClient()
-          .from("site_visits")
-          .update({
-            deleted_at: new Date().toISOString(),
-            deleted_by: deletedBy,
-            deleted_by_name: deletedByName,
-            cancellation_reason: reason,
-          })
-          .eq("id", id)
-          .select()
-          .single();
-        if (error) throw error;
-        return mapSiteVisitRow(data);
+      async cancel(expected, reason, deletedBy, deletedByName) {
+        return mapSiteVisitRow(await writeCancelledSiteVisit(
+          requireClient(), expected, reason, { key: deletedBy, name: deletedByName },
+        ));
       },
       async reschedule(expected, newDate, newTime, rescheduledBy, rescheduledByName) {
         return mapSiteVisitRow(await writeRescheduledSiteVisit(

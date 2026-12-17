@@ -8,6 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import type { SiteVisit, WeeklyVisitForm } from '../../../types/domain';
 import { accompaniedText, allowedDayIsos, authorizationCalendarDate, authorizationStageLabel, COST_ROWS, costTotal, currentWeekStartIso, fmtLongDate, shiftAuthorizationDate, weekRangeLabel } from '../lib/siteVisitAuthLogic';
 import { useApproveWeeklyVisitEstimate, useCanViewSiteVisitAuth, useFinalizeWeeklyVisitForm, useSaveWeeklyVisitCosts, useStartWeeklyVisitForm, useSubmitWeeklyVisitActual, useWeeklyVisitForm, useWeekSiteVisits } from '../hooks/useSiteVisitAuth';
+import { VisitCancellationConflict } from '../../site-visits/lib/cancelVisit';
 import { canRetryRejectedVisitBooking, isCompanyVisitSlotConflict } from '../../site-visits/lib/bookingOutcome';
 import { canRescheduleVisit, isSameVisitSlot, siteVisitClockValue, VisitRescheduleConflict, visitScheduleSnapshot, type VisitScheduleSnapshot } from '../../site-visits/lib/rescheduleVisit';
 import { useCancelSiteVisit, useRescheduleSiteVisit } from '../../site-visits/hooks/useSiteVisits';
@@ -423,6 +424,9 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
   const [newDate, setNewDate] = useState(visit.visitDate);
   const [newTime, setNewTime] = useState(() => siteVisitClockValue(visit.visitTime));
   const [rescheduleExpected, setRescheduleExpected] = useState<VisitScheduleSnapshot | null>(null);
+  const [cancelExpected, setCancelExpected] = useState<VisitScheduleSnapshot | null>(null);
+  const cancelLock = useRef(false);
+  const reasonInput = useId();
   const moveLock = useRef(false);
   const dateInput = useId();
   const timeInput = useId();
@@ -436,21 +440,41 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
     setNewDate(visit.visitDate);
     setNewTime(siteVisitClockValue(visit.visitTime));
     setRescheduleExpected(null);
+    setCancelExpected(null);
     setError(null);
   }
 
+  function startCancel() {
+    setCancelExpected(visitScheduleSnapshot(visit));
+    setReason('');
+    setError(null);
+    setMode('cancel');
+  }
+
   async function confirmCancel() {
+    if (!cancelExpected || !canManageVisit || cancelLock.current) return;
     setError(null);
     if (!reason.trim()) {
       setError('A reason is required.');
       return;
     }
+    cancelLock.current = true;
     try {
-      await cancelVisit.mutateAsync({ id: visit.id, reason: reason.trim() });
+      await cancelVisit.mutateAsync({ expected: cancelExpected, reason: reason.trim() });
       reset();
       onConfirmed('Visit cancelled. The original booking remains in the audit history.');
-    } catch (e) {
-      setError(friendlyError(e, 'Failed to cancel this visit'));
+    } catch (error) {
+      if (error instanceof VisitCancellationConflict) {
+        reset();
+        onConfirmed(error.message, true);
+      } else if (canRetryRejectedVisitBooking(error)) {
+        setError(friendlyError(error, 'Failed to cancel this visit'));
+      } else {
+        reset();
+        onConfirmed('Could not confirm whether the visit was cancelled. Check the latest booking before trying again.', true);
+      }
+    } finally {
+      cancelLock.current = false;
     }
   }
 
@@ -535,7 +559,7 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
             <button type="button" className={styles.menuOption} onClick={startReschedule}>
               <Calendar className="inline size-4" aria-hidden="true" /> Reschedule to another day
             </button>
-            <button type="button" className={`${styles.menuOption} ${styles.menuOptionDanger}`} onClick={() => setMode('cancel')}>
+            <button type="button" className={`${styles.menuOption} ${styles.menuOptionDanger}`} onClick={startCancel}>
               <X className="inline size-4" aria-hidden="true" /> Remove from list completely
             </button>
             <button type="button" className={styles.cancelBtn} onClick={reset}>
@@ -547,14 +571,14 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
 
       {mode === 'cancel' && (
         <div className={styles.cancelBox}>
-          <label className={styles.fieldHint}>Reason for cancelling (required)</label>
-          <input className={styles.input} placeholder="e.g. Client no longer coming" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <label htmlFor={reasonInput} className={styles.fieldHint}>Reason for cancelling (required)</label>
+          <input id={reasonInput} className={styles.input} placeholder="e.g. Client no longer coming" disabled={cancelVisit.isPending} value={reason} onChange={(e) => setReason(e.target.value)} />
           {error && <p role="alert" className={styles.errorMsg}>{error}</p>}
           <div className={styles.confirmRow}>
             <button type="button" className={styles.cancelBtn} onClick={reset}>
               Back
             </button>
-            <button type="button" className={styles.visitCancelConfirmBtn} disabled={cancelVisit.isPending} onClick={confirmCancel}>
+            <button type="button" className={styles.visitCancelConfirmBtn} disabled={cancelVisit.isPending || !canManageVisit} onClick={confirmCancel}>
               {cancelVisit.isPending ? 'Cancelling…' : 'Yes, cancel visit'}
             </button>
           </div>

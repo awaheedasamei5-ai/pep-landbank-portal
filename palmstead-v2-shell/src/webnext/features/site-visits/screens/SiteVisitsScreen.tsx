@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { sortedIds } from '../../../shared/lib/scopedEngagementRead';
 import { pipelineVisitDetailHref, pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
@@ -18,6 +18,10 @@ import { useAllSiteVisits, useCancelSiteVisit } from '../hooks/useSiteVisits';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { allPages } from '../lib/reportPaging';
 import { belongsToPersonalVisitPool, matchesPersonalVisitCharge, visitClientPool, visitClientPoolLabels, type VisitClientPool } from '../lib/visitClientPool';
+import { friendlyError } from '../../../shared/lib/friendlyError';
+import { canRetryRejectedVisitBooking } from '../lib/bookingOutcome';
+import { VisitCancellationConflict } from '../lib/cancelVisit';
+import { canEditVisitSchedule, visitScheduleSnapshot, type VisitScheduleSnapshot } from '../lib/rescheduleVisit';
 import { leadDestination } from '../lib/leadDestination';
 import { readAttendedPipelineLeadOwners } from '../lib/readAttendedPipelineLeadOwners';
 import { homeUpcomingVisitsWindow, isUpcomingRegisterVisit } from "../lib/upcomingVisitWindow";
@@ -159,8 +163,41 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   // system in real time." Reuses the existing soft-cancel mutation
   // (Master Spec 9.4: never a hard delete) -- it just had no reachable
   // button anywhere in the app until now.
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [cancellingVisit, setCancellingVisit] = useState<VisitScheduleSnapshot | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [cancelNotice, setCancelNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const cancelLock = useRef(false);
+
+  function clearCancellation() {
+    setCancellingVisit(null);
+    setDeleteReason('');
+  }
+
+  async function confirmCancellation() {
+    const expected = cancellingVisit;
+    const reason = deleteReason.trim();
+    if (!expected || !reason || cancelLock.current) return;
+    cancelLock.current = true;
+    setCancelNotice(null);
+    try {
+      await cancelVisit.mutateAsync({ expected, reason });
+      clearCancellation();
+      setCancelNotice({ text: 'Visit cancelled. The original booking remains in the audit history.', error: false });
+    } catch (error) {
+      if (error instanceof VisitCancellationConflict) {
+        clearCancellation();
+        setCancelNotice({ text: error.message, error: true });
+      } else if (canRetryRejectedVisitBooking(error)) {
+        setCancelNotice({ text: friendlyError(error, 'Could not cancel this visit. Check the cancellation reason.'), error: true });
+      } else {
+        clearCancellation();
+        void all.refetch();
+        setCancelNotice({ text: 'Could not confirm whether the visit was cancelled. Check the latest booking before trying again.', error: true });
+      }
+    } finally {
+      cancelLock.current = false;
+    }
+  }
 
   function toggle(id: string) {
     setExpanded((prev) => {
@@ -356,6 +393,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
       {registerReady && !homeUpcoming && !fromPipeline && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
         <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>)}
 
+      {cancelNotice && <p role={cancelNotice.error ? 'alert' : 'status'} className={styles.detailValue}>{cancelNotice.text}</p>}
       {readiness === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit records…</p>}
       {readiness === 'visit-error' && <div role="alert" className={styles.emptyMsg}>Could not verify the visit register. <button type="button" className={styles.clearBtn} disabled={register.isFetching && !register.isPaused} onClick={() => void register.refetch()}>Retry</button></div>}
       {registerReady && filtered.slice(0, visibleLimit).map((v) => {
@@ -411,7 +449,6 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                   {formDownload?.visitId===v.id && formDownload.status==='preparing' ? 'Preparing PDF…' : (<span className="inline-flex items-center gap-1"><Download className="size-4" aria-hidden="true" /> Download request form (PDF)</span>)}
                 </button>
                 {formDownload?.visitId === v.id && formDownload.status !== 'preparing' && <p role={formDownload.status==='error'?'alert':'status'} className={styles.detailValue}>{formDownload.status==='error'?'Could not generate the request PDF. Try again.':'PDF download started.'}</p>}
-                {cancelVisit.isError && deletingId === v.id && <p role="alert" className={styles.detailValue}>Could not cancel the visit. Its status hasn’t been confirmed. Refresh before trying again.</p>}
                 {leadRoute ? (
                   <button
                     type="button"
@@ -447,13 +484,15 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                     Add to Company Leads
                   </button>}
                 </>) : <p className={styles.detailValue}>Only the booking staff member or Management can link this visit to a pipeline.</p>}
-                {(isManager || v.agentKey === profile?.key) &&
-                  (deletingId === v.id ? (
+                {canEditVisitSchedule(v) && (isManager || v.agentKey === profile?.key) &&
+                  (cancellingVisit?.id === v.id ? (
                     <div className={styles.deleteConfirm} onClick={(e) => e.stopPropagation()}>
                       <input
                         className={styles.search}
                         placeholder="Why is this visit being cancelled?"
+                        aria-label="Cancellation reason"
                         value={deleteReason}
+                        disabled={cancelVisit.isPending}
                         onChange={(e) => setDeleteReason(e.target.value)}
                       />
                       <div className={styles.deleteConfirmActions}>
@@ -461,22 +500,15 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                           type="button"
                           className={styles.pdfRowBtnDanger}
                           disabled={!deleteReason.trim() || cancelVisit.isPending}
-                          onClick={() =>
-                            cancelVisit.mutateAsync({ id: v.id, reason: deleteReason.trim() }).then(() => {
-                              setDeletingId(null);
-                              setDeleteReason('');
-                            }).catch(() => { void all.refetch(); })
-                          }
+                          onClick={confirmCancellation}
                         >
                           {cancelVisit.isPending ? 'Cancelling…' : 'Confirm cancellation'}
                         </button>
                         <button
                           type="button"
                           className={styles.pdfRowBtn}
-                          onClick={() => {
-                            setDeletingId(null);
-                            setDeleteReason('');
-                          }}
+                          disabled={cancelVisit.isPending}
+                          onClick={clearCancellation}
                         >
                           Cancel
                         </button>
@@ -488,7 +520,10 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                       className={styles.pdfRowBtnDanger}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setDeletingId(v.id);
+                        if (cancelLock.current) return;
+                        setCancelNotice(null);
+                        setDeleteReason('');
+                        setCancellingVisit(visitScheduleSnapshot(v));
                       }}
                     >
                       Cancel this visit

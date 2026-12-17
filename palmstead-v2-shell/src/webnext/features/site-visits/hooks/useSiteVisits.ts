@@ -10,6 +10,7 @@ import { mapSiteVisitRow } from '../../../data/mappers';
 import { isMatchingSavedVisit } from '../lib/bookingOutcome';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
+import { VisitCancellationConflict } from '../lib/cancelVisit';
 import { VisitRescheduleConflict, type VisitScheduleSnapshot } from '../lib/rescheduleVisit';
 import { bookingTransportMessage } from '../lib/bookingTransportMessage';
 import { fmtLongDate } from '../../site-visit-auth/lib/siteVisitAuthLogic';
@@ -213,9 +214,9 @@ export function useCancelSiteVisit() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, reason }: { id: string; reason: string }) => {
+    mutationFn: async ({ expected, reason }: { expected: VisitScheduleSnapshot; reason: string }) => {
       const ds = getDataSource(demoMode);
-      const updated = await ds.siteVisits.cancel(id, reason, profile?.key ?? '', profile?.name ?? '');
+      const updated = await ds.siteVisits.cancel(expected, reason, profile?.key ?? '', profile?.name ?? '');
       if (updated.agentKey && updated.agentKey !== profile?.key) {
         const body = `${profile?.name || 'A manager'} cancelled the site visit for ${updated.name} on ${fmtLongDate(updated.visitDate)}. Reason: ${reason}`;
         ds.notifications.notify(profile?.key ?? '', profile?.name ?? '', [updated.agentKey], body, 'site_visit_cancelled', 'site_visit', updated.id).catch(() => {});
@@ -229,12 +230,13 @@ export function useCancelSiteVisit() {
       }
       return updated;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['siteVisits'] });
-      queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
-      queryClient.invalidateQueries({ queryKey: ['siteVisitCostReview'] });
-      queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });
-      queryClient.invalidateQueries({ queryKey: ['siteVisitsForLead'] });
+    retry: false,
+    onSettled: (updated, error, input) => {
+      if (!updated && !(error instanceof VisitCancellationConflict)) return;
+      for (const key of ['siteVisits', 'siteVisitsAll', 'siteVisitCostReview', 'weekSiteVisits', 'siteVisitsForLead']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['site-visit-detail', input.expected.id] });
     },
   });
 }
