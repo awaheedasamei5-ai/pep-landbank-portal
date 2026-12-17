@@ -51,7 +51,7 @@ export function ContractHistoryPanel({
 
           <div className="space-y-2" id={list}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Recent contracts</h3>
+              <h3 className="text-sm font-semibold">Recent linked contracts</h3>
               {contracts.length > 0 && <span className="text-xs text-muted-foreground">{visible.length} of {contracts.length} shown</span>}
             </div>
             {isLoading && <p role="status" className="rounded-lg border p-3 text-sm text-muted-foreground">Loading contracts…</p>}
@@ -59,7 +59,7 @@ export function ContractHistoryPanel({
               <p>{visible.length ? "Could not refresh the list. Showing the last loaded contracts." : "Could not load recent contracts."}</p>
               <Button type="button" size="sm" variant="outline" onClick={retry}>Retry</Button>
             </div>}
-            {!isLoading && !isError && visible.length === 0 && <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No contracts generated yet.</p>}
+            {!isLoading && !isError && visible.length === 0 && <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No linked contracts yet. Check Contract Vault for walk-in PDFs.</p>}
             {visible.length > 0 && <ul className="divide-y overflow-hidden rounded-xl border bg-card">
               {visible.map((contract) => {
                 const generatedAt = new Date(contract.createdAt);
