@@ -3,7 +3,7 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { usePipelineRegister } from '../../../shared/hooks/useScopedActivity';
-import { pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
+import { pipelineVisitDetailHref, pipelineVisitRange } from '../../../shared/lib/pipelineVisitsLink';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Building2, CalendarDays, ClipboardList, Download, MessageSquareText, Plus } from 'lucide-react';
 import { SiteVisitRouteLink } from '../components/SiteVisitRouteLink';
@@ -377,7 +377,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
             {isOpen && (
               <div className={styles.detail} id={detailId}>
                 {v.deletedAt ? <p className={styles.detailValue}>This visit is cancelled and cannot be edited from the register.</p> : <>
-                {mayOpenRecord && <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visits/${encodeURIComponent(v.id)}`}>Open full visit record →</SiteVisitRouteLink>}
+                {mayOpenRecord && <SiteVisitRouteLink className={styles.pdfRowBtn} href={pipelineVisitDetailHref(v.id, pipelineRange, pipelineStaff ?? undefined)}>Open full visit record →</SiteVisitRouteLink>}
                 <SiteVisitRouteLink className={styles.pdfRowBtn} href={`/dashboard/site-visit-authorization?date=${encodeURIComponent(v.visitDate)}`}>
                   View in Authorization on {v.visitDate} →
                 </SiteVisitRouteLink>

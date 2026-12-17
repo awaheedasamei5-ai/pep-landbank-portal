@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, ExternalLink } from 'lucide-react';
 import { SiteVisitRouteLink } from '@/webnext/features/site-visits/components/SiteVisitRouteLink';
 import { SiteVisitBackLink } from '@/webnext/features/site-visits/components/SiteVisitBackLink';
+import { pipelineVisitBackContext } from '@/webnext/shared/lib/pipelineVisitsLink';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -45,6 +46,8 @@ export function SiteVisitDetailScreen() {
   const id = String(useParams<{ id: string }>().id ?? '');
   const navigate = useNavigate();
   const profile = useSessionStore((s) => s.profile);
+  const search = useSearchParams();
+  const attendedBack = pipelineVisitBackContext(search, profile?.role);
   const demoMode = useSessionStore((s) => s.demoMode);
   const visitQueryKey = ['site-visit-detail', id, profile?.key, profile?.role, demoMode] as const;
   async function readAuthorizedVisit(signal: AbortSignal) {
@@ -267,7 +270,7 @@ export function SiteVisitDetailScreen() {
   }, [id, profile?.key, demoMode, queryClient]);
 
   return <main className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 p-4 pb-12 md:p-8">
-    <SiteVisitBackLink />
+    <SiteVisitBackLink attended={attendedBack} />
     {query.isLoading && <p className="text-sm text-muted-foreground">Loading visit record…</p>}
     {query.error && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive">Could not load this visit.</p><Button type="button" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry visit</Button></div>}
     {!query.isLoading && !query.error && !visit && <Card><CardContent className="pt-6"><h1 className="text-xl font-semibold">Visit unavailable</h1><p className="mt-2 text-sm text-muted-foreground">This visit does not exist or your account cannot access it.</p></CardContent></Card>}
