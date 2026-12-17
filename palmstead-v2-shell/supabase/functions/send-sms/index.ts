@@ -44,10 +44,13 @@ function computeSmsSegments(message: string): { encoding: "gsm7" | "unicode"; me
 
 function contractTokens(message: string): Set<string> {
   const tokens = new Set<string>();
-  for (const candidate of message.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
+  // SMS clients can open a host and path even when the scheme is omitted.
+  const urls = message.match(/https?:\/\/[^\s<>"']+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\/[^\s<>"']+/gi) ?? [];
+  for (const candidate of urls) {
+    const value = candidate.replace(/[.,;!?)\]]+$/, "");
     let link: URL;
     try {
-      link = new URL(candidate.replace(/[.,;!?)\]]+$/, ""));
+      link = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
     } catch {
       continue;
     }
