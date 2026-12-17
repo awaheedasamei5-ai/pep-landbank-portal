@@ -1,6 +1,6 @@
 "use client";
-import { useRef, useState } from "react";
-import { Eye, Plus, Trash2 } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { ChevronDown, Eye, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,9 @@ const blankRow = (key: number): Row => ({ key, plot: "", address: "", members: [
 
 export function GroupPurchaseForm() {
   const { data: config } = useConfig();
+  const prefix = useId();
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const purchaserCount = (plots: Row[]) => plots.reduce((total, plot) => total + plot.members.length, 0);
   const [rows, setRows] = useState<Row[]>(() => [blankRow(1)]);
   const [nextKey, setNextKey] = useState(2);
   const [representative, setRepresentative] = useState("");
@@ -65,6 +68,7 @@ export function GroupPurchaseForm() {
       setPreview(new Uint8Array(pdf.output("arraybuffer")));
     } catch (err) {
       setError(err instanceof Error ? err.message : "The contract could not be prepared.");
+      requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       isPreparing.current = false;
       setPending(false);
@@ -89,15 +93,29 @@ export function GroupPurchaseForm() {
   }
 
   return <Card>
-    <CardHeader>
+    <CardHeader className="px-3 sm:px-6">
       <CardTitle>Nova Royale Enclave group purchase</CardTitle>
-      <p className="text-sm text-muted-foreground">Add one entry per plot. For a shared plot, list all its purchasers together. This form supports outright payments. Review the PDF in Palmstead before downloading it. It does not save purchaser IDs, create a vault entry or send anything to clients.</p>
+      <p className="text-sm text-muted-foreground">List all purchasers for each plot. This outright-payment form previews a standalone PDF. It doesn’t save purchaser details, add a Vault entry or send anything to clients.</p>
     </CardHeader>
-    <CardContent>
-      <form onSubmit={submit} autoComplete="off">
-        <fieldset className="min-w-0 space-y-5" disabled={pending}>
-        {rows.map((row, rowIndex) => <fieldset key={row.key} className="min-w-0 space-y-3 rounded-lg border p-3 sm:p-4">
-          <legend className="px-1 text-sm font-semibold">Plot {rowIndex + 1}</legend>
+    <CardContent className="px-3 sm:px-6">
+      <form onSubmit={submit} autoComplete="off" onInvalidCapture={(event) => {
+        if (event.target instanceof HTMLElement) {
+          const plot = event.target.closest<HTMLDetailsElement>("details[data-group-plot]");
+          if (plot) plot.open = true;
+        }
+      }}>
+        <fieldset className="min-w-0 space-y-5 max-md:[&_input:not([type=radio]):not([type=checkbox])]:min-h-12 max-md:[&_input:not([type=radio]):not([type=checkbox])]:text-base max-md:[&_textarea]:text-base" disabled={pending}>
+        <section aria-labelledby={prefix + "plots"} className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+            <h2 id={prefix + "plots"} className="text-base font-semibold">Plots &amp; purchasers</h2>
+            <p className="text-xs text-muted-foreground">{rows.length} {rows.length === 1 ? "plot" : "plots"} · {purchaserCount(rows)} {purchaserCount(rows) === 1 ? "purchaser" : "purchasers"}</p>
+          </div>
+        {rows.map((row, rowIndex) => <details key={row.key} open data-group-plot className="group/plot min-w-0 rounded-xl border">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 rounded-t-xl bg-muted/30 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0 break-words font-semibold">Plot {rowIndex + 1}{row.plot.trim() && ` · ${row.plot.trim()}`}</span>
+            <ChevronDown className="size-4 shrink-0 motion-safe:transition-transform group-open/plot:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="space-y-3 border-t p-3 sm:p-4">
           <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
             <Label className="grid gap-2">Plot reference<Input required maxLength={16} value={row.plot} onChange={e => update(row.key, r => ({ ...r, plot: e.target.value }))} /></Label>
             <Label className="grid gap-2">Purchasing group address<Input required maxLength={130} value={row.address} onChange={e => update(row.key, r => ({ ...r, address: e.target.value }))} /></Label>
@@ -106,16 +124,20 @@ export function GroupPurchaseForm() {
             <Label className="grid gap-2">Purchaser {memberIndex + 1} legal name<Input required maxLength={90} value={member.name} onChange={e => changeMember(row.key, memberIndex, "name", e.target.value)} /></Label>
             <Label className="grid gap-2">Ghana Card number<Input required maxLength={20} placeholder="GHA-000000000-0" value={member.ghanaCard} onChange={e => changeMember(row.key, memberIndex, "ghanaCard", e.target.value)} /></Label>
             <div className="flex flex-wrap items-center gap-2">
-              <Label className="min-h-9 gap-2"><input type="radio" name="representative" disabled={!member.ghanaCard || !member.name} checked={Boolean(representative) && representative === member.ghanaCard} onChange={() => { setRepresentative(member.ghanaCard); setConfirmed(false); }} /> Representative</Label>
-              {row.members.length > 1 && <Button type="button" size="icon" variant="ghost" aria-label={`Remove purchaser ${memberIndex + 1} from plot ${rowIndex + 1}`} onClick={() => { update(row.key, r => ({ ...r, members: r.members.filter((_, i) => i !== memberIndex) })); remove(); }}><Trash2 /></Button>}
+              <Label className="min-h-12 gap-2 md:min-h-9"><input type="radio" name="representative" className="size-4 shrink-0" disabled={!member.ghanaCard || !member.name} checked={Boolean(representative) && representative === member.ghanaCard} onChange={() => { setRepresentative(member.ghanaCard); setConfirmed(false); }} /> Representative</Label>
+              {row.members.length > 1 && <Button type="button" size="icon" variant="ghost" className="size-12 md:size-9" aria-label={`Remove purchaser ${memberIndex + 1} from plot ${rowIndex + 1}`} onClick={() => { update(row.key, r => ({ ...r, members: r.members.filter((_, i) => i !== memberIndex) })); remove(); }}><Trash2 /></Button>}
             </div>
           </div>)}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={row.members.length >= MAX_MEMBERS_PER_PLOT} onClick={() => update(row.key, r => ({ ...r, members: [...r.members, blankMember()] }))}><Plus /> Add co-purchaser</Button>
-            {rows.length > 1 && <Button type="button" size="sm" variant="ghost" onClick={() => { setRows(previous => previous.filter(r => r.key !== row.key)); remove(); }}>Remove plot {rowIndex + 1}</Button>}
+            <Button type="button" className="min-h-12 md:min-h-9" variant="outline" disabled={row.members.length >= MAX_MEMBERS_PER_PLOT} onClick={() => update(row.key, r => ({ ...r, members: [...r.members, blankMember()] }))}><Plus /> Add co-purchaser</Button>
+            {rows.length > 1 && <Button type="button" className="min-h-12 md:min-h-9" variant="ghost" onClick={() => { setRows(previous => previous.filter(r => r.key !== row.key)); remove(); }}>Remove plot {rowIndex + 1}</Button>}
           </div>
-        </fieldset>)}
-        <Button type="button" variant="outline" size="sm" disabled={rows.length >= MAX_GROUP_PLOTS} onClick={() => { setRows(previous => [...previous, blankRow(nextKey)]); setNextKey(k => k + 1); setConfirmed(false); }}><Plus /> Add another plot</Button>
+          </div>
+        </details>)}
+        <Button type="button" variant="outline" className="min-h-12 w-full sm:w-auto md:min-h-9" disabled={rows.length >= MAX_GROUP_PLOTS} onClick={() => { setRows(previous => [...previous, blankRow(nextKey)]); setNextKey(k => k + 1); setConfirmed(false); }}><Plus /> Add another plot</Button>
+        </section>
+        <section aria-labelledby={prefix + "sale"} className="space-y-3 rounded-xl border p-3 sm:p-4">
+        <h2 id={prefix + "sale"} className="text-base font-semibold">Sale details</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <Label className="grid gap-2">Surveyed total (acres)<Input required inputMode="decimal" value={totalAcres} onChange={e => setAcres(e.target.value)} /></Label>
           <Label className="grid gap-2">Agreed outright price (GHS)<Input required inputMode="decimal" value={agreedPrice} onChange={e => setPrice(e.target.value)} /></Label>
@@ -123,10 +145,13 @@ export function GroupPurchaseForm() {
           <Label className="grid gap-2">Contact phone (optional)<Input type="tel" value={contactPhone} onChange={e => setPhone(e.target.value)} /></Label>
           <Label className="grid gap-2">Contact email (optional)<Input type="email" value={contactEmail} onChange={e => setEmail(e.target.value)} /></Label>
         </div>
-        <Label className="items-start gap-2 font-normal"><input className="mt-1" type="checkbox" required checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> I checked the purchasers’ names and Ghana Card details, and confirmed the named representative can act for the others.</Label>
+        </section>
+        <section aria-labelledby={prefix + "review"} className="space-y-3 rounded-xl border p-3 sm:p-4">
+        <h2 id={prefix + "review"} className="text-base font-semibold">Review group contract</h2>
+        <Label className="min-h-12 items-start gap-2 rounded-md bg-muted/30 p-3 font-normal"><input className="mt-0.5 size-4 shrink-0" type="checkbox" required checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> I checked the purchasers’ names and Ghana Card details, and confirmed the named representative can act for the others.</Label>
         {canEditClauses && config && (
           <details className="rounded-lg border bg-card p-3 sm:p-4">
-            <summary className="cursor-pointer py-2 text-sm font-semibold">Edit clauses for this group contract</summary>
+            <summary className="min-h-12 cursor-pointer py-3 text-sm font-semibold">Edit clauses for this group contract</summary>
             <div className="space-y-3 pt-2">
               <p className="text-xs text-muted-foreground">Changes apply only to this PDF. Keep the bracketed land fields intact. The payment wording is calculated separately from the agreed price.</p>
               <Label className="grid gap-2">Find a clause
@@ -149,8 +174,9 @@ export function GroupPurchaseForm() {
             </div>
           </details>
         )}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <Button type="submit" disabled={!config || pending}><Eye />{pending ? "Preparing PDF…" : "Preview group contract"}</Button>
+        {error && <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-destructive">{error}</p>}
+        <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={!config || pending}><Eye />{pending ? "Preparing PDF…" : "Preview group contract"}</Button>
+        </section>
         </fieldset>
       </form>
       {preview && <ContractPdfPreview pdf={preview} filename={groupFilename} onClose={() => setPreview(null)} onDownload={downloadReviewedGroupPdf} />}

@@ -101,9 +101,9 @@ export function ContractGeneratorScreen() {
   if (draftId !== null) return <ResumeContractDraft key={draftId} draftId={draftId} />;
 
   return <div>
-    <div className="mb-4 flex flex-wrap gap-2" aria-label="Purchase type" role="group">
-      <Button type="button" variant={mode === "single" ? "default" : "outline"} aria-pressed={mode === "single"} onClick={() => setMode("single")}>Single purchaser</Button>
-      <Button type="button" variant={mode === "group" ? "default" : "outline"} aria-pressed={mode === "group"} onClick={() => setMode("group")}>Group purchase</Button>
+    <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" aria-label="Purchase type" role="group">
+      <Button className="h-auto min-h-12 whitespace-normal px-2 sm:min-h-9 sm:px-4" type="button" variant={mode === "single" ? "default" : "outline"} aria-pressed={mode === "single"} onClick={() => setMode("single")}>Single purchaser</Button>
+      <Button className="h-auto min-h-12 whitespace-normal px-2 sm:min-h-9 sm:px-4" type="button" variant={mode === "group" ? "default" : "outline"} aria-pressed={mode === "group"} onClick={() => setMode("group")}>Group purchase</Button>
     </div>
     {mode === "group" ? <GroupPurchaseForm /> : <ContractGeneratorInner />}
   </div>;
