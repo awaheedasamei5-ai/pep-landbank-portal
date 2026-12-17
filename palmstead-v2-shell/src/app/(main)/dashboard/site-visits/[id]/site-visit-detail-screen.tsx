@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { requireSupabase } from '@/lib/supabase.client';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { useSessionStore } from '@/webnext/auth/useSessionStore';
 import { useDownloadSiteVisitFormPdf } from '@/webnext/features/site-visits/hooks/useSiteVisitFormPdf';
 import { useLinkSiteVisitToLead } from '@/webnext/features/site-visits/hooks/useSiteVisits';
@@ -21,6 +22,7 @@ import { useSetSiteVisitAttendance } from '@/webnext/features/sve-management/hoo
 import { getDataSource } from '@/webnext/data/source';
 import { mapSiteVisitRow } from '@/webnext/data/mappers';
 import type { SiteVisit } from '@/webnext/types/domain';
+import { visitAttendanceSnapshot, visitAttendanceTiming } from '@/webnext/features/site-visits/lib/visitAttendanceTiming';
 import { leadDestination } from '@/webnext/features/site-visits/lib/leadDestination';
 import { findVisitLeadMatches, visitLeadOwners, visitLeadSearchFilter, visitLeadSearchInput } from '@/webnext/features/site-visits/lib/visitLeadSearch';
 
@@ -43,17 +45,19 @@ export function SiteVisitDetailScreen() {
   const navigate = useNavigate();
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
+  const visitQueryKey = ['site-visit-detail', id, profile?.key, profile?.role, demoMode] as const;
+  async function readAuthorizedVisit(signal: AbortSignal) {
+    if (demoMode) return (await getDataSource(true).siteVisits.listAll()).find((item) => item.id === id) ?? null;
+    let request = requireSupabase().from('site_visits').select('*').eq('id', id).is('deleted_at', null);
+    if (profile?.role !== 'manager') request = request.eq('agent_key', profile!.key);
+    const { data, error } = await request.abortSignal(signal).maybeSingle();
+    if (error) throw error;
+    return data ? mapSiteVisitRow(data) : null;
+  }
   const query = useQuery({
-    queryKey: ['site-visit-detail', id, profile?.key, profile?.role, demoMode],
+    queryKey: visitQueryKey,
     enabled: !!id && !!profile?.key,
-    queryFn: async ({ signal }) => {
-      if (demoMode) return (await getDataSource(true).siteVisits.listAll()).find((item) => item.id === id) ?? null;
-      let request = requireSupabase().from('site_visits').select('*').eq('id', id).is('deleted_at', null);
-      if (profile?.role !== 'manager') request = request.eq('agent_key', profile!.key);
-      const { data, error } = await request.abortSignal(signal).maybeSingle();
-      if (error) throw error;
-      return data ? mapSiteVisitRow(data) : null;
-    },
+    queryFn: ({ signal }) => readAuthorizedVisit(signal),
   });
   const visit = query.data;
   const leadOwner = useQuery({
@@ -146,30 +150,97 @@ export function SiteVisitDetailScreen() {
   };
   const formPdf = useDownloadSiteVisitFormPdf({ verifyFresh: true });
   const saveAttendance = useSetSiteVisitAttendance();
-  const [attendanceChoice, setAttendanceChoice] = useState<boolean | null>(null);
+  const [attendanceDraft, setAttendanceDraft] = useState<{ snapshot: string; attended: boolean } | null>(null);
   const [attendanceSaved, setAttendanceSaved] = useState(false);
-  const attendanceLock = useRef(false);
+  const [attendanceChecking, setAttendanceChecking] = useState(false);
+  const [attendanceClock, setAttendanceClock] = useState(() => Date.now());
+  const attendanceCheck = useRef<AbortController | null>(null);
   const pdfLock = useRef(false);
   const linkLock = useRef(false);
   const [attendanceError, setAttendanceError] = useState('');
   const queryClient = useQueryClient();
   const canRecordAttendance = !!visit && !visit.deletedAt &&
     (profile?.role === 'manager' || visit.agentKey === profile?.key);
-  const visitDayReached = !!visit && visit.visitDate <= new Date().toISOString().slice(0, 10);
+  const snapshot = visit ? visitAttendanceSnapshot(visit) : null;
+  const timing = visitAttendanceTiming(visit, attendanceClock);
+  const attendanceChoice = attendanceDraft && attendanceDraft.snapshot === snapshot &&
+    (attendanceDraft.attended ? timing.canAttend : timing.canNoShow) ? attendanceDraft.attended : null;
+  const attendanceBusy = attendanceChecking || saveAttendance.isPending;
+
+  useEffect(() => {
+    if (!canRecordAttendance) return;
+    const updateClock = () => setAttendanceClock(Date.now());
+    updateClock();
+    const timer = window.setInterval(updateClock, 15_000);
+    window.addEventListener('focus', updateClock);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', updateClock);
+    };
+  }, [canRecordAttendance]);
+
+  useEffect(() => {
+    setAttendanceChecking(false);
+    setAttendanceDraft(null);
+    setAttendanceSaved(false);
+    setAttendanceError('');
+    return () => {
+      attendanceCheck.current?.abort();
+      attendanceCheck.current = null;
+    };
+  }, [id, profile?.key, profile?.role, demoMode]);
+
+  useEffect(() => {
+    setAttendanceDraft((draft) => draft?.snapshot === snapshot ? draft : null);
+  }, [snapshot]);
 
   async function recordAttendance() {
-    if (!visit || attendanceChoice === null || !canRecordAttendance || !visitDayReached || attendanceLock.current) return;
-    attendanceLock.current = true;
+    if (!visit || !snapshot || attendanceChoice === null || !canRecordAttendance || attendanceCheck.current) return;
+    const controller = new AbortController();
+    attendanceCheck.current = controller;
+    setAttendanceChecking(true);
     setAttendanceError('');
     setAttendanceSaved(false);
+    let submitted = false;
+    let timedOut = false;
+    const readDeadline = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 8000);
     try {
-      await saveAttendance.mutateAsync({ siteVisitId: visit.id, attended: attendanceChoice });
-      setAttendanceChoice(null);
+      const fresh = await readAuthorizedVisit(controller.signal);
+      window.clearTimeout(readDeadline);
+      if (timedOut) throw new Error('Visit read timed out.');
+      if (controller.signal.aborted) return;
+      const currentProfile = useAuthStore.getState().profile;
+      if (currentProfile?.key !== profile?.key || currentProfile?.role !== profile?.role) return;
+      const currentTiming = visitAttendanceTiming(fresh);
+      if (!fresh || visitAttendanceSnapshot(fresh) !== snapshot || !(attendanceChoice ? currentTiming.canAttend : currentTiming.canNoShow)) {
+        if (fresh && visitAttendanceSnapshot(fresh) !== snapshot) queryClient.setQueryData(visitQueryKey, fresh);
+        setAttendanceDraft(null);
+        setAttendanceClock(Date.now());
+        setAttendanceError(fresh
+          ? 'This visit changed since you chose an outcome. Review the current visit before recording attendance.'
+          : 'This visit is no longer available. Attendance was not saved.');
+        return;
+      }
+      submitted = true;
+      await saveAttendance.mutateAsync({ siteVisitId: fresh.id, attended: attendanceChoice });
+      if (controller.signal.aborted) return;
+      setAttendanceDraft(null);
       setAttendanceSaved(true);
     } catch {
-      setAttendanceError('Could not confirm that attendance saved. Check your connection, then refresh this record before trying again.');
+      if (controller.signal.aborted && (!timedOut || attendanceCheck.current !== controller)) return;
+      setAttendanceDraft(null);
+      setAttendanceError(submitted
+        ? 'Could not confirm that attendance saved. Check your connection, then refresh this record before trying again.'
+        : 'Could not verify the current visit. Attendance was not saved. Refresh and try again.');
     } finally {
-      attendanceLock.current = false;
+      window.clearTimeout(readDeadline);
+      if (attendanceCheck.current === controller) {
+        attendanceCheck.current = null;
+        setAttendanceChecking(false);
+      }
     }
   }
 
@@ -217,18 +288,20 @@ export function SiteVisitDetailScreen() {
           <Separator className="mb-4" />
           <h2 className="text-sm font-semibold">Record attendance</h2>
           <p className="mt-1 text-xs text-muted-foreground">Choose what actually happened at the site. This updates the visit, Experience report, and related analytics. You can correct a previous decision.</p>
-          {visitDayReached ? <>
+          {timing.canAttend ? <>
             <ToggleGroup type="single" variant="outline" className="mt-3 flex-wrap" aria-label="Visit attendance decision"
               value={attendanceChoice === null ? '' : attendanceChoice ? 'attended' : 'did-not-attend'}
-              disabled={saveAttendance.isPending}
-              onValueChange={(value) => { setAttendanceChoice(value ? value === 'attended' : null); setAttendanceError(''); setAttendanceSaved(false); }}>
+              disabled={attendanceBusy}
+              onValueChange={(value) => { setAttendanceDraft(value && snapshot ? { snapshot, attended: value === 'attended' } : null); setAttendanceError(''); setAttendanceSaved(false); }}>
               <ToggleGroupItem value="attended">Client attended</ToggleGroupItem>
-              <ToggleGroupItem value="did-not-attend">Client did not attend</ToggleGroupItem>
+              <ToggleGroupItem value="did-not-attend" disabled={!timing.canNoShow}>Client did not attend</ToggleGroupItem>
             </ToggleGroup>
-            <Button type="button" className="mt-3" disabled={attendanceChoice === null || saveAttendance.isPending} onClick={() => void recordAttendance()}>{saveAttendance.isPending ? 'Saving attendance…' : 'Save attendance'}</Button>
+            {!timing.canNoShow && <p className="mt-2 text-xs text-muted-foreground">{timing.timed ? 'You can mark a no-show once the scheduled visit time arrives (Ghana time).' : 'No visit time is recorded. You can mark a no-show after the scheduled date.'}</p>}
+            <Button type="button" className="mt-3" disabled={attendanceChoice === null || attendanceBusy} onClick={() => void recordAttendance()}>{saveAttendance.isPending ? 'Saving attendance…' : attendanceChecking ? 'Checking visit…' : 'Save attendance'}</Button>
             {attendanceSaved && <p role="status" className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"><Check aria-hidden="true" className="size-4 text-primary" /> Attendance saved.</p>}
-            {attendanceError && <p role="alert" className="mt-2 text-sm text-destructive">{attendanceError}</p>}
+
           </> : <p className="mt-2 text-xs text-muted-foreground">Attendance can be recorded on or after the scheduled date.</p>}
+          {attendanceError && <p role="alert" className="mt-2 text-sm text-destructive">{attendanceError}</p>}
         </div>}
         </CardContent></Card>
         <Card><CardHeader><CardTitle>Connected records</CardTitle></CardHeader><CardContent className="space-y-4 text-sm">
