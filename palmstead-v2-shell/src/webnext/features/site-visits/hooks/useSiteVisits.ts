@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
+import { isAttendedPipelineVisit, readAttendedPipelineVisits, type AttendedPipelineVisitRange } from '../lib/readAttendedPipelineVisits';
 import { readVisitRegister } from '../lib/readVisitRegister';
 import { isUpcomingRegisterVisit, type UpcomingVisitScope } from '../lib/upcomingVisitWindow';
 import { mapSiteVisitRow } from '../../../data/mappers';
@@ -43,21 +44,23 @@ export function useSiteVisits({ enabled = true }: { enabled?: boolean } = {}) {
 // to Management or site_visits.view_all, same fact useWeekSiteVisits relies
 // on) -- SiteVisitsScreen uses this instead of useSiteVisits() when a
 // manager picks "All staff" or a specific staff member.
-export function useAllSiteVisits({ cancelled = false, enabled = true, upcoming }: {
-  cancelled?: boolean; enabled?: boolean; upcoming?: UpcomingVisitScope;
+export function useAllSiteVisits({ cancelled = false, enabled = true, upcoming, attendedPipeline }: {
+  cancelled?: boolean; enabled?: boolean; upcoming?: UpcomingVisitScope; attendedPipeline?: AttendedPipelineVisitRange;
 } = {}) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   return useQuery({
-    queryKey: ['siteVisitsAll', 'register', profile?.key, profile?.role, demoMode, cancelled, upcoming?.start, upcoming?.until, upcoming?.staffKey],
+    queryKey: ['siteVisitsAll', 'register', profile?.key, profile?.role, demoMode, cancelled, upcoming?.start, upcoming?.until, upcoming?.staffKey, attendedPipeline?.from, attendedPipeline?.to],
     enabled: !!profile?.key && enabled,
     retry: false,
     staleTime: 15_000,
     queryFn: async ({ signal }) => {
       if (demoMode) return (await getDataSource(true).siteVisits.listAll()).filter(visit =>
+        attendedPipeline ? isAttendedPipelineVisit(visit, attendedPipeline) :
         upcoming ? isUpcomingRegisterVisit(visit, upcoming.start, upcoming) : Boolean(visit.deletedAt) === cancelled);
       const db = getSupabaseClient();
       if (!db) throw new Error('The Site Visit register is not connected.');
+      if (attendedPipeline) return (await readAttendedPipelineVisits(db, attendedPipeline, signal)).map(mapSiteVisitRow);
       const rows = await readVisitRegister<Record<string, unknown>>((start, end) => {
         const query = db.from('site_visits').select(
           'id,agent_key,agent_name,name,contact,site,plot,visit_date,visit_time,lead_id,client_pool,attended,deleted_at,rescheduled_at,status',

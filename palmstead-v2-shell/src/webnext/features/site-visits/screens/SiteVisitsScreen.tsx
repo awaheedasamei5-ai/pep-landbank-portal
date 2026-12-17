@@ -94,11 +94,11 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const homeWindow = homeUpcoming ? {
     ...homeUpcomingVisitsWindow(today), staffKey: isManager ? null : (profile?.key ?? ""),
   } : undefined;
-  const all = useAllSiteVisits({ upcoming: homeWindow });
+  const all = useAllSiteVisits({ upcoming: homeWindow, attendedPipeline: pipelineRange ?? undefined });
   const { data: visits } = all;
   const myVisitCosts = useQuery({
     queryKey: ['mySiteVisitCosts', profile?.key],
-    enabled: !!profile?.key && !demoMode && !isManager && !homeUpcoming,
+    enabled: !!profile?.key && !demoMode && !isManager && !homeUpcoming && !fromPipeline,
     queryFn: async () => {
       return allPages<{ visit_id: string; amount: number; charge_pool: string; charge_agent_key: string | null }>(
         'staff-pipeline visit costs', (row) => row.visit_id, (from, to, exact) => requireSupabase()
@@ -128,8 +128,8 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const [staffFilter, setStaffFilter] = useState('');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [outcomeFilter, setOutcomeFilter] = useState(pipelineRange ? 'attended' : 'all');
-  const showingCancelled = outcomeFilter === 'cancelled';
+  const [outcomeFilter, setOutcomeFilter] = useState('all');
+  const showingCancelled = !fromPipeline && outcomeFilter === 'cancelled';
   const cancelled = useAllSiteVisits({ cancelled:true, enabled:showingCancelled });
   const register = showingCancelled ? cancelled : all;
   const readiness = visitRegisterReadiness(register, fromPipeline ? pipelineRegister : undefined);
@@ -176,7 +176,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   // A text search is assumed to mean "find this specific record" --
   // widens automatically past the period filter rather than making
   // someone switch to "All time" first just to find an old visit by name.
-  const periodMatches = !pipelineRange && (q || queueFilter !== 'all') ? searched : searched.filter((v) => inPeriodRange(v.visitDate, period.range));
+  const periodMatches = !pipelineRange && (q || queueFilter !== 'all') ? searched : searched.filter((v) => inPeriodRange(v.visitDate, pipelineRange ?? period.range));
   const filtered = periodMatches.filter((v) => {
     const outcome = v.deletedAt ? 'cancelled' : v.attended === true ? 'attended' : v.attended === false ? 'no-show' : 'unconfirmed';
     const matchesQueue = queueFilter === 'all' || (
@@ -222,9 +222,9 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
     <div className={styles.wrap}>
       <div className={styles.head}>
         <div>
-          <h1 className={styles.title}>Site visit records</h1>
+          <h1 className={styles.title}>{fromPipeline ? 'Attended site visits' : 'Site visit records'}</h1>
           <p className={styles.sub}>
-            {readiness === 'visit-error' ? 'Visit records unavailable' : readiness === 'pipeline-error' ? 'Linked visit records unavailable' : !registerReady ? 'Loading visit records…' : `${filtered.length} ${showingCancelled ? 'cancelled visits' : 'visible records'}`}
+            {readiness === 'visit-error' ? 'Visit records unavailable' : readiness === 'pipeline-error' ? 'Linked visit records unavailable' : !registerReady ? 'Loading visit records…' : `${filtered.length} ${fromPipeline ? 'matching attended visits' : showingCancelled ? 'cancelled visits' : 'visible records'}`}
           </p>
         </div>
         <div className={styles.bookingActions}>
@@ -257,7 +257,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         </SiteVisitRouteLink>
       </nav>
 
-      {!isManager && !demoMode && !homeUpcoming && <section className={styles.mySpend} aria-label="My site visit spending">
+      {!fromPipeline && !isManager && !demoMode && !homeUpcoming && <section className={styles.mySpend} aria-label="My site visit spending">
         <div><p className={styles.mySpendEyebrow}>My pipeline</p><h2>Approved spending on my pipeline visits</h2><p>Company Lead visits stay in the register for follow-up but are not charged to staff. Unlinked and unverified visits are also excluded here.</p></div>
         <div className={styles.mySpendNumbers}>
           <div><span>This month</span><strong>{!costsReady ? (all.isError || myVisitCosts.isError ? 'Unavailable' : 'Loading…') : `GHS ${mySpend.thisMonth.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong></div>
@@ -268,7 +268,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         <SiteVisitRouteLink className={styles.mySpendLink} href="/dashboard/site-visits/reports">Explore my visit report <ArrowUpRight size={16} aria-hidden="true" /></SiteVisitRouteLink>
       </section>}
 
-      {isManager && !homeUpcoming && all.isSuccess && (
+      {!fromPipeline && isManager && !homeUpcoming && all.isSuccess && (
         <>
           <div className={styles.kpiWrap}>
             <PipePillStrip>
@@ -281,7 +281,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         </>
       )}
 
-      <section className={styles.queueSection} aria-label="Visit work queues">
+      {!fromPipeline && <section className={styles.queueSection} aria-label="Visit work queues">
         <div className={styles.queueHeading}>Work queues <span>{homeUpcoming ? "Upcoming: next 7 days" : "Across all dates"}</span></div>
         <div className={styles.queueGrid}>
           {([
@@ -296,7 +296,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
             </button>
           ))}
         </div>
-      </section>
+      </section>}
 
       {homeUpcoming && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
         <span>{isManager ? "Company visits" : "Your own bookings"} for the same seven-day window as Home.</span>
@@ -304,6 +304,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
       </div>}
 
       {pipelineRange && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+        <strong>{formatVisitDate(pipelineRange.from)} to {formatVisitDate(pipelineRange.to)} (Ghana)</strong>
         <span role={readiness === 'pipeline-error' ? 'alert' : 'status'}>
           {readiness === 'pipeline-error' ? "Could not verify the linked Pipeline visits." : !pipelineRegister.isSuccess ? "Checking linked Pipeline visits…" : "Attended visits linked to the selected Pipeline."}
         </span>
@@ -321,12 +322,12 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
           <option value="">All staff recorders</option>
           {(staff ?? []).filter((s) => s.role === 'agent').map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
         </select>
-        <select className={styles.staffSelect} aria-label="Filter visit outcome" value={outcomeFilter} onChange={(e) => {setOutcomeFilter(e.target.value); if (e.target.value === 'cancelled') setQueueFilter('all');}}>
+        {!fromPipeline && <select className={styles.staffSelect} aria-label="Filter visit outcome" value={outcomeFilter} onChange={(e) => {setOutcomeFilter(e.target.value); if (e.target.value === 'cancelled') setQueueFilter('all');}}>
           <option value="all">All outcomes</option><option value="attended">Attended</option><option value="no-show">Did not attend</option><option value="unconfirmed">Unconfirmed</option><option value="cancelled">Cancelled</option>
-        </select>
-        <select className={styles.staffSelect} aria-label="Filter lead link" value={linkFilter} onChange={(e) => setLinkFilter(e.target.value)}>
+        </select>}
+        {!fromPipeline && <select className={styles.staffSelect} aria-label="Filter lead link" value={linkFilter} onChange={(e) => setLinkFilter(e.target.value)}>
           <option value="all">All lead links</option><option value="linked">Linked lead</option><option value="unlinked">Unlinked visit</option>
-        </select>
+        </select>}
         <select className={styles.staffSelect} aria-label="Filter visit ownership" value={poolFilter} onChange={(e) => setPoolFilter(e.target.value as VisitClientPool | 'all')}>
           <option value="all">All ownership groups</option>
           {(Object.keys(visitClientPoolLabels) as VisitClientPool[]).map((pool) => <option key={pool} value={pool}>{visitClientPoolLabels[pool]}</option>)}
@@ -338,7 +339,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         </div>
       </details>
 
-      {registerReady && !homeUpcoming && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
+      {registerReady && !homeUpcoming && !fromPipeline && (queueFilter === 'all' ? <PeriodFilterBar state={period} resultCount={filtered.length} totalCount={byStaff.length} /> :
         <p className={styles.queueContext}>Showing {queueFilter === 'attendance' ? 'visits needing attendance confirmation' : queueFilter === 'upcoming' ? 'upcoming visits' : 'rescheduled visits'} across all dates. Choose All visits to return to period filtering.</p>)}
 
       {readiness === 'loading' && <p role="status" className={styles.emptyMsg}>Loading visit records…</p>}
@@ -489,7 +490,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
         onClick={() => setRegisterWindow({key:viewKey,limit:visibleLimit+24})}>Show more visits ({Math.min(visibleLimit,filtered.length)} of {filtered.length})</button>}
       {registerReady && filtered.length === 0 && (
         <p className={styles.emptyMsg}>
-          {byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
+          {fromPipeline ? (byStaff.length ? 'No attended visits match these filters in the selected period.' : 'No attended visits are linked to this Pipeline in the selected period.') : byStaff.length === 0 ? (showingCancelled?'No cancelled visits in this register.':'No site visits logged yet.') : queueFilter !== 'all' ? 'No visits match this work queue and the selected filters.' : q ? `No visits match "${query}".` : `No visits match the selected filters for ${period.label}. Widen or clear the filters above.`}
         </p>
       )}
     </div>
