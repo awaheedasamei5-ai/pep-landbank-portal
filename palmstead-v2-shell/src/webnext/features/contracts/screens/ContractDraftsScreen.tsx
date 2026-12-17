@@ -1,24 +1,20 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { FilePlus2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { useAllLeads } from "../../payments/hooks/useLogPayment";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useContractWorkspaceDrafts, useDeleteContractWorkspaceDraft } from "../hooks/useContractWorkspaceDraft";
-import { useContractDrafts, useCreateContractDraft, useDeleteContractDraft } from "../hooks/useContractDrafts";
+import { useContractDrafts, useDeleteContractDraft } from "../hooks/useContractDrafts";
 import { usePublishedContractTemplateVersions } from "../hooks/useContractTemplates";
 import { readContractDraftEstate } from "../lib/contractDraftEstate";
-import { ESTATES, ESTATE_KEYS, type EstateKey } from "../../../shared/lib/estates";
-import { friendlyError } from "../../../shared/lib/friendlyError";
+import { ESTATES } from "../../../shared/lib/estates";
 import { contractDraftHref } from "../lib/contractDraftResume";
 import { ContractDraftCard } from "../components/ContractDraftCard";
 import { useDraftReadinessNudge } from "../hooks/useContractAi";
@@ -36,7 +32,6 @@ export function ContractDraftsScreen() {
   const { data: leads } = useAllLeads();
   const { data: config } = useConfig();
   const { data: publishedVersions } = usePublishedContractTemplateVersions();
-  const [createOpen, setCreateOpen] = useState(false);
 
   const privateDrafts = useContractWorkspaceDrafts();
   const discardPrivate = useDeleteContractWorkspaceDraft();
@@ -48,11 +43,10 @@ export function ContractDraftsScreen() {
     <div>
       <PageHeader
         title="Saved Drafts"
-        description="Contracts you've started but haven't generated yet."
+        description="Resume saved work, or start a new contract and choose Save as draft."
         action={
-          <Button className="min-h-12 md:min-h-9" onClick={() => setCreateOpen(true)}>
-            <FilePlus2 />
-            New draft
+          <Button asChild className="min-h-12 md:min-h-9">
+            <Link href="/dashboard/contract-of-sale/generate"><FilePlus2 /> New draft</Link>
           </Button>
         }
       />
@@ -61,7 +55,6 @@ export function ContractDraftsScreen() {
         <CardContent className="space-y-3 pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><h2 className="text-base font-semibold">My private drafts</h2><p className="text-sm text-muted-foreground">Incomplete contract details are visible only to you.</p></div>
-            <Button asChild variant="outline" className="min-h-12 md:min-h-9"><Link href="/dashboard/contract-of-sale/generate">Open generator</Link></Button>
           </div>
           {privateDrafts.isPending && <p role="status" className="text-sm">Loading private drafts…</p>}
           {privateDrafts.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">The private drafts could not be loaded. <Button type="button" variant="outline" onClick={() => void privateDrafts.refetch()}>Retry</Button></div>}
@@ -104,7 +97,6 @@ export function ContractDraftsScreen() {
         </CardContent>
       </Card>}
 
-      <NewDraftDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
   );
 }
@@ -165,91 +157,4 @@ function DraftRow({
 function DraftStatus({ draft }: { draft: ContractDraft }) {
   const ready = draft.status === "ready_to_generate";
   return <Badge variant={ready ? "secondary" : "outline"}>{ready ? "Ready" : "In progress"}</Badge>;
-}
-
-function NewDraftDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const router = useRouter();
-  const { data: leads } = useAllLeads();
-  const create = useCreateContractDraft();
-  const [query, setQuery] = useState("");
-  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
-  const [estate, setEstate] = useState<EstateKey | "">("");
-
-  const q = query.trim().toLowerCase();
-  const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
-
-  function resetDialog() {
-    setSelectedLead(null);
-    setQuery("");
-    setEstate("");
-    create.reset();
-  }
-
-  function createDraft() {
-    if (!selectedLead || create.isPending) return;
-    create.mutate({
-      leadId: selectedLead.id,
-      clientName: selectedLead.name,
-      fieldValues: estate ? { contractSite: estate } : {},
-    }, { onSuccess: (draft) => {
-      onOpenChange(false);
-      resetDialog();
-      router.push(contractDraftHref(draft.id));
-    } });
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(nextOpen) => {
-      if (create.isPending) return;
-      if (!nextOpen) resetDialog();
-      onOpenChange(nextOpen);
-    }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New draft</DialogTitle>
-          <DialogDescription>Pick a client and, if agreed, the estate. This saves a draft without issuing a contract.</DialogDescription>
-        </DialogHeader>
-        {!selectedLead ? (
-          <div className="space-y-2">
-            <Input aria-label="Search client name or contact" placeholder="Search any client by name or contact…" value={query} onChange={(e) => setQuery(e.target.value)} />
-            {matches.length > 0 && (
-              <div className="divide-y rounded-md border">
-                {matches.map((l) => (
-                  <button key={l.id} type="button" className="flex min-h-12 w-full flex-col items-start px-3 py-2 text-left hover:bg-muted/60" onClick={() => setSelectedLead(l)}>
-                    <span className="font-medium">{l.name}</span>
-                    <span className="text-xs text-muted-foreground">{l.contact}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between rounded-md border px-3 py-2">
-              <span className="font-medium">{selectedLead.name}</span>
-              <Button type="button" variant="ghost" size="sm" disabled={create.isPending}
-                onClick={() => { setSelectedLead(null); setEstate(""); create.reset(); }}>
-                Change
-              </Button>
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="new-draft-estate" className="block text-sm font-medium">Estate</label>
-              <select id="new-draft-estate" className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                value={estate} disabled={create.isPending}
-                onChange={(event) => setEstate(ESTATE_KEYS.find((key) => key === event.target.value) ?? "")}>
-                <option value="">Not set</option>
-                {ESTATE_KEYS.map((key) => <option key={key} value={key}>{ESTATES[key].name}</option>)}
-              </select>
-            </div>
-          </div>
-        )}
-        {create.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(create.error, "Could not create the draft. Please try again.")}</p>}
-        <DialogFooter>
-          <Button type="button" disabled={!selectedLead || create.isPending} onClick={createDraft}>
-            {create.isPending ? "Creating…" : "Create draft"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
