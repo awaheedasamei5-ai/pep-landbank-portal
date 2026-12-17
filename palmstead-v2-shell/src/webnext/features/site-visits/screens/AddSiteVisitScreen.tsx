@@ -12,6 +12,7 @@ import { useCreateSiteVisit, findDuplicateVisit } from '../hooks/useSiteVisits';
 import { canRetryRejectedVisitBooking, isCompanyVisitSlotConflict, recordedClientPool, type BookingClientPool } from '../lib/bookingOutcome';
 import { useDownloadSiteVisitFormPdf } from '../hooks/useSiteVisitFormPdf';
 import { DayLockedCalendar } from '../components/DayLockedCalendar';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getSupabaseClient } from '../../../data/client';
 import { getDataSource } from '../../../data/source';
@@ -22,6 +23,7 @@ import { useLeads } from '../../pipeline/hooks/useLeads';
 import { ClientRecognition } from '../../pipeline/components/recognition/ClientRecognition';
 import type { RecognitionLead } from '../../pipeline/components/recognition/recognition';
 import { useRecognitionSearch } from '../../pipeline/components/recognition/useRecognitionSearch';
+import { linkedBookingLeadUnchanged, readLinkedBookingLead } from '../lib/linkedBookingLead';
 import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
@@ -112,20 +114,17 @@ export function AddSiteVisitScreen() {
   const { data: config } = useConfig();
   const downloadPdf = useDownloadSiteVisitFormPdf();
   const isManager = profile?.role === 'manager';
+  const exactLeadKey = ['site-visit-booking-lead', profile?.key, profile?.role, leadId] as const;
+  async function readExactLead(signal: AbortSignal) {
+    const client = getSupabaseClient();
+    if (!client) throw new Error('Site Visits is not connected.');
+    return leadId ? readLinkedBookingLead(client, leadId, signal) : null;
+  }
   const exactLead = useQuery({
-    queryKey: ['site-visit-booking-lead', profile?.key, profile?.role, leadId],
+    queryKey: exactLeadKey,
     enabled: !!profile?.key && !!leadId,
     retry: false,
-    queryFn: async ({ signal }) => {
-      const client = getSupabaseClient();
-      if (!client) throw new Error('Site Visits is not connected.');
-      const { data, error } = await client.from('leads').select('id,name,contact,agent_key')
-        .eq('id', leadId!).is('deleted_at', null).abortSignal(signal).maybeSingle();
-      if (error) throw error;
-      if (!data || data.id !== leadId || !data.agent_key) return null;
-      return { id: data.id as string, name: (data.name ?? '') as string,
-        contact: (data.contact ?? '') as string, agent: data.agent_key as string };
-    },
+    queryFn: ({ signal }) => readExactLead(signal),
   });
   const companyBookingAccess = useQuery({
     queryKey: ['site-visit-booking-company-access', profile?.key],
@@ -170,6 +169,11 @@ export function AddSiteVisitScreen() {
   const [confirmedVisit, setConfirmedVisit] = useState<SiteVisit | null>(null);
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const submissionLock = useRef(false);
+  const linkedLeadCheck = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    linkedLeadCheck.current?.abort();
+    linkedLeadCheck.current = null;
+  }, [leadId, profile?.key, profile?.role]);
   const downloadLock = useRef(false);
   const [unverifiedSave, setUnverifiedSave] = useState(false);
   useEffect(() => {
@@ -400,6 +404,41 @@ export function AddSiteVisitScreen() {
     if (duplicate && !(isManager && duplicateOverride)) return;
     submissionLock.current = true;
     try {
+      if (leadId && linkedLead) {
+        // The booking can sit open while another staff member updates the lead.
+        // Re-read the exact RLS-visible record before making any booking request.
+        const controller = new AbortController();
+        linkedLeadCheck.current = controller;
+        const deadline = window.setTimeout(() => controller.abort(), 8000);
+        try {
+          const fresh = await readExactLead(controller.signal);
+          if (linkedLeadCheck.current !== controller) return;
+          if (controller.signal.aborted) throw new Error('Lead verification timed out.');
+          const activeProfile = useAuthStore.getState().profile;
+          if (!activeProfile?.active || activeProfile.key !== profile?.key || activeProfile.role !== profile?.role) return;
+          if (!linkedBookingLeadUnchanged(linkedLead, fresh) ||
+              (fresh && (values.name.trim() !== fresh.name.trim() || values.contact.trim() !== fresh.contact.trim()))) {
+            queryClient.setQueryData(exactLeadKey, fresh);
+            if (fresh) {
+              setValue('name', fresh.name);
+              setValue('contact', fresh.contact);
+            }
+            setOverriddenVisitId(null);
+            setSaveError(fresh
+              ? 'The linked client details changed. Review the updated details before submitting again. No visit was saved.'
+              : 'The linked client record is no longer available. No visit was saved.');
+            return;
+          }
+        } catch {
+          if (linkedLeadCheck.current === controller) {
+            setSaveError('Could not verify the latest linked client details. No visit was saved. Try again.');
+          }
+          return;
+        } finally {
+          window.clearTimeout(deadline);
+          if (linkedLeadCheck.current === controller) linkedLeadCheck.current = null;
+        }
+      }
       // The server commits a new lead and visit in one transaction, using
       // the selected pool. Existing clients must choose the exact deal.
       let newLead;
@@ -750,7 +789,7 @@ export function AddSiteVisitScreen() {
             }}>{checkingLookup ? 'Checking…' : 'Retry checks'}</button>
           </div>
         ) : <p className={styles.confirmNote} role="status">Checking existing visits and pipeline records…</p>)}
-        {busy && <p className={styles.confirmNote} role="status">Saving your site visit request…</p>}
+        {busy && <p className={styles.confirmNote} role="status">{leadId && !createSiteVisit.isPending ? 'Checking the linked client before saving…' : 'Saving your site visit request…'}</p>}
         <div className={styles.actions}>
           {unverifiedSave ? (
             <Link href="/dashboard/site-visits" className={styles.save}>Check Site Visits</Link>
