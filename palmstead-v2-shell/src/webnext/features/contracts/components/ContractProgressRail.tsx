@@ -8,7 +8,7 @@ import type { ContractRequest } from "../../../types/domain";
 // to real deterministic signals (no separate tracked-state machine exists
 // in the data model). Honestly not perfectly monotonic: a manager can
 // generate+download a document before clicking "Mark fulfilled" (the two
-// actions are independent today), so "Downloaded" can show complete while
+// actions are independent today), so "PDF generated" can show complete while
 // "Approved" doesn't -- shown as-is rather than faking an enforced order.
 const STAGES: { key: "request" | "dataCheck" | "draft" | "review" | "approved" | "downloaded"; label: string }[] = [
   { key: "request", label: "Request" },
@@ -16,7 +16,7 @@ const STAGES: { key: "request" | "dataCheck" | "draft" | "review" | "approved" |
   { key: "draft", label: "Draft" },
   { key: "review", label: "Review" },
   { key: "approved", label: "Approved" },
-  { key: "downloaded", label: "Downloaded" },
+  { key: "downloaded", label: "PDF generated" },
 ];
 
 export function ContractProgressRail({ request }: { request: ContractRequest }) {
