@@ -10,7 +10,7 @@ function setup(edge) {
   const script = readFileSync(new URL(`../supabase/functions/${edge}/index.ts`, import.meta.url), "utf8")
     .replace(/^import .*;$/gm, "");
   const state = {
-    deliverable: true, path: "fixture/issued.pdf", lookupError: null,
+    deliverable: true, path: "fixture/issued.pdf", lookupError: null, providerStatus: 200,
     beforeStorageResponse: async () => {}, beforeLookup: async () => {}, lookups: 0, pdfs: 0, messages: 0,
   };
   let handler;
@@ -44,7 +44,7 @@ function setup(edge) {
   });
   const fetch = async () => {
     state.messages++;
-    return Response.json({ data: [{ id: "synthetic-provider-reference" }] });
+    return Response.json({ data: [{ id: "synthetic-provider-reference" }] }, { status: state.providerStatus });
   };
   new Function("Deno", "createClient", "fetch", stripTypeScriptTypes(script))(
     { serve(fn) { handler = fn; }, env: { get: (key) => env[key] } }, createClient, fetch,
@@ -163,4 +163,36 @@ test("one dispatch check covers all unique links and a database failure prevents
   state.lookupError = new Error("offline");
   assert.equal((await send()).status, 503);
   assert.equal(state.messages, 1);
+});
+
+test("a failed contract SMS cannot be retried after revocation, including a link pasted without its scheme", async () => {
+  const { state, handle } = setup("send-sms");
+  const plain = `synthetic.example/contract/${token}`;
+  const send = (link) => handle(new Request("https://synthetic.example/functions/v1/send-sms", {
+    method: "POST",
+    body: JSON.stringify({ to: "0000000000", message: `View your contract: (${link}).` }),
+  }));
+
+  state.providerStatus = 422;
+  assert.equal((await send(`https://${plain}`)).status, 502);
+  assert.equal(state.messages, 1);
+
+  state.deliverable = false;
+  state.providerStatus = 200;
+  assert.equal((await send(`https://${plain}`)).status, 409);
+  assert.equal((await send(plain)).status, 409);
+  assert.equal(state.messages, 1);
+});
+
+test("a valid bare contract link uses the delivery check and ordinary bare URLs still send", async () => {
+  const { state, handle } = setup("send-sms");
+  const send = (message) => handle(new Request("https://synthetic.example/functions/v1/send-sms", {
+    method: "POST",
+    body: JSON.stringify({ to: "0000000000", message }),
+  }));
+  assert.equal((await send(`synthetic.example/contract/${token}`)).status, 200);
+  assert.equal(state.lookups, 1);
+  assert.equal((await send("See synthetic.example/contract/terms")).status, 200);
+  assert.equal(state.lookups, 1);
+  assert.equal(state.messages, 2);
 });
