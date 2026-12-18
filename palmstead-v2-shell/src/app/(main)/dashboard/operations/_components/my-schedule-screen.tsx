@@ -62,6 +62,7 @@ import {
 import { getScheduleUrgency } from "./schedule-urgency";
 import { isVisibleScheduleMeeting, isVisibleScheduleTodo } from "./schedule-visibility";
 import { useScheduleLeave } from "./use-schedule-leave";
+import { needsApprovedLeaveCoverage } from "./schedule-leave-coverage";
 import {
   checkScheduleConflicts,
   type RecurFreq,
@@ -112,12 +113,12 @@ function canMoveScheduleTodo(todo: Todo, canManage: boolean, staffKey?: string, 
     (isManager || todo.ownerKey === staffKey || todo.assignedTo === staffKey));
 }
 
-function toEventInput(todo: Todo, canMove: boolean): EventInput {
+function toEventInput(todo: Todo, canMove: boolean, needsCoverage: boolean): EventInput {
   const start = todo.startTime ? `${todo.date}T${todo.startTime}:00` : todo.date;
   const end = todo.endTime ? `${todo.date}T${todo.endTime}:00` : undefined;
   return {
     id: todo.id,
-    title: todo.status === "done" ? `✓ ${todo.title}` : todo.title,
+    title: needsCoverage ? `Needs coverage · ${todo.title}` : todo.status === "done" ? `✓ ${todo.title}` : todo.title,
     start,
     end,
     allDay: !todo.startTime,
@@ -939,6 +940,8 @@ export function MyScheduleScreen() {
     range.to,
   );
   const leaveDates = leaveQuery.isSuccess ? leaveQuery.data : undefined;
+  const verifiedCoverageDates = useMemo(() => leaveDates && !leaveQuery.isPaused ? new Set(leaveDates) : undefined, [leaveDates, leaveQuery.isPaused]);
+  const canReviewCoverage = Boolean(profile?.active && profile.role === "manager" && canManageTodos && !todoAccess.isPaused);
 
   // Keep the action queue anchored to today even when the calendar is
   // browsed to another month. This query is bounded to recent overdue work
@@ -1005,7 +1008,8 @@ export function MyScheduleScreen() {
   const events = useMemo(
     () => [
       ...(canViewTodos ? (todos ?? []) : []).filter((todo) => isVisibleScheduleTodo(todo.status)).map((todo) =>
-        toEventInput(todo, canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"))),
+        toEventInput(todo, canMoveScheduleTodo(todo, canManageTodos, profile?.key, profile?.role === "manager"),
+          needsApprovedLeaveCoverage(todo, scheduleStaffKey, verifiedCoverageDates, canReviewCoverage))),
       ...(leaveDates ?? []).map((date): EventInput => ({
         id: `approved-leave:${date}`, title: "Approved leave", start: date, allDay: true,
         color: "var(--muted-foreground)", editable: false, durationEditable: false,
@@ -1015,7 +1019,7 @@ export function MyScheduleScreen() {
         .filter((meeting) => isVisibleScheduleMeeting(meeting.status))
         .map((meeting) => toMeetingEvent(meeting, canManageMeetings && (profile?.role === "manager" || meeting.ownerKey === profile?.key))),
     ],
-    [canViewTodos, canManageTodos, canViewMeetings, canManageMeetings, leaveDates, meetings, profile?.key, profile?.role, todos],
+    [canViewTodos, canManageTodos, canViewMeetings, canManageMeetings, canReviewCoverage, leaveDates, verifiedCoverageDates, scheduleStaffKey, meetings, profile?.key, profile?.role, todos],
   );
   const meetingViewer = canViewMeetings ? profile?.key : undefined;
   const selectedMeetingId = meetingViewer && selectedMeeting?.viewer === meetingViewer ? selectedMeeting.id : null;
