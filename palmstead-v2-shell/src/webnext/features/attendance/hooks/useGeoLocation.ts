@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { matchOfficeLocation } from '../lib/attendanceGeo';
@@ -46,8 +46,16 @@ export function useGeoLocation() {
   const [location, setLocation] = useState<AttendanceLocation | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = useRef(false);
+  const currentLocation = useRef<AttendanceLocation | null>(null);
+  const isCurrentLocation = useCallback((sample: AttendanceLocation) =>
+    !pending.current && currentLocation.current === sample, []);
 
   const detectLocation = useCallback(async (force = false) => {
+    if (pending.current) return;
+    pending.current = true;
+    currentLocation.current = null;
+    setLocation(null);
     setIsLocating(true);
     setError(null);
     try {
@@ -69,6 +77,10 @@ export function useGeoLocation() {
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       const accuracy = pos.coords.accuracy;
+      if (![lat, lng, accuracy].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || accuracy < 0) {
+        setError('The device returned an invalid location. Retry location before checking in or out.');
+        return;
+      }
       let isAtOffice = false;
       let officeName: string | null = null;
       try {
@@ -81,13 +93,16 @@ export function useGeoLocation() {
         // treat as off-site (safer default: ask for a reason) rather
         // than silently assuming "at the office".
       }
-      setLocation({ lat, lng, accuracy, isAtOffice, officeName });
+      const nextLocation = { lat, lng, accuracy, isAtOffice, officeName };
+      currentLocation.current = nextLocation;
+      setLocation(nextLocation);
     } catch (err) {
       setError(getLocationErrorMessage(err as GeolocationPositionError));
     } finally {
+      pending.current = false;
       setIsLocating(false);
     }
   }, [demoMode]);
 
-  return { location, isLocating, error, detectLocation };
+  return { location, isLocating, error, detectLocation, isCurrentLocation };
 }

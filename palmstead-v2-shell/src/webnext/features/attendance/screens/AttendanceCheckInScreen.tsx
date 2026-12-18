@@ -21,7 +21,7 @@ import { AttendanceActions } from '../components/AttendanceActions';
 export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) {
   const { currentTime, today, isLoadingToday, policy, status, setStatus, signIn, signOut } = useAttendance();
   const { videoRef, stream, error: cameraError, facingMode, isTorchOn, startCamera, stopCamera, toggleCamera, toggleTorch, takeSelfie, takePhoto, loading: cameraLoading } = useCamera();
-  const { location, isLocating, error: locationError, detectLocation } = useGeoLocation();
+  const { location, isLocating, error: locationError, detectLocation, isCurrentLocation } = useGeoLocation();
 
   const mode: 'in' | 'out' = today?.signInAt && !today?.signOutAt ? 'out' : 'in';
   const [offSiteReason, setOffSiteReason] = useState('');
@@ -54,7 +54,7 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
   }
 
   async function handleSubmit() {
-    if (status !== 'idle' || !location) return;
+    if (status !== 'idle' || !location || !isCurrentLocation(location) || !reasonSatisfied) return;
     let selfieData: string | null = null;
     if (stream && canvasRef.current) selfieData = takeSelfie(canvasRef.current);
     else if (fallbackPhoto) selfieData = fallbackPhoto;
@@ -62,6 +62,10 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
       selfieData = await takePhoto();
       if (selfieData) setFallbackPhoto(selfieData);
     }
+
+    // The user may refresh GPS while photo capture is waiting. Do not save
+    // against the superseded location, even if a new read already succeeded.
+    if (!isCurrentLocation(location)) return;
 
     try {
       if (mode === 'out' && today) {

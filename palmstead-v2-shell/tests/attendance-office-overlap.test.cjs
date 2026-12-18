@@ -42,7 +42,7 @@ test('the actual location hook supplies the correct office and keeps the GPS sam
   const saved=[];
   const {useGeoLocation}=load('hooks/useGeoLocation.ts',{
     navigator:{geolocation:{getCurrentPosition:ok=>ok({coords:{latitude:anchor.lat,longitude:anchor.lng,accuracy:12}})}},
-    react:{useState:initial=>[initial,v=>saved.push(v)],useCallback:fn=>fn},
+    react:{useState:initial=>[initial,v=>saved.push(v)],useCallback:fn=>fn,useRef:current=>({current})},
     '../../../data/source':{getDataSource:()=>({officeLocations:{list:async()=>[near,wide]}})},
     '../../../auth/useSessionStore':{useSessionStore:fn=>fn({demoMode:false})},
     '../lib/attendanceGeo':geo,
