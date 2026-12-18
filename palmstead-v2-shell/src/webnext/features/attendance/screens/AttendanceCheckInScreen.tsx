@@ -71,7 +71,7 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
       if (mode === 'out' && today) {
         await signOut(today, { lat: location.lat, lng: location.lng, accuracy: location.accuracy, isOffSite, offSiteReason });
       } else {
-        await signIn({ lat: location.lat, lng: location.lng, accuracy: location.accuracy, isOffSite, offSiteReason: isOffSite ? offSiteReason : lateReason, photoDataUri: selfieData });
+        await signIn({ lat: location.lat, lng: location.lng, accuracy: location.accuracy, isOffSite, offSiteReason, lateReason, photoDataUri: selfieData });
       }
       setTimeout(() => {
         stopCamera();

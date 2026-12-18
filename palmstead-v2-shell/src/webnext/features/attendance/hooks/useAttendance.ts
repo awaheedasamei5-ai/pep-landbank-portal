@@ -88,7 +88,7 @@ export function useAttendance() {
   }, []);
 
   const signIn = useCallback(
-    async (opts: { lat?: number; lng?: number; accuracy?: number; isOffSite: boolean; offSiteReason: string; photoDataUri: string | null }) => {
+    async (opts: { lat?: number; lng?: number; accuracy?: number; isOffSite: boolean; offSiteReason: string; lateReason: string; photoDataUri: string | null }) => {
       setStatus('loading');
       try {
         const now = new Date();
@@ -105,7 +105,7 @@ export function useAttendance() {
           offSite: opts.isOffSite,
           reason: opts.isOffSite ? opts.offSiteReason : undefined,
           late: isLate,
-          lateReason: isLate ? opts.offSiteReason : undefined,
+          lateReason: isLate ? opts.lateReason : undefined,
           photo: photoPath ?? undefined,
         });
         setStatus('success');
