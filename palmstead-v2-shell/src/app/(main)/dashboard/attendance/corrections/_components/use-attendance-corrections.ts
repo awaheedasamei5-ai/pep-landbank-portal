@@ -96,36 +96,35 @@ export function useSubmitCorrection(staffKey: string | undefined) {
   });
 }
 
-export function useApproveCorrection(reviewedBy: string | undefined) {
+export function useReviewCorrection() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (correction: Correction) => {
+    mutationFn: async ({ correction, decision }: { correction: Correction; decision: "apply" | "reject" }) => {
       const sb = requireSupabase();
-      // Real distinction preserved: approving a correction actually
-      // writes the real attendance_log row (status goes straight to
-      // "applied", not a separate approved-but-pending-write limbo --
-      // for a 7-person team, a manager approving IS deciding to apply
-      // it; there's no payroll-processing lag to model here).
-      const { error: logError } = await sb.from("attendance_log").update({ [correction.field]: correction.proposedValue }).eq("id", correction.attendanceLogId);
-      if (logError) throw logError;
-      const { error } = await sb.from("attendance_corrections").update({ status: "applied", reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() }).eq("id", correction.id);
-      if (error) throw error;
+      const { data, error } = await sb.rpc("review_attendance_correction_snapshot", {
+        p_request_id: correction.id,
+        p_log_id: correction.attendanceLogId,
+        p_field: correction.field,
+        p_original: correction.originalValue,
+        p_proposed: correction.proposedValue,
+        p_decision: decision,
+      });
+      if (error) throw new Error("Couldn't save the decision. Refresh the queue before trying again.");
+      if (data === "stale_punch") {
+        throw new Error("The attendance time has changed since this request was filed. Review the current record and ask for a new request if needed.");
+      }
+      if (data === "stale_request") {
+        throw new Error("This request changed or was already reviewed. Check the refreshed queue before trying again.");
+      }
+      if (data !== (decision === "apply" ? "applied" : "rejected")) {
+        throw new Error("The decision wasn't confirmed. Check the queue before trying again.");
+      }
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["attendanceCorrections"] });
-      qc.invalidateQueries({ queryKey: ["myRecentAttendance"] });
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["attendanceCorrections"] }),
+        qc.invalidateQueries({ queryKey: ["myRecentAttendance"] }),
+      ]);
     },
-  });
-}
-
-export function useRejectCorrection(reviewedBy: string | undefined) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (correctionId: string) => {
-      const sb = requireSupabase();
-      const { error } = await sb.from("attendance_corrections").update({ status: "rejected", reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() }).eq("id", correctionId);
-      if (error) throw error;
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["attendanceCorrections"] }),
   });
 }

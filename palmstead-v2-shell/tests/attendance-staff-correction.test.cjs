@@ -38,7 +38,7 @@ function render({ field = 'sign_out_at', time = '01:15', reason = ' Fix checkout
       useSubmitCorrection: () => ({isPending, mutateAsync: async (value) => { writes.push(value); if (fail) throw Error('fixture'); }}),
       useAttendanceCorrections: () => ({data: manager ? history : []}),
       useMyRecentAttendance: () => ({data:[log]}),
-      useApproveCorrection: () => ({}), useRejectCorrection: () => ({}),
+      useReviewCorrection: () => ({}),
     },
   });
   const expand = v => typeof v?.type === 'function' ? expand(v.type(v)) :
@@ -83,4 +83,32 @@ test('Management sees actual stored dates and Ghana times without rewriting olde
   assert.match(text,/Proposed: 2026-12-18 · 01:15/);
   assert.match(text,/\(Ghana time\)/);
   assert.equal(result.writes.length,0);
+});
+
+test('review buttons use one server decision and surface stale-record errors', async () => {
+  const calls = [], refresh = [];
+  let result = 'stale_punch';
+  const { useReviewCorrection } = load(screen.replace('attendance-corrections-screen.tsx','use-attendance-corrections.ts'), {
+    '@tanstack/react-query': {
+      useMutation: config => config,
+      useQueryClient: () => ({invalidateQueries: key => refresh.push(key.queryKey[0])}),
+    },
+    '@/lib/supabase.client': {requireSupabase: () => ({
+      rpc: async (name, args) => { calls.push([name, args]); return {data:result}; },
+    })},
+  });
+  const config = useReviewCorrection();
+  const correction = {id:'correction',attendanceLogId:'log',field:'sign_out_at',
+    originalValue:fixture.signOutAt,proposedValue:'2026-12-18T01:15:00.000Z'};
+  await assert.rejects(config.mutationFn({correction,decision:'apply'}),/attendance time has changed/);
+  assert.deepEqual(plain(calls), [['review_attendance_correction_snapshot',{
+    p_request_id:'correction',p_log_id:'log',p_field:'sign_out_at',
+    p_original:fixture.signOutAt,p_proposed:correction.proposedValue,p_decision:'apply',
+  }]]);
+  result = 'stale_request';
+  await assert.rejects(config.mutationFn({correction,decision:'reject'}),/already reviewed/);
+  await config.onSettled();
+  assert.deepEqual(refresh,['attendanceCorrections','myRecentAttendance']);
+  result = 'rejected';
+  await config.mutationFn({correction,decision:'reject'});
 });

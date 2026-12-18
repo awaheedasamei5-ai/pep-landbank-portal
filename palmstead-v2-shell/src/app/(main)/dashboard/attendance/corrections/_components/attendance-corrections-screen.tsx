@@ -21,10 +21,9 @@ import { attendanceCorrectionTimestamp, attendancePunchDate, attendancePunchInpu
 import {
   type AttendanceLogRow,
   type Correction,
-  useApproveCorrection,
   useAttendanceCorrections,
   useMyRecentAttendance,
-  useRejectCorrection,
+  useReviewCorrection,
   useSubmitCorrection,
 } from "./use-attendance-corrections";
 
@@ -159,8 +158,7 @@ function StaffHistoryTab() {
 function ManagementQueueTab() {
   const profile = useAuthStore((s) => s.profile);
   const { data, isLoading } = useAttendanceCorrections(true, profile?.key);
-  const approve = useApproveCorrection(profile?.key);
-  const reject = useRejectCorrection(profile?.key);
+  const review = useReviewCorrection();
   const { data: staffNames } = useQuery({
     queryKey: ["staffNamesForCorrections"],
     queryFn: async () => {
@@ -178,6 +176,7 @@ function ManagementQueueTab() {
     <div className="grid gap-4">
       {isLoading && <Skeleton className="h-32 w-full" />}
       {!isLoading && pending.length === 0 && <p className="text-muted-foreground text-sm">No pending requests.</p>}
+      {review.error && <p role="alert" className="text-sm text-destructive">{review.error.message}</p>}
       {pending.map((c) => (
         <Card key={c.id}>
           <CardHeader>
@@ -195,11 +194,11 @@ function ManagementQueueTab() {
             </div>
             <p className="text-muted-foreground text-sm">{c.reason}</p>
             <div className="flex gap-2">
-              <Button size="sm" onClick={() => approve.mutate(c)}>
+              <Button size="sm" disabled={review.isPending} onClick={() => review.mutate({ correction: c, decision: "apply" })}>
                 <Check />
                 Approve &amp; apply
               </Button>
-              <Button size="sm" variant="outline" onClick={() => reject.mutate(c.id)}>
+              <Button size="sm" variant="outline" disabled={review.isPending} onClick={() => review.mutate({ correction: c, decision: "reject" })}>
                 <X />
                 Reject
               </Button>
