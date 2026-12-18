@@ -62,7 +62,9 @@ export function computeLateness(signInAt: Date, policy: AttendancePolicy | null)
   return hour * 60 + minute > startMinutes;
 }
 
+/** Attendance calendar dates are represented at Ghana midnight (UTC). */
 export function isConfiguredWorkday(date: Date, policy: AttendancePolicy | null): boolean {
-  if (!policy) return date.getDay() >= 1 && date.getDay() <= 5;
-  return policy.workDays.includes(date.getDay());
+  const weekday = date.getUTCDay();
+  if (!policy) return weekday >= 1 && weekday <= 5;
+  return policy.workDays.includes(weekday);
 }

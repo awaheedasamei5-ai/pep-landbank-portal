@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useQuery } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
@@ -11,7 +11,7 @@ import { isConfiguredWorkday } from '../lib/attendanceGeo';
 import type { AttendancePolicy, AttendanceRecord } from '../../../types/domain';
 
 function monthKeyOf(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return accraDay(d).slice(0, 7);
 }
 
 export type DayCell = {
@@ -31,14 +31,14 @@ export type DayCell = {
 // future, on-leave, has a record) is not. Reused by both the calendar
 // heatmap and the month KPI counts so the two never disagree with each
 // other about what counts as "absent".
-function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>, closureDates: Set<string>): DayCell[] {
+function buildMonthCells(monthStart: Date, today: string, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>, closureDates: Set<string>): DayCell[] {
   const cells: DayCell[] = [];
-  const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+  const daysInMonth = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)).getUTCDate();
   const byDate = new Map(records.map((r) => [r.workDate, r]));
   for (let d = 1; d <= daysInMonth; d++) {
-    const date = new Date(monthStart.getFullYear(), monthStart.getMonth(), d);
+    const date = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth(), d));
     const iso = `${monthKeyOf(monthStart)}-${String(d).padStart(2, '0')}`;
-    const isFuture = iso > accraDay(today);
+    const isFuture = iso > today;
     cells.push({
       date: iso,
       dayOfMonth: d,
@@ -54,6 +54,36 @@ function buildMonthCells(monthStart: Date, today: Date, policy: AttendancePolicy
   return cells;
 }
 
+function useGhanaAttendanceDay(): string {
+  const [today, setToday] = useState(() => accraDay(new Date()));
+
+  useEffect(() => {
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const now = Date.now();
+      const day = accraDay(new Date(now));
+      setToday(day);
+      // Ghana stays on UTC year-round; recheck after the next Ghana midnight.
+      const nextMidnight = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
+      timer = window.setTimeout(refresh, nextMidnight - now);
+    };
+    const onVisibility = () => { if (document.visibilityState === 'visible') refresh(); };
+    refresh();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, []);
+
+  return today;
+}
+
 // Staff-facing month view -- Attendance plan Part 3 ("month KPIs/on-time
 // ring, calendar heatmap") -- built from the same real data sources
 // useAttendance() already queries (attendance_log via history(), the
@@ -64,10 +94,10 @@ export function useAttendanceMonth(monthOffset = 0) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const staffKey = profile?.key ?? '';
 
-  const today = useMemo(() => new Date(), []);
+  const today = useGhanaAttendanceDay();
   const monthStart = useMemo(() => {
-    const d = new Date(today.getUTCFullYear(), today.getUTCMonth() + monthOffset, 1);
-    return d;
+    const day = new Date(`${today}T00:00:00Z`);
+    return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + monthOffset, 1));
   }, [today, monthOffset]);
   const monthKey = monthKeyOf(monthStart);
 
@@ -77,7 +107,7 @@ export function useAttendanceMonth(monthOffset = 0) {
   });
 
   const daysBack = useMemo(() => {
-    const diffDays = Math.round((today.getTime() - monthStart.getTime()) / 86400000);
+    const diffDays = (Date.parse(`${today}T00:00:00Z`) - monthStart.getTime()) / 86_400_000;
     return Math.max(35, diffDays + 35);
   }, [today, monthStart]);
 
@@ -87,7 +117,7 @@ export function useAttendanceMonth(monthOffset = 0) {
     queryFn: () => getDataSource(demoMode).attendance.history(staffKey, daysBack),
   });
 
-  const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+  const lastDay = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)).getUTCDate();
   const closuresRead = useQuery({
     queryKey: ['leaveHolidays', 'attendance', monthKey, demoMode],
     enabled: !!staffKey,
@@ -193,5 +223,5 @@ export function useAttendanceMonth(monthOffset = 0) {
     };
   }, [cells]);
 
-  return { monthStart, monthKey, cells, stats, policy: policy ?? null, isMonthLoading, monthHasError, retryMonth, isOnApprovedSiteVisitLeaveToday: !siteVisitLeave.isError && siteVisitLeaveDates.has(accraDay(today)) };
+  return { monthStart, monthKey, cells, stats, policy: policy ?? null, isMonthLoading, monthHasError, retryMonth, isOnApprovedSiteVisitLeaveToday: !siteVisitLeave.isError && siteVisitLeaveDates.has(today) };
 }

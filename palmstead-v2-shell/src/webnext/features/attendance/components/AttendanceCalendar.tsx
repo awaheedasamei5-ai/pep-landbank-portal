@@ -39,8 +39,8 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
   const approvedOrdinary = cells.filter((cell) => cell.isOnLeave && !cell.isOnSiteVisitLeave).map((cell) => cell.dayOfMonth);
   const approvedDays = cells.filter((cell) => cell.isOnSiteVisitLeave).map((cell) => cell.dayOfMonth);
   const monthStart = cells[0].date;
-  const monthEndExclusive = new Date(`${cells[cells.length - 1].date}T00:00:00`);
-  monthEndExclusive.setDate(monthEndExclusive.getDate() + 1);
+  const [year, month] = monthStart.split('-').map(Number);
+  const monthEndExclusive = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
 
   return (
     <div>
@@ -50,7 +50,7 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
         onNext={() => {}}
         events={events}
         initialDate={monthStart}
-        validRange={{ start: monthStart, end: monthEndExclusive.toISOString().slice(0, 10) }}
+        validRange={{ start: monthStart, end: monthEndExclusive }}
         datesSet={(info) => setTitle(info.view.title)}
       />
       <div className="mt-3 flex flex-wrap justify-center gap-3 text-xs text-muted-foreground">

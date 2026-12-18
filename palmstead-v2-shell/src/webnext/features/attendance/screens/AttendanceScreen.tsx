@@ -17,7 +17,7 @@ import { AttendanceCalendar } from '../components/AttendanceCalendar';
 import { AttendanceComparison } from '../components/AttendanceComparison';
 import { useState } from 'react';
 import { siteVisitLeaveLabel } from '../lib/siteVisitAttendanceLeave';
-import { formatAttendanceClock } from '../lib/attendanceGeo';
+import { ATTENDANCE_TIME_ZONE, formatAttendanceClock } from '../lib/attendanceGeo';
 
 function hoursWorkedStr(signInAt: string | null, signOutAt: string | null): string {
   if (!signInAt) return '--:--';
@@ -38,7 +38,7 @@ export function AttendanceScreen() {
   const { today, isLoadingToday, reconcileMessage, dismissReconcileMessage } = useAttendance();
   const { monthStart, monthKey, cells, stats, isMonthLoading, monthHasError, retryMonth, isOnApprovedSiteVisitLeaveToday } = useAttendanceMonth();
   const { you, rank, teamCount, teamAvgOnTime, teamAvgAttended } = useAttendanceComparison(monthKey);
-  const monthLabel = monthStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const monthLabel = monthStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: ATTENDANCE_TIME_ZONE });
   const [checkingIn, setCheckingIn] = useState(false);
 
   if (checkingIn) return <AttendanceCheckInScreen onFinish={() => setCheckingIn(false)} />;
@@ -144,7 +144,7 @@ export function AttendanceScreen() {
           <CardTitle>This month</CardTitle>
         </CardHeader>
         <CardContent>
-          <AttendanceCalendar cells={cells} />
+          <AttendanceCalendar key={monthKey} cells={cells} />
         </CardContent>
       </Card>
       </>}
