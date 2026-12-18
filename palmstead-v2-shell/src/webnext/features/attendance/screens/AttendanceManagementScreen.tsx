@@ -8,6 +8,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { PageHeader } from '@/components/page-header';
 import { StatCard } from '@/components/stat-card';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
+import { useGhanaAttendanceDay } from '../hooks/useGhanaAttendanceDay';
 import { TeamTodayCard } from '../components/TeamTodayCard';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadAttendanceLeave } from '../lib/loadAttendanceLeave';
@@ -31,11 +32,11 @@ export function AttendanceManagementScreen() {
 }
 
 function ManagementBody() {
-  const mgmt = useAttendanceManagement();
+  const today = useGhanaAttendanceDay();
+  const mgmt = useAttendanceManagement(today);
   const profile = useSessionStore((state) => state.profile);
   const demoMode = useSessionStore((state) => state.demoMode);
-  const today = accraDay(new Date());
-  const from = accraDay(new Date(Date.now() - 31 * 86_400_000));
+  const from = accraDay(new Date(Date.parse(`${today}T00:00:00Z`) - 31 * 86_400_000));
   const approvedLeave = useQuery({
     staleTime: 0,
     retry: false,
@@ -87,16 +88,17 @@ function ManagementBody() {
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <StatCard label="Signed in today" value={signedIn} />
+        <StatCard label="Signed in today" value={mgmt.todayUnavailable || mgmt.isLoadingToday ? '—' : signedIn} />
         <StatCard label="Pending exceptions" value={mgmt.pendingExceptions.length} />
         <StatCard label="Records (30 days)" value={mgmt.recent30.length} />
       </div>
 
       <div className="mb-6">
         <TeamTodayCard records={mgmt.today} isLoading={mgmt.isLoadingToday}
+          workDate={today} unavailable={mgmt.todayUnavailable} retryAttendance={mgmt.retryToday}
           approvedLeave={validLeave.filter((day) => day.leave_date === today)}
-          leaveUnavailable={!demoMode && approvedLeave.isError}
-          leaveLoading={!demoMode && approvedLeave.isPending}
+          leaveUnavailable={!demoMode && (approvedLeave.isError || approvedLeave.isPaused)}
+          leaveLoading={!demoMode && approvedLeave.isPending && !approvedLeave.isPaused}
           retryLeave={() => void approvedLeave.refetch()} />
       </div>
 

@@ -21,9 +21,10 @@ function timeStr(iso: string | null): string {
 // Management's real first question ("is anything wrong today, and who
 // do I need to deal with") -- Attendance plan Part 4. Rebuilt on the
 // shell's real Card/Badge after the 2026-10-08/09 correction.
-export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading, leaveUnavailable, retryLeave }: {
+export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading, leaveUnavailable, retryLeave, workDate, unavailable, retryAttendance }: {
   records: AttendanceRecord[]; isLoading: boolean; approvedLeave: AttendanceLeave[];
   leaveLoading: boolean; leaveUnavailable: boolean; retryLeave: () => void;
+  workDate: string; unavailable: boolean; retryAttendance: () => void;
 }) {
   const byDay = new Map(approvedLeave.map((row) => [siteVisitLeaveKey(row.staff_key,row.leave_date), row]));
   const recordedKeys = new Set(records.map((row) => siteVisitLeaveKey(row.staffKey,row.workDate)));
@@ -38,12 +39,14 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle>Team today</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">Ghana time</p>
+            <p className="mt-1 text-xs text-muted-foreground">Ghana time · {workDate}</p>
           </div>
-          <div className="flex gap-2">
-            <Badge variant="outline">{signedIn} in</Badge>
-            {lateCount > 0 && <Badge variant="destructive">{lateCount} late</Badge>}
-            {offSiteCount > 0 && <Badge variant="secondary">{offSiteCount} off-site</Badge>}
+          <div className="flex flex-wrap gap-2">
+            {!unavailable && !isLoading && <>
+              <Badge variant="outline">{signedIn} in</Badge>
+              {lateCount > 0 && <Badge variant="destructive">{lateCount} late</Badge>}
+              {offSiteCount > 0 && <Badge variant="secondary">{offSiteCount} off-site</Badge>}
+            </>}
             {approvedLeave.length > 0 && <Badge variant="secondary">{approvedLeave.length} on approved leave</Badge>}
           </div>
         </div>
@@ -51,7 +54,11 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
       <CardContent>
         {leaveUnavailable && <p role="alert" className="mb-3 text-sm text-muted-foreground">Could not verify today’s approved leave. <Button variant="outline" size="sm" onClick={retryLeave}>Retry</Button></p>}
         {leaveLoading && !isLoading && <p role="status" className="mb-3 text-sm text-muted-foreground">Checking today’s approved leave…</p>}
-        {isLoading ? (
+        {unavailable ? (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            Could not verify today’s check-ins. <Button variant="outline" size="sm" onClick={retryAttendance}>Retry check-ins</Button>
+          </p>
+        ) : isLoading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : !records.length && !leaveOnly.length ? (
           <p className="text-sm text-muted-foreground">Nobody has signed in yet today.</p>

@@ -187,6 +187,7 @@ export function useDashboardRealtime() {
       queryClient.invalidateQueries({ queryKey: ['attendanceToday'] });
       queryClient.invalidateQueries({ queryKey: ['attendanceHistory'] });
       queryClient.invalidateQueries({ queryKey: ['attendanceAllToday'] });
+      if (isManager) void queryClient.invalidateQueries({ queryKey: ['attendanceListToday'] });
       // Phase 8 (C2.10) -- Smart Insights' late-check-in-pattern extra.
       queryClient.invalidateQueries({ queryKey: ['smartInsightsExtras'] });
     };
@@ -448,6 +449,7 @@ export function useDashboardRealtime() {
         // Changes to the seven-day count or register may also have
         // happened while the socket was down, even with HTTP online.
         invalidateVisitSchedule();
+        if (isManager) void queryClient.invalidateQueries({ queryKey: ['attendanceListToday'] });
       }
       subscribedBefore = true;
     });

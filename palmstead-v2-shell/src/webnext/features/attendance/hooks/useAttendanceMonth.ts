@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useGhanaAttendanceDay } from './useGhanaAttendanceDay';
 import { requireSupabase } from '@/lib/supabase.client';
 import { useQuery } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
@@ -52,36 +53,6 @@ function buildMonthCells(monthStart: Date, today: string, policy: AttendancePoli
     });
   }
   return cells;
-}
-
-function useGhanaAttendanceDay(): string {
-  const [today, setToday] = useState(() => accraDay(new Date()));
-
-  useEffect(() => {
-    let timer: number;
-    const refresh = () => {
-      window.clearTimeout(timer);
-      const now = Date.now();
-      const day = accraDay(new Date(now));
-      setToday(day);
-      // Ghana stays on UTC year-round; recheck after the next Ghana midnight.
-      const nextMidnight = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
-      timer = window.setTimeout(refresh, nextMidnight - now);
-    };
-    const onVisibility = () => { if (document.visibilityState === 'visible') refresh(); };
-    refresh();
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', refresh);
-    window.addEventListener('pageshow', refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('pageshow', refresh);
-    };
-  }, []);
-
-  return today;
 }
 
 // Staff-facing month view -- Attendance plan Part 3 ("month KPIs/on-time

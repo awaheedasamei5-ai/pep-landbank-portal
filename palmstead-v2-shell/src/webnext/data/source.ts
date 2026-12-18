@@ -1431,7 +1431,7 @@ export interface DataSource {
     // management in real time with all the data" -- today()/history()
     // above are staff-scoped only; Management had no way to see anyone's
     // attendance at all before this, live or otherwise.
-    listToday(): Promise<AttendanceRecord[]>;
+    listToday(workDate: string): Promise<AttendanceRecord[]>;
     // Company-wide, trailing-window (unlike history() above, which is one
     // staff member's own). Backs the AI attendance-pattern suggestions
     // (attendanceRosterLogic.ts's detectAttendancePatterns) -- new
@@ -4763,8 +4763,7 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return (data ?? []).map(mapAttendanceRow);
       },
-      async listToday() {
-        const workDate = new Date().toISOString().slice(0, 10);
+      async listToday(workDate) {
         const { data, error } = await requireClient()
           .from("attendance_log")
           .select("*")

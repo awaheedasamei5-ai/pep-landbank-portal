@@ -13,7 +13,7 @@ import type { NewOfficeLocation } from '../../../types/domain';
 // this for: who's in today, whose pattern needs a note, whose exception
 // request is waiting, and the policy/office-location settings that
 // decide what "late" and "at the office" even mean.
-export function useAttendanceManagement() {
+export function useAttendanceManagement(teamWorkDate?: string) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
@@ -25,9 +25,14 @@ export function useAttendanceManagement() {
     [queryClient],
   );
 
-  const { data: today, isLoading: isLoadingToday } = useQuery({
-    queryKey: ['attendanceListToday'],
-    queryFn: () => getDataSource(demoMode).attendance.listToday(),
+  const teamToday = useQuery({
+    queryKey: ['attendanceListToday', managerKey, teamWorkDate],
+    enabled: !!teamWorkDate && profile?.role === 'manager' && profile.active,
+    queryFn: () => {
+      if (!teamWorkDate) throw new Error('Attendance date is missing.');
+      return getDataSource(demoMode).attendance.listToday(teamWorkDate);
+    },
+    refetchInterval: 30_000,
   });
 
   const { data: recent30, isLoading: isLoadingRecent } = useQuery({
@@ -132,8 +137,10 @@ export function useAttendanceManagement() {
   }, [demoMode, invalidate]);
 
   return {
-    today: today ?? [],
-    isLoadingToday,
+    today: teamToday.isSuccess ? teamToday.data : [],
+    isLoadingToday: teamToday.isPending && !teamToday.isPaused,
+    todayUnavailable: teamToday.isError || teamToday.isPaused,
+    retryToday: () => void teamToday.refetch(),
     recent30: recent30 ?? [],
     isLoadingRecent,
     policy: policy ?? null,

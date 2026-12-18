@@ -36,12 +36,16 @@ function simulateMonth(initial) {
     setTimeout: (fn, delay) => { timer = {fn, delay, id:++nextId}; return nextId; },
     clearTimeout: id => { if (timer?.id === id) timer = undefined; },
   });
-  const { useAttendanceMonth } = load('hooks/useAttendanceMonth.ts', {
+  const { useGhanaAttendanceDay } = load('hooks/useGhanaAttendanceDay.ts', {
     react: {
       useState: init => { current ??= init(); return [current, value => { current = value; }]; },
-      useMemo: fn => fn(),
       useEffect: fn => { if (!installed) effect = fn; },
     },
+    '../lib/siteVisitAttendanceLeave': leave,
+  }, { Date:TestDate, document, window });
+  const { useAttendanceMonth } = load('hooks/useAttendanceMonth.ts', {
+    react: { useMemo: fn => fn() },
+    './useGhanaAttendanceDay': { useGhanaAttendanceDay },
     '../../../auth/useSessionStore': { useSessionStore: pick => pick({profile:{key:'fixture'},demoMode:false}) },
     '../lib/attendanceGeo': geo,
     '../lib/siteVisitAttendanceLeave': leave,
