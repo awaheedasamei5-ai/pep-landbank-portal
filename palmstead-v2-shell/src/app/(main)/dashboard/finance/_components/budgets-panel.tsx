@@ -19,6 +19,7 @@ import {
   budgetVerifiedExpenseMap,
   completeBudgetRows,
 } from "./finance-budget-completeness";
+import { checkedMonthlyActuals, periodTotals, type MonthlyActual } from "./finance-monthly-actuals";
 
 type Budget = {
   id: string;
@@ -34,7 +35,12 @@ type Budget = {
 };
 type Department = { id: string; name: string; active: boolean };
 type BudgetMonth = { budget_id: string; month_number: number; amount: number };
-type ReceiptIntegrity = { budget_id: string; receipt_count: number; unreconciled_count: number; receipt_amount: number };
+type ReceiptIntegrity = {
+  budget_id: string;
+  receipt_count: number;
+  unreconciled_count: number;
+  receipt_amount: number;
+};
 
 const money = (amount: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(amount);
 const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && Number(value) > 0;
@@ -53,31 +59,37 @@ export function BudgetsPanel() {
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null);
   const [editMonths, setEditMonths] = useState<string[]>(Array(12).fill(""));
   const [message, setMessage] = useState("");
+  const [reportYear, setReportYear] = useState("all");
+  const [reportDepartment, setReportDepartment] = useState("all");
+  const [reportCategory, setReportCategory] = useState("all");
+  const [reportPeriod, setReportPeriod] = useState("year");
   const query = useQuery({
     queryKey: ["finance-budgets"],
     queryFn: async () => {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [budgets, departments, commitments, expenses, roles, monthRecords, integrity] = await Promise.all([
-        sb
-          .from("finance_budgets")
-          .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", {
-            count: "exact",
-          })
-          .order("fiscal_year", { ascending: false })
-          .order("category"),
-        sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
-        sb.rpc("finance_budget_commitments", {}, { count: "exact" }),
-        sb.rpc("finance_budget_verified_expense", {}, { count: "exact" }),
-        sb
-          .from("finance_role_assignments")
-          .select("finance_role", { count: "exact" })
-          .eq("profile_id", auth.data.user.id)
-          .is("revoked_at", null),
-        sb.from("finance_budget_months").select("budget_id,month_number,amount", { count: "exact" }),
-        sb.rpc("finance_budget_receipt_integrity", {}, { count: "exact" }),
-      ]);
+      const [budgets, departments, commitments, expenses, roles, monthRecords, integrity, monthlyActuals] =
+        await Promise.all([
+          sb
+            .from("finance_budgets")
+            .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", {
+              count: "exact",
+            })
+            .order("fiscal_year", { ascending: false })
+            .order("category"),
+          sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
+          sb.rpc("finance_budget_commitments", {}, { count: "exact" }),
+          sb.rpc("finance_budget_verified_expense", {}, { count: "exact" }),
+          sb
+            .from("finance_role_assignments")
+            .select("finance_role", { count: "exact" })
+            .eq("profile_id", auth.data.user.id)
+            .is("revoked_at", null),
+          sb.from("finance_budget_months").select("budget_id,month_number,amount", { count: "exact" }),
+          sb.rpc("finance_budget_receipt_integrity", {}, { count: "exact" }),
+          sb.rpc("finance_budget_monthly_actuals", {}, { count: "exact" }),
+        ]);
       const budgetRows = completeBudgetRows<Budget>(budgets);
       const departmentRows = completeBudgetRows<Department>(departments);
       const commitmentRows = completeBudgetRows<BudgetCommitment>(commitments);
@@ -85,21 +97,35 @@ export function BudgetsPanel() {
       const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
       const monthRows = completeBudgetRows<BudgetMonth>(monthRecords);
       const integrityRows = completeBudgetRows<ReceiptIntegrity>(integrity);
+      const actualRows = completeBudgetRows<MonthlyActual>(monthlyActuals);
+      const actualsByBudget = checkedMonthlyActuals(
+        actualRows,
+        budgetRows.filter((row) => row.status === "active").map((row) => row.id),
+      );
       const integrityByBudget: Record<string, ReceiptIntegrity> = Object.create(null);
       for (const row of integrityRows) {
-        if (!row.budget_id || Object.hasOwn(integrityByBudget, row.budget_id) ||
-          !Number.isSafeInteger(Number(row.receipt_count)) || !Number.isSafeInteger(Number(row.unreconciled_count)) ||
-          Number(row.receipt_count) < 0 || Number(row.unreconciled_count) < 0 ||
+        if (
+          !row.budget_id ||
+          Object.hasOwn(integrityByBudget, row.budget_id) ||
+          !Number.isSafeInteger(Number(row.receipt_count)) ||
+          !Number.isSafeInteger(Number(row.unreconciled_count)) ||
+          Number(row.receipt_count) < 0 ||
+          Number(row.unreconciled_count) < 0 ||
           Number(row.unreconciled_count) > Number(row.receipt_count) ||
-          !Number.isFinite(Number(row.receipt_amount)) || Number(row.receipt_amount) < 0) {
+          !Number.isFinite(Number(row.receipt_amount)) ||
+          Number(row.receipt_amount) < 0
+        ) {
           throw new Error("The budget receipt review could not be verified. Refresh before using these figures.");
         }
         integrityByBudget[row.budget_id] = row;
       }
       for (const row of expenseRows) {
         const checked = integrityByBudget[row.budget_id];
-        if (!checked || Number(checked.unreconciled_count) !== 0 ||
-          Number(row.verified_expense) !== Number(checked.receipt_amount)) {
+        if (
+          !checked ||
+          Number(checked.unreconciled_count) !== 0 ||
+          Number(row.verified_expense) !== Number(checked.receipt_amount)
+        ) {
           throw new Error("The budget expense and receipt journal disagree. Refresh before using these figures.");
         }
       }
@@ -133,6 +159,7 @@ export function BudgetsPanel() {
         roles: roleRows,
         monthsByBudget,
         integrityByBudget,
+        actualsByBudget,
         canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
         userId: auth.data.user.id,
       };
@@ -214,6 +241,77 @@ export function BudgetsPanel() {
       Math.round(months.reduce<number>((sum, value) => sum + (value ?? 0), 0) * 100) ===
         Math.round(Number(budget.amount) * 100)
     );
+  };
+  const periodMonths =
+    reportPeriod === "year"
+      ? [1, 12]
+      : reportPeriod === "q1"
+        ? [1, 3]
+        : reportPeriod === "q2"
+          ? [4, 6]
+          : reportPeriod === "q3"
+            ? [7, 9]
+            : reportPeriod === "q4"
+              ? [10, 12]
+              : reportPeriod === "h1"
+                ? [1, 6]
+                : reportPeriod === "h2"
+                  ? [7, 12]
+                  : [1, Number(reportPeriod)];
+  const reportBudgets =
+    data?.budgets.filter(
+      (budget) =>
+        budget.status === "active" &&
+        (reportYear === "all" || budget.fiscal_year === Number(reportYear)) &&
+        (reportDepartment === "all" || budget.department_id === reportDepartment) &&
+        (reportCategory === "all" || budget.category === reportCategory),
+    ) ?? [];
+  const reportRows = reportBudgets.map((budget) => ({
+    budget,
+    months: (data?.actualsByBudget[budget.id] ?? []).filter(
+      (row) => row.month_number >= periodMonths[0] && row.month_number <= periodMonths[1],
+    ),
+  }));
+  const reportSummary = reportRows.map(({ budget, months }) => ({ budget, ...periodTotals(months) }));
+  const reportComplete = reportSummary.every((row) => row.plan !== null && row.actual !== null);
+  const reportTotal = reportComplete
+    ? reportSummary.reduce(
+        (sum, row) => ({
+          plan: sum.plan + (row.plan ?? 0),
+          actual: sum.actual + (row.actual ?? 0),
+        }),
+        { plan: 0, actual: 0 },
+      )
+    : null;
+  const monthChart = BUDGET_MONTHS.map((label, index) => ({
+    label,
+    totals: periodTotals(
+      reportRows.flatMap(({ months }) => months.filter((month) => month.month_number === index + 1)),
+    ),
+    inPeriod: index + 1 >= periodMonths[0] && index + 1 <= periodMonths[1],
+  })).filter((month) => month.inPeriod);
+  const chartMax = Math.max(1, ...monthChart.flatMap((month) => [month.totals.plan ?? 0, month.totals.actual ?? 0]));
+  const downloadVariance = async () => {
+    try {
+      const { buildFinanceBudgetVariancePdf } = await import("./approval-documents");
+      buildFinanceBudgetVariancePdf({
+        period: reportPeriod,
+        monthStart: periodMonths[0],
+        monthEnd: periodMonths[1],
+        year: reportYear,
+        department: reportDepartment === "all" ? "All departments" : departmentName(reportDepartment),
+        category: reportCategory === "all" ? "All categories" : reportCategory,
+        rows: reportRows.map(({ budget, months }) => ({
+          department: departmentName(budget.department_id),
+          category: budget.category,
+          fiscalYear: budget.fiscal_year,
+          revision: budget.revision,
+          months,
+        })),
+      }).save(`Palmstead-budget-variance-${reportYear}-${reportPeriod}.pdf`);
+    } catch {
+      setMessage("Could not prepare the variance PDF. Please try again.");
+    }
   };
   const downloadBudget = async (budget: Budget) => {
     try {
@@ -325,52 +423,59 @@ export function BudgetsPanel() {
                   required
                 />
               </div>
-              <Button type="button" variant="outline" className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
-                aria-expanded={showCreateMonths} onClick={() => setShowCreateMonths((current) => !current)}>
+              <Button
+                type="button"
+                variant="outline"
+                className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
+                aria-expanded={showCreateMonths}
+                onClick={() => setShowCreateMonths((current) => !current)}
+              >
                 {showCreateMonths ? "Hide monthly plan" : "Set monthly plan · required"}
               </Button>
-              {showCreateMonths && <fieldset className="min-w-0 rounded-md border p-3 md:col-span-2 xl:col-span-5">
-                <legend className="px-1 text-sm font-medium">Monthly plan</legend>
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span className="text-muted-foreground">
-                    Enter each month, or explicitly spread the annual amount evenly.
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!validAmount(amount)}
-                    onClick={() => setCreateMonths(evenBudgetMonths(amount) ?? Array(12).fill(""))}
-                  >
-                    Spread evenly
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                  {BUDGET_MONTHS.map((month, index) => (
-                    <div className="flex flex-col gap-1" key={month}>
-                      <Label htmlFor={`create-budget-month-${index}`}>{month} · GHS</Label>
-                      <Input
-                        id={`create-budget-month-${index}`}
-                        inputMode="decimal"
-                        value={createMonths[index]}
-                        onChange={(event) =>
-                          setCreateMonths((current) =>
-                            current.map((value, i) => (i === index ? event.target.value : value)),
-                          )
-                        }
-                        required
-                        aria-invalid={createMonths[index] !== "" && amountToCents(createMonths[index]) === null}
-                      />
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-3 text-sm tabular-nums" role="status">
-                  Monthly total: {createTotal === null ? "Complete all twelve amounts" : money(createTotal / 100)}
-                  {annualCents !== null && createTotal !== null && createTotal !== annualCents
-                    ? ` · ${money(Math.abs(annualCents - createTotal) / 100)} ${createTotal < annualCents ? "to allocate" : "over plan"}`
-                    : ""}
-                </p>
-              </fieldset>}
+              {showCreateMonths && (
+                <fieldset className="min-w-0 rounded-md border p-3 md:col-span-2 xl:col-span-5">
+                  <legend className="px-1 text-sm font-medium">Monthly plan</legend>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="text-muted-foreground">
+                      Enter each month, or explicitly spread the annual amount evenly.
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!validAmount(amount)}
+                      onClick={() => setCreateMonths(evenBudgetMonths(amount) ?? Array(12).fill(""))}
+                    >
+                      Spread evenly
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                    {BUDGET_MONTHS.map((month, index) => (
+                      <div className="flex flex-col gap-1" key={month}>
+                        <Label htmlFor={`create-budget-month-${index}`}>{month} · GHS</Label>
+                        <Input
+                          id={`create-budget-month-${index}`}
+                          inputMode="decimal"
+                          value={createMonths[index]}
+                          onChange={(event) =>
+                            setCreateMonths((current) =>
+                              current.map((value, i) => (i === index ? event.target.value : value)),
+                            )
+                          }
+                          required
+                          aria-invalid={createMonths[index] !== "" && amountToCents(createMonths[index]) === null}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-sm tabular-nums" role="status">
+                    Monthly total: {createTotal === null ? "Complete all twelve amounts" : money(createTotal / 100)}
+                    {annualCents !== null && createTotal !== null && createTotal !== annualCents
+                      ? ` · ${money(Math.abs(annualCents - createTotal) / 100)} ${createTotal < annualCents ? "to allocate" : "over plan"}`
+                      : ""}
+                  </p>
+                </fieldset>
+              )}
               <Button
                 type="submit"
                 className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
@@ -414,9 +519,7 @@ export function BudgetsPanel() {
                       </td>
                       <td className="p-3 text-right tabular-nums">{money(Number(b.amount))}</td>
                       <td className="p-3 text-right tabular-nums">{canShowCommitment(b) ? money(reserved) : "—"}</td>
-                      <td className="p-3 text-right tabular-nums">
-                        {expenseLabel(b)}
-                      </td>
+                      <td className="p-3 text-right tabular-nums">{expenseLabel(b)}</td>
                       <td className="p-3 text-right tabular-nums">
                         {canShowCommitment(b) ? money(Number(b.amount) - reserved) : "—"}
                       </td>
@@ -514,6 +617,208 @@ export function BudgetsPanel() {
                 </Button>
               </div>
             </form>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Plan vs posted expense</CardTitle>
+          <CardDescription>
+            Monthly staff receipt retirements and classified vendor bills, dated by expense or invoice date. Vendor
+            payments are not counted again. Transport, payroll and unclassified bills are outside this view. A posting
+            mismatch hides the affected amount until reviewed. Positive variance means under plan.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <label className="space-y-1 text-sm">
+              Year
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2"
+                value={reportYear}
+                onChange={(e) => setReportYear(e.target.value)}
+              >
+                <option value="all">All years</option>
+                {[...new Set(data?.budgets.map((b) => b.fiscal_year) ?? [])]
+                  .sort((a, b) => b - a)
+                  .map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-sm">
+              Department
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2"
+                value={reportDepartment}
+                onChange={(e) => setReportDepartment(e.target.value)}
+              >
+                <option value="all">All departments</option>
+                {data?.departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-sm">
+              Category
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2"
+                value={reportCategory}
+                onChange={(e) => setReportCategory(e.target.value)}
+              >
+                <option value="all">All categories</option>
+                {[...new Set(data?.budgets.map((b) => b.category) ?? [])].sort().map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-sm">
+              Period
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2"
+                value={reportPeriod}
+                onChange={(e) => setReportPeriod(e.target.value)}
+              >
+                <option value="year">Full year</option>
+                <option value="h1">January – June</option>
+                <option value="h2">July – December</option>
+                {[
+                  ["q1", "Jan – Mar"],
+                  ["q2", "Apr – Jun"],
+                  ["q3", "Jul – Sep"],
+                  ["q4", "Oct – Dec"],
+                ].map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+                {BUDGET_MONTHS.map((month, i) => (
+                  <option key={month} value={i + 1}>
+                    {month}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              type="button"
+              variant="outline"
+              className="self-end"
+              disabled={!reportRows.length || !reportComplete}
+              onClick={downloadVariance}
+            >
+              Download filtered PDF
+            </Button>
+          </div>
+          {query.isLoading && <p className="text-sm text-muted-foreground">Loading monthly actuals…</p>}
+          {query.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              {query.error.message}
+            </p>
+          )}
+          {!query.isLoading && !query.isError && !reportRows.length && (
+            <p className="text-sm text-muted-foreground">No active budgets match these filters.</p>
+          )}
+          {!!reportRows.length && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Period plan</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {reportTotal ? money(reportTotal.plan) : "Needs review"}
+                  </p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Posted actual</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {reportTotal ? money(reportTotal.actual) : "Needs review"}
+                  </p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">Plan less actual</p>
+                  <p className="text-lg font-semibold tabular-nums">
+                    {reportTotal ? money(reportTotal.plan - reportTotal.actual) : "Needs review"}
+                  </p>
+                </div>
+              </div>
+            <div className="rounded-lg border p-4" role="group" aria-label="Monthly plan and posted expense comparison">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
+                  <span>Monthly trend</span>
+                  <span className="text-xs font-normal text-muted-foreground">
+                    <span className="text-sky-600">■</span> Plan &nbsp; <span className="text-amber-600">■</span> Posted
+                    actual
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {monthChart.map(({ label, totals }) => (
+                    <div key={label} className="rounded-md bg-muted/30 p-2">
+                      <div className="mb-1 flex justify-between gap-2 text-xs">
+                        <span>{label}</span>
+                        <span className="tabular-nums">
+                          {totals.actual === null ? "Needs review" : money(totals.actual)}
+                        </span>
+                      </div>
+                      <div
+                        className="space-y-1"
+                        role="img"
+                        aria-label={`${label}: plan ${totals.plan === null ? "needs review" : money(totals.plan)}, actual ${totals.actual === null ? "needs review" : money(totals.actual)}`}
+                      >
+                        <div className="h-2 rounded bg-muted">
+                          <div
+                            className="h-2 rounded bg-sky-600"
+                            style={{ width: `${Math.max(0, ((totals.plan ?? 0) / chartMax) * 100)}%` }}
+                          />
+                        </div>
+                        <div className="h-2 rounded bg-muted">
+                          <div
+                            className="h-2 rounded bg-amber-500"
+                            style={{ width: `${Math.max(0, ((totals.actual ?? 0) / chartMax) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full min-w-[820px] text-left text-sm">
+                  <thead className="bg-muted/50">
+                    <tr>
+                      <th className="p-3">Department / category</th>
+                      <th className="p-3">Year</th>
+                      <th className="p-3 text-right">Plan</th>
+                      <th className="p-3 text-right">Staff</th>
+                      <th className="p-3 text-right">Vendor</th>
+                      <th className="p-3 text-right">Actual</th>
+                      <th className="p-3 text-right">Variance</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportSummary.map(({ budget, plan, staff, vendor, actual, variance }) => (
+                      <tr key={budget.id} className="border-t">
+                        <td className="p-3">
+                          {departmentName(budget.department_id)}
+                          <span className="block text-muted-foreground">
+                            {budget.category} · v{budget.revision}
+                          </span>
+                        </td>
+                        <td className="p-3">{budget.fiscal_year}</td>
+                        {[plan, staff, vendor, actual, variance].map((value, i) => (
+                          <td key={i} className="p-3 text-right tabular-nums">
+                            {value === null ? "Needs review" : money(value)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

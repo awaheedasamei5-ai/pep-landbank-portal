@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { periodTotals, type CheckedMonthlyActual } from "./finance-monthly-actuals";
 
 type ApprovalEvent = {
   event_type: string;
@@ -249,6 +250,134 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
     y,
     { maxWidth: 175 },
   );
+  footer(doc);
+  return doc;
+}
+
+export function buildFinanceBudgetVariancePdf(report: {
+  period: string;
+  monthStart: number;
+  monthEnd: number;
+  year: string;
+  department: string;
+  category: string;
+  rows: {
+    department: string;
+    category: string;
+    fiscalYear: number;
+    revision: number;
+    months: CheckedMonthlyActual[];
+  }[];
+}) {
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  cover(
+    doc,
+    "Budget variance",
+    report.year === "all" ? "ALL YEARS" : report.year,
+    `${pdfBudgetMonths[report.monthStart - 1]}–${pdfBudgetMonths[report.monthEnd - 1]} · ${report.department} · ${report.category}`,
+  );
+  const summary = report.rows.map((row) => ({ ...row, totals: periodTotals(row.months) }));
+  const complete = summary.every((row) => row.totals.plan !== null && row.totals.actual !== null);
+  const totalPlan = complete ? summary.reduce((sum, row) => sum + (row.totals.plan ?? 0), 0) : null;
+  const totalActual = complete ? summary.reduce((sum, row) => sum + (row.totals.actual ?? 0), 0) : null;
+  let y =
+    keyValues(
+      doc,
+      [
+        [
+          "Coverage",
+          `${pdfBudgetMonths[report.monthStart - 1]}–${pdfBudgetMonths[report.monthEnd - 1]}, ${report.year}`,
+        ],
+        ["Department", report.department],
+        ["Category", report.category],
+        ["Active budget revisions", String(report.rows.length)],
+        ["Period plan", totalPlan === null ? "Needs posting review" : money(totalPlan)],
+        ["Posted expense", totalActual === null ? "Needs posting review" : money(totalActual)],
+        [
+          "Plan less expense",
+          totalPlan === null || totalActual === null ? "Needs posting review" : money(totalPlan - totalActual),
+        ],
+      ],
+      79,
+    ) + 7;
+  doc.setFontSize(8);
+  doc.setTextColor(85, 95, 104);
+  doc.text(
+    "Actual: staff receipt retirements and classified approved vendor bills. Invoice/expense date determines month.",
+    17,
+    y,
+    { maxWidth: 176 },
+  );
+  doc.text(
+    "Vendor payments are settlements, not second expenses. Transport, payroll and unclassified bills are excluded.",
+    17,
+    y + 9,
+    { maxWidth: 176 },
+  );
+  y += 20;
+  if (totalPlan !== null && totalActual !== null) {
+    const maximum = Math.max(totalPlan, totalActual, 1);
+    doc.setFont("helvetica", "bold");
+    doc.text("Period comparison", 17, y);
+    y += 5;
+    doc.setFont("helvetica", "normal");
+    doc.text("Plan", 17, y + 3);
+    doc.setFillColor(8, 112, 170);
+    doc.rect(39, y, (142 * totalPlan) / maximum, 4, "F");
+    doc.text("Actual", 17, y + 10);
+    doc.setFillColor(201, 113, 19);
+    doc.rect(39, y + 7, (142 * totalActual) / maximum, 4, "F");
+    y += 18;
+  }
+  autoTable(doc, {
+    startY: y,
+    margin: { left: 17, right: 17, bottom: 23 },
+    head: [["Department / category", "Year", "Plan", "Staff", "Vendor", "Actual", "Variance"]],
+    body: summary.map((row) => [
+      `${row.department} / ${row.category} (v${row.revision})`,
+      String(row.fiscalYear),
+      row.totals.plan === null ? "Review" : money(row.totals.plan),
+      row.totals.staff === null ? "Review" : money(row.totals.staff),
+      row.totals.vendor === null ? "Review" : money(row.totals.vendor),
+      row.totals.actual === null ? "Review" : money(row.totals.actual),
+      row.totals.variance === null ? "Review" : money(row.totals.variance),
+    ]),
+    theme: "striped",
+    headStyles: { fillColor: [18, 35, 49], fontSize: 7 },
+    styles: { font: "helvetica", fontSize: 7, cellPadding: 2, overflow: "linebreak" },
+    columnStyles: { 0: { cellWidth: 42 } },
+  });
+  for (const row of report.rows) {
+    doc.addPage();
+    cover(
+      doc,
+      `${row.department} · ${row.category}`,
+      `${row.fiscalYear} / v${row.revision}`,
+      "Monthly plan and posted expense",
+    );
+    autoTable(doc, {
+      startY: 79,
+      margin: { left: 17, right: 17, bottom: 23 },
+      head: [["Month", "Plan", "Staff", "Vendor", "Actual", "Variance", "Review"]],
+      body: row.months.map((month) => {
+        const totals = periodTotals([month]);
+        return [
+          pdfBudgetMonths[month.month_number - 1],
+          totals.plan === null ? "Review" : money(totals.plan),
+          totals.staff === null ? "Review" : money(totals.staff),
+          totals.vendor === null ? "Review" : money(totals.vendor),
+          totals.actual === null ? "Review" : money(totals.actual),
+          totals.variance === null ? "Review" : money(totals.variance),
+          month.unreconciled_staff_count || month.unreconciled_vendor_count
+            ? `${month.unreconciled_staff_count} staff, ${month.unreconciled_vendor_count} vendor`
+            : "—",
+        ];
+      }),
+      theme: "striped",
+      headStyles: { fillColor: [18, 35, 49], fontSize: 7 },
+      styles: { font: "helvetica", fontSize: 7, cellPadding: 2, overflow: "linebreak" },
+    });
+  }
   footer(doc);
   return doc;
 }
