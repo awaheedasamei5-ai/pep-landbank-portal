@@ -18,7 +18,8 @@ test("variance PDF includes source breakdown, monthly figures and an explicit re
   const contents = pdf.output();
   assert.equal(pdf.getNumberOfPages(), 2);
   assert.match(contents, /Budget variance/);
-  assert.match(contents, /classified approved vendor bills/);
+  assert.match(contents, /approved vendor bills matched to active budgets/);
+  assert.match(contents, /bills without an active budget match are excluded/);
   assert.match(contents, /\(Staff\) Tj/);
   assert.match(contents, /\(Vendor\) Tj/);
   assert.match(contents, /\(Variance\) Tj/);

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
+import { checkProposedVendorCoverage } from "./finance-vendor-budget-coverage";
 
 type Department = { id: string; name: string; active: boolean };
 type Classification = {
@@ -17,13 +18,15 @@ type Classification = {
   note: string;
 };
 
-export function VendorBudgetClassification({ billId, financeHead }: { billId: string; financeHead: boolean }) {
+export function VendorBudgetClassification({ billId, financeHead, viewerId, invoiceDate, category }: {
+  billId: string; financeHead: boolean; viewerId: string; invoiceDate: string; category: string;
+}) {
   const qc = useQueryClient();
   const [departmentId, setDepartmentId] = useState("");
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const query = useQuery({
-    queryKey: ["finance-vendor-budget-classification", billId],
+    queryKey: ["finance-vendor-budget-classification", billId, viewerId],
     queryFn: async () => {
       const sb = requireSupabase();
       const [classification, departments] = await Promise.all([
@@ -44,6 +47,15 @@ export function VendorBudgetClassification({ billId, financeHead }: { billId: st
       };
     },
   });
+  const assigned = query.data?.classification;
+  const selected = query.data?.departments.find((item) => item.id === departmentId);
+  const coverage = useQuery({
+    queryKey: ["finance-vendor-budget-hint", viewerId, billId, departmentId, invoiceDate, category],
+    enabled: financeHead && !!viewerId && !!selected && query.isSuccess && !assigned,
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => checkProposedVendorCoverage(viewerId,departmentId,invoiceDate,category,signal),
+  });
   const mutation = useMutation({
     mutationFn: async () => {
       const { error } = await requireSupabase().rpc("finance_classify_vendor_bill", {
@@ -58,13 +70,13 @@ export function VendorBudgetClassification({ billId, financeHead }: { billId: st
         qc.invalidateQueries({ queryKey: ["finance-vendor-budget-classification", billId] }),
         qc.invalidateQueries({ queryKey: ["finance-budgets"] }),
         qc.invalidateQueries({ queryKey: ["finance-budget-coverage-exceptions"] }),
+        qc.invalidateQueries({ queryKey: ["finance-vendor-budget-hint", viewerId, billId] }),
       ]);
       setMessage("Expense classified to the department. The bill and its posting remain unchanged.");
       setNote("");
     },
     onError: (error) => setMessage(error instanceof Error ? error.message : "Could not classify this bill."),
   });
-  const assigned = query.data?.classification;
   const department = query.data?.departments.find((item) => item.id === assigned?.department_id);
   return (
     <section className="space-y-3 rounded-lg border p-4" aria-label="Budget classification">
@@ -132,12 +144,22 @@ export function VendorBudgetClassification({ billId, financeHead }: { billId: st
               />
             </div>
             <div className="sm:col-span-2">
+              {selected && (
+                <p role="status" className="mb-2 text-sm text-muted-foreground">
+                  {coverage.isError || coverage.isPaused || coverage.data === "unverified"
+                    ? "Could not verify budget coverage for this choice. The assignment will not change the posting."
+                    : coverage.isFetching || coverage.isPending
+                      ? "Checking for an active budget match…"
+                      : coverage.data === "no-match"
+                        ? "No active budget matches this department, invoice year and category. You can still record the assignment without changing the posting."
+                        : "An active budget matches this department, invoice year and category."}
+                </p>
+              )}
               <Button disabled={mutation.isPending || !departmentId || note.trim().length < 8}>
                 Classify posted expense
               </Button>
               <p className="mt-2 text-muted-foreground text-xs">
-                This assignment is permanent in the audit record. Unclassified bills stay outside department budget
-                actuals.
+                This assignment is permanent in the audit record. A bill only enters active-budget variance if the budget matches.
               </p>
             </div>
           </form>

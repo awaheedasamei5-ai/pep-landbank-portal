@@ -303,13 +303,13 @@ export function buildFinanceBudgetVariancePdf(report: {
   doc.setFontSize(8);
   doc.setTextColor(85, 95, 104);
   doc.text(
-    "Actual: staff receipt retirements and classified approved vendor bills. Invoice/expense date determines month.",
+    "Actual: staff receipts and approved vendor bills matched to active budgets. Invoice/expense date sets the month.",
     17,
     y,
     { maxWidth: 176 },
   );
   doc.text(
-    "Vendor payments are settlements, not second expenses. Transport, payroll and unclassified bills are excluded.",
+    "Vendor payments are settlements. Transport, payroll and bills without an active budget match are excluded.",
     17,
     y + 9,
     { maxWidth: 176 },

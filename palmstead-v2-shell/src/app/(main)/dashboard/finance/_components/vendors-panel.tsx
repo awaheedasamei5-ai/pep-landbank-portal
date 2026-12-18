@@ -69,7 +69,8 @@ export function VendorsPanel() {
   const [message, setMessage] = useState("");
 
   const query = useQuery({
-    queryKey: ["finance-vendor-bills"],
+    queryKey: ["finance-vendor-bills", profile?.key],
+    enabled: !!profile?.key && profile.active,
     queryFn: async () => {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
@@ -185,6 +186,7 @@ export function VendorsPanel() {
     onSuccess: async (result) => {
       await qc.invalidateQueries({ queryKey: ["finance-vendor-bills"] });
       await qc.invalidateQueries({ queryKey: ["finance-vendor-bill-history"] });
+      await qc.invalidateQueries({ queryKey: ["finance-budget-coverage-exceptions"] });
       if (result.kind === "vendor") setMessage("Vendor sent to the Head of Finance for activation.");
       else if (result.kind === "save") setMessage("Bill draft saved. Review it before submitting.");
       else setMessage("Decision recorded.");
@@ -648,7 +650,8 @@ export function VendorsPanel() {
                   </div>
                   {selected.status === "approved" && data && (
                     <>
-                      <VendorBudgetClassification billId={selected.id} financeHead={financeHead} />
+                      <VendorBudgetClassification key={selected.id} billId={selected.id} financeHead={financeHead}
+                        viewerId={data.userId} invoiceDate={selected.invoice_date} category={selected.category} />
                       <VendorSettlementPanel
                         bill={selected}
                         vendorName={selected.vendor_name_snapshot || vendor(selected.vendor_id)}

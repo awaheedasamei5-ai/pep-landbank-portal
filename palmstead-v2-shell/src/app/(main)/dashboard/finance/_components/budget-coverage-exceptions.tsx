@@ -1,98 +1,52 @@
 "use client";
 
 import { useState } from "react";
-
 import { useQuery } from "@tanstack/react-query";
 
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { requireSupabase } from "@/lib/supabase.client";
 
+import { loadVendorBudgetCoverage } from "./finance-vendor-budget-coverage";
 import { VendorBudgetClassification } from "./vendor-budget-classification";
 
-type UnclassifiedBill = {
-  id: string;
-  invoice_number: string;
-  vendor_name_snapshot: string | null;
-  invoice_date: string;
-  category: string;
-  amount: number;
-};
+const money = (cents: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(cents / 100);
+const groups = [
+  { key: "unclassified", title: "Awaiting department classification" },
+  { key: "no-match", title: "Classified, no active budget match" },
+  { key: "unverified", title: "Budget match could not be verified" },
+] as const;
 
-async function allRows<T>(
-  table: "finance_vendor_bills" | "finance_vendor_budget_classifications",
-  columns: string,
-  approvedOnly: boolean,
-): Promise<T[]> {
-  const sb = requireSupabase();
-  const rows: T[] = [];
-  let expected: number | null = null;
-  for (let start = 0; start < 10000; start += 500) {
-    let query = sb
-      .from(table)
-      .select(columns, { count: start === 0 ? "exact" : undefined })
-      .range(start, start + 499);
-    if (approvedOnly) query = query.eq("status", "approved");
-    const result = await query.order(table === "finance_vendor_bills" ? "id" : "bill_id");
-    if (result.error || !Array.isArray(result.data)) throw new Error("Could not verify vendor expense coverage.");
-    if (start === 0) expected = result.count;
-    if (expected === null || rows.length + result.data.length > expected)
-      throw new Error("The vendor expense register is incomplete. Refresh before using it.");
-    rows.push(...(result.data as T[]));
-    if (rows.length === expected) return rows;
-    if (result.data.length !== 500) throw new Error("The vendor expense register was truncated.");
-  }
-  throw new Error("The vendor expense register is too large for this screen.");
-}
-
-const money = (value: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(value);
-
-export function BudgetCoverageExceptions({ financeHead }: { financeHead: boolean }) {
+export function BudgetCoverageExceptions({
+  financeHead, viewerId, departments,
+}: {
+  financeHead: boolean;
+  viewerId: string;
+  departments: readonly { id: string; name: string }[];
+}) {
   const [year, setYear] = useState("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const query = useQuery({
-    queryKey: ["finance-budget-coverage-exceptions"],
-    queryFn: async () => {
-      const sb = requireSupabase();
-      const auth = await sb.auth.getUser();
-      if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [bills, classifications] = await Promise.all([
-        allRows<UnclassifiedBill>(
-          "finance_vendor_bills",
-          "id,invoice_number,vendor_name_snapshot,invoice_date,category,amount",
-          true,
-        ),
-        allRows<{ bill_id: string }>("finance_vendor_budget_classifications", "bill_id", false),
-      ]);
-      const assigned = new Set(classifications.map((item) => item.bill_id));
-      const seen = new Set<string>();
-      return bills.filter((bill) => {
-        if (
-          !bill.id ||
-          seen.has(bill.id) ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(bill.invoice_date) ||
-          !Number.isFinite(Number(bill.amount)) ||
-          Number(bill.amount) <= 0
-        ) {
-          throw new Error("The vendor bill register contains an invalid row.");
-        }
-        seen.add(bill.id);
-        return !assigned.has(bill.id);
-      });
-    },
+    queryKey: ["finance-budget-coverage-exceptions", viewerId],
+    enabled: !!viewerId,
+    retry: false,
+    queryFn: ({ signal }) => loadVendorBudgetCoverage(viewerId, signal),
   });
-  const bills = query.data?.filter((bill) => year === "all" || bill.invoice_date.slice(0, 4) === year) ?? [];
-  const total = bills.reduce((sum, bill) => sum + Number(bill.amount), 0);
+  const verified = query.isSuccess && !query.isPaused && !query.isFetching ? query.data : undefined;
+  const bills = verified?.filter((bill) => year === "all" || bill.invoice_date.startsWith(year + "-")) ?? [];
   const years = [...new Set(query.data?.map((bill) => bill.invoice_date.slice(0, 4)) ?? [])].sort().reverse();
+  if (year !== "all" && !years.includes(year)) years.unshift(year);
+  const names = new Map(departments.map((d) => [d.id, d.name]));
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Expenses awaiting budget classification</CardTitle>
+        <CardTitle>Vendor expense coverage</CardTitle>
         <CardDescription>
-          Approved vendor bills without a department assignment are posted expenses, but are excluded from department
-          variance until Finance classifies them. This queue is a coverage check, not an extra charge to a vault.
+          This check shows which approved bills are outside active-budget variance or could not be verified. It does not change the bill, its
+          posting, or what is owed.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-4">
         <label className="flex max-w-xs flex-col gap-1 text-sm">
           Invoice year
           <select
@@ -101,58 +55,65 @@ export function BudgetCoverageExceptions({ financeHead }: { financeHead: boolean
             className="h-9 rounded-md border bg-background px-2"
           >
             <option value="all">All years</option>
-            {years.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
+            {years.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>
-        {query.isLoading && <p className="text-sm text-muted-foreground">Checking approved bills…</p>}
-        {query.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {query.error.message}
-          </p>
+        {query.isFetching && !query.isPaused && <p role="status" className="text-sm text-muted-foreground">Checking approved bills and active budgets…</p>}
+        {(query.isError || query.isPaused) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm text-destructive">Could not verify vendor expense coverage.</p>
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button>
+          </div>
         )}
-        {query.data && (
-          <>
-            <p className="text-sm font-medium tabular-nums">
-              {bills.length} bill{bills.length === 1 ? "" : "s"} · {money(total)} awaiting classification
-            </p>
-            {!bills.length && (
-              <p className="text-sm text-muted-foreground">
-                No approved vendor bills need classification for this year.
+        {verified && groups.map(({ key, title }) => {
+          const group = bills.filter((bill) => bill.coverage === key);
+          if (key === "unverified" && !group.length) return null;
+          const total = group.reduce((sum, bill) => sum + bill.amountCents, 0);
+          return (
+            <section key={key} className="space-y-2 rounded-lg border p-3">
+              <h3 className="font-medium">{title}</h3>
+              <p className="text-sm text-muted-foreground tabular-nums">
+                {group.length} bill{group.length === 1 ? "" : "s"}{Number.isSafeInteger(total) ? ` · ${money(total)}` : ""}
               </p>
-            )}
-            {bills.map((bill) => (
-              <div key={bill.id} className="rounded-lg border p-3">
-                <button
-                  type="button"
-                  className="flex w-full flex-wrap justify-between gap-2 text-left"
-                  aria-expanded={openId === bill.id}
-                  onClick={() => setOpenId(openId === bill.id ? null : bill.id)}
-                >
-                  <span>
-                    <strong>
-                      {bill.vendor_name_snapshot || "Vendor"} · {bill.invoice_number}
-                    </strong>
-                    <span className="block text-sm text-muted-foreground">
-                      {bill.invoice_date} · {bill.category}
+              {!group.length && <p className="text-sm text-muted-foreground">None in this period.</p>}
+              {group.map((bill) => {
+                const label = (
+                  <>
+                    <span>
+                      <strong>{bill.vendor_name_snapshot || "Vendor"} · {bill.invoice_number}</strong>
+                      <span className="block text-sm text-muted-foreground">
+                        {bill.invoice_date} · {bill.category}
+                        {bill.departmentId && ` · ${names.get(bill.departmentId) ?? "Assigned department"}`}
+                      </span>
                     </span>
-                  </span>
-                  <span className="font-medium tabular-nums">{money(Number(bill.amount))}</span>
-                </button>
-                {openId === bill.id && (
-                  <div className="mt-3">
-                    <VendorBudgetClassification billId={bill.id} financeHead={financeHead} />
+                    <span className="font-medium tabular-nums">{money(bill.amountCents)}</span>
+                  </>
+                );
+                return (
+                  <div key={bill.id} className="border-t pt-2">
+                    {key === "unclassified" && financeHead ? (
+                      <button
+                        type="button"
+                        className="flex w-full flex-wrap justify-between gap-2 text-left"
+                        aria-expanded={openId === bill.id}
+                        onClick={() => setOpenId(openId === bill.id ? null : bill.id)}
+                      >{label}</button>
+                    ) : <div className="flex flex-wrap justify-between gap-2">{label}</div>}
+                    {key === "unclassified" && financeHead && openId === bill.id && (
+                      <div className="mt-3">
+                        <VendorBudgetClassification
+                          billId={bill.id} financeHead={financeHead} viewerId={viewerId}
+                          invoiceDate={bill.invoice_date} category={bill.category}
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            ))}
-          </>
-        )}
+                );
+              })}
+            </section>
+          );
+        })}
       </CardContent>
     </Card>
   );
 }
-

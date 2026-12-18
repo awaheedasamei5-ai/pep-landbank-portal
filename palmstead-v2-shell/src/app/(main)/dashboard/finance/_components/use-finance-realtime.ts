@@ -34,12 +34,15 @@ export function useFinanceRealtime() {
       .on("postgres_changes", { event: "*", schema: "public", table: "finance_budgets" }, () => {
         queryClient.invalidateQueries({ queryKey: ["finance-budgets"] });
         queryClient.invalidateQueries({ queryKey: ["finance-requests"] });
+        queryClient.invalidateQueries({ queryKey: ["finance-budget-coverage-exceptions"] });
+        queryClient.invalidateQueries({ queryKey: ["finance-vendor-budget-hint"] });
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "finance_vendors" }, () =>
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-bills"] }),
       )
       .on("postgres_changes", { event: "*", schema: "public", table: "finance_vendor_bills" }, () => {
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-bills"] });
+        queryClient.invalidateQueries({ queryKey: ["finance-budget-coverage-exceptions"] });
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-bill-history"] });
         queryClient.invalidateQueries({ queryKey: ["finance-vendor-settlement"] });
       })

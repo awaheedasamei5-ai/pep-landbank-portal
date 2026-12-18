@@ -65,7 +65,8 @@ export function BudgetsPanel() {
   const [reportCategory, setReportCategory] = useState("all");
   const [reportPeriod, setReportPeriod] = useState("year");
   const query = useQuery({
-    queryKey: ["finance-budgets"],
+    queryKey: ["finance-budgets", profile?.key],
+    enabled: !!profile?.key && profile.active,
     queryFn: async () => {
       const sb = requireSupabase();
       const auth = await sb.auth.getUser();
@@ -191,7 +192,11 @@ export function BudgetsPanel() {
       return action.kind;
     },
     onSuccess: async (kind) => {
-      await qc.invalidateQueries({ queryKey: ["finance-budgets"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["finance-budgets"] }),
+        qc.invalidateQueries({ queryKey: ["finance-budget-coverage-exceptions"] }),
+        qc.invalidateQueries({ queryKey: ["finance-vendor-budget-hint"] }),
+      ]);
       if (kind === "create")
         setMessage("Draft created with its monthly plan. A different Head of Finance must activate it.");
       if (kind === "distribute") setMessage("Draft monthly plan saved.");
@@ -621,14 +626,16 @@ export function BudgetsPanel() {
           )}
         </CardContent>
       </Card>
-      {(manager || data?.canActivate) && <BudgetCoverageExceptions financeHead={Boolean(data?.canActivate)} />}
+      {data && !query.isError && (manager || data.canActivate) && (
+        <BudgetCoverageExceptions key={data.userId} viewerId={data.userId} financeHead={data.canActivate} departments={data.departments} />
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Plan vs posted expense</CardTitle>
           <CardDescription>
             Monthly staff receipt retirements and classified vendor bills, dated by expense or invoice date. Vendor
-            payments are not counted again. Transport, payroll and unclassified bills are outside this view. A posting
-            mismatch hides the affected amount until reviewed. Positive variance means under plan.
+            payments are not counted again. Transport, payroll and bills without a matching active budget are excluded,
+            whether classified or not. A posting mismatch hides the affected amount. Positive variance means under plan.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
