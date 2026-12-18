@@ -88,6 +88,7 @@ export function ContractGeneratorScreen() {
   const params = useSearchParams();
   const requestId = params.get("request");
   const draftId = params.get("draft");
+  const correctionId = params.get("correct") ?? params.get("copy");
   const [mode, setMode] = useState<"single" | "group">("single");
 
   if (!canGenerate) {
@@ -99,6 +100,9 @@ export function ContractGeneratorScreen() {
   }
   if (requestId !== null) return <RequestContractPreview key={requestId} requestId={requestId} />;
   if (draftId !== null) return <ResumeContractDraft key={draftId} draftId={draftId} />;
+
+  if (correctionId !== null) return <ContractCorrection key={correctionId}
+    sourceId={correctionId} expectedLeadId={params.get("lead")} />;
 
   return <div>
     <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" aria-label="Purchase type" role="group">
@@ -150,10 +154,14 @@ function ResumeContractDraft({ draftId }: { draftId: string }) {
   const linkedLead = workspace?.leadId ? leads.data?.find((candidate) => workspace.leadId === candidate.id) : undefined;
   const [walkInLead, setWalkInLead] = useState<Lead | null>(null);
   useEffect(() => {
-    if (workspace && !workspace.leadId && viewerKey) setWalkInLead(walkInFromSnapshot(workspace.payload, viewerKey));
+    if (workspace && !workspace.payload.correctionSourceId && !workspace.leadId && viewerKey) setWalkInLead(walkInFromSnapshot(workspace.payload, viewerKey));
   }, [workspace?.id, viewerKey]);
   const failed = privateDraft.isError || ((!workspace || !!workspace.leadId) && leads.isError) || (!workspace && drafts.isError);
   const loading = privateDraft.isPending || ((!workspace || !!workspace.leadId) && leads.isPending) || (!workspace && drafts.isPending);
+  if (privateDraft.isSuccess && workspace?.payload.correctionSourceId) {
+    return <ContractCorrection key={workspace.id} sourceId={workspace.payload.correctionSourceId}
+      expectedLeadId={workspace.leadId} draft={workspace} />;
+  }
   return (
     <div>
       <PageHeader title="Resume contract draft" description="Continue editing without changing the client or issuing a contract."
@@ -169,7 +177,7 @@ function ResumeContractDraft({ draftId }: { draftId: string }) {
         ) : workspace && (workspace.leadId ? linkedLead : walkInLead) ? (
           <SelectedLeadPreview key={workspace.id} lead={linkedLead ?? walkInLead!} isWalkIn={!workspace.leadId}
             copyFields={workspace.payload} workspaceIdentity={{ id: workspace.id, updatedAt: workspace.updatedAt }}
-            correctionSourceId={workspace.payload.correctionSourceId || null} />
+            correctionSourceId={null} />
         ) : legacyResult ? (
           <SelectedLeadPreview key={legacyResult.draft.id} lead={legacyResult.lead} isWalkIn={false}
             resumedDraft={legacyResult.draft} correctionSourceId={null} />
@@ -181,42 +189,81 @@ function ResumeContractDraft({ draftId }: { draftId: string }) {
   );
 }
 
+function ContractCorrection({ sourceId, expectedLeadId, draft }: {
+  sourceId: string;
+  expectedLeadId: string | null;
+  draft?: { id: string; updatedAt: string; payload: Record<string, string> };
+}) {
+  const generations = useContractGenerations();
+  const source = generations.isSuccess
+    ? generations.data.find((item) => item.id === sourceId && !item.voidedAt && item.pdfStoragePath)
+    : undefined;
+  const sourceMatches = !!source && source.leadId === expectedLeadId;
+  const needsLead = sourceMatches && expectedLeadId !== null;
+  const leads = useAllLeads(needsLead);
+  const lead = needsLead && leads.isSuccess ? leads.data.find((item) => item.id === expectedLeadId) : undefined;
+  const viewerKey = useSessionStore((state) => state.profile?.key ?? "");
+  const failed = generations.isError || generations.isPaused || (needsLead && (leads.isError || leads.isPaused));
+  const loading = generations.isPending || (needsLead && leads.isPending);
+  const fields = draft?.payload ?? source?.fieldValuesSnapshot;
+  const identity = draft ? { id: draft.id, updatedAt: draft.updatedAt } : undefined;
+  return (
+    <div>
+      <PageHeader title={draft ? "Resume contract correction" : "Correct issued contract"}
+        description="This correction stays with the original purchaser."
+        action={<Button asChild variant="outline" className="min-h-12 sm:min-h-9">
+          <Link href="/dashboard/contract-of-sale/vault">Return to Contract Vault</Link>
+        </Button>} />
+      <Card><CardContent className="px-3 pt-4 sm:px-6 sm:pt-6">
+        {failed ? (
+          <div role="alert" className="space-y-2">
+            <p>Could not verify the original contract and purchaser.</p>
+            <Button type="button" variant="outline" className="min-h-12 sm:min-h-9" onClick={() => {
+              void generations.refetch();
+              if (needsLead) void leads.refetch();
+            }}>Retry</Button>
+          </div>
+        ) : loading ? (
+          <p role="status">Checking the original contract and purchaser…</p>
+        ) : sourceMatches && fields && lead ? (
+          <SelectedLeadPreview key={lead.id} lead={lead} isWalkIn={false} copyFields={fields}
+            correctionSourceId={sourceId} workspaceIdentity={identity} />
+        ) : sourceMatches && fields && expectedLeadId === null && viewerKey ? (
+          <StandaloneCorrection key={viewerKey} viewerKey={viewerKey} fields={fields}
+            sourceId={sourceId} workspaceIdentity={identity} />
+        ) : (
+          <p role="alert">The original contract or linked purchaser is not available to your account.</p>
+        )}
+      </CardContent></Card>
+    </div>
+  );
+}
+
+function StandaloneCorrection({ viewerKey, fields, sourceId, workspaceIdentity }: {
+  viewerKey: string; fields: Record<string, string>; sourceId: string;
+  workspaceIdentity?: { id: string; updatedAt: string };
+}) {
+  const [lead] = useState(() => walkInFromSnapshot(fields, viewerKey));
+  return <SelectedLeadPreview lead={lead} isWalkIn copyFields={fields}
+    correctionSourceId={sourceId} workspaceIdentity={workspaceIdentity} />;
+}
+
 function ContractGeneratorInner() {
   const searchParams = useSearchParams();
   const resumeLeadId = searchParams.get("lead");
-  const correctionSourceId = searchParams.get("correct") || searchParams.get("copy");
   const { data: leads } = useAllLeads();
-  const generationQuery = useContractGenerations();
-  const generations = generationQuery.data;
-  const sourceGeneration = correctionSourceId ? generations?.find((g) => g.id === correctionSourceId && !g.voidedAt && !!g.pdfStoragePath) : null;
-  const profileKey = useSessionStore((state) => state.profile?.key ?? "");
   const contractHistory = useContracts();
   const [query, setQuery] = useState("");
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [isWalkIn, setIsWalkIn] = useState(false);
-  // docs/plans/17-contract-of-sale-v3-gaps-plan.md Phase 3 -- the real
-  // gap: Generate could only ever resolve against an existing leads row,
-  // with no path at all for someone genuinely not in the database yet.
   const [walkInOpen, setWalkInOpen] = useState(false);
 
   // A regular lead link opens an accessible client without binding a saved draft.
   useEffect(() => {
-    if (selectedLead || (correctionSourceId && (!sourceGeneration || (sourceGeneration.leadId && sourceGeneration.leadId !== resumeLeadId)))) return;
-    if (sourceGeneration && !sourceGeneration.leadId) {
-      setSelectedLead(walkInFromSnapshot(sourceGeneration.fieldValuesSnapshot, profileKey));
-      setIsWalkIn(true);
-      return;
-    }
-    if (resumeLeadId && leads) {
-      const match = leads.find((l) => l.id === resumeLeadId);
-      if (match) setSelectedLead(match);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resumeLeadId, leads, correctionSourceId, generations, sourceGeneration, profileKey, selectedLead]);
-
-  if (correctionSourceId && (!sourceGeneration || (sourceGeneration.leadId && sourceGeneration.leadId !== resumeLeadId))) {
-    return <div><PageHeader title="Build a correction" /><p role="status">{generationQuery.isPending ? "Verifying the original issued contract…" : "The original issued contract is not available for correction."}</p><Link className="text-sm text-primary underline" href="/dashboard/contract-of-sale/vault">Return to Contract Vault</Link></div>;
-  }
+    if (selectedLead || !resumeLeadId || !leads) return;
+    const match = leads.find((l) => l.id === resumeLeadId);
+    if (match) setSelectedLead(match);
+  }, [resumeLeadId, leads, selectedLead]);
 
   const q = query.trim().toLowerCase();
   const matches = q ? (leads ?? []).filter((l) => l.name.toLowerCase().includes(q) || l.contact.includes(q)).slice(0, 8) : [];
@@ -272,7 +319,7 @@ function ContractGeneratorInner() {
               </>
             )
           ) : (
-            <SelectedLeadPreview key={selectedLead.id} lead={selectedLead} isWalkIn={isWalkIn} onChange={correctionSourceId ? undefined : reset} correctionSourceId={correctionSourceId} copyFields={sourceGeneration?.fieldValuesSnapshot} />
+            <SelectedLeadPreview key={selectedLead.id} lead={selectedLead} isWalkIn={isWalkIn} onChange={reset} correctionSourceId={null} />
           )}
         </CardContent>
       </Card>
