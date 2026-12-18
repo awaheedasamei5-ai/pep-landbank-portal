@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from './useConfigSettings';
@@ -216,6 +217,7 @@ export function useCommitPipelineImport(scope?: ImportScope) {
         }
       }
 
+      if (added || updated || archived) void invalidateHomeLeadViews(queryClient);
       await ds.importBatches.create(profile.key, profile.name, {
         sourceLabel: !scope ? 'Master Pipeline (company-wide, canonical workbook)' : scope.companyOnly ? 'Company Leads (canonical workbook)' : `${profile.name}'s pipeline (own leads, canonical workbook)`,
         addedCount: added,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { invalidateLeadRegisters } from '../../pipeline/lib/invalidateLeadRegisters';
@@ -38,6 +39,7 @@ export function useAssignCompanyLead() {
   return useMutation({
     mutationFn: ({ id, agentKey }: { id: string; agentKey: string }) => getDataSource(demoMode).leads.assign(id, agentKey),
     onSuccess: () => {
+      void invalidateHomeLeadViews(queryClient);
       queryClient.invalidateQueries({ queryKey: ['companyLeads'] });
       // The lead now genuinely belongs to a real agent (Master Spec
       // 17.1: "Assignment changes owner") -- their own Pipeline/Master

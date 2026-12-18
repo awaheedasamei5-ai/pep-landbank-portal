@@ -1,5 +1,6 @@
 "use client";
 
+import { invalidateHomeLeadPeriods, invalidateHomeLeadViews } from '../lib/invalidateHomeLeadViews';
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '../../../data/client';
@@ -66,6 +67,10 @@ export function useDashboardRealtime() {
       // until a manual refresh, even though the lead itself synced live
       // everywhere else.
       queryClient.invalidateQueries({ queryKey: ['leadBannerCounts'] });
+    };
+    const invalidateLeadChange = () => {
+      invalidatePipeline();
+      void invalidateHomeLeadViews(queryClient);
     };
     const invalidatePaymentChange = (change?: Parameters<typeof paymentChangeLead>[0]) => {
       const leadId = paymentChangeLead(change);
@@ -359,13 +364,13 @@ export function useDashboardRealtime() {
     if (isManager) {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items' }, invalidateTodos)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, invalidatePipeline)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, invalidateLeadChange)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, invalidatePaymentChange)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'notice_board_reports' }, invalidateNoticeModeration);
     } else {
       channel
         .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_items', filter: `owner_key=eq.${myKey}` }, invalidateTodos)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'leads', filter: `agent_key=eq.${myKey}` }, invalidatePipeline)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'leads', filter: `agent_key=eq.${myKey}` }, invalidateLeadChange)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `agent_key=eq.${myKey}` }, invalidatePaymentChange);
     }
     channel
@@ -438,6 +443,8 @@ export function useDashboardRealtime() {
       // missed payment and lead changes even if focus/network events never fire.
       if (subscribedBefore) {
         invalidatePaymentChange();
+        // Payment evidence already refreshes the default Home lead rollup.
+        void invalidateHomeLeadPeriods(queryClient);
         // Changes to the seven-day count or register may also have
         // happened while the socket was down, even with HTTP online.
         invalidateVisitSchedule();

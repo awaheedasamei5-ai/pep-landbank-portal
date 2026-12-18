@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, LeadUpdate } from '../../../types/domain';
@@ -67,6 +68,7 @@ export function useUpdateLead() {
     mutationFn: ({ id, patch }: { id: string; patch: LeadUpdate }) => getDataSource(demoMode).leads.update(id, patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
+      void invalidateHomeLeadViews(qc);
       void invalidateLeadRegisters(qc);
     },
   });
@@ -82,6 +84,7 @@ export function useAssignLead() {
     mutationFn: ({ id, agentKey }: { id: string; agentKey: string }) => getDataSource(demoMode).leads.assign(id, agentKey),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
+      void invalidateHomeLeadViews(qc);
       void invalidateLeadRegisters(qc);
     },
   });
@@ -106,6 +109,7 @@ export function useDeleteLead() {
     mutationFn: ({ id, reason }: { id: string; reason: string }) => getDataSource(demoMode).leads.remove(id, reason, profile?.key ?? '', profile?.name ?? ''),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
+      void invalidateHomeLeadViews(qc);
       void invalidateLeadRegisters(qc);
       qc.invalidateQueries({ queryKey: ['leadsArchived'] });
       qc.invalidateQueries({ queryKey: ['auditForLead'] });
@@ -124,6 +128,7 @@ export function useDeleteFullPipeline() {
       getDataSource(demoMode).leads.removeAllForAgent(agentKey, reason, profile?.key ?? '', profile?.name ?? ''),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
+      void invalidateHomeLeadViews(qc);
       void invalidateLeadRegisters(qc);
       qc.invalidateQueries({ queryKey: ['leadsArchived'] });
       qc.invalidateQueries({ queryKey: ['plots'] });
@@ -151,6 +156,7 @@ export function useRestoreLead() {
     mutationFn: (id: string) => getDataSource(demoMode).leads.restore(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lead'] });
+      void invalidateHomeLeadViews(qc);
       void invalidateLeadRegisters(qc);
       qc.invalidateQueries({ queryKey: ['leadsArchived'] });
     },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
 import { isAttendedPipelineVisit, readAttendedPipelineVisits, type AttendedPipelineVisitRange } from '../lib/readAttendedPipelineVisits';
@@ -181,6 +182,7 @@ export function useCreateSiteVisit() {
     },
     retry: false,
     onSuccess: (rec, input) => {
+      if (input.newLead) void invalidateHomeLeadViews(queryClient);
       queryClient.invalidateQueries({ queryKey: ['siteVisits', agentKey] });
       queryClient.invalidateQueries({ queryKey: ['siteVisitsAll'] });
       queryClient.invalidateQueries({ queryKey: ['weekSiteVisits'] });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, NewLead } from '../../../types/domain';
@@ -66,6 +67,7 @@ export function useCreateLead(agentKeyOverride?: string, agentNameOverride?: str
       return { lead, depositError };
     },
     onSuccess: () => {
+      void invalidateHomeLeadViews(queryClient);
       // Same "one funnel, invalidate on write" pattern the realtime bridge
       // will use once live subscriptions exist (see data/realtime/ in a
       // later phase) -- for demo mode this just re-reads the updated array.

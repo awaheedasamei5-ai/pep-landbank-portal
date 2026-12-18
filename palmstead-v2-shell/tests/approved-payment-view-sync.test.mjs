@@ -136,7 +136,7 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPay
   return { cache, subscriptions, needed, mutations, onReportDone, notify: (status) => subscribed(status), setAfter: () => { afterPaid = 700; } };
 }
 
-async function assertFresh(env) {
+async function assertFresh(env, { reconnected = false } = {}) {
   env.onReportDone();
   await new Promise(resolve => setImmediate(resolve));
   for (const scope of ['finance', 'financeReport', 'master', 'company', 'detail', 'payments', 'sales', 'dataCheck', ...visionAffected]) {
@@ -148,7 +148,8 @@ async function assertFresh(env) {
   assert.ok(!env.needed.includes('unrelated') && !env.needed.includes('inactive'));
   assert.equal(env.cache.getQueryState(keys.inactive).isInvalidated, true);
   assert.equal(env.cache.getQueryState(keys.visionInactive).isInvalidated, true);
-  assert.ok(!env.needed.includes('visionInactive') && !env.needed.includes('visionLeadCount'));
+  assert.ok(!env.needed.includes('visionInactive'));
+  assert.equal(env.needed.includes('visionLeadCount'), reconnected);
   assert.equal(env.cache.getQueryData(keys.visionLeadCount), 14);
   assert.equal(env.cache.getQueryData(keys.visionOwn), 120, 'staff retain their own scoped total');
 }
@@ -219,7 +220,7 @@ test('reconnect catches a missed event; existing staff subscription scope is unc
   e.notify('CHANNEL_ERROR');
   e.setAfter();
   e.notify('SUBSCRIBED');
-  await assertFresh(e);
+  await assertFresh(e, { reconnected: true });
 });
 
 test.after(() => resolution.deregister());
