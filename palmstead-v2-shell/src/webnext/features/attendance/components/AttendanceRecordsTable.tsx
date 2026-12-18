@@ -28,7 +28,7 @@ export function AttendanceRecordsTable({
   onResetAll,
 }: {
   records: AttendanceRecord[];
-  onCorrect: (id: string, patch: { signInAt?: string | null; signOutAt?: string | null }) => Promise<void>;
+  onCorrect: (snapshot: AttendanceRecord, patch: { signInAt?: string | null; signOutAt?: string | null }) => Promise<boolean>;
   onRemove: (id: string) => Promise<void>;
   onResetAll: () => Promise<void>;
 }) {
@@ -39,6 +39,7 @@ export function AttendanceRecordsTable({
   const [editIn, setEditIn] = useState('');
   const [editOut, setEditOut] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saveConflict, setSaveConflict] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
@@ -75,6 +76,7 @@ export function AttendanceRecordsTable({
   }, [records, staffFilter, statusFilter, search]);
 
   function openDetail(rec: AttendanceRecord) {
+    setSaveConflict(false);
     setSaveError(null);
     setSelected(rec);
     setEditIn(attendancePunchInput(rec.signInAt));
@@ -82,7 +84,7 @@ export function AttendanceRecordsTable({
   }
 
   async function handleSave() {
-    if (!selected || busy) return;
+    if (!selected || busy || saveConflict) return;
     setSaveError(null);
     let patch: ReturnType<typeof attendanceCorrectionPatch>;
     try {
@@ -97,7 +99,11 @@ export function AttendanceRecordsTable({
     }
     setBusy(true);
     try {
-      await onCorrect(selected.id, patch);
+      if (!(await onCorrect(selected, patch))) {
+        setSaveConflict(true);
+        setSaveError('This record changed or is no longer available. Close and reopen it to review the latest times before saving.');
+        return;
+      }
       setSelected(null);
     } catch {
       setSaveError('Could not confirm the correction. Check the latest record before retrying.');
@@ -216,11 +222,11 @@ export function AttendanceRecordsTable({
 
                 <div className="grid grid-cols-2 gap-3">
                   <FormItem label="Sign-in (Ghana time)" htmlFor="editIn">
-                    <Input id="editIn" type="time" disabled={busy} value={editIn} onChange={(e) => setEditIn(e.target.value)} />
+                    <Input id="editIn" type="time" disabled={busy || saveConflict} value={editIn} onChange={(e) => setEditIn(e.target.value)} />
                     {signInDate && signInDate !== selected.workDate && <p className="text-xs text-muted-foreground">{signInDate}</p>}
                   </FormItem>
                   <FormItem label="Sign-out (Ghana time)" htmlFor="editOut">
-                    <Input id="editOut" type="time" disabled={busy} value={editOut} onChange={(e) => setEditOut(e.target.value)} />
+                    <Input id="editOut" type="time" disabled={busy || saveConflict} value={editOut} onChange={(e) => setEditOut(e.target.value)} />
                     {signOutDate && signOutDate !== selected.workDate && <p className="text-xs text-muted-foreground">{signOutDate}</p>}
                   </FormItem>
                 </div>
@@ -240,7 +246,7 @@ export function AttendanceRecordsTable({
               <DialogFooter className="justify-between sm:justify-between">
                 <ConfirmDialog
                   trigger={
-                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={busy}>
+                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={busy || saveConflict}>
                       <Trash2 />
                       Delete record
                     </Button>
@@ -250,9 +256,13 @@ export function AttendanceRecordsTable({
                   confirmLabel="Delete"
                   onConfirm={handleDelete}
                 />
-                <SubmitButton type="button" loading={busy} onClick={handleSave}>
-                  Save correction
-                </SubmitButton>
+                {saveConflict ? (
+                  <Button type="button" onClick={() => setSelected(null)}>Close and review</Button>
+                ) : (
+                  <SubmitButton type="button" loading={busy} onClick={handleSave}>
+                    Save correction
+                  </SubmitButton>
+                )}
               </DialogFooter>
             </>
           )}

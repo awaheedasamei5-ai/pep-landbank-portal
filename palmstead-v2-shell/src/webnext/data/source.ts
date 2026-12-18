@@ -1455,7 +1455,10 @@ export interface DataSource {
     // policy already live) and delete (real `al_del_mgr` policy, manager-
     // only). Callers gate the UI to role==='manager'; RLS is the real
     // backstop on production.
-    update(id: string, patch: { signInAt?: string | null; signOutAt?: string | null }): Promise<AttendanceRecord>;
+    update(
+      snapshot: Pick<AttendanceRecord, "id" | "staffKey" | "workDate" | "signInAt" | "signOutAt">,
+      patch: { signInAt?: string | null; signOutAt?: string | null },
+    ): Promise<AttendanceRecord | null>;
     remove(id: string): Promise<void>;
     // ATTENDANCE_BLUEPRINT.md §6 "You vs the team" -- a regular staff
     // session can't read anyone else's attendance_log rows at all under
@@ -4854,24 +4857,29 @@ function createLiveDataSource(): DataSource {
         if (!data) throw new Error("This shift is no longer open. Refresh Attendance to see its current status.");
         return mapAttendanceRow(data);
       },
-      // ATTENDANCE_BLUEPRINT.md §8 -- no staff_key filter here (unlike
-      // signIn/signOut above): a manager corrects/deletes ANY staff
-      // member's record, not just their own. The real `al_upd_own_or_mgr`/
-      // `al_del_mgr` RLS policies (confirmed live 2026-09-11) are the
-      // actual backstop; the UI itself only renders this action for
-      // role==='manager'.
-      async update(id, patch) {
+      // Match what Management reviewed in the same write. The staff key is
+      // the record's owner, not the manager's key, so existing access is unchanged.
+      async update(snapshot, patch) {
         const dbPatch: Record<string, string | null> = {};
         if (patch.signInAt !== undefined) dbPatch.sign_in_at = patch.signInAt;
         if (patch.signOutAt !== undefined) dbPatch.sign_out_at = patch.signOutAt;
-        const { data, error } = await requireClient()
+        if (!Object.keys(dbPatch).length) return null;
+
+        let query = requireClient()
           .from("attendance_log")
           .update(dbPatch)
-          .eq("id", id)
-          .select()
-          .single();
+          .eq("id", snapshot.id)
+          .eq("staff_key", snapshot.staffKey)
+          .eq("work_date", snapshot.workDate);
+        query = snapshot.signInAt === null
+          ? query.is("sign_in_at", null)
+          : query.eq("sign_in_at", snapshot.signInAt);
+        query = snapshot.signOutAt === null
+          ? query.is("sign_out_at", null)
+          : query.eq("sign_out_at", snapshot.signOutAt);
+        const { data, error } = await query.select().maybeSingle();
         if (error) throw error;
-        return mapAttendanceRow(data);
+        return data ? mapAttendanceRow(data) : null;
       },
       async remove(id) {
         const { error } = await requireClient().from("attendance_log").delete().eq("id", id);

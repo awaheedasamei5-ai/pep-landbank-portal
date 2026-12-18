@@ -15,7 +15,7 @@ function clock(initial) {
 function methods(getClient, DateClass) {
   const s = readFileSync('src/webnext/data/source.ts','utf8');
   const start = s.indexOf('    attendance: {\n      async today(staffKey, workDate)');
-  const end = s.indexOf('      // ATTENDANCE_BLUEPRINT.md',start);
+  const end = s.indexOf('      // Match what Management reviewed',start);
   return runInNewContext(js('({' + s.slice(start+'    attendance: {'.length,end) + '})'),
     { requireClient:getClient, mapAttendanceRow:x=>x, Date:DateClass });
 }

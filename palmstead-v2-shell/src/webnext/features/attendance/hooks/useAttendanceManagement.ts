@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { detectAttendancePatterns } from '../lib/attendanceRosterLogic';
-import type { NewOfficeLocation } from '../../../types/domain';
+import type { AttendanceRecord, NewOfficeLocation } from '../../../types/domain';
 
 // Management's real view of the whole company's Attendance -- Attendance
 // plan Part 4 ("everything about how attendance is judged lives here").
@@ -116,11 +116,15 @@ export function useAttendanceManagement(teamWorkDate?: string) {
   );
 
   const correctRecord = useCallback(
-    async (id: string, patch: { signInAt?: string | null; signOutAt?: string | null }) => {
-      await getDataSource(demoMode).attendance.update(id, patch);
-      invalidate(['attendanceListToday', 'attendanceListRange']);
+    async (snapshot: AttendanceRecord, patch: { signInAt?: string | null; signOutAt?: string | null }) => {
+      const saved = await getDataSource(demoMode).attendance.update(snapshot, patch);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['attendanceListToday'] }),
+        queryClient.invalidateQueries({ queryKey: ['attendanceListRange'] }),
+      ]);
+      return saved !== null;
     },
-    [demoMode, invalidate],
+    [demoMode, queryClient],
   );
 
   const removeRecord = useCallback(
