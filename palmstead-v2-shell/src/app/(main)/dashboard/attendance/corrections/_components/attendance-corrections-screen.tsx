@@ -115,37 +115,71 @@ function RequestDialog({ log, staffKey }: { log: AttendanceLogRow; staffKey: str
   );
 }
 
+const STAFF_CORRECTION_STATUS: Record<Correction["status"], string> = {
+  submitted: "Awaiting review",
+  approved: "Approved, not applied",
+  applied: "Correction applied",
+  rejected: "Correction rejected",
+};
+
 function StaffHistoryTab() {
   const profile = useAuthStore((s) => s.profile);
-  const { data: logs, isLoading } = useMyRecentAttendance(profile?.key);
-  const { data: corrections } = useAttendanceCorrections(false, profile?.key);
-
-  const correctionsByLog = new Map<string, Correction[]>();
-  for (const c of corrections ?? []) {
-    const list = correctionsByLog.get(c.attendanceLogId) ?? [];
-    list.push(c);
-    correctionsByLog.set(c.attendanceLogId, list);
+  const attendance = useMyRecentAttendance(profile?.key);
+  const requests = useAttendanceCorrections(false, profile?.key);
+  const logs = attendance.data;
+  const requestsVerified = requests.data !== undefined && !requests.isError;
+  const correctionsByLog = new Map<string, Correction>();
+  if (requestsVerified) {
+    // The query returns newest first. A still-pending request takes
+    // precedence so a newer completed decision can't hide it.
+    for (const correction of requests.data ?? []) {
+      const current = correctionsByLog.get(correction.attendanceLogId);
+      if (!current || (current.status !== "submitted" && correction.status === "submitted")) {
+        correctionsByLog.set(correction.attendanceLogId, correction);
+      }
+    }
   }
 
   return (
     <Card>
       <CardContent className="grid gap-2 pt-6">
-        {isLoading && <Skeleton className="h-40 w-full" />}
-        {!isLoading && (logs?.length ?? 0) === 0 && <p className="text-muted-foreground text-sm">No attendance records yet.</p>}
+        {attendance.isLoading && <Skeleton className="h-40 w-full" />}
+        {attendance.isError && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <p role="alert">Couldn't load your attendance history.</p>
+            <Button variant="outline" size="sm" onClick={() => void attendance.refetch()}>Retry history</Button>
+          </div>
+        )}
+        {!attendance.isLoading && !attendance.isError && logs?.length === 0 && <p className="text-muted-foreground text-sm">No attendance records yet.</p>}
+        {requests.isError && Boolean(logs?.length) && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <p role="alert">Couldn't check your correction requests. Retry before submitting another.</p>
+            <Button variant="outline" size="sm" onClick={() => void requests.refetch()}>Retry requests</Button>
+          </div>
+        )}
+        {requests.isLoading && Boolean(logs?.length) && (
+          <p role="status" className="text-sm text-muted-foreground">Checking your correction requests…</p>
+        )}
         {logs?.map((log) => {
-          const pending = correctionsByLog.get(log.id)?.find((c) => c.status === "submitted");
+          const correction = correctionsByLog.get(log.id);
           return (
-            <div key={log.id} className="flex items-center justify-between gap-3 border-b py-2 last:border-0">
-              <div>
+            <div key={log.id} className="flex flex-col items-start gap-2 border-b py-3 last:border-0 sm:flex-row sm:justify-between">
+              <div className="min-w-0 space-y-1">
                 <p className="font-medium text-sm">{log.workDate}</p>
                 <p className="text-muted-foreground text-xs">
                   In {fmtTime(log.signInAt)} · Out {fmtTime(log.signOutAt)} (Ghana time)
                 </p>
+                {correction && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={STATUS_VARIANT[correction.status]}>{STAFF_CORRECTION_STATUS[correction.status]}</Badge>
+                    <span className="text-xs text-muted-foreground">
+                      Requested {correction.field === "sign_in_at" ? "clock-in" : "clock-out"}: {fmtReviewPunch(correction.proposedValue)} (Ghana time)
+                    </span>
+                  </div>
+                )}
               </div>
-              {pending ? (
-                <Badge variant="outline">Correction pending</Badge>
-              ) : (
-                <RequestDialog log={log} staffKey={profile?.key} />
+              {profile?.key && !attendance.isError && requestsVerified && correction?.status !== "submitted" && (
+                <RequestDialog log={log} staffKey={profile.key} />
               )}
             </div>
           );
