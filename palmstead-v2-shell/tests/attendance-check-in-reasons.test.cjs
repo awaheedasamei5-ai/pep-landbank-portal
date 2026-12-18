@@ -17,7 +17,7 @@ async function fixture({isOffSite,late,mode='in'}){
   const writes=[],exports={};
   const timestamp=late?'2026-12-18T09:01:00Z':'2026-12-18T08:00:00Z';
   class FixtureDate extends Date { constructor(...args){super(...(args.length?args:[timestamp]));} }
-  // Ghana is UTC year-round; the code's current clock policy is not changed.
+  // The shared cutoff reads the fixture timestamps in Ghana time.
   const deps={
     react:{useCallback:fn=>fn,useEffect:()=>{},useState:val=>[val,()=>{}]},
     '@tanstack/react-query':{

@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowLeft } from 'lucide-react';
+import { ATTENDANCE_TIME_ZONE, formatAttendanceClock } from '../lib/attendanceGeo';
 
 export function AttendanceHeader({ currentTime, onBack }: { currentTime: Date; onBack: () => void }) {
   return (
@@ -10,10 +11,10 @@ export function AttendanceHeader({ currentTime, onBack }: { currentTime: Date; o
       </button>
       <div className="text-center">
         <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
-          {currentTime.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()}
+          {currentTime.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: ATTENDANCE_TIME_ZONE }).toUpperCase()} · Ghana time
         </p>
         <p className="text-4xl font-semibold tracking-tighter tabular-nums text-foreground">
-          {currentTime.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' })}
+          {formatAttendanceClock(currentTime)}
         </p>
       </div>
     </div>

@@ -42,17 +42,24 @@ export function matchOfficeLocation(lat: number, lng: number, offices: OfficeLoc
   };
 }
 
-// V1's real cutoff rule: sign-in after work_start_time + grace_minutes
-// is late. Compares by minutes-since-midnight so it's timezone-neutral
-// as long as both the punch time and the policy are read in the same
-// local time, matching V1's own plain string-compare approach's intent
-// without its DST/format fragility.
+export const ATTENDANCE_TIME_ZONE = 'Africa/Accra';
+
+const attendanceClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: ATTENDANCE_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+export function formatAttendanceClock(time: Date): string {
+  return Number.isFinite(time.getTime()) ? attendanceClock.format(time) : '—';
+}
+
+// Policy times are Ghana wall time. Keep the existing strict comparison:
+// the configured start plus grace is still on time at that exact minute.
 export function computeLateness(signInAt: Date, policy: AttendancePolicy | null): boolean {
-  if (!policy) return false;
+  if (!policy || !Number.isFinite(signInAt.getTime())) return false;
   const [sh, sm] = policy.workStartTime.split(':').map(Number);
   const startMinutes = sh * 60 + sm + policy.graceMinutes;
-  const punchMinutes = signInAt.getHours() * 60 + signInAt.getMinutes();
-  return punchMinutes > startMinutes;
+  const [hour, minute] = formatAttendanceClock(signInAt).split(':').map(Number);
+  return hour * 60 + minute > startMinutes;
 }
 
 export function isConfiguredWorkday(date: Date, policy: AttendancePolicy | null): boolean {
