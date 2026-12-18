@@ -18,14 +18,31 @@ import { leaveDaysConfirmedUsed, leaveDaysRemaining, leaveDaysReserved } from ".
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export function LeavePlanScreen() {
+  const now = leavePlanningDay();
+  const currentYear = Number(now.slice(0, 4));
+  const requestedYear = useSearchParams().get("year");
+  if (requestedYear && /^\d{4}$/.test(requestedYear) && Number(requestedYear) >= 1900 && Number(requestedYear) < currentYear) {
+    return (
+      <div className="min-w-0 space-y-5">
+        <Button asChild variant="ghost" size="sm"><Link href="/dashboard/leave"><ArrowLeft />Leave dashboard</Link></Button>
+        <PageHeader title={`${requestedYear} leave history`}
+          description={`Planning for ${requestedYear} has ended. Your saved requests and letters are still in My Requests.`} />
+        <div className="flex flex-wrap gap-2">
+          <Button asChild><Link href={`/dashboard/leave/requests?year=${requestedYear}`}>View ${requestedYear} requests</Link></Button>
+          <Button asChild variant="outline"><Link href={`/dashboard/leave/plan?year=${currentYear}`}>Go to ${currentYear} planning</Link></Button>
+        </div>
+      </div>
+    );
+  }
+  const nextYear = requestedYear === String(currentYear + 1);
+  return <ActiveLeavePlan now={now} currentYear={currentYear} nextYear={nextYear} />;
+}
+
+function ActiveLeavePlan({ now, currentYear, nextYear }: { now: string; currentYear: number; nextYear: boolean }) {
   const profile = useSessionStore((s) => s.profile);
   const { data: config } = useConfig();
   const requests = useLeaveRequests();
   const key = profile?.key ?? "";
-  const now = leavePlanningDay();
-  const currentYear = Number(now.slice(0, 4));
-  const params = useSearchParams();
-  const nextYear = params.get("year") === String(currentYear + 1);
   const year = currentYear + Number(nextYear);
   const month = nextYear ? 0 : Number(now.slice(5, 7)) - 1;
   const unavailable = requests.isError || requests.isPaused;
