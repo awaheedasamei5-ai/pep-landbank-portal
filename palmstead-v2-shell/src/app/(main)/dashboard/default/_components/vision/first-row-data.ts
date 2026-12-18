@@ -26,9 +26,15 @@ export function visionCountChange(current:number,previous:number) {
 // Counts records created in the currently visible pipeline, not first-time
 // prospects or a claimed creator. Transferred/imported rows can qualify.
 export async function readVisionLeadPeriod(client:SupabaseClient,viewer:Viewer,period:HomeDateScope,signal:AbortSignal) {
+  return readVisionLeadCount(client,viewer,period,signal);
+}
+
+// The staff total uses a count-only request, not a repeated balance or
+// receipt read. It shares the same scope as the selected-period counts.
+export async function readVisionLeadCount(client:SupabaseClient,viewer:Viewer,period:HomeDateScope|null,signal:AbortSignal) {
   verifyViewer(viewer);
-  const query=client.from("leads").select("id",{head:true,count:"exact"}).is("deleted_at",null)
-    .gte("created_at",period.from+"T00:00:00.000Z").lt("created_at",followingDay(period.to)+"T00:00:00.000Z");
+  const query=client.from("leads").select("id",{head:true,count:"exact"}).is("deleted_at",null);
+  if(period) query.gte("created_at",period.from+"T00:00:00.000Z").lt("created_at",followingDay(period.to)+"T00:00:00.000Z");
   if(viewer.role!=="manager") query.eq("agent_key",viewer.staffKey);
   const {count,error}=await query.abortSignal(signal);
   if(error||typeof count!=="number"||!Number.isSafeInteger(count)||count<0)throw new Error("Lead count could not be verified.");

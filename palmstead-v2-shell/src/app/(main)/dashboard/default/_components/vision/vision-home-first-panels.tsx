@@ -9,7 +9,7 @@ import { useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
 import { requireSupabase } from "@/lib/supabase.client";
 import { homeMetricHref } from "@/lib/palmstead/home-drilldown";
 import { bands, categories, displayMonth, parseManagementMeter, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
-import { readVisionLeadPeriod, readVisionReceived, visionMonthWindows } from "./first-row-data";
+import { readVisionLeadCount, readVisionReceived, visionMonthWindows } from "./first-row-data";
 import { previousHomeDateScope,type HomeDateScope } from "./reference-period";
 import { formatVisionKpiComparison, visionComparisonPeriodLabel } from "./vision-kpi-comparison";
 import { FullyPaidVerificationError, readVisionFullyPaid } from "./vision-fully-paid";
@@ -32,10 +32,18 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   const current=reporting??fallback.current;
   const previous=reporting?(previousHomeDateScope(reporting,today)??fallback.previous):fallback.previous;
   const ready=viewer.active&&!!viewer.staffKey;
-  const periodCount=(period:HomeDateScope)=>({queryKey:["vision-home-leads-count",viewer.role,viewer.staffKey,period.from,period.to] as const,
-    enabled:ready,retry:false,queryFn:({signal}:{signal:AbortSignal})=>readVisionLeadPeriod(requireSupabase(),viewer,period,signal)});
-  const created=useQuery(periodCount(current));
-  const priorCreated=useQuery(periodCount(previous));
+  const management=viewer.role==="manager";
+  // A transfer can make the old owner ineligible for the filtered realtime
+  // update. Recheck only the visible Staff Home counts, not cash or balances.
+  const leadCount=(period:HomeDateScope|null)=>({
+    queryKey:["vision-home-leads-count",viewer.role,viewer.staffKey,period?.from??"all",period?.to??"all"] as const,
+    enabled:ready&&(period!==null||(!management&&!reporting)),retry:false,
+    ...(management?{}:{refetchInterval:60_000,refetchIntervalInBackground:false,refetchOnWindowFocus:"always" as const}),
+    queryFn:({signal}:{signal:AbortSignal})=>readVisionLeadCount(requireSupabase(),viewer,period,signal),
+  });
+  const created=useQuery(leadCount(current));
+  const priorCreated=useQuery(leadCount(previous));
+  const staffTotal=useQuery(leadCount(null));
   const periodReceived=(period:HomeDateScope)=>({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,period.from,period.to] as const,
     enabled:ready,retry:false,queryFn:({signal}:{signal:AbortSignal})=>readVisionReceived(requireSupabase(),viewer,period,signal)});
   const received=useQuery(periodReceived(current));
@@ -49,7 +57,6 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   });
   const fullyPaidAmount=paidCandidates?.length===0?0:
     paidCandidates&&fullyPaidReceipts.isSuccess&&!fullyPaidReceipts.isPaused?fullyPaidReceipts.data:undefined;
-  const management=viewer.role==="manager";
   // A resolved reconciliation verifies every candidate against approved receipts.
   // A candidate list alone is not proof of how many clients have paid in full.
   const fullyPaidCount=management&&fullyPaidAmount!==undefined?paidCandidates?.length:undefined;
@@ -63,6 +70,7 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
     "Checking approved receipts…";
   const count=created.isSuccess&&!created.isPaused?created.data:undefined;
   const priorCount=priorCreated.isSuccess&&!priorCreated.isPaused?priorCreated.data:undefined;
+  const total=management?rollup?.totalLeads:staffTotal.isSuccess&&!staffTotal.isPaused?staffTotal.data:undefined;
   const payment=received.isSuccess&&!received.isPaused?received.data:undefined;
   const priorPayment=priorReceived.isSuccess&&!priorReceived.isPaused?priorReceived.data:undefined;
   const priorLabel=visionComparisonPeriodLabel(previous,current.from);
@@ -79,7 +87,7 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   const leadExplanation="Lead trend counts records created during the period that are still visible in this pipeline. It is not a historical count of all leads.";
   const paymentExplanation="Compares approved, non-voided payments recorded for the selected Ghana reporting dates.";
   return [
-    <Stat label={reporting?"Leads added":viewer.role==="manager"?"Total Leads":"My Leads"} value={reporting?(count===undefined?"—":whole.format(count)):(rollup?whole.format(rollup.totalLeads):"—")} hint={reporting?leadHint:leadChange?"Added · "+leadHint:"Current pipeline"} trend={leadChange?.percent} explanation={leadExplanation} icon={Users} href={homeMetricHref("leads")}/>,
+    <Stat label={reporting?"Leads added":viewer.role==="manager"?"Total Leads":"My Leads"} value={reporting?(count===undefined?"—":whole.format(count)):(total===undefined?"—":whole.format(total))} hint={reporting?leadHint:leadChange?"Added · "+leadHint:"Current pipeline"} trend={leadChange?.percent} explanation={leadExplanation} icon={Users} href={homeMetricHref("leads")}/>,
     <Stat label="Fully Paid" value={fullyPaidValue} hint={fullyPaidHint} explanation={management?"Current clients paid in full, verified against approved, non-voided receipts.":"Net approved, non-voided receipts for current paid-in-full clients. This is not a monthly collections figure."} icon={Banknote} href={homeMetricHref("fully-paid")}/>,
     <Stat label="Outstanding" value={rollup?cash(rollup.outstanding):"—"} hint="Current · No historical comparison" explanation={historicalUnavailable} icon={Hourglass} href={homeMetricHref("outstanding")}/>,
     <Stat label="Payments Received" value={payment===undefined?"—":cash(payment)} hint={paymentHint} trend={paymentChange?.percent} explanation={paymentExplanation} icon={CircleDollarSign} href={viewer.role==="manager"?"/dashboard/finance":"/dashboard/pipeline?view=dashboard"}/>,
