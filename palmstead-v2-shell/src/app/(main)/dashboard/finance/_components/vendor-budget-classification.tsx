@@ -57,6 +57,7 @@ export function VendorBudgetClassification({ billId, financeHead }: { billId: st
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["finance-vendor-budget-classification", billId] }),
         qc.invalidateQueries({ queryKey: ["finance-budgets"] }),
+        qc.invalidateQueries({ queryKey: ["finance-budget-coverage-exceptions"] }),
       ]);
       setMessage("Expense classified to the department. The bill and its posting remain unchanged.");
       setNote("");
@@ -147,4 +148,5 @@ export function VendorBudgetClassification({ billId, financeHead }: { billId: st
     </section>
   );
 }
+
 
