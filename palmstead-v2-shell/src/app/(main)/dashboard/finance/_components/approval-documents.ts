@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { periodTotals, type CheckedMonthlyActual } from "./finance-monthly-actuals";
+import { periodTotals, type CheckedMonthlyActual } from "./finance-monthly-actuals.ts";
 
 type ApprovalEvent = {
   event_type: string;
