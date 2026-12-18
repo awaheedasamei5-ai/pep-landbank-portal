@@ -20,6 +20,7 @@ import {
   completeBudgetRows,
 } from "./finance-budget-completeness";
 import { checkedMonthlyActuals, periodTotals, type MonthlyActual } from "./finance-monthly-actuals";
+import { BudgetCoverageExceptions } from "./budget-coverage-exceptions";
 
 type Budget = {
   id: string;
@@ -620,6 +621,7 @@ export function BudgetsPanel() {
           )}
         </CardContent>
       </Card>
+      {(manager || data?.canActivate) && <BudgetCoverageExceptions financeHead={Boolean(data?.canActivate)} />}
       <Card>
         <CardHeader>
           <CardTitle>Plan vs posted expense</CardTitle>
@@ -825,4 +827,5 @@ export function BudgetsPanel() {
     </div>
   );
 }
+
 
