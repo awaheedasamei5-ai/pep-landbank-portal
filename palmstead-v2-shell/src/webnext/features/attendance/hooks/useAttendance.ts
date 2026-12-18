@@ -31,12 +31,23 @@ export function useAttendance() {
   const staffName = profile?.name ?? '';
 
   const [currentTime, setCurrentTime] = useState(new Date());
+  const workDate = currentTime.toISOString().slice(0, 10);
   const [status, setStatus] = useState<'idle' | 'loading' | 'success'>('idle');
   const [reconcileMessage, setReconcileMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
+    const refreshClock = () => setCurrentTime(new Date());
+    const timer = setInterval(refreshClock, 1000);
+    const onVisibility = () => { if (document.visibilityState === 'visible') refreshClock(); };
+    window.addEventListener('focus', refreshClock);
+    window.addEventListener('pageshow', refreshClock);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshClock);
+      window.removeEventListener('pageshow', refreshClock);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const { data: policy } = useQuery({
@@ -44,11 +55,14 @@ export function useAttendance() {
     queryFn: () => getDataSource(demoMode).attendancePolicy.current(),
   });
 
-  const { data: today, isLoading: isLoadingToday } = useQuery({
-    queryKey: ['attendanceToday', staffKey],
+  const todayRead = useQuery({
+    queryKey: ['attendanceToday', staffKey, workDate],
     enabled: !!staffKey,
-    queryFn: () => getDataSource(demoMode).attendance.today(staffKey),
+    queryFn: () => getDataSource(demoMode).attendance.today(staffKey, workDate),
   });
+  const today = todayRead.data;
+  const isLoadingToday = !!staffKey && todayRead.isPending && !todayRead.isPaused;
+  const todayUnavailable = !staffKey || todayRead.isError || todayRead.isPaused;
 
   const { data: history } = useQuery({
     queryKey: ['attendanceHistory', staffKey],
@@ -92,12 +106,14 @@ export function useAttendance() {
     async (opts: { lat?: number; lng?: number; accuracy?: number; isOffSite: boolean; offSiteReason: string; lateReason: string; photoDataUri: string | null }) => {
       setStatus('loading');
       try {
+        if (todayIso() !== workDate) throw new Error('The Ghana work date changed. Start check-in again.');
         const now = new Date();
         const isLate = computeLateness(now, policy ?? null);
         let photoPath: string | null = null;
         if (opts.photoDataUri) {
-          photoPath = await uploadAttendancePhotoOrQueue(staffKey, todayIso(), opts.photoDataUri);
+          photoPath = await uploadAttendancePhotoOrQueue(staffKey, workDate, opts.photoDataUri);
         }
+        if (todayIso() !== workDate) throw new Error('The Ghana work date changed. Start check-in again.');
         const rec = await getDataSource(demoMode).attendance.signIn(staffKey, staffName, {
           lat: opts.lat,
           lng: opts.lng,
@@ -108,7 +124,7 @@ export function useAttendance() {
           late: isLate,
           lateReason: isLate ? opts.lateReason : undefined,
           photo: photoPath ?? undefined,
-        });
+        }, workDate);
         setStatus('success');
         queryClient.invalidateQueries({ queryKey: ['attendanceToday', staffKey] });
         queryClient.invalidateQueries({ queryKey: ['attendanceHistory', staffKey] });
@@ -118,20 +134,23 @@ export function useAttendance() {
         throw e;
       }
     },
-    [staffKey, staffName, policy, demoMode, queryClient],
+    [staffKey, staffName, policy, demoMode, queryClient, workDate],
   );
 
   const signOut = useCallback(
     async (record: AttendanceRecord, opts: { lat?: number; lng?: number; accuracy?: number; isOffSite: boolean; offSiteReason: string }) => {
       setStatus('loading');
       try {
+        if (record.workDate !== workDate || todayIso() !== workDate) {
+          throw new Error('The Ghana work date changed. Start check-out again.');
+        }
         const rec = await getDataSource(demoMode).attendance.signOut(staffKey, record.id, {
           lat: opts.lat,
           lng: opts.lng,
           accuracy: opts.accuracy,
           offSite: opts.isOffSite,
           reason: opts.isOffSite ? opts.offSiteReason : undefined,
-        });
+        }, workDate);
         setStatus('success');
         queryClient.invalidateQueries({ queryKey: ['attendanceToday', staffKey] });
         queryClient.invalidateQueries({ queryKey: ['attendanceHistory', staffKey] });
@@ -141,8 +160,8 @@ export function useAttendance() {
         throw e;
       }
     },
-    [staffKey, demoMode, queryClient],
+    [staffKey, demoMode, queryClient, workDate],
   );
 
-  return { currentTime, today, isLoadingToday, policy, status, setStatus, signIn, signOut, reconcileMessage, dismissReconcileMessage: () => setReconcileMessage(null) };
+  return { currentTime, today, workDate, isLoadingToday, todayUnavailable, retryToday: () => void todayRead.refetch(), policy, status, setStatus, signIn, signOut, reconcileMessage, dismissReconcileMessage: () => setReconcileMessage(null) };
 }

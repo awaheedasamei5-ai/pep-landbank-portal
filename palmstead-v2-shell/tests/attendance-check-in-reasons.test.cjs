@@ -37,8 +37,8 @@ async function fixture({isOffSite,late,mode='in'}){
   runInNewContext(hook,{exports,Date:FixtureDate,require:id=>deps[id],navigator:{userAgent:'fixture'}});
   const {signIn,signOut}=exports.useAttendance();
   const fn=runInNewContext(submit,{
-    status:'idle',location:{lat:5,lng:0,accuracy:10},isCurrentLocation:()=>true,reasonSatisfied:true,
-    stream:null,canvasRef:{current:null},fallbackPhoto:'fictional photo',mode,today:{id:'fictional-punch'},
+    status:'idle',isLoadingToday:false,todayUnavailable:false,dayChanged:false,dayComplete:false,setSubmitError:()=>{},retryToday:()=>{},location:{lat:5,lng:0,accuracy:10},isCurrentLocation:()=>true,reasonSatisfied:true,
+    stream:null,canvasRef:{current:null},fallbackPhoto:'fictional photo',mode,today:{id:'fictional-punch',workDate:'2026-12-18'},
     signIn,signOut,isOffSite,offSiteReason:'Client meeting off-site',lateReason:'Transport delay',
     setTimeout:()=>{},setStatus:()=>{},
   });

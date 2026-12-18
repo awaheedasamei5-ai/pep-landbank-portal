@@ -1425,7 +1425,7 @@ export interface DataSource {
   // + cutoff-time columns) rather than pure self-report -- this layer just
   // persists whatever the caller determined, same as before.
   attendance: {
-    today(staffKey: string): Promise<AttendanceRecord | null>;
+    today(staffKey: string, workDate: string): Promise<AttendanceRecord | null>;
     history(staffKey: string, days: number): Promise<AttendanceRecord[]>;
     // Real user ask (2026-09-05): "all attendance needs to go to
     // management in real time with all the data" -- today()/history()
@@ -1448,8 +1448,8 @@ export interface DataSource {
     // a UI-driven date picker needs real bounds, not "N days back from
     // whenever this happens to be called".
     listBetween(startDate: string, endDate: string): Promise<AttendanceRecord[]>;
-    signIn(staffKey: string, staffName: string, input: SignInInput): Promise<AttendanceRecord>;
-    signOut(staffKey: string, id: string, input: SignOutInput): Promise<AttendanceRecord>;
+    signIn(staffKey: string, staffName: string, input: SignInInput, workDate: string): Promise<AttendanceRecord>;
+    signOut(staffKey: string, id: string, input: SignOutInput, workDate: string): Promise<AttendanceRecord>;
     // ATTENDANCE_BLUEPRINT.md §8 -- Management-only record correction
     // (sign-in/out time only, matching the real `al_upd_own_or_mgr` RLS
     // policy already live) and delete (real `al_del_mgr` policy, manager-
@@ -4740,8 +4740,7 @@ function createLiveDataSource(): DataSource {
       },
     },
     attendance: {
-      async today(staffKey) {
-        const workDate = new Date().toISOString().slice(0, 10);
+      async today(staffKey, workDate) {
         const { data, error } = await requireClient()
           .from("attendance_log")
           .select("*")
@@ -4796,9 +4795,10 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return (data ?? []).map(mapAttendanceRow);
       },
-      async signIn(staffKey, staffName, input) {
+      async signIn(staffKey, staffName, input, workDate) {
+        const startedAt = new Date().toISOString();
+        if (startedAt.slice(0, 10) !== workDate) throw new Error("The Ghana work date changed. Start check-in again.");
         const client = requireClient();
-        const workDate = new Date().toISOString().slice(0, 10);
         const { data: existing, error: existingError } = await client
           .from("attendance_log")
           .select("id")
@@ -4807,13 +4807,15 @@ function createLiveDataSource(): DataSource {
           .maybeSingle();
         if (existingError) throw existingError;
         if (existing) throw new Error("You've already signed in today");
+        const signInAt = new Date().toISOString();
+        if (signInAt.slice(0, 10) !== workDate) throw new Error("The Ghana work date changed. Start check-in again.");
         const { data, error } = await client
           .from("attendance_log")
           .insert({
             staff_key: staffKey,
             staff_name: staffName,
             work_date: workDate,
-            sign_in_at: new Date().toISOString(),
+            sign_in_at: signInAt,
             sign_in_lat: input.lat ?? null,
             sign_in_lng: input.lng ?? null,
             is_off_site_in: input.offSite ?? false,
@@ -4828,20 +4830,14 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return mapAttendanceRow(data);
       },
-      async signOut(staffKey, id, input) {
+      async signOut(staffKey, id, input, workDate) {
+        const signOutAt = new Date().toISOString();
+        if (signOutAt.slice(0, 10) !== workDate) throw new Error("The Ghana work date changed. Start check-out again.");
         const client = requireClient();
-        const { data: existing, error: existingError } = await client
-          .from("attendance_log")
-          .select("sign_out_at")
-          .eq("id", id)
-          .eq("staff_key", staffKey)
-          .single();
-        if (existingError) throw existingError;
-        if (existing.sign_out_at) throw new Error("You've already signed out today");
         const { data, error } = await client
           .from("attendance_log")
           .update({
-            sign_out_at: new Date().toISOString(),
+            sign_out_at: signOutAt,
             sign_out_lat: input.lat ?? null,
             sign_out_lng: input.lng ?? null,
             is_off_site_out: input.offSite ?? false,
@@ -4850,9 +4846,13 @@ function createLiveDataSource(): DataSource {
           })
           .eq("id", id)
           .eq("staff_key", staffKey)
+          .eq("work_date", workDate)
+          .not("sign_in_at", "is", null)
+          .is("sign_out_at", null)
           .select()
-          .single();
+          .maybeSingle();
         if (error) throw error;
+        if (!data) throw new Error("This shift is no longer open. Refresh Attendance to see its current status.");
         return mapAttendanceRow(data);
       },
       // ATTENDANCE_BLUEPRINT.md §8 -- no staff_key filter here (unlike

@@ -35,7 +35,7 @@ function hoursWorkedStr(signInAt: string | null, signOutAt: string | null): stri
 // only their chrome is rebuilt here.
 export function AttendanceScreen() {
   const isManager = useSessionStore((s) => s.profile?.role === 'manager');
-  const { today, isLoadingToday, reconcileMessage, dismissReconcileMessage } = useAttendance();
+  const { today, isLoadingToday, todayUnavailable, retryToday, reconcileMessage, dismissReconcileMessage } = useAttendance();
   const { monthStart, monthKey, cells, stats, isMonthLoading, monthHasError, retryMonth, isOnApprovedSiteVisitLeaveToday } = useAttendanceMonth();
   const { you, rank, teamCount, teamAvgOnTime, teamAvgAttended } = useAttendanceComparison(monthKey);
   const monthLabel = monthStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: ATTENDANCE_TIME_ZONE });
@@ -73,7 +73,12 @@ export function AttendanceScreen() {
 
       <Card className="mb-6">
         <CardContent className="flex flex-col items-center gap-4 py-6 text-center">
-          {isLoadingToday ? (
+          {todayUnavailable ? (
+            <>
+              <p role="alert" className="text-sm text-muted-foreground">Could not verify today’s attendance.</p>
+              <Button variant="outline" size="sm" onClick={retryToday}>Retry Attendance</Button>
+            </>
+          ) : isLoadingToday ? (
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : (
             <>

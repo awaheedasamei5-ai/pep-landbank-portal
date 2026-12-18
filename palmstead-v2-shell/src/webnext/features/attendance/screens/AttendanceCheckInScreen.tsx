@@ -9,6 +9,7 @@
 // this screen enforces via AttendanceActions).
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useCamera } from '../hooks/useCamera';
 import { useGeoLocation } from '../hooks/useGeoLocation';
 import { useAttendance } from '../hooks/useAttendance';
@@ -19,11 +20,15 @@ import { LocationDisplay } from '../components/LocationDisplay';
 import { AttendanceActions } from '../components/AttendanceActions';
 
 export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) {
-  const { currentTime, today, isLoadingToday, policy, status, setStatus, signIn, signOut } = useAttendance();
+  const { currentTime, today, workDate, isLoadingToday, todayUnavailable, retryToday, policy, status, setStatus, signIn, signOut } = useAttendance();
   const { videoRef, stream, error: cameraError, facingMode, isTorchOn, startCamera, stopCamera, toggleCamera, toggleTorch, takeSelfie, takePhoto, loading: cameraLoading } = useCamera();
   const { location, isLocating, error: locationError, detectLocation, isCurrentLocation } = useGeoLocation();
 
   const mode: 'in' | 'out' = today?.signInAt && !today?.signOutAt ? 'out' : 'in';
+  const startedOn = useRef(workDate);
+  const dayChanged = workDate !== startedOn.current;
+  const dayComplete = !!today?.signOutAt && status !== 'success';
+  const [submitError, setSubmitError] = useState('');
   const [offSiteReason, setOffSiteReason] = useState('');
   const [lateReason, setLateReason] = useState('');
   const [isMobile, setIsMobile] = useState(false);
@@ -36,12 +41,17 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
   }, []);
 
   useEffect(() => {
+    if (todayUnavailable || dayChanged || dayComplete) {
+      if (cameraInitialized.current) stopCamera();
+      cameraInitialized.current = false;
+      return;
+    }
     if (isLoadingToday || cameraInitialized.current) return;
     cameraInitialized.current = true;
     detectLocation(true);
     startCamera('user');
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs exactly once, when today's record has finished loading
-  }, [isLoadingToday]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- start per verified screen, not per camera callback
+  }, [isLoadingToday, todayUnavailable, dayChanged, dayComplete]);
 
   const isOffSite = !!location && !location.isAtOffice;
   const isLate = mode === 'in' && computeLateness(currentTime, policy ?? null);
@@ -54,7 +64,8 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
   }
 
   async function handleSubmit() {
-    if (status !== 'idle' || !location || !isCurrentLocation(location) || !reasonSatisfied) return;
+    if (status !== 'idle' || isLoadingToday || todayUnavailable || dayChanged || dayComplete || !location || !isCurrentLocation(location) || !reasonSatisfied) return;
+    setSubmitError('');
     let selfieData: string | null = null;
     if (stream && canvasRef.current) selfieData = takeSelfie(canvasRef.current);
     else if (fallbackPhoto) selfieData = fallbackPhoto;
@@ -79,6 +90,8 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
       }, 1500);
     } catch {
       setStatus('idle');
+      setSubmitError("Couldn't save attendance. Refresh Attendance before trying again.");
+      retryToday();
     }
   }
 
@@ -86,6 +99,24 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <Loader2 className="animate-spin text-primary" size={48} />
+      </div>
+    );
+  }
+
+
+  if (dayChanged || todayUnavailable || dayComplete) {
+    const message = dayChanged
+      ? 'The Ghana work date changed. Return to Attendance to start again.'
+      : dayComplete ? 'Attendance for this day is already complete.'
+        : "Couldn't verify today’s attendance. Retry before checking in or out.";
+    return (
+      <div data-attendance-check-in className="fixed inset-0 z-[9999] flex flex-col bg-background">
+        <AttendanceHeader currentTime={currentTime} onBack={() => { stopCamera(); onFinish(); }} />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+          <p role="status">{message}</p>
+          {todayUnavailable && !dayChanged && !dayComplete && <Button variant="outline" onClick={retryToday}>Retry</Button>}
+          <Button onClick={() => { stopCamera(); onFinish(); }}>Back to Attendance</Button>
+        </div>
       </div>
     );
   }
@@ -119,6 +150,7 @@ export function AttendanceCheckInScreen({ onFinish }: { onFinish: () => void }) 
         </CameraFeed>
       </div>
 
+      {submitError && <p role="alert" className="px-6 py-2 text-center text-sm text-destructive">{submitError}</p>}
       <AttendanceActions
         mode={mode}
         isOffSite={isOffSite}

@@ -64,7 +64,7 @@ test('check-in and check-out do not submit if the GPS sample changes while camer
   for(const mode of ['in','out']){
     let pendingPhoto, submissions=0,current=true;
     const fn=runInNewContext(transpile(handler+'\nhandleSubmit'),{
-      status:'idle',location:{lat:5,lng:0,accuracy:10},isCurrentLocation:()=>current,reasonSatisfied:true,
+      status:'idle',isLoadingToday:false,todayUnavailable:false,dayChanged:false,dayComplete:false,setSubmitError:()=>{},retryToday:()=>{},location:{lat:5,lng:0,accuracy:10},isCurrentLocation:()=>current,reasonSatisfied:true,
       stream:null,canvasRef:{current:null},fallbackPhoto:null,takePhoto:()=>new Promise(resolve=>{pendingPhoto=resolve;}),
       setFallbackPhoto:()=>{},mode,today:mode==='out'?{id:'fictional'}:null,
       signIn:async()=>{submissions++;},signOut:async()=>{submissions++;},
