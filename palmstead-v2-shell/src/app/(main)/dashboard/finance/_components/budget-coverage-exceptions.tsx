@@ -32,7 +32,7 @@ async function allRows<T>(
       .select(columns, { count: start === 0 ? "exact" : undefined })
       .range(start, start + 499);
     if (approvedOnly) query = query.eq("status", "approved");
-    const result = await query.order("id");
+    const result = await query.order(table === "finance_vendor_bills" ? "id" : "bill_id");
     if (result.error || !Array.isArray(result.data)) throw new Error("Could not verify vendor expense coverage.");
     if (start === 0) expected = result.count;
     if (expected === null || rows.length + result.data.length > expected)
