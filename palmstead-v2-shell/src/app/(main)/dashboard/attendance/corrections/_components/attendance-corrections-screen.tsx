@@ -17,6 +17,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { attendanceCorrectionTimestamp, attendancePunchDate, attendancePunchInput } from "@/webnext/features/attendance/lib/attendanceCorrection";
 import {
   type AttendanceLogRow,
   type Correction,
@@ -38,8 +39,12 @@ const STATUS_VARIANT: Record<string, "outline" | "default" | "destructive"> = {
 };
 
 function fmtTime(v: string | null): string {
-  if (!v) return "—";
-  return new Date(v).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return attendancePunchInput(v) || "—";
+}
+
+function fmtReviewPunch(v: string | null): string {
+  const date = attendancePunchDate(v);
+  return date ? `${date} · ${fmtTime(v)}` : "—";
 }
 
 function RequestDialog({ log, staffKey }: { log: AttendanceLogRow; staffKey: string | undefined }) {
@@ -48,12 +53,26 @@ function RequestDialog({ log, staffKey }: { log: AttendanceLogRow; staffKey: str
   const [time, setTime] = useState("");
   const [reason, setReason] = useState("");
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const original = field === "sign_in_at" ? log.signInAt : log.signOutAt;
+  const punchDate = attendancePunchDate(original) ?? log.workDate;
 
   async function submitForm() {
-    if (!time.trim() || !reason.trim()) return;
-    const original = field === "sign_in_at" ? log.signInAt : log.signOutAt;
-    const proposed = new Date(`${log.workDate}T${time}:00`).toISOString();
-    await submit.mutateAsync({ attendanceLogId: log.id, field, originalValue: original, proposedValue: proposed, reason: reason.trim() });
+    if (submit.isPending || !time.trim() || !reason.trim()) return;
+    setError("");
+    let proposed: string;
+    try {
+      proposed = attendanceCorrectionTimestamp(log.workDate, original, time);
+    } catch {
+      setError("Enter a valid Ghana time for this date.");
+      return;
+    }
+    try {
+      await submit.mutateAsync({ attendanceLogId: log.id, field, originalValue: original, proposedValue: proposed, reason: reason.trim() });
+    } catch {
+      setError("Couldn't submit the correction. Your entries are still here. Try again.");
+      return;
+    }
     setTime("");
     setReason("");
     setOpen(false);
@@ -80,11 +99,15 @@ function RequestDialog({ log, staffKey }: { log: AttendanceLogRow; staffKey: str
               <SelectItem value="sign_out_at">Clock-out ({fmtTime(log.signOutAt)})</SelectItem>
             </SelectContent>
           </Select>
-          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded-md border px-3 py-2 text-sm" />
+          <label className="grid gap-1 text-sm">
+            Corrected time on {punchDate} (Ghana time)
+            <input type="time" value={time} onChange={(e) => { setTime(e.target.value); setError(""); }} className="rounded-md border px-3 py-2 text-sm" />
+          </label>
           <Textarea placeholder="Why was this wrong?" value={reason} onChange={(e) => setReason(e.target.value)} />
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
-          <SubmitButton type="button" loading={submit.isPending} onClick={submitForm}>
+          <SubmitButton type="button" loading={submit.isPending} disabled={!time.trim() || !reason.trim()} onClick={submitForm}>
             Submit request
           </SubmitButton>
         </DialogFooter>
@@ -117,7 +140,7 @@ function StaffHistoryTab() {
               <div>
                 <p className="font-medium text-sm">{log.workDate}</p>
                 <p className="text-muted-foreground text-xs">
-                  In {fmtTime(log.signInAt)} · Out {fmtTime(log.signOutAt)}
+                  In {fmtTime(log.signInAt)} · Out {fmtTime(log.signOutAt)} (Ghana time)
                 </p>
               </div>
               {pending ? (
@@ -164,10 +187,11 @@ function ManagementQueueTab() {
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="text-muted-foreground">Original: {fmtTime(c.originalValue)}</span>
-              <ArrowRight className="size-4" aria-hidden="true" />
-              <span className="font-medium">Proposed: {fmtTime(c.proposedValue)}</span>
+            <div className="grid gap-1 text-sm sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+              <span className="text-muted-foreground">Original: {fmtReviewPunch(c.originalValue)}</span>
+              <ArrowRight className="hidden size-4 sm:block" aria-hidden="true" />
+              <span className="font-medium">Proposed: {fmtReviewPunch(c.proposedValue)}</span>
+              <span className="text-xs text-muted-foreground">(Ghana time)</span>
             </div>
             <p className="text-muted-foreground text-sm">{c.reason}</p>
             <div className="flex gap-2">

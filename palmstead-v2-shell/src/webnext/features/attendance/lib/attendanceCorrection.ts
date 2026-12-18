@@ -16,8 +16,7 @@ export function attendancePunchDate(iso: string | null): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null;
 }
 
-function correctedPunch(workDate: string, existing: string | null, time: string): string | null {
-  if (time === '') return null;
+export function attendanceCorrectionTimestamp(workDate: string, existing: string | null, time: string): string {
   // Ghana is UTC year-round. An existing punch may be on the next Ghana
   // calendar date (e.g. overnight checkout); changing its time keeps that date.
   const date = attendancePunchDate(existing) ?? workDate;
@@ -33,7 +32,7 @@ function correctedPunch(workDate: string, existing: string | null, time: string)
 
 export function attendanceCorrectionPatch(row: CorrectionRecord, editIn: string, editOut: string): PunchPatch {
   const patch: PunchPatch = {};
-  if (editIn !== attendancePunchInput(row.signInAt)) patch.signInAt = correctedPunch(row.workDate, row.signInAt, editIn);
-  if (editOut !== attendancePunchInput(row.signOutAt)) patch.signOutAt = correctedPunch(row.workDate, row.signOutAt, editOut);
+  if (editIn !== attendancePunchInput(row.signInAt)) patch.signInAt = editIn === '' ? null : attendanceCorrectionTimestamp(row.workDate, row.signInAt, editIn);
+  if (editOut !== attendancePunchInput(row.signOutAt)) patch.signOutAt = editOut === '' ? null : attendanceCorrectionTimestamp(row.workDate, row.signOutAt, editOut);
   return patch;
 }
