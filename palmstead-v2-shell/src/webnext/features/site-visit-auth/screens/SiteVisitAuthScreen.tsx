@@ -462,7 +462,7 @@ function VisitCard({ visit, canCancel, onConfirmed }: { visit: SiteVisit; canCan
     try {
       await cancelVisit.mutateAsync({ expected: cancelExpected, reason: reason.trim() });
       reset();
-      onConfirmed('Visit cancelled. The original booking remains in the audit history.');
+      onConfirmed('Cancelled in Palmstead. Client notification is not confirmed.');
     } catch (error) {
       if (error instanceof VisitCancellationConflict) {
         reset();

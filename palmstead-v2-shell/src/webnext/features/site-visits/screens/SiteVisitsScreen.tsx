@@ -182,7 +182,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
     try {
       await cancelVisit.mutateAsync({ expected, reason });
       clearCancellation();
-      setCancelNotice({ text: 'Visit cancelled. The original booking remains in the audit history.', error: false });
+      setCancelNotice({ text: 'Cancelled in Palmstead. Client notification is not confirmed.', error: false });
     } catch (error) {
       if (error instanceof VisitCancellationConflict) {
         clearCancellation();
