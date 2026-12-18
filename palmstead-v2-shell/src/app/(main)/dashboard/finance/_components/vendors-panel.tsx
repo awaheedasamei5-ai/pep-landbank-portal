@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
+import { VendorBudgetClassification } from "./vendor-budget-classification";
 import { VendorSettlementPanel } from "./vendor-settlement-panel";
 
 type Vendor = {
@@ -255,9 +256,9 @@ export function VendorsPanel() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          {query.isLoading && <p className="text-sm text-muted-foreground">Loading vendors and bills…</p>}
+          {query.isLoading && <p className="text-muted-foreground text-sm">Loading vendors and bills…</p>}
           {query.isError && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-destructive text-sm">
               {query.error.message}
             </p>
           )}
@@ -268,27 +269,27 @@ export function VendorsPanel() {
           )}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-lg border p-3">
-              <p className="text-xs text-muted-foreground">Active vendors</p>
-              <p className="text-2xl font-semibold">
+              <p className="text-muted-foreground text-xs">Active vendors</p>
+              <p className="font-semibold text-2xl">
                 {data?.vendors.filter((v) => v.status === "active").length ?? "—"}
               </p>
             </div>
             <div className="rounded-lg border p-3">
-              <p className="text-xs text-muted-foreground">Awaiting Finance review</p>
-              <p className="text-2xl font-semibold">
+              <p className="text-muted-foreground text-xs">Awaiting Finance review</p>
+              <p className="font-semibold text-2xl">
                 {data?.bills.filter((b) => b.status === "submitted").length ?? "—"}
               </p>
             </div>
             <div className="rounded-lg border p-3">
-              <p className="text-xs text-muted-foreground">Unsettled bills</p>
-              <p className="text-2xl font-semibold">{data ? openBills.length : "—"}</p>
+              <p className="text-muted-foreground text-xs">Unsettled bills</p>
+              <p className="font-semibold text-2xl">{data ? openBills.length : "—"}</p>
             </div>
             <div className="rounded-lg border p-3">
-              <p className="text-xs text-muted-foreground">Overdue · outstanding</p>
-              <p className="text-xl font-semibold tabular-nums">
+              <p className="text-muted-foreground text-xs">Overdue · outstanding</p>
+              <p className="font-semibold text-xl tabular-nums">
                 {data ? money(overdueBills.reduce((sum, bill) => sum + outstanding(bill), 0) / 100) : "—"}
               </p>
-              <p className="text-xs text-muted-foreground">{overdueBills.length} unpaid bill(s) past due</p>
+              <p className="text-muted-foreground text-xs">{overdueBills.length} unpaid bill(s) past due</p>
             </div>
           </div>
         </CardContent>
@@ -366,7 +367,7 @@ export function VendorsPanel() {
             )}
             <div className="flex flex-col gap-2">
               {data?.vendors.length === 0 && (
-                <p className="text-sm text-muted-foreground">No vendors registered yet.</p>
+                <p className="text-muted-foreground text-sm">No vendors registered yet.</p>
               )}
               {data?.vendors.map((item) => (
                 <div
@@ -375,7 +376,7 @@ export function VendorsPanel() {
                 >
                   <div className="min-w-0">
                     <p className="break-words font-medium">{item.legal_name}</p>
-                    <p className="text-xs capitalize text-muted-foreground">
+                    <p className="text-muted-foreground text-xs capitalize">
                       {item.status} · {item.contact_name || "No contact"}
                     </p>
                   </div>
@@ -477,7 +478,7 @@ export function VendorsPanel() {
                     <Label htmlFor="bill-description">What was supplied</Label>
                     <textarea
                       id="bill-description"
-                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-foreground text-sm"
                       rows={3}
                       value={description}
                       onChange={(event) => setDescription(event.target.value)}
@@ -531,7 +532,7 @@ export function VendorsPanel() {
             </CardHeader>
             <CardContent className="flex max-h-[26rem] flex-col gap-2 overflow-y-auto">
               {!data?.bills.length && !query.isLoading && (
-                <p className="text-sm text-muted-foreground">No vendor bills yet.</p>
+                <p className="text-muted-foreground text-sm">No vendor bills yet.</p>
               )}
               {data?.bills.map((bill) => (
                 <button
@@ -547,7 +548,7 @@ export function VendorsPanel() {
                     </span>
                     <span className="tabular-nums">{money(Number(bill.amount))}</span>
                   </span>
-                  <span className="text-xs capitalize text-muted-foreground">
+                  <span className="text-muted-foreground text-xs capitalize">
                     Due {bill.due_date} · {bill.status.replaceAll("_", " ")}
                     {bill.status === "approved" && ` · ${money(outstanding(bill) / 100)} outstanding`}
                   </span>
@@ -561,32 +562,32 @@ export function VendorsPanel() {
               <CardDescription>Creator, Finance decision and recorded history.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              {!selected && <p className="text-sm text-muted-foreground">Select a bill to review its details.</p>}
+              {!selected && <p className="text-muted-foreground text-sm">Select a bill to review its details.</p>}
               {selected && (
                 <>
                   <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
                     <div>
-                      <p className="text-xs text-muted-foreground">Vendor / invoice</p>
+                      <p className="text-muted-foreground text-xs">Vendor / invoice</p>
                       <p className="break-words font-medium">
                         {selected.vendor_name_snapshot || vendor(selected.vendor_id)} · {selected.invoice_number}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Status</p>
+                      <p className="text-muted-foreground text-xs">Status</p>
                       <p className="font-medium capitalize">{selected.status}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Invoice / due</p>
+                      <p className="text-muted-foreground text-xs">Invoice / due</p>
                       <p>
                         {selected.invoice_date} / {selected.due_date}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Total</p>
+                      <p className="text-muted-foreground text-xs">Total</p>
                       <p className="font-semibold tabular-nums">{money(Number(selected.amount))}</p>
                     </div>
                     <div className="sm:col-span-2">
-                      <p className="text-xs text-muted-foreground">Description</p>
+                      <p className="text-muted-foreground text-xs">Description</p>
                       <p className="whitespace-pre-wrap break-words">{selected.description}</p>
                     </div>
                   </div>
@@ -646,14 +647,17 @@ export function VendorsPanel() {
                     </ol>
                   </div>
                   {selected.status === "approved" && data && (
-                    <VendorSettlementPanel
-                      bill={selected}
-                      vendorName={selected.vendor_name_snapshot || vendor(selected.vendor_id)}
-                      financeHead={financeHead}
-                      manager={manager}
-                      userId={data.userId}
-                      person={person}
-                    />
+                    <>
+                      <VendorBudgetClassification billId={selected.id} financeHead={financeHead} />
+                      <VendorSettlementPanel
+                        bill={selected}
+                        vendorName={selected.vendor_name_snapshot || vendor(selected.vendor_id)}
+                        financeHead={financeHead}
+                        manager={manager}
+                        userId={data.userId}
+                        person={person}
+                      />
+                    </>
                   )}
                 </>
               )}
@@ -664,3 +668,4 @@ export function VendorsPanel() {
     </div>
   );
 }
+
