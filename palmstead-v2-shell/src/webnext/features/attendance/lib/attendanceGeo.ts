@@ -1,9 +1,5 @@
-// V1's real logic (pep-landbank-portal, main branch), preserved exactly
-// as business rules -- no UI/architecture borrowed from V1, per the
-// governing plan. haversineMeters is V1's own great-circle distance
-// function; matchOfficeLocation and computeLateness are the same real
-// geofence/lateness decisions V1 makes, just written as pure, testable
-// functions instead of inline script logic.
+// The original distance and lateness rules are preserved. An office match
+// checks each active office's own radius before choosing the closest match.
 import type { OfficeLocation, AttendancePolicy } from '../../../types/domain';
 
 export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -26,19 +22,24 @@ export interface OfficeMatch {
 // (which distorts badly away from the equator) -- a real haversine
 // distance against each office's own configured radius_meters.
 export function matchOfficeLocation(lat: number, lng: number, offices: OfficeLocation[]): OfficeMatch {
-  const active = offices.filter((o) => o.isActive);
-  if (!active.length) return { isAtOffice: false, matchedOffice: null, nearestDistanceMeters: null };
-  let nearest: OfficeLocation | null = null;
   let nearestDist = Infinity;
-  for (const office of active) {
+  let matchedOffice: OfficeLocation | null = null;
+  let matchedDist = Infinity;
+  for (const office of offices) {
+    if (!office.isActive) continue;
     const dist = haversineMeters(lat, lng, office.lat, office.lng);
-    if (dist < nearestDist) {
-      nearestDist = dist;
-      nearest = office;
+    if (!Number.isFinite(dist)) continue;
+    if (dist < nearestDist) nearestDist = dist;
+    if (dist <= office.radiusMeters && dist < matchedDist) {
+      matchedDist = dist;
+      matchedOffice = office;
     }
   }
-  const isAtOffice = !!nearest && nearestDist <= nearest.radiusMeters;
-  return { isAtOffice, matchedOffice: isAtOffice ? nearest : null, nearestDistanceMeters: Number.isFinite(nearestDist) ? nearestDist : null };
+  return {
+    isAtOffice: !!matchedOffice,
+    matchedOffice,
+    nearestDistanceMeters: Number.isFinite(nearestDist) ? nearestDist : null,
+  };
 }
 
 // V1's real cutoff rule: sign-in after work_start_time + grace_minutes
