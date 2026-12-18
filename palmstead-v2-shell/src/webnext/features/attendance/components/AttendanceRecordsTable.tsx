@@ -14,20 +14,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { TableEmpty } from '@/components/table-empty';
 import type { AttendanceRecord } from '../../../types/domain';
 import { resolveAttendancePhotoUrl } from '../lib/attendancePhotoQueue';
-
-function timeToInput(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function combineDateTime(workDate: string, hhmm: string): string | null {
-  if (!hhmm) return null;
-  const [h, m] = hhmm.split(':').map(Number);
-  const d = new Date(`${workDate}T00:00:00`);
-  d.setHours(h, m, 0, 0);
-  return d.toISOString();
-}
+import { attendanceCorrectionPatch, attendancePunchDate, attendancePunchInput } from '../lib/attendanceCorrection';
 
 // Real correction tool -- ATTENDANCE_BLUEPRINT.md §8. Rebuilt on the
 // shell's real Table/Dialog after the 2026-10-08/09 correction. Every
@@ -52,6 +39,7 @@ export function AttendanceRecordsTable({
   const [editIn, setEditIn] = useState('');
   const [editOut, setEditOut] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -87,20 +75,32 @@ export function AttendanceRecordsTable({
   }, [records, staffFilter, statusFilter, search]);
 
   function openDetail(rec: AttendanceRecord) {
+    setSaveError(null);
     setSelected(rec);
-    setEditIn(timeToInput(rec.signInAt));
-    setEditOut(timeToInput(rec.signOutAt));
+    setEditIn(attendancePunchInput(rec.signInAt));
+    setEditOut(attendancePunchInput(rec.signOutAt));
   }
 
   async function handleSave() {
-    if (!selected) return;
+    if (!selected || busy) return;
+    setSaveError(null);
+    let patch: ReturnType<typeof attendanceCorrectionPatch>;
+    try {
+      patch = attendanceCorrectionPatch(selected, editIn, editOut);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Check both times before saving.');
+      return;
+    }
+    if (!Object.keys(patch).length) {
+      setSelected(null);
+      return;
+    }
     setBusy(true);
     try {
-      await onCorrect(selected.id, {
-        signInAt: combineDateTime(selected.workDate, editIn),
-        signOutAt: combineDateTime(selected.workDate, editOut),
-      });
+      await onCorrect(selected.id, patch);
       setSelected(null);
+    } catch {
+      setSaveError('Could not confirm the correction. Check the latest record before retrying.');
     } finally {
       setBusy(false);
     }
@@ -116,6 +116,9 @@ export function AttendanceRecordsTable({
       setBusy(false);
     }
   }
+
+  const signInDate = attendancePunchDate(selected?.signInAt ?? null);
+  const signOutDate = attendancePunchDate(selected?.signOutAt ?? null);
 
   return (
     <>
@@ -171,7 +174,7 @@ export function AttendanceRecordsTable({
           <TableRow>
             <TableHead>Staff</TableHead>
             <TableHead>Date</TableHead>
-            <TableHead>In — Out</TableHead>
+            <TableHead>In / Out (Ghana time)</TableHead>
             <TableHead>Flags</TableHead>
           </TableRow>
         </TableHeader>
@@ -184,7 +187,7 @@ export function AttendanceRecordsTable({
                 <TableCell className="font-medium">{rec.staffName ?? rec.staffKey}</TableCell>
                 <TableCell>{rec.workDate}</TableCell>
                 <TableCell>
-                  {timeToInput(rec.signInAt) || '--:--'} — {timeToInput(rec.signOutAt) || 'Active'}
+                  {attendancePunchInput(rec.signInAt) || '--:--'} — {attendancePunchInput(rec.signOutAt) || 'Active'}
                 </TableCell>
                 <TableCell>
                   <div className="flex gap-1">
@@ -212,13 +215,17 @@ export function AttendanceRecordsTable({
                 {selected.signInPhoto && (photoUrl ? <img src={photoUrl} alt="Sign-in" className="max-h-48 w-full rounded-lg border object-cover" /> : <p className="text-xs text-muted-foreground">Loading photo…</p>)}
 
                 <div className="grid grid-cols-2 gap-3">
-                  <FormItem label="Sign-in time" htmlFor="editIn">
-                    <Input id="editIn" type="time" value={editIn} onChange={(e) => setEditIn(e.target.value)} />
+                  <FormItem label="Sign-in (Ghana time)" htmlFor="editIn">
+                    <Input id="editIn" type="time" disabled={busy} value={editIn} onChange={(e) => setEditIn(e.target.value)} />
+                    {signInDate && signInDate !== selected.workDate && <p className="text-xs text-muted-foreground">{signInDate}</p>}
                   </FormItem>
-                  <FormItem label="Sign-out time" htmlFor="editOut">
-                    <Input id="editOut" type="time" value={editOut} onChange={(e) => setEditOut(e.target.value)} />
+                  <FormItem label="Sign-out (Ghana time)" htmlFor="editOut">
+                    <Input id="editOut" type="time" disabled={busy} value={editOut} onChange={(e) => setEditOut(e.target.value)} />
+                    {signOutDate && signOutDate !== selected.workDate && <p className="text-xs text-muted-foreground">{signOutDate}</p>}
                   </FormItem>
                 </div>
+
+                {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
 
                 {selected.signInLat != null && selected.signInLng != null && (
                   <a className="text-sm font-medium text-primary dark:text-ring hover:underline" href={`https://www.google.com/maps?q=${selected.signInLat},${selected.signInLng}`} target="_blank" rel="noreferrer">
