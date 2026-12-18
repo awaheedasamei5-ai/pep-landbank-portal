@@ -30,6 +30,8 @@ async function fixture({isOffSite,late,mode='in'}){
     }})},
     '../../../auth/useSessionStore':{useSessionStore:select=>select({profile:{key:'fixture',name:'Fictional'},demoMode:true})},
     '../lib/attendanceGeo':geo,
+    '../../../data/client':{getSupabaseClient:()=>null},
+    '../lib/forgottenCheckout':{},
     '../lib/attendancePhotoQueue':{uploadAttendancePhotoOrQueue:async()=> 'fictional-photo'},
   };
   runInNewContext(hook,{exports,Date:FixtureDate,require:id=>deps[id],navigator:{userAgent:'fixture'}});

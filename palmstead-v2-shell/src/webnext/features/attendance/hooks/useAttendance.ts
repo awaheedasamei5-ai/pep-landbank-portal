@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
+import { forgottenCheckoutCandidate, saveForgottenCheckout } from '../lib/forgottenCheckout';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { computeLateness } from '../lib/attendanceGeo';
 import { drainPendingAttendancePhotos, uploadAttendancePhotoOrQueue } from '../lib/attendancePhotoQueue';
@@ -54,34 +56,33 @@ export function useAttendance() {
     queryFn: () => getDataSource(demoMode).attendance.history(staffKey, 14),
   });
 
-  // Reconciliation: any PAST (not today) record with a sign-in and no
-  // sign-out is a forgotten checkout. Auto-close it against the policy's
-  // own work-end time for that day rather than guessing, and tell the
-  // staff member plainly so it never looks like silent data tampering.
+  // Keep the established auto-close behavior, but only report a confirmed
+  // save on the same unchanged open shift.
   useEffect(() => {
-    if (!history || !policy || !staffKey) return;
-    const forgotten = history.filter((r) => r.workDate !== todayIso() && r.signInAt && !r.signOutAt);
-    if (!forgotten.length) return;
-    (async () => {
-      const ds = getDataSource(demoMode);
-      for (const rec of forgotten) {
-        const [eh, em] = policy.workEndTime.split(':').map(Number);
-        const closeAt = new Date(`${rec.workDate}T00:00:00`);
-        closeAt.setHours(eh, em, 0, 0);
+    if (!history || !policy || !staffKey || demoMode) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+    const today = todayIso();
+    let active = true;
+    void (async () => {
+      const dates: string[] = [];
+      for (const rec of history) {
+        if (!active) break;
+        const candidate = forgottenCheckoutCandidate(rec, staffKey, today, policy.workEndTime);
+        if (!candidate) continue;
         try {
-          await ds.attendance.update(rec.id, { signOutAt: closeAt.toISOString() });
+          if (await saveForgottenCheckout(client, candidate)) dates.push(rec.workDate);
         } catch {
-          // Best-effort -- if this fails, the record just stays open and
-          // Management's own correction tool can fix it manually.
+          // Leave unverified records open for the existing correction route.
         }
       }
-      const dates = forgotten.map((r) => r.workDate).join(', ');
-      setReconcileMessage(`We auto-closed your forgotten check-out from ${dates}. Please remember to check out at the end of your day.`);
-      queryClient.invalidateQueries({ queryKey: ['attendanceHistory', staffKey] });
-      queryClient.invalidateQueries({ queryKey: ['attendanceToday', staffKey] });
+      if (!active || !dates.length) return;
+      setReconcileMessage(`We auto-closed your forgotten check-out from ${dates.join(', ')}. Please remember to check out at the end of your day.`);
+      void queryClient.invalidateQueries({ queryKey: ['attendanceHistory', staffKey] });
+      void queryClient.invalidateQueries({ queryKey: ['attendanceToday', staffKey] });
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per fresh history/policy pair, not on every render
-  }, [history, policy, staffKey]);
+    return () => { active = false; };
+  }, [history, policy, staffKey, demoMode, queryClient]);
 
   useEffect(() => {
     drainPendingAttendancePhotos();
