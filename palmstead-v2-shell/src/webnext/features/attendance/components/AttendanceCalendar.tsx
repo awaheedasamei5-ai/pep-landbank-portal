@@ -14,6 +14,8 @@ const STATUS_COLOR: Record<string, string> = {
   siteVisitLeave: 'var(--color-violet-500)',
   weekend: 'var(--muted)',
   closure: 'var(--color-amber-500)',
+  timingUnknown: 'var(--color-sky-500)',
+  noSchedule: 'var(--muted)',
 };
 
 // Leave-aware calendar heatmap (Attendance plan Part 3), rebuilt on the
@@ -66,6 +68,8 @@ export function AttendanceCalendar({ cells }: { cells: DayCell[] }) {
         <span className="flex items-center gap-1.5">
           <i className="inline-block size-2 rounded-full bg-primary" /> Approved leave
         </span>
+        {cells.some((cell) => cell.timingStatus === 'unknown') && <span className="flex items-center gap-1.5"><i className="inline-block size-2 rounded-full bg-sky-500" /> Timing not verified</span>}
+        {cells.some((cell) => cell.timingStatus === 'notScheduled') && <span className="flex items-center gap-1.5"><i className="inline-block size-2 rounded-full bg-muted" /> No scheduled cutoff</span>}
         {approvedDays.length > 0 && <span className="flex items-center gap-1.5">
           <i className="inline-block size-2 rounded-full bg-violet-500" /> {siteVisitLeaveLabel}
         </span>}

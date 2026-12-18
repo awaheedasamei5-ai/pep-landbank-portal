@@ -86,7 +86,7 @@ export function useAttendanceManagement(teamWorkDate?: string) {
   const updatePolicy = useCallback(
     async (input: { workStartTime: string; workEndTime: string; graceMinutes: number; workDays: number[] }) => {
       await getDataSource(demoMode).attendancePolicy.update(managerKey, managerName, input);
-      invalidate(['attendancePolicy']);
+      invalidate(['attendancePolicy', 'attendanceTimingPolicies']);
     },
     [demoMode, managerKey, managerName, invalidate],
   );

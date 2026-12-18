@@ -15,6 +15,7 @@ function load(file, deps = {}, globals = {}) {
 }
 const geo = load('lib/attendanceGeo.ts');
 const leave = load('lib/siteVisitAttendanceLeave.ts');
+const timing = load('lib/attendanceTiming.ts', { './attendanceGeo': geo });
 const jsx = (type, props, key) => ({ type, ...props, key });
 const runtime = { jsx, jsxs: jsx };
 
@@ -46,6 +47,8 @@ function simulateMonth(initial) {
   const { useAttendanceMonth } = load('hooks/useAttendanceMonth.ts', {
     react: { useMemo: fn => fn() },
     './useGhanaAttendanceDay': { useGhanaAttendanceDay },
+    './useAttendanceTimingPolicies': { useAttendanceTimingPolicies: () => ({}) },
+    '../lib/attendanceTiming': timing,
     '../../../auth/useSessionStore': { useSessionStore: pick => pick({profile:{key:'fixture'},demoMode:false}) },
     '../lib/attendanceGeo': geo,
     '../lib/siteVisitAttendanceLeave': leave,

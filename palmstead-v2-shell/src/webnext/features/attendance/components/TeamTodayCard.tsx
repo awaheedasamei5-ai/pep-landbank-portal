@@ -6,6 +6,7 @@ import { siteVisitLeaveKey, attendanceLeaveLabel, type AttendanceLeave } from '.
 import { Button } from '@/components/ui/button';
 import type { AttendanceRecord } from '../../../types/domain';
 import { formatAttendanceClock } from '../lib/attendanceGeo';
+import { attendanceTiming, type AttendanceTimingPolicy } from '../lib/attendanceTiming';
 
 function statusOf(rec: AttendanceRecord): { label: string; variant: 'default' | 'secondary' | 'outline' } {
   if (rec.signOutAt) return { label: 'Done for the day', variant: 'secondary' };
@@ -21,16 +22,19 @@ function timeStr(iso: string | null): string {
 // Management's real first question ("is anything wrong today, and who
 // do I need to deal with") -- Attendance plan Part 4. Rebuilt on the
 // shell's real Card/Badge after the 2026-10-08/09 correction.
-export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading, leaveUnavailable, retryLeave, workDate, unavailable, retryAttendance }: {
+export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading, leaveUnavailable, retryLeave, workDate, unavailable, retryAttendance, timingHistory }: {
   records: AttendanceRecord[]; isLoading: boolean; approvedLeave: AttendanceLeave[];
   leaveLoading: boolean; leaveUnavailable: boolean; retryLeave: () => void;
   workDate: string; unavailable: boolean; retryAttendance: () => void;
+  timingHistory?: readonly AttendanceTimingPolicy[];
 }) {
   const byDay = new Map(approvedLeave.map((row) => [siteVisitLeaveKey(row.staff_key,row.leave_date), row]));
   const recordedKeys = new Set(records.map((row) => siteVisitLeaveKey(row.staffKey,row.workDate)));
   const leaveOnly = approvedLeave.filter((row) => !recordedKeys.has(siteVisitLeaveKey(row.staff_key,row.leave_date)));
   const signedIn = records.filter((r) => r.signInAt).length;
-  const lateCount = records.filter((r) => r.lateReason).length;
+  const timing = new Map(records.map((r) => [r.id, attendanceTiming(r.workDate, r.signInAt, timingHistory ?? [])]));
+  const lateCount = [...timing.values()].filter((punch) => punch.status === 'late').length;
+  const timingUnknown = [...timing.values()].filter((punch) => punch.status === 'unknown').length;
   const offSiteCount = records.filter((r) => r.isOffSiteIn || r.isOffSiteOut).length;
 
   return (
@@ -45,6 +49,7 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
             {!unavailable && !isLoading && <>
               <Badge variant="outline">{signedIn} in</Badge>
               {lateCount > 0 && <Badge variant="destructive">{lateCount} late</Badge>}
+              {timingUnknown > 0 && <Badge variant="outline">{timingUnknown} timing unverified</Badge>}
               {offSiteCount > 0 && <Badge variant="secondary">{offSiteCount} off-site</Badge>}
             </>}
             {approvedLeave.length > 0 && <Badge variant="secondary">{approvedLeave.length} on approved leave</Badge>}
@@ -79,10 +84,12 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
                   <div className="mt-1 text-xs text-muted-foreground">
                     {timeStr(rec.signInAt)}
                     {rec.signOutAt && ` — ${timeStr(rec.signOutAt)}`}
-                    {rec.lateReason && ' · Late'}
+                    {timing.get(rec.id)?.status === 'late' && ' · Late'}
+                    {timing.get(rec.id)?.status === 'unknown' && ' · Timing not verified'}
                     {(rec.isOffSiteIn || rec.isOffSiteOut) && ' · Off-site'}
                   </div>
-                  {(rec.signInReason || rec.lateReason) && <div className="mt-1 text-xs text-muted-foreground italic">{rec.signInReason || rec.lateReason}</div>}
+                  {rec.signInReason && <div className="mt-1 text-xs text-muted-foreground italic">{rec.signInReason}</div>}
+                  {rec.lateReason && <div className="mt-1 text-xs text-muted-foreground italic">Recorded late reason: {rec.lateReason}</div>}
                 </div>
               );
             })}

@@ -55,7 +55,7 @@ export function AttendanceComparison({
         </div>
       </CardHeader>
       <CardContent className="grid gap-4">
-        <ComparisonRow label="On-time days" you={yourOnTime} team={teamAvgOnTime} />
+        <ComparisonRow label="On-time days (team comparison cutoff)" you={yourOnTime} team={teamAvgOnTime} />
         <ComparisonRow label="Days attended" you={yourAttended} team={teamAvgAttended} />
         <div className="flex gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">

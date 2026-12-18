@@ -33,7 +33,7 @@ function fixture({ alter, staffKey='staff-a', n=1103 }={}) {
     return Response.json(data,{status:206,headers:{'Content-Range':`${offset}-${offset+data.length-1}/${total??'*'}`}});
   }},auth:{persistSession:false,autoRefreshToken:false}});
   const start=source.indexOf('async function verifiedPages');
-  const end=source.indexOf('function policyFor',start);
+  const end=source.indexOf('function localTime',start);
   const load=runInNewContext(js(source.slice(start,end)+'\nloadAttendance'),{
     requireSupabase:()=>db,readCompleteRows:helpers.readCompleteRows,
     loadAttendanceLeave:async (...args)=>{leaveReads.push(args);return [];},

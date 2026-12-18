@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/page-header';
 import { StatCard } from '@/components/stat-card';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
 import { useGhanaAttendanceDay } from '../hooks/useGhanaAttendanceDay';
+import { useAttendanceTimingPolicies } from '../hooks/useAttendanceTimingPolicies';
 import { TeamTodayCard } from '../components/TeamTodayCard';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadAttendanceLeave } from '../lib/loadAttendanceLeave';
@@ -35,6 +36,7 @@ function ManagementBody() {
   const today = useGhanaAttendanceDay();
   const mgmt = useAttendanceManagement(today);
   const profile = useSessionStore((state) => state.profile);
+  const timing = useAttendanceTimingPolicies(profile?.key);
   const demoMode = useSessionStore((state) => state.demoMode);
   const from = accraDay(new Date(Date.parse(`${today}T00:00:00Z`) - 31 * 86_400_000));
   const approvedLeave = useQuery({
@@ -96,6 +98,7 @@ function ManagementBody() {
       <div className="mb-6">
         <TeamTodayCard records={mgmt.today} isLoading={mgmt.isLoadingToday}
           workDate={today} unavailable={mgmt.todayUnavailable} retryAttendance={mgmt.retryToday}
+          timingHistory={timing.isSuccess && !timing.isPaused ? timing.data : undefined}
           approvedLeave={validLeave.filter((day) => day.leave_date === today)}
           leaveUnavailable={!demoMode && (approvedLeave.isError || approvedLeave.isPaused)}
           leaveLoading={!demoMode && approvedLeave.isPending && !approvedLeave.isPaused}

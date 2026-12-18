@@ -15,6 +15,7 @@ function load(file,deps={}){
 }
 
 const geo=load('lib/attendanceGeo.ts');
+const timing=load('lib/attendanceTiming.ts',{'./attendanceGeo':geo});
 const policy={workStartTime:'08:00',graceMinutes:5};
 test('Ghana cutoff and grace minute do not depend on the device clock zone',()=>{
   assert.equal(geo.computeLateness(new Date('2026-12-18T08:04:00Z'),policy),false);
@@ -81,6 +82,7 @@ test('Management Team today shows Ghana punches and retains missing-time and lat
     'react/jsx-runtime': jsxRuntime,
     '../lib/siteVisitAttendanceLeave': leave,
     '../lib/attendanceGeo': geo,
+    '../lib/attendanceTiming': timing,
   }, { get: (deps, id) => deps[id] ?? ui }));
   const team = renderedText(TeamTodayCard({
     approvedLeave: [], isLoading: false,
@@ -90,6 +92,7 @@ test('Management Team today shows Ghana punches and retains missing-time and lat
     ],
   }));
   assert.match(team, /Team todayGhana time/);
-  assert.match(team, /00:00 — 17:06 · Late/);
+  assert.match(team, /00:00 — 17:06 · Timing not verified/);
+  assert.match(team, /Recorded late reason: Fixture reason/);
   assert.match(team, /Not signed in--:--/);
 });

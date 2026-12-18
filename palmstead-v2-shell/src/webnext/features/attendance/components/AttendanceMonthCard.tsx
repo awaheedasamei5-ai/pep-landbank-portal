@@ -13,12 +13,13 @@ export function AttendanceMonthCard({
   stats,
 }: {
   monthLabel: string;
-  stats: { workdaysSoFar: number; daysAttended: number; onTimeDays: number; lateDays: number; absences: number; leaveDaysCount: number; attendanceRate: number; onTimeRate: number; onTrack: boolean };
+  stats: { workdaysSoFar: number; daysAttended: number; onTimeDays: number; lateDays: number; timingUnknown: number; absences: number; leaveDaysCount: number; attendanceRate: number; onTimeRate: number | null; onTrack: boolean | null };
 }) {
   const tiles: { value: number | string; label: string; warn?: boolean }[] = [
     { value: `${stats.attendanceRate}%`, label: 'Attendance rate' },
     { value: stats.daysAttended, label: 'Days attended' },
-    { value: stats.lateDays, label: 'Late days' },
+    { value: stats.lateDays, label: 'Verified late days' },
+    ...(stats.timingUnknown ? [{ value: stats.timingUnknown, label: 'Timing not verified' }] : []),
     { value: stats.absences, label: 'Absences', warn: stats.absences > 0 },
     { value: stats.leaveDaysCount, label: 'On leave' },
     { value: stats.workdaysSoFar, label: 'Workdays so far' },
@@ -29,14 +30,14 @@ export function AttendanceMonthCard({
       <CardContent className="flex flex-col gap-6 sm:flex-row sm:items-center">
         <div className="flex shrink-0 flex-col items-center gap-2">
           <div className="relative flex items-center justify-center">
-            <DonutRing pct={stats.onTimeRate} size={92} stroke={10} />
+            <DonutRing pct={stats.onTimeRate ?? 0} size={92} stroke={10} />
             <div className="absolute flex flex-col items-center">
-              <strong className="font-heading text-xl font-semibold">{stats.onTimeRate}%</strong>
+              <strong className="font-heading text-xl font-semibold">{stats.onTimeRate == null ? '—' : `${stats.onTimeRate}%`}</strong>
               <span className="text-xs text-muted-foreground">on time</span>
             </div>
           </div>
           <div className="text-sm font-medium">{monthLabel}</div>
-          <Badge variant={stats.onTrack ? 'default' : 'destructive'}>{stats.onTrack ? 'On track' : 'At risk'}</Badge>
+          <Badge variant={stats.onTrack === null ? 'outline' : stats.onTrack ? 'default' : 'destructive'}>{stats.onTrack === null ? 'Timing not verified' : stats.onTrack ? 'On track' : 'At risk'}</Badge>
         </div>
         <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-3">
           {tiles.map((t) => (

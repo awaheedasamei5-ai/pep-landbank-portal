@@ -9,6 +9,8 @@ import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadSiteVisitAttendanceLeave } from '../lib/loadSiteVisitAttendanceLeave';
 import { accraDay, classifyAttendanceDay } from '../lib/siteVisitAttendanceLeave';
 import { isConfiguredWorkday } from '../lib/attendanceGeo';
+import { attendanceTiming, type AttendanceTiming, type AttendanceTimingPolicy } from '../lib/attendanceTiming';
+import { useAttendanceTimingPolicies } from './useAttendanceTimingPolicies';
 import type { AttendancePolicy, AttendanceRecord } from '../../../types/domain';
 
 function monthKeyOf(d: Date): string {
@@ -25,6 +27,7 @@ export type DayCell = {
   isOnSiteVisitLeave: boolean;
   record: AttendanceRecord | null;
   isLate: boolean;
+  timingStatus: AttendanceTiming['status'];
 };
 
 // Real V1 rule (not this repo's): a workday with no attendance row and no
@@ -32,7 +35,7 @@ export type DayCell = {
 // future, on-leave, has a record) is not. Reused by both the calendar
 // heatmap and the month KPI counts so the two never disagree with each
 // other about what counts as "absent".
-function buildMonthCells(monthStart: Date, today: string, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>, closureDates: Set<string>): DayCell[] {
+function buildMonthCells(monthStart: Date, today: string, policy: AttendancePolicy | null, records: AttendanceRecord[], leaveDates: Set<string>, siteVisitLeaveDates: Set<string>, closureDates: Set<string>, history: readonly AttendanceTimingPolicy[]): DayCell[] {
   const cells: DayCell[] = [];
   const daysInMonth = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)).getUTCDate();
   const byDate = new Map(records.map((r) => [r.workDate, r]));
@@ -40,6 +43,8 @@ function buildMonthCells(monthStart: Date, today: string, policy: AttendancePoli
     const date = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth(), d));
     const iso = `${monthKeyOf(monthStart)}-${String(d).padStart(2, '0')}`;
     const isFuture = iso > today;
+    const record = byDate.get(iso) ?? null;
+    const timing = attendanceTiming(iso, record?.signInAt ?? null, history);
     cells.push({
       date: iso,
       dayOfMonth: d,
@@ -48,8 +53,9 @@ function buildMonthCells(monthStart: Date, today: string, policy: AttendancePoli
       isCompanyClosure: closureDates.has(iso),
       isOnLeave: leaveDates.has(iso) || siteVisitLeaveDates.has(iso),
       isOnSiteVisitLeave: siteVisitLeaveDates.has(iso),
-      record: byDate.get(iso) ?? null,
-      isLate: !!byDate.get(iso)?.lateReason,
+      record,
+      isLate: timing.status === 'late',
+      timingStatus: timing.status,
     });
   }
   return cells;
@@ -64,6 +70,8 @@ export function useAttendanceMonth(monthOffset = 0) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const staffKey = profile?.key ?? '';
+  const timingRead = useAttendanceTimingPolicies(staffKey);
+  const timingHistory = timingRead.isSuccess && !timingRead.isPaused ? timingRead.data : undefined;
 
   const today = useGhanaAttendanceDay();
   const monthStart = useMemo(() => {
@@ -165,27 +173,32 @@ export function useAttendanceMonth(monthOffset = 0) {
   }, [records, monthKey]);
 
   const closureDates = useMemo(() => new Set(closuresRead.data ?? []), [closuresRead.data]);
-  const cells = useMemo(() => buildMonthCells(monthStart, today, policy ?? null, monthRecords, leaveDates, siteVisitLeaveDates, closureDates), [monthStart, today, policy, monthRecords, leaveDates, siteVisitLeaveDates, closureDates]);
+  const cells = useMemo(() => buildMonthCells(monthStart, today, policy ?? null, monthRecords, leaveDates, siteVisitLeaveDates, closureDates, timingHistory ?? []), [monthStart, today, policy, monthRecords, leaveDates, siteVisitLeaveDates, closureDates, timingHistory]);
 
   const stats = useMemo(() => {
     const past = cells.filter((c) => !c.isFuture);
     const workdaysPast = past.filter((c) => c.isWorkday && !c.isOnLeave);
     const attended = workdaysPast.filter((c) => c.record?.signInAt);
-    const onTime = attended.filter((c) => !c.isLate);
+    const timedDays = past.filter((c) => !c.isOnLeave && !c.isCompanyClosure && c.record?.signInAt);
+    const onTime = timedDays.filter((c) => c.timingStatus === 'onTime');
+    const late = timedDays.filter((c) => c.timingStatus === 'late');
+    const timingUnknown = timedDays.filter((c) => c.timingStatus === 'unknown').length;
     const absences = past.filter((c) => classifyAttendanceDay({...c, hasCheckIn: !!c.record?.signInAt}) === 'absent');
     const leaveDaysCount = past.filter((c) => c.isOnLeave).length;
     const attendanceRate = workdaysPast.length ? Math.round((attended.length / workdaysPast.length) * 100) : 100;
-    const onTimeRate = attended.length ? Math.round((onTime.length / attended.length) * 100) : 100;
+    const verified = onTime.length + late.length;
+    const onTimeRate = timingUnknown ? null : verified ? Math.round((onTime.length / verified) * 100) : 100;
     // V1's real rule (Plan Part 1) -- a strict pass/fail, not a sliding
     // scale: on-time rate >= 90% AND at most 1 absence this month is
     // "on track", anything short of that is "at risk". No amber middle
     // state -- deliberately binary, matching V1 exactly.
-    const onTrack = onTimeRate >= 90 && absences.length <= 1;
+    const onTrack = onTimeRate === null ? null : onTimeRate >= 90 && absences.length <= 1;
     return {
       workdaysSoFar: workdaysPast.length,
       daysAttended: attended.length,
       onTimeDays: onTime.length,
-      lateDays: attended.length - onTime.length,
+      lateDays: late.length,
+      timingUnknown,
       absences: absences.length,
       leaveDaysCount,
       attendanceRate,

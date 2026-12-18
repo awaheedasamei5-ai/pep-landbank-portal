@@ -359,6 +359,7 @@ export function useDashboardRealtime() {
     // anywhere in the app (checked) -- left unwired, nothing to invalidate.
     const invalidateAttendancePolicy = () => {
       queryClient.invalidateQueries({ queryKey: ['attendancePolicy'] });
+      queryClient.invalidateQueries({ queryKey: ['attendanceTimingPolicies'] });
     };
 
     const channel = client.channel(`dashboard-${myKey}`);

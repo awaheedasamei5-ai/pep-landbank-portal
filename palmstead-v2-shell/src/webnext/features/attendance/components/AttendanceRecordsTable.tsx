@@ -15,6 +15,7 @@ import { TableEmpty } from '@/components/table-empty';
 import type { AttendanceRecord } from '../../../types/domain';
 import { resolveAttendancePhotoUrl } from '../lib/attendancePhotoQueue';
 import { attendanceCorrectionPatch, attendancePunchDate, attendancePunchInput } from '../lib/attendanceCorrection';
+import { attendanceTiming, type AttendanceTimingPolicy } from '../lib/attendanceTiming';
 
 // Real correction tool -- ATTENDANCE_BLUEPRINT.md §8. Rebuilt on the
 // shell's real Table/Dialog after the 2026-10-08/09 correction. Every
@@ -23,18 +24,20 @@ import { attendanceCorrectionPatch, attendancePunchDate, attendancePunchInput } 
 // real al_del_mgr policy.
 export function AttendanceRecordsTable({
   records,
+  timingHistory,
   onCorrect,
   onRemove,
   onResetAll,
 }: {
   records: AttendanceRecord[];
+  timingHistory?: readonly AttendanceTimingPolicy[];
   onCorrect: (snapshot: AttendanceRecord, patch: { signInAt?: string | null; signOutAt?: string | null }) => Promise<boolean>;
   onRemove: (id: string) => Promise<void>;
   onResetAll: () => Promise<void>;
 }) {
   const [search, setSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LATE' | 'ON_TIME' | 'OFF_SITE'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LATE' | 'ON_TIME' | 'OFF_SITE' | 'UNVERIFIED'>('ALL');
   const [selected, setSelected] = useState<AttendanceRecord | null>(null);
   const [editIn, setEditIn] = useState('');
   const [editOut, setEditOut] = useState('');
@@ -62,18 +65,21 @@ export function AttendanceRecordsTable({
     return Array.from(map.entries());
   }, [records]);
 
+  const timing = useMemo(() => new Map(records.map((r) => [r.id, attendanceTiming(r.workDate, r.signInAt, timingHistory ?? [])])), [records, timingHistory]);
+
   const filtered = useMemo(() => {
     let list = [...records];
     if (staffFilter !== 'ALL') list = list.filter((r) => r.staffKey === staffFilter);
-    if (statusFilter === 'LATE') list = list.filter((r) => !!r.lateReason);
-    else if (statusFilter === 'ON_TIME') list = list.filter((r) => !!r.signInAt && !r.lateReason);
+    if (statusFilter === 'LATE') list = list.filter((r) => timing.get(r.id)?.status === 'late');
+    else if (statusFilter === 'ON_TIME') list = list.filter((r) => timing.get(r.id)?.status === 'onTime');
+    else if (statusFilter === 'UNVERIFIED') list = list.filter((r) => timing.get(r.id)?.status === 'unknown');
     else if (statusFilter === 'OFF_SITE') list = list.filter((r) => r.isOffSiteIn || r.isOffSiteOut);
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((r) => (r.staffName ?? r.staffKey).toLowerCase().includes(q) || r.workDate.includes(q));
     }
     return list.sort((a, b) => b.workDate.localeCompare(a.workDate));
-  }, [records, staffFilter, statusFilter, search]);
+  }, [records, staffFilter, statusFilter, search, timing]);
 
   function openDetail(rec: AttendanceRecord) {
     setSaveConflict(false);
@@ -166,6 +172,7 @@ export function AttendanceRecordsTable({
             <SelectItem value="ALL">All statuses</SelectItem>
             <SelectItem value="LATE">Late</SelectItem>
             <SelectItem value="ON_TIME">On time</SelectItem>
+            <SelectItem value="UNVERIFIED">Timing not verified</SelectItem>
             <SelectItem value="OFF_SITE">Off-site</SelectItem>
           </SelectContent>
         </Select>
@@ -197,7 +204,8 @@ export function AttendanceRecordsTable({
                 </TableCell>
                 <TableCell>
                   <div className="flex gap-1">
-                    {rec.lateReason && <Badge variant="destructive">Late</Badge>}
+                    {timing.get(rec.id)?.status === 'late' && <Badge variant="destructive">Late</Badge>}
+                    {timing.get(rec.id)?.status === 'unknown' && <Badge variant="outline">Timing not verified</Badge>}
                     {(rec.isOffSiteIn || rec.isOffSiteOut) && <Badge variant="secondary">Off-site</Badge>}
                   </div>
                 </TableCell>
@@ -240,7 +248,7 @@ export function AttendanceRecordsTable({
                 )}
 
                 {selected.signInReason && <p className="text-xs text-muted-foreground">Off-site reason: {selected.signInReason}</p>}
-                {selected.lateReason && <p className="text-xs text-muted-foreground">Late reason: {selected.lateReason}</p>}
+                {selected.lateReason && <p className="text-xs text-muted-foreground">Recorded late reason: {selected.lateReason}</p>}
               </div>
 
               <DialogFooter className="justify-between sm:justify-between">

@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader } from '@/components/page-header';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
+import { useAttendanceTimingPolicies } from '../hooks/useAttendanceTimingPolicies';
 import { AttendanceRecordsTable } from '../components/AttendanceRecordsTable';
 
 export function AttendanceRecordsScreen() {
@@ -19,6 +20,8 @@ export function AttendanceRecordsScreen() {
 
 function ManagementBody() {
   const mgmt = useAttendanceManagement();
+  const profile = useSessionStore((state) => state.profile);
+  const timing = useAttendanceTimingPolicies(profile?.key);
 
   return (
     <div>
@@ -31,7 +34,7 @@ function ManagementBody() {
       <PageHeader title="Attendance records" description="Search, filter, correct, or delete any record from the last 30 days." />
       <Card>
         <CardContent>
-          <AttendanceRecordsTable records={mgmt.recent30} onCorrect={mgmt.correctRecord} onRemove={mgmt.removeRecord} onResetAll={mgmt.resetAll} />
+          <AttendanceRecordsTable records={mgmt.recent30} timingHistory={timing.isSuccess && !timing.isPaused ? timing.data : undefined} onCorrect={mgmt.correctRecord} onRemove={mgmt.removeRecord} onResetAll={mgmt.resetAll} />
         </CardContent>
       </Card>
     </div>

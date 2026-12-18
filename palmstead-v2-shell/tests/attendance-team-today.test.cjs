@@ -21,13 +21,14 @@ const fixture={id:'fictional',staffKey:'fixture',staffName:'Worked yesterday',wo
 const absent={staff_key:'fixture',staff_name:'New day leave',leave_date:day2,kind:'regular'};
 const leave=load('lib/siteVisitAttendanceLeave.ts');
 const geo=load('lib/attendanceGeo.ts');
+const timing=load('lib/attendanceTiming.ts',{'./attendanceGeo':geo});
 const flatten=v=>typeof v?.type==='function'?flatten(v.type(v)):
   Array.isArray(v)?v.flatMap(flatten):v&&typeof v==='object'?[v,...flatten(v.children)]:[v];
 const text=v=>flatten(v).filter(x=>typeof x==='string'||typeof x==='number').join(' ').replace(/ +/g,' ');
 
 test('Team Today names the Ghana date, showing lookup failure instead of zero or an empty team',()=>{
   const {TeamTodayCard}=load('components/TeamTodayCard.tsx',{
-    'react/jsx-runtime':runtime,'../lib/siteVisitAttendanceLeave':leave,'../lib/attendanceGeo':geo,
+    'react/jsx-runtime':runtime,'../lib/siteVisitAttendanceLeave':leave,'../lib/attendanceGeo':geo,'../lib/attendanceTiming':timing,
   });
   const props={workDate:day2,records:[],approvedLeave:[],leaveLoading:false,leaveUnavailable:false};
   let retry=0;
@@ -48,6 +49,7 @@ test('Management uses the same Ghana day for the team count and approved leave',
     'react/jsx-runtime':runtime,
     '../../../auth/useSessionStore':{useSessionStore:f=>f({profile:manager,demoMode:false})},
     '../hooks/useGhanaAttendanceDay':{useGhanaAttendanceDay:()=>day},
+    '../hooks/useAttendanceTimingPolicies':{useAttendanceTimingPolicies:()=>({})},
     '../hooks/useAttendanceManagement':{useAttendanceManagement:date=>{
       days.push(date);
       return {today:date===day1?[fixture]:[],pendingExceptions:[],recent30:[],notes:[]};

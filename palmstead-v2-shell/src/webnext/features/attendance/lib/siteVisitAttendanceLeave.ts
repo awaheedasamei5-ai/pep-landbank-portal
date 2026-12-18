@@ -1,3 +1,5 @@
+import type { AttendanceTiming } from './attendanceTiming';
+
 export type SiteVisitAttendanceLeave = {
   staff_id: string;
   staff_key: string;
@@ -74,12 +76,17 @@ export function buildSiteVisitAwareRegister<Row extends {id: string; staff_key: 
 }
 
 export function classifyAttendanceDay(options: {
-  isFuture: boolean; isWorkday: boolean; isCompanyClosure?: boolean; hasCheckIn: boolean; isLate: boolean; isOnLeave: boolean; isOnSiteVisitLeave: boolean;
-}): 'future'|'weekend'|'closure'|'onTime'|'late'|'absent'|'leave'|'siteVisitLeave' {
+  isFuture: boolean; isWorkday: boolean; isCompanyClosure?: boolean; hasCheckIn: boolean; isLate: boolean; isOnLeave: boolean; isOnSiteVisitLeave: boolean; timingStatus?: AttendanceTiming['status'];
+}): 'future'|'weekend'|'closure'|'onTime'|'late'|'absent'|'leave'|'siteVisitLeave'|'timingUnknown'|'noSchedule' {
   if (options.isOnSiteVisitLeave) return 'siteVisitLeave';
   if (options.isOnLeave) return 'leave';
+  if (options.isFuture && !options.isCompanyClosure) return 'future';
+  if (options.hasCheckIn && options.timingStatus) {
+    if (options.timingStatus === 'late' || options.timingStatus === 'onTime') return options.timingStatus;
+    if (options.timingStatus === 'notScheduled') return 'noSchedule';
+    return 'timingUnknown';
+  }
   if (options.isCompanyClosure) return options.hasCheckIn ? (options.isLate ? 'late' : 'onTime') : 'closure';
-  if (options.isFuture) return 'future';
   if (!options.isWorkday) return 'weekend';
   if (!options.hasCheckIn) return 'absent';
   return options.isLate ? 'late' : 'onTime';
