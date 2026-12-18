@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { siteVisitLeaveKey, attendanceLeaveLabel, type AttendanceLeave } from '../lib/siteVisitAttendanceLeave';
 import { Button } from '@/components/ui/button';
 import type { AttendanceRecord } from '../../../types/domain';
+import { formatAttendanceClock } from '../lib/attendanceGeo';
 
 function statusOf(rec: AttendanceRecord): { label: string; variant: 'default' | 'secondary' | 'outline' } {
   if (rec.signOutAt) return { label: 'Done for the day', variant: 'secondary' };
@@ -14,7 +15,7 @@ function statusOf(rec: AttendanceRecord): { label: string; variant: 'default' | 
 
 function timeStr(iso: string | null): string {
   if (!iso) return '--:--';
-  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return formatAttendanceClock(new Date(iso));
 }
 
 // Management's real first question ("is anything wrong today, and who
@@ -35,7 +36,10 @@ export function TeamTodayCard({ records, isLoading, approvedLeave, leaveLoading,
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Team today</CardTitle>
+          <div>
+            <CardTitle>Team today</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">Ghana time</p>
+          </div>
           <div className="flex gap-2">
             <Badge variant="outline">{signedIn} in</Badge>
             {lateCount > 0 && <Badge variant="destructive">{lateCount} late</Badge>}

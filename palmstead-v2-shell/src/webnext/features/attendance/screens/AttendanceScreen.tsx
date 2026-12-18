@@ -17,6 +17,7 @@ import { AttendanceCalendar } from '../components/AttendanceCalendar';
 import { AttendanceComparison } from '../components/AttendanceComparison';
 import { useState } from 'react';
 import { siteVisitLeaveLabel } from '../lib/siteVisitAttendanceLeave';
+import { formatAttendanceClock } from '../lib/attendanceGeo';
 
 function hoursWorkedStr(signInAt: string | null, signOutAt: string | null): string {
   if (!signInAt) return '--:--';
@@ -80,9 +81,9 @@ export function AttendanceScreen() {
               {(!isOnApprovedSiteVisitLeaveToday || signedIn) && <Badge variant={!signedIn ? 'outline' : !signedOut ? 'default' : 'secondary'}>{!signedIn ? 'Not signed in yet' : !signedOut ? 'Signed in' : 'Day complete'}</Badge>}
               {signedIn && (
                 <p className="text-sm text-muted-foreground">
-                  In {new Date(today!.signInAt!).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                  {signedOut && ` · Out ${new Date(today!.signOutAt!).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`}
-                  {' · '}
+                  In {formatAttendanceClock(new Date(today!.signInAt!))}
+                  {signedOut && ` · Out ${formatAttendanceClock(new Date(today!.signOutAt!))}`}
+                  {' (Ghana time) · '}
                   {hoursWorkedStr(today!.signInAt, today!.signOutAt)}
                 </p>
               )}

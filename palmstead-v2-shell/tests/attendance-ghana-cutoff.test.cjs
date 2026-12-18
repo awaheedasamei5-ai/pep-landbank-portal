@@ -45,3 +45,51 @@ test('Management’s suggested notes count Ghana-late punches, not the browser h
   assert.match(result[0].reason,/Late sign-in 3 of the last 3/);
   assert.equal(detectAttendancePatterns(rows.map(row=>({...row,signInAt:row.signInAt.replace('08:06','08:05')})),[],policy).length,0);
 });
+
+const jsx = (type, props) => ({ type, ...props });
+const jsxRuntime = { jsx, jsxs: jsx };
+const ui = new Proxy({}, { get: (_, name) => name });
+function renderedText(root) {
+  if (Array.isArray(root)) return root.map(renderedText).join('');
+  if (root && typeof root === 'object') return renderedText(root.children);
+  return typeof root === 'string' || typeof root === 'number' ? String(root) : '';
+}
+
+test('Staff summary shows Ghana check-in and checkout while preserving elapsed duration', () => {
+  const today = { signInAt: '2026-12-18T08:05:29Z', signOutAt: '2026-12-18T17:06:05Z' };
+  const { AttendanceScreen } = load('screens/AttendanceScreen.tsx', new Proxy({
+    'react/jsx-runtime': jsxRuntime,
+    'react': { useState: () => [false] },
+    '../hooks/useAttendance': { useAttendance: () => ({ today }) },
+    '../hooks/useAttendanceMonth': { useAttendanceMonth: () => ({ monthStart: new Date('2026-12-18'), cells: [] }) },
+    '../hooks/useAttendanceComparison': { useAttendanceComparison: () => ({}) },
+    '../../../auth/useSessionStore': { useSessionStore: () => false },
+    '../lib/attendanceGeo': geo,
+  }, { get: (deps, id) => deps[id] ?? ui }));
+  assert.match(renderedText(AttendanceScreen()), /In 08:05 · Out 17:06 \(Ghana time\) · 9h 01m/);
+  today.signOutAt = null;
+  const active = renderedText(AttendanceScreen());
+  assert.match(active, /In 08:05 \(Ghana time\)/);
+  assert.doesNotMatch(active, /· Out/);
+  today.signInAt = null;
+  assert.doesNotMatch(renderedText(AttendanceScreen()), /Ghana time/);
+});
+
+test('Management Team today shows Ghana punches and retains missing-time and late labels', () => {
+  const leave = load('lib/siteVisitAttendanceLeave.ts');
+  const { TeamTodayCard } = load('components/TeamTodayCard.tsx', new Proxy({
+    'react/jsx-runtime': jsxRuntime,
+    '../lib/siteVisitAttendanceLeave': leave,
+    '../lib/attendanceGeo': geo,
+  }, { get: (deps, id) => deps[id] ?? ui }));
+  const team = renderedText(TeamTodayCard({
+    approvedLeave: [], isLoading: false,
+    records: [
+      { id: '1', workDate: '2026-12-18', staffKey: 'fixture', signInAt: '2026-12-18T00:00:02Z', signOutAt: '2026-12-18T17:06:05Z', lateReason: 'Fixture reason' },
+      { id: '2', workDate: '2026-12-18', staffKey: 'other', signInAt: null, signOutAt: null },
+    ],
+  }));
+  assert.match(team, /Team todayGhana time/);
+  assert.match(team, /00:00 — 17:06 · Late/);
+  assert.match(team, /Not signed in--:--/);
+});
