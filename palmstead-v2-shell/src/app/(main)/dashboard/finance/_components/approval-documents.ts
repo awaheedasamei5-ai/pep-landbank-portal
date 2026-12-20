@@ -46,11 +46,19 @@ const pdfBudgetMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug",
 
 const money = (amount: number) =>
   `GHS ${amount.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const stamp = (value: string | null) =>
-  value ? new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—";
+const ghanaClock = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  hourCycle: "h23",
+  timeZone: "Africa/Accra",
+});
+const stamp = (value: string | null) => {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime()) ? ghanaClock.format(date) : "—";
+};
 const pretty = (value: string) => value.replaceAll("_", " ");
 
-function cover(doc: jsPDF, title: string, reference: string, subtitle: string) {
+function cover(doc: jsPDF, title: string, reference: string, subtitle: string, showGhanaTime = false) {
   doc.setFillColor(18, 35, 49);
   doc.rect(0, 0, 210, 39, "F");
   doc.setTextColor(255, 255, 255);
@@ -67,9 +75,11 @@ function cover(doc: jsPDF, title: string, reference: string, subtitle: string) {
   doc.setTextColor(85, 95, 104);
   doc.text(subtitle, 17, 60);
   doc.text(`Reference ${reference}`, 17, 67);
-  doc.text(`Generated ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`, 193, 67, {
-    align: "right",
-  });
+  const now = new Date();
+  const generated = showGhanaTime
+    ? `${ghanaClock.format(now)} (Ghana time)`
+    : now.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  doc.text(`Generated ${generated}`, 193, 67, { align: "right" });
   doc.setDrawColor(214, 222, 228);
   doc.line(17, 72, 193, 72);
 }
@@ -113,7 +123,7 @@ function keyValues(doc: jsPDF, rows: [string, string][], y: number) {
 
 export function buildFinanceRequestPdf(record: RequestDocument) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
-  cover(doc, "Staff fund request", record.id.slice(0, 8).toUpperCase(), "Request, review trail and current decision");
+  cover(doc, "Staff fund request", record.id.slice(0, 8).toUpperCase(), "Request, review trail and current decision", true);
   let y = keyValues(
     doc,
     [
@@ -124,8 +134,8 @@ export function buildFinanceRequestPdf(record: RequestDocument) {
       ["Needed by", record.needed_by],
       ["Status", pretty(record.status).toUpperCase()],
       ["Request revision", String(record.revision)],
-      ["Created", stamp(record.created_at)],
-      ["Finance approval", stamp(record.approved_at)],
+      ["Created (Ghana time)", stamp(record.created_at)],
+      ["Finance approval (Ghana time)", stamp(record.approved_at)],
       ["Approved budget revision", record.approved_budget_revision ? String(record.approved_budget_revision) : "—"],
     ],
     79,
@@ -158,7 +168,7 @@ export function buildFinanceRequestPdf(record: RequestDocument) {
   autoTable(doc, {
     startY: y + 5,
     margin: { left: 17, right: 17, bottom: 23 },
-    head: [["Date / time", "Actor", "Action / status", "Decision note"]],
+    head: [["Ghana time", "Actor", "Action / status", "Decision note"]],
     body: [...record.events]
       .reverse()
       .map((event) => [
@@ -181,7 +191,7 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
   let expenseText = "Not available to this role";
   if (record.expenseIssue) expenseText = "Posting needs review";
   else if (record.verifiedExpense !== null) expenseText = money(record.verifiedExpense);
-  cover(doc, "Department budget", record.id.slice(0, 8).toUpperCase(), "Annual plan and monthly distribution");
+  cover(doc, "Department budget", record.id.slice(0, 8).toUpperCase(), "Annual plan and monthly distribution", true);
   let y = keyValues(
     doc,
     [
@@ -197,7 +207,7 @@ export function buildFinanceBudgetPdf(record: BudgetDocument) {
         "Uncommitted",
         record.committed === null ? "Not available to this role" : money(record.amount - record.committed),
       ],
-      ["Activated", stamp(record.activated_at)],
+      ["Activated (Ghana time)", stamp(record.activated_at)],
       ["Revision reason", record.reason],
     ],
     79,
