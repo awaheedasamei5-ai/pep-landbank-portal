@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/page-header";
 import { usePipelineRegister, useScopedActivity, useScopedVisits } from "../../../shared/hooks/useScopedActivity";
 import { EngagementUnavailable } from "../../../shared/ui/EngagementUnavailable";
 import { useSessionStore } from "../../../auth/useSessionStore";
+import { DailySalesProgressCard } from "../components/DailySalesProgressCard";
 import { EngagementCallLogPanel } from "../../../shared/ui/EngagementCallLogPanel";
 
 import { useStaffDirectory } from "../../memos/hooks/useMemos";
@@ -29,6 +30,10 @@ export function PipelineCallLogScreen() {
   const visits = useScopedVisits(leads, workspace);
   const incomplete = register.isError || activity.isError || visits.isError || register.isPaused || activity.isPaused || visits.isPaused;
   const loading = !leads || activity.isPending || visits.isPending;
+  const dailyState =
+    register.isError || register.isPaused || activity.isError || activity.isPaused
+      ? "unavailable"
+      : !leads || !activity.isSuccess || register.isFetching || activity.isFetching ? "checking" : "ready";
 
   return (
     <div>
@@ -44,8 +49,18 @@ export function PipelineCallLogScreen() {
           title="Call Log"
           description={`Calls, messages and contact attempts recorded${isMaster ? " company-wide" : " for your own pipeline"}.`}
         />
-        {isMaster && <ManagementCallAuthorFilter activity={activity.data} value={selectedAuthor} onChange={setSelectedAuthor} disabled={loading || incomplete} />}
+        {isMaster && <ManagementCallAuthorFilter activity={activity.data} value={selectedAuthor} onChange={setSelectedAuthor} disabled={dailyState !== "ready"} />}
       </div>
+
+      {profile?.active && (isMaster || profile.role === "agent") && (
+        <DailySalesProgressCard
+          staffKey={isMaster ? selectedAuthor : profile.key}
+          manager={isMaster}
+          leads={leads ?? []}
+          activity={activity.data}
+          state={dailyState}
+        />
+      )}
 
       {incomplete ? (
         <EngagementUnavailable register={register.isError || register.isPaused} onRetry={() => {
