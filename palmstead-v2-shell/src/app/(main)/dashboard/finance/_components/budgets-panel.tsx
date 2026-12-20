@@ -46,6 +46,13 @@ type ReceiptIntegrity = {
 const money = (amount: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(amount);
 const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && Number(value) > 0;
 
+function formatVariancePeriodScope([firstMonth, lastMonth]: number[], fiscalYear: string) {
+  const start = BUDGET_MONTHS[firstMonth - 1];
+  const end = BUDGET_MONTHS[lastMonth - 1];
+  const months = firstMonth === lastMonth ? start : `${start}–${end}`;
+  return fiscalYear === "all" ? `${months} in each fiscal year` : `${months} ${fiscalYear}`;
+}
+
 export function BudgetsPanel() {
   const profile = useAuthStore((state) => state.profile);
   const manager = profile?.role === "manager";
@@ -707,11 +714,13 @@ export function BudgetsPanel() {
                     {label}
                   </option>
                 ))}
-                {BUDGET_MONTHS.map((month, i) => (
-                  <option key={month} value={i + 1}>
-                    {month}
-                  </option>
-                ))}
+                <optgroup label="Cumulative from January">
+                  {BUDGET_MONTHS.map((month, i) => (
+                    <option key={month} value={i + 1}>
+                      {i === 0 ? month : `Jan–${month}`}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </label>
             <Button
@@ -730,6 +739,9 @@ export function BudgetsPanel() {
               {query.error.message}
             </p>
           )}
+          <p className="text-sm text-muted-foreground" role="status">
+            <span className="font-medium text-foreground">Reporting period:</span> {formatVariancePeriodScope(periodMonths, reportYear)}.
+          </p>
           {!query.isLoading && !query.isError && !reportRows.length && (
             <p className="text-sm text-muted-foreground">No active budgets match these filters.</p>
           )}
@@ -755,9 +767,9 @@ export function BudgetsPanel() {
                   </p>
                 </div>
               </div>
-            <div className="rounded-lg border p-4" role="group" aria-label="Monthly plan and posted expense comparison">
+              <div className="rounded-lg border p-4" role="group" aria-label="Monthly plan and posted expense comparison">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
-                  <span>Monthly trend</span>
+                  <span>{reportYear === "all" ? "Monthly totals across fiscal years" : "Monthly trend"}</span>
                   <span className="text-xs font-normal text-muted-foreground">
                     <span className="text-sky-600">■</span> Plan &nbsp; <span className="text-amber-600">■</span> Posted
                     actual
