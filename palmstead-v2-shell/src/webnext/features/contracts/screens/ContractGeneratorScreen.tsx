@@ -685,6 +685,13 @@ function SelectedLeadPreview({
   const reviewKey = JSON.stringify([input, config]);
   const documentReady = !!((!contractSite || canEditLegalText || !Object.keys(clauseEdits[contractSite] ?? {}).length) && restored && contractSite && clientName.trim() && !estateMismatch && config && transactionValid && siteLayoutValid && (previewRequest || (payment && paymentSaleReady)));
   const currentReview = reviewed?.key === reviewKey ? reviewed : null;
+  const reviewInstruction = !documentReady
+    ? "Complete the required contract details to open the preview."
+    : !currentReview?.progress?.complete
+      ? "Generate unlocks after you open every PDF page and confirm the review. If you close the preview, you can resume where you left off."
+      : approvedReview !== reviewKey
+        ? "Tick the review confirmation above to enable Generate."
+        : "Ready to generate the reviewed copy.";
   const confirmedReview = !previewOpen && currentReview?.progress?.complete && approvedReview === reviewKey && !draftCleanupFailed;
 
   function generateNow() {
@@ -914,12 +921,13 @@ function SelectedLeadPreview({
               <Eye />
               {previewPending ? "Preparing preview…" : "Preview in Palmstead"}
             </Button>
-            {!previewRequest && <Button className="min-h-12" type="button" disabled={!documentReady || !confirmedReview || saveDraft.isPending || previewPending || generate.isPending} onClick={generateNow}>
+            {!previewRequest && <Button className="min-h-12" type="button" aria-describedby="contract-generate-instruction" disabled={!documentReady || !confirmedReview || saveDraft.isPending || previewPending || generate.isPending} onClick={generateNow}>
               <FileDown />
               {generate.isPending ? "Generating…" : "Generate & download PDF"}
             </Button>}
           </div>
-          <p className="text-xs text-muted-foreground">Open every page before confirming. Closing keeps your place. Preview again after changes.</p>
+          {!previewRequest && <p id="contract-generate-instruction" className="text-sm text-muted-foreground">{reviewInstruction}</p>}
+          {previewRequest && <p className="text-xs text-muted-foreground">Closing the preview keeps your place. Preview again after changes.</p>}
           {previewError && <p className="text-sm text-destructive" role="alert">{previewError}</p>}
           {generate.isError && <p className="text-sm text-destructive" role="alert">{friendlyError(generate.error, "The contract could not be generated.")}</p>}
         </div> },

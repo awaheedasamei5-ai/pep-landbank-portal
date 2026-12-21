@@ -61,7 +61,11 @@
 .viewport {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* Keep the viewport width constant from loading to canvas. On desktop,
+     a disappearing scrollbar would resize the PDF and restart its render. */
+  overflow-x: auto;
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   background: var(--muted, #e7edf4);
   padding: .65rem 0;
