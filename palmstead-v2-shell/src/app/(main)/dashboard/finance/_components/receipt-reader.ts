@@ -1,8 +1,11 @@
 // Runs on the user's device. No receipt bytes are sent to a document-reading service.
 export async function readReceiptText(file: Blob): Promise<string> {
   if (file.size === 0 || file.size > 5 * 1024 * 1024) throw new Error("Choose a receipt of up to 5 MB.");
-  if (file.type === "image/png" || file.type === "image/jpeg") return recognize(file);
-  if (file.type !== "application/pdf") throw new Error("Only PDF, JPEG and PNG receipts can be read.");
+  const name = file instanceof File ? file.name.toLowerCase() : "";
+  const type = file.type || (name.endsWith(".pdf") ? "application/pdf" :
+    name.endsWith(".png") ? "image/png" : /\.jpe?g$/.test(name) ? "image/jpeg" : "");
+  if (type === "image/png" || type === "image/jpeg") return recognize(file);
+  if (type !== "application/pdf") throw new Error("Only PDF, JPEG and PNG receipts can be read.");
 
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url).toString();

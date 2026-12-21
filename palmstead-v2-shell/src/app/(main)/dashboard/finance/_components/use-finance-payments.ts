@@ -359,17 +359,20 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
 }
 
 export async function attachClientPaymentProof(paymentId: string, file: File): Promise<void> {
-  if (!["image/jpeg", "image/png", "application/pdf"].includes(file.type) ||
+  const name = file.name.toLowerCase();
+  const type = file.type || (name.endsWith(".pdf") ? "application/pdf" :
+    name.endsWith(".png") ? "image/png" : /\.jpe?g$/.test(name) ? "image/jpeg" : "");
+  if (!["image/jpeg", "image/png", "application/pdf"].includes(type) ||
     file.size === 0 || file.size > 5 * 1024 * 1024) {
     throw new Error("Choose a PDF, JPEG or PNG payment proof up to 5 MB.");
   }
   const sb = requireSupabase();
   const { data: key, error: keyError } = await sb.rpc("my_key");
   if (keyError || typeof key !== "string" || !key) throw new Error("Staff identity could not be verified.");
-  const extension = file.type === "application/pdf" ? "pdf" : file.type === "image/png" ? "png" : "jpg";
+  const extension = type === "application/pdf" ? "pdf" : type === "image/png" ? "png" : "jpg";
   const path = `${key}/${paymentId}/${crypto.randomUUID()}.${extension}`;
   const { error: uploadError } = await sb.storage.from("payment-proofs").upload(path, file, {
-    upsert: false, contentType: file.type,
+    upsert: false, contentType: type,
   });
   if (uploadError) throw uploadError;
   const { error: attachError } = await sb.rpc("finance_attach_client_payment_proof", {

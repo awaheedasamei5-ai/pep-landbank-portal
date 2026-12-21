@@ -8,6 +8,17 @@ export type ReceiptCheck = {
   text: string;
 };
 
+export type ReceiptDecision = "matched" | "review" | "unrelated" | "unreadable";
+
+// A document match is only a relevance check. It never confirms that funds
+// reached the company's account; Management still reconciles the transaction.
+export function classifyReceipt(check: ReceiptCheck | null): ReceiptDecision {
+  if (!check || check.paymentSignal === "unreadable") return "unreadable";
+  if (check.paymentSignal === "not_found" || check.amount === "not_found") return "unrelated";
+  if (check.amount === "unreadable") return "unreadable";
+  return check.merchant === "found" || check.payer === "found" ? "matched" : "review";
+}
+
 const normalized = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 const cents = (value: number) => Math.round(value * 100);
 
@@ -16,7 +27,7 @@ export function checkReceiptText(text: string, claim: {
 }): ReceiptCheck {
   const clean = text.replace(/\s+/g, " ").trim();
   const readable = clean.length >= 12;
-  const amounts = [...clean.matchAll(/(?:GHS|GH₵|GH¢|₵|GH\s*C|(?:amount|total)\s*(?:paid|received)?\s*[:\-])\s*(?:GHS\s*)?([\d,]+(?:\.\d{1,2})?)/gi)]
+  const amounts = [...clean.matchAll(/(?:GHS|GH₵|GH¢|GHC|₵|(?:amount|total|paid|received)\s*(?:paid|received|transferred)?\s*[:-])\s*(?:GHS|GHC|GH₵|GH¢|₵)?\s*([\d,]+(?:\.\d{1,2})?)/gi)]
     .map((match) => Number(match[1].replaceAll(",", "")))
     .filter((amount) => Number.isFinite(amount) && amount > 0);
   // An unlabelled amount can be a line item, so it is useful for review but never proof of a total.
