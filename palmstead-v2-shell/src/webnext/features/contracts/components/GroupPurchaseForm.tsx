@@ -10,7 +10,7 @@ import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useCanAdministerContracts } from "../hooks/useContractRequests";
 import { contractClauseOptions, prepareGroupContractPdf } from "../lib/contractPdf";
 import type { ContractClauseOverrides } from "../lib/contractClauseOverrides";
-import { ContractPdfPreview } from "./ContractPdfPreview";
+import { ContractPdfPreview, type PdfReviewProgress } from "./ContractPdfPreview";
 import { MAX_GROUP_PLOTS, MAX_MEMBERS_PER_PLOT, type GroupMember, type PlotPurchase } from "../lib/contractGroupPurchase";
 
 type Row = PlotPurchase & { key: number };
@@ -35,7 +35,8 @@ export function GroupPurchaseForm() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const isPreparing = useRef(false);
-  const [preview, setPreview] = useState<Uint8Array | null>(null);
+  const [preview, setPreview] = useState<{ key: string; bytes: Uint8Array; progress?: PdfReviewProgress } | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const canEditClauses = useCanAdministerContracts();
   const [clauseId, setClauseId] = useState("");
   const [clauseSearch, setClauseSearch] = useState("");
@@ -56,16 +57,24 @@ export function GroupPurchaseForm() {
   };
   const remove = () => { setRepresentative(""); setConfirmed(false); };
 
+  const input = { groups: rows, representative, authorityConfirmed: confirmed, totalAcres, agreedPrice, contactPhone, contactEmail, surveyPlanNumber };
+  const edits = canEditClauses ? clauseOverrides : undefined;
+  const reviewKey = JSON.stringify([input, config, edits]);
+  const currentReview = preview?.key === reviewKey ? preview : null;
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!config || isPreparing.current) return;
+    if (currentReview) {
+      setPreviewOpen(true);
+      return;
+    }
     isPreparing.current = true;
     setError(""); setPending(true);
     try {
-      const pdf = await prepareGroupContractPdf({
-        groups: rows, representative, authorityConfirmed: confirmed, totalAcres, agreedPrice, contactPhone, contactEmail, surveyPlanNumber,
-      }, config, canEditClauses ? clauseOverrides : undefined);
-      setPreview(new Uint8Array(pdf.output("arraybuffer")));
+      const pdf = await prepareGroupContractPdf(input, config, edits);
+      setPreview({ key: reviewKey, bytes: new Uint8Array(pdf.output("arraybuffer")) });
+      setPreviewOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The contract could not be prepared.");
       requestAnimationFrame(() => errorRef.current?.focus());
@@ -76,8 +85,8 @@ export function GroupPurchaseForm() {
   }
 
   function downloadReviewedGroupPdf() {
-    if (!preview) return;
-    const bytes = preview.slice();
+    if (!currentReview || !previewOpen) return;
+    const bytes = currentReview.bytes.slice();
     const url = URL.createObjectURL(new Blob([bytes.buffer], { type: "application/pdf" }));
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -175,11 +184,15 @@ export function GroupPurchaseForm() {
           </details>
         )}
         {error && <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-destructive">{error}</p>}
+        <p className="text-xs text-muted-foreground">Open every page before downloading. Closing keeps your place.</p>
         <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={!config || pending}><Eye />{pending ? "Preparing PDF…" : "Preview group contract"}</Button>
         </section>
         </fieldset>
       </form>
-      {preview && <ContractPdfPreview pdf={preview} filename={groupFilename} onClose={() => setPreview(null)} onDownload={downloadReviewedGroupPdf} />}
+      {previewOpen && currentReview && <ContractPdfPreview pdf={currentReview.bytes} filename={groupFilename} progress={currentReview.progress} onClose={(progress) => {
+        setPreviewOpen(false);
+        setPreview((previous) => previous?.bytes === currentReview.bytes ? { ...previous, progress } : previous);
+      }} onDownload={downloadReviewedGroupPdf} />}
     </CardContent>
   </Card>;
 }

@@ -4,13 +4,20 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import styles from "./ContractPdfPreview.module.css";
 
+export type PdfReviewProgress = {
+  pages: readonly number[];
+  failedPage: number | null;
+  resumePage: number;
+  complete: boolean;
+};
+
 type PreviewProps = {
   /** Immutable snapshot of the same PDF bytes, not a URL or a saved record. */
   pdf: Uint8Array;
   filename: string;
-  onClose: () => void;
-  /** Called once for these bytes after the first page actually renders. */
-  onReady?: () => void;
+  /** Caller must associate progress with these exact prepared bytes. */
+  progress?: PdfReviewProgress;
+  onClose: (progress: PdfReviewProgress) => void;
   /** Optional explicit download for standalone flows without an issuance step. */
   onDownload?: () => void;
 };
@@ -48,16 +55,17 @@ type PageState = {
   document: PDFDocumentProxy;
 } & ({ canvas: HTMLCanvasElement; plainText: string | null } | { error: true });
 
-export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload }: PreviewProps) {
+export function ContractPdfPreview({ pdf, filename, progress, onClose, onDownload }: PreviewProps) {
   const headingId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const readyPdfRef = useRef<Uint8Array | null>(null);
+  const [openedPages, setOpenedPages] = useState<readonly number[]>(progress?.pages ?? []);
+  const [failedPage, setFailedPage] = useState<number | null>(progress?.failedPage ?? null);
   const [loaded, setLoaded] = useState<DocumentState | null>(null);
-  const [pageNumber, setPageNumber] = useState(1);
+  const [pageNumber, setPageNumber] = useState(progress?.resumePage ?? 1);
   const [zoomIndex, setZoomIndex] = useState(0);
   const [availableWidth, setAvailableWidth] = useState(0);
   const [textMode, setTextMode] = useState(false);
@@ -65,7 +73,7 @@ export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload
   const [retry, setRetry] = useState(0);
   const document = loaded?.pdf === pdf && "document" in loaded ? loaded.document : null;
   const loadError = loaded?.pdf === pdf && "error" in loaded;
-  const page = Math.min(pageNumber, document?.numPages ?? 1);
+  const page = Math.min(pageNumber, document?.numPages ?? pageNumber);
   const pageKey = [page, availableWidth, zoomIndex, retry, textMode].join(":");
   const visible = rendered?.key === pageKey && rendered.document === document ? rendered : null;
 
@@ -168,13 +176,16 @@ export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload
   }, [document, page, pageKey, availableWidth, zoomIndex, textMode]);
 
   useEffect(() => {
-    if (!visible || !("canvas" in visible) || textMode || !pageRef.current) return;
-    pageRef.current.replaceChildren(visible.canvas);
-    if (onReady && readyPdfRef.current !== pdf) {
-      readyPdfRef.current = pdf;
-      onReady();
+    if (!visible) return;
+    if ("error" in visible) {
+      setOpenedPages((previous) => previous.includes(page) ? previous.filter((number) => number !== page) : previous);
+      setFailedPage(page);
+    } else if (!textMode && pageRef.current) {
+      pageRef.current.replaceChildren(visible.canvas);
+      setOpenedPages((previous) => previous.includes(page) ? previous : [...previous, page]);
+      setFailedPage((previous) => previous === page ? null : previous);
     }
-  }, [visible, textMode, onReady, pdf]);
+  }, [visible, page, textMode]);
 
   function move(next: number) {
     setPageNumber(next);
@@ -183,6 +194,18 @@ export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload
 
   const pageError = visible && "error" in visible;
   const busy = !loadError && !pageError && !visible;
+  const firstUnopened = document
+    ? Array.from({ length: document.numPages }, (_, index) => index + 1).find((number) => !openedPages.includes(number))
+    : undefined;
+  const complete = !!document && firstUnopened === undefined && !pageError;
+  function close() {
+    onClose({
+      pages: pageError ? openedPages.filter((number) => number !== page) : openedPages,
+      failedPage: pageError ? page : failedPage,
+      resumePage: pageError ? page : failedPage ?? firstUnopened ?? page,
+      complete,
+    });
+  }
 
   return (
     <dialog
@@ -190,7 +213,7 @@ export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload
       className={styles.dialog}
       aria-labelledby={headingId}
       aria-describedby={descriptionId}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onCancel={(event) => { event.preventDefault(); close(); }}
     >
       <div className={styles.frame}>
         <header className={styles.header}>
@@ -200,7 +223,7 @@ export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload
             <p id={descriptionId} className={styles.description}>Private preview. Nothing is issued or downloaded here automatically.</p>
             <p className={styles.filename} title={filename}>{filename}</p>
           </div>
-          <button ref={closeRef} type="button" className={styles.control} onClick={onClose}>Close</button>
+          <button ref={closeRef} type="button" className={styles.control} onClick={close}>Close</button>
         </header>
 
         {document && <nav className={styles.toolbar} aria-label="PDF preview tools">
@@ -233,9 +256,10 @@ export function ContractPdfPreview({ pdf, filename, onClose, onReady, onDownload
               : <div className={styles.paper} ref={pageRef} />
           )}
         </div>
-        {document && <span className={styles.srOnly} role="status">Page {page} of {document.numPages}</span>}
-        {onDownload && <footer className={styles.footer}>
-          <button type="button" className={styles.control} disabled={!visible || !("canvas" in visible)} onClick={onDownload}>Download reviewed PDF</button>
+        {document && <footer className={styles.footer}>
+          <span role="status" className={styles.progress}>{openedPages.length} of {document.numPages} pages opened</span>
+          {firstUnopened && firstUnopened !== page && <button type="button" className={styles.control} onClick={() => move(firstUnopened)}>Next unopened page</button>}
+          {onDownload && <button type="button" className={styles.control} disabled={!complete || !visible || !("canvas" in visible)} onClick={onDownload}>Download reviewed PDF</button>}
         </footer>}
       </div>
     </dialog>

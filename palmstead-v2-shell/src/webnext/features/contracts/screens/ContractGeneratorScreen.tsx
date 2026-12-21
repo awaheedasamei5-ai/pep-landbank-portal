@@ -26,7 +26,7 @@ import { ContractHistoryPanel } from "../components/ContractHistoryPanel";
 import { GroupPurchaseForm } from "../components/GroupPurchaseForm";
 import { ContractPurchaserFields } from "../components/ContractPurchaserFields";
 import { ContractWorkspaceSections } from "../components/ContractWorkspaceSections";
-import { ContractPdfPreview } from "../components/ContractPdfPreview";
+import { ContractPdfPreview, type PdfReviewProgress } from "../components/ContractPdfPreview";
 import { ContractIndividualClauses } from "../components/ContractIndividualClauses";
 import type { ContractClauseOverrides } from "../lib/contractClauseOverrides";
 import { useContractDrafts, useDeleteContractDraft } from "../hooks/useContractDrafts";
@@ -461,7 +461,7 @@ function SelectedLeadPreview({
   const canEditLegalText = useCanAdministerContracts();
   const generate = useGenerateContract();
   const prepare = usePrepareContractDocument();
-  const [pdfPreview, setPdfPreview] = useState<{ pdf: Uint8Array; filename: string } | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [clientName, setClientName] = useState(copyFields?.clientLegalName ?? lead.name);
   const [clientPhone, setClientPhone] = useState(copyFields?.clientContact ?? lead.contact);
   const [registration, setRegistration] = useState({
@@ -469,8 +469,7 @@ function SelectedLeadPreview({
     referral: copyFields?.registrationReferral ?? "",
     salesExecutive: copyFields?.registrationSalesExecutive ?? "",
   });
-  const [reviewed, setReviewed] = useState<{ key: string; document: PreparedContractDocument } | null>(null);
-  const [viewerReadyKey, setViewerReadyKey] = useState<string | null>(null);
+  const [reviewed, setReviewed] = useState<{ key: string; document: PreparedContractDocument; bytes: Uint8Array; progress?: PdfReviewProgress } | null>(null);
   const [approvedReview, setApprovedReview] = useState<string | null>(null);
   const [paymentPlanForContract, setPaymentPlanForContract] = useState<PaymentPlan>(() => {
     const term = Number(copyFields?.paymentPlanMonths);
@@ -662,7 +661,8 @@ function SelectedLeadPreview({
 
   const reviewKey = JSON.stringify([input, config]);
   const documentReady = !!((!contractSite || canEditLegalText || !Object.keys(clauseEdits[contractSite] ?? {}).length) && restored && contractSite && clientName.trim() && !estateMismatch && config && transactionValid && siteLayoutValid && (previewRequest || (payment && paymentSaleReady)));
-  const confirmedReview = reviewed?.key === reviewKey && viewerReadyKey === reviewKey && approvedReview === reviewKey && !draftCleanupFailed;
+  const currentReview = reviewed?.key === reviewKey ? reviewed : null;
+  const confirmedReview = !previewOpen && currentReview?.progress?.complete && approvedReview === reviewKey && !draftCleanupFailed;
 
   function generateNow() {
     if (previewRequest || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
@@ -681,15 +681,19 @@ function SelectedLeadPreview({
 
   async function previewDocument() {
     if (!documentReady || previewPending || generate.isPending) return;
+    setApprovedReview(null);
+    if (currentReview) {
+      setPreviewOpen(true);
+      return;
+    }
     setPreviewError(null);
     setReviewed(null);
-    setApprovedReview(null);
-    setViewerReadyKey(null);
     setPreviewPending(true);
     try {
       const document = await prepare(input);
-      setPdfPreview({ pdf: new Uint8Array(await document.pdf.arrayBuffer()), filename: document.filename });
-      setReviewed({ key: reviewKey, document });
+      const bytes = new Uint8Array(await document.pdf.arrayBuffer());
+      setReviewed({ key: reviewKey, document, bytes });
+      setPreviewOpen(true);
     } catch (error) {
       setPreviewError(friendlyError(error, "The preview could not be prepared."));
     } finally {
@@ -868,7 +872,7 @@ function SelectedLeadPreview({
           {isWalkIn && publishedVersionsLoading && <p className="text-sm text-muted-foreground">Loading additional published templates…</p>}
           {!previewRequest && (!effectiveKyc.idType?.trim() || !effectiveKyc.idNumber?.trim() || !effectiveKyc.address?.trim()) && <p className="rounded-md border bg-muted/20 p-3 text-sm">Some registration details are blank. Save as a draft if you still need to confirm the identification or address.</p>}
           {!documentReady && <p className="text-sm text-muted-foreground">Enter the purchaser name and confirm the estate, layout, transaction and payment details before previewing.</p>}
-          {!previewRequest && reviewed?.key === reviewKey && viewerReadyKey === reviewKey && <Label className="min-h-12 items-start gap-2 rounded-md border p-3 font-normal">
+          {!previewRequest && currentReview?.progress?.complete && <Label className="min-h-12 items-start gap-2 rounded-md border p-3 font-normal">
             <input className="mt-1 size-4" type="checkbox" checked={approvedReview === reviewKey} onChange={(e) => setApprovedReview(e.target.checked ? reviewKey : null)} />
             I reviewed the PDF and confirm the purchaser details, agreed price and wording for this copy.
           </Label>}
@@ -882,12 +886,15 @@ function SelectedLeadPreview({
               {generate.isPending ? "Generating…" : "Generate & download PDF"}
             </Button>}
           </div>
-          <p className="text-xs text-muted-foreground">Preview does not download, issue, or save a contract. Preview again after changes.</p>
+          <p className="text-xs text-muted-foreground">Open every page before confirming. Closing keeps your place. Preview again after changes.</p>
           {previewError && <p className="text-sm text-destructive" role="alert">{previewError}</p>}
           {generate.isError && <p className="text-sm text-destructive" role="alert">{friendlyError(generate.error, "The contract could not be generated.")}</p>}
         </div> },
       ]} />
-      {pdfPreview && <ContractPdfPreview {...pdfPreview} onClose={() => setPdfPreview(null)} onReady={() => setViewerReadyKey(reviewed?.key ?? null)} />}
+      {previewOpen && currentReview && <ContractPdfPreview pdf={currentReview.bytes} filename={currentReview.document.filename} progress={currentReview.progress} onClose={(progress) => {
+        setPreviewOpen(false);
+        setReviewed((previous) => previous?.bytes === currentReview.bytes ? { ...previous, progress } : previous);
+      }} />}
     </div>
   );
 }
