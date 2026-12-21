@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import type { BudgetExpenseLine } from "./finance-budget-source-export.ts";
 import { periodTotals, type CheckedMonthlyActual } from "./finance-monthly-actuals.ts";
 
 type ApprovalEvent = {
@@ -388,6 +389,59 @@ export function buildFinanceBudgetVariancePdf(report: {
       styles: { font: "helvetica", fontSize: 7, cellPadding: 2, overflow: "linebreak" },
     });
   }
+  footer(doc);
+  return doc;
+}
+
+export function buildFinanceBudgetSourcePdf(report: {
+  budgetId: string;
+  label: string;
+  year: number;
+  fromMonth: number;
+  toMonth: number;
+  sourceKind: "all" | "staff" | "vendor";
+  rows: BudgetExpenseLine[];
+}) {
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const scope = `${pdfBudgetMonths[report.fromMonth - 1]}–${pdfBudgetMonths[report.toMonth - 1]} ${report.year}`;
+  cover(doc, "Budget expense sources", report.budgetId, `${report.label} · ${scope}`, true);
+  const verified = report.rows.filter((row) => row.reconciled);
+  const withheld = report.rows.filter((row) => !row.reconciled);
+  const total = (rows: BudgetExpenseLine[]) => rows.reduce((sum, row) => sum + Number(row.amount), 0);
+  let y = keyValues(doc, [
+    ["Source filter", report.sourceKind === "all" ? "Staff receipts and vendor bills" : report.sourceKind === "staff" ? "Staff receipts" : "Vendor bills"],
+    ["Documents", String(report.rows.length)],
+    ["Verified posted", `${verified.length} · ${money(total(verified))}`],
+    ["Withheld for review", `${withheld.length} · ${money(total(withheld))}`],
+  ], 79) + 7;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(85, 95, 104);
+  doc.text(
+    "Staff receipts and approved vendor bills matched to the active budget. Vendor settlements are not counted again. A posting marked for review is withheld from the verified total. This register is not proof of payment.",
+    17,
+    y,
+    { maxWidth: 176 },
+  );
+  y += 19;
+  autoTable(doc, {
+    startY: y,
+    margin: { left: 17, right: 17, bottom: 23 },
+    head: [["Expense date", "Source / ID", "Merchant / vendor", "Reference", "GHS", "Posting"]],
+    body: report.rows.length ? report.rows.map((row) => [
+      row.expense_date,
+      `${row.source_kind === "staff" ? "Staff receipt" : "Vendor bill"}\n${row.source_id}`,
+      row.source_label || "—",
+      row.source_reference || "—",
+      money(Number(row.amount)),
+      row.reconciled ? "Verified" : "Needs review",
+    ]) : [["No source documents in this period", "", "", "", "", ""]],
+    theme: "striped",
+    rowPageBreak: "avoid",
+    headStyles: { fillColor: [18, 35, 49], fontSize: 7 },
+    styles: { font: "helvetica", fontSize: 7, cellPadding: 2, overflow: "linebreak" },
+    columnStyles: { 1: { cellWidth: 43 }, 2: { cellWidth: 32 }, 3: { cellWidth: 30 }, 4: { halign: "right" } },
+  });
   footer(doc);
   return doc;
 }
