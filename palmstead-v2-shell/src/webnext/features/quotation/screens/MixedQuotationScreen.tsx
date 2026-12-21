@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ESTATE_KEYS, type EstateKey } from '../../../shared/lib/estates';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -43,8 +43,13 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   const saveGuard=useRef(false);
   const originalRef=useRef<{key:string;bytes:ArrayBuffer}|null>(null);
   const scope=JSON.stringify([profile?.key,profile?.role,profile?.active,leadId,workspace]);
-  const attachScope=useRef(scope);
-  attachScope.current=scope;
+  const attachScope=useRef<string|null>(scope);
+  useLayoutEffect(()=>{
+    attachScope.current=scope;
+    // The parent remounts the form when the selected size changes. Retire this
+    // instance before any pending PDF can finish and offer its old file.
+    return ()=>{attachScope.current=null;};
+  },[scope]);
   const {data:config}=useConfig();
   const [estateChoice,setEstateChoice]=useState<{scope:string;estate:EstateKey}|null>(null);
   const estate=estateChoice?.scope===scope?estateChoice.estate:leadId?'':'royal-palm';
@@ -193,9 +198,10 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
       const bytes=await getReviewedBytes(quote,boundClient,estate,snapshot);
       if(attachScope.current!==scope)return;
       const file=boundClient.name.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70)||'Client';
-      saveOriginalQuoteDownload(bytes,'Quotation-'+estate+'-'+file+'.pdf');
-    }catch{setDownloadError('Could not prepare the PDF. Try again.');}
-    finally{setDownloading(false);}
+      const sizeSuffix=singlePlot ? '-'+singlePlot.size+'-ft' : '';
+      saveOriginalQuoteDownload(bytes,'Quotation-'+estate+'-'+file+sizeSuffix+'.pdf');
+    }catch{if(attachScope.current===scope)setDownloadError('Could not prepare the PDF. Try again.');}
+    finally{if(attachScope.current===scope)setDownloading(false);}
   }
   const Container = singlePlot ? 'div' : 'main';
   return <Container className={singlePlot ? 'grid min-w-0 gap-4' : 'mx-auto grid w-full max-w-6xl gap-5 px-3 py-4 sm:px-6'}>
