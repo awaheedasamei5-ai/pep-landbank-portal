@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PageHeader } from "@/components/page-header";
 import { useAllLeads } from "../../payments/hooks/useLogPayment";
 import { useCanAdministerContracts, useCanFulfilContracts, useContractRequests } from "../hooks/useContractRequests";
-import { useContracts, useGenerateContract, usePrepareContractDocument, type GenerateContractInput, type PreparedContractDocument } from "../hooks/useContracts";
+import { ContractIssuanceUnconfirmed, useContracts, useGenerateContract, usePrepareContractDocument, type GenerateContractInput, type PreparedContractDocument } from "../hooks/useContracts";
 import { useContractTemplates, usePublishedContractTemplateVersions, useContractGenerations } from "../hooks/useContractTemplates";
 import { computeLeadQuotationTotals } from "../../quotation/lib/quotationLogic";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
@@ -685,7 +685,10 @@ function SelectedLeadPreview({
   const reviewKey = JSON.stringify([input, config]);
   const documentReady = !!((!contractSite || canEditLegalText || !Object.keys(clauseEdits[contractSite] ?? {}).length) && restored && contractSite && clientName.trim() && !estateMismatch && config && transactionValid && siteLayoutValid && (previewRequest || (payment && paymentSaleReady)));
   const currentReview = reviewed?.key === reviewKey ? reviewed : null;
-  const reviewInstruction = !documentReady
+  const issuanceUnconfirmed = generate.error instanceof ContractIssuanceUnconfirmed;
+  const reviewInstruction = issuanceUnconfirmed
+    ? "Check the Contract Vault before trying to issue another copy."
+    : !documentReady
     ? "Complete the required contract details to open the preview."
     : !currentReview?.progress?.complete
       ? "Generate unlocks after you open every PDF page and confirm the review. If you close the preview, you can resume where you left off."
@@ -695,7 +698,7 @@ function SelectedLeadPreview({
   const confirmedReview = !previewOpen && currentReview?.progress?.complete && approvedReview === reviewKey && !draftCleanupFailed;
 
   function generateNow() {
-    if (previewRequest || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
+    if (previewRequest || issuanceUnconfirmed || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
     generate.mutate({ ...input, reviewedDocument: reviewed.document }, { onSuccess: () => {
       setReviewed(null);
       setApprovedReview(null);
@@ -921,7 +924,7 @@ function SelectedLeadPreview({
               <Eye />
               {previewPending ? "Preparing preview…" : "Preview in Palmstead"}
             </Button>
-            {!previewRequest && <Button className="min-h-12" type="button" aria-describedby="contract-generate-instruction" disabled={!documentReady || !confirmedReview || saveDraft.isPending || previewPending || generate.isPending} onClick={generateNow}>
+            {!previewRequest && <Button className="min-h-12" type="button" aria-describedby="contract-generate-instruction" disabled={issuanceUnconfirmed || !documentReady || !confirmedReview || saveDraft.isPending || previewPending || generate.isPending} onClick={generateNow}>
               <FileDown />
               {generate.isPending ? "Generating…" : "Generate & download PDF"}
             </Button>}
@@ -929,7 +932,11 @@ function SelectedLeadPreview({
           {!previewRequest && <p id="contract-generate-instruction" className="text-sm text-muted-foreground">{reviewInstruction}</p>}
           {previewRequest && <p className="text-xs text-muted-foreground">Closing the preview keeps your place. Preview again after changes.</p>}
           {previewError && <p className="text-sm text-destructive" role="alert">{previewError}</p>}
-          {generate.isError && <p className="text-sm text-destructive" role="alert">{friendlyError(generate.error, "The contract could not be generated.")}</p>}
+          {issuanceUnconfirmed && <div role="alert" className="space-y-2 rounded-md border border-amber-500/50 p-3 text-sm">
+            <p>Issuance could not be confirmed. The PDF or issuance record may already be saved. Check the Vault before creating another copy.</p>
+            <Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/vault">Open Contract Vault</Link></Button>
+          </div>}
+          {generate.isError && !issuanceUnconfirmed && <p className="text-sm text-destructive" role="alert">{friendlyError(generate.error, "The contract could not be generated.")}</p>}
         </div> },
       ]} />
       {previewOpen && currentReview && <ContractPdfPreview pdf={currentReview.bytes} filename={currentReview.document.filename} progress={currentReview.progress} onClose={(progress) => {

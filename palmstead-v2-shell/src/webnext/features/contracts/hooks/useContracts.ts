@@ -172,6 +172,13 @@ export function usePrepareContractDocument() {
 // Preview and issuance use the same document builder. Only issuance writes to
 // the Vault or downloads a file. The new record may reference, but never rewrites,
 // the original issued generation.
+export class ContractIssuanceUnconfirmed extends Error {
+  constructor(cause: unknown) {
+    super('Issuance was not confirmed. Check the Contract Vault before generating another copy.', { cause });
+    this.name = 'ContractIssuanceUnconfirmed';
+  }
+}
+
 export function useGenerateContract() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
@@ -181,6 +188,7 @@ export function useGenerateContract() {
   const queryClient = useQueryClient();
   const logDownload = useLogDownload();
   return useMutation({
+    retry: false,
     mutationFn: async (input: GenerateContractInput) => {
       const { lead, template, contractRequestId, isWalkIn, revisionOfGenerationId } = input;
       if (!profile || !canFulfil) throw new Error('Your account cannot issue contracts.');
@@ -232,27 +240,33 @@ export function useGenerateContract() {
         ? `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`
         : `${lead.id}/${template?.templateVersionId ?? 'standard'}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdf);
-      const generation = await ds.contractGenerations.create({
-        contractRequestId: contractRequestId ?? null,
-        leadId: isWalkIn ? null : lead.id,
-        clientName: lead.name,
-        templateId: template?.templateId ?? null,
-        templateVersionId: template?.templateVersionId ?? null,
-        versionNumberSnapshot: template?.versionNumber ?? null,
-        contentSnapshot,
-        fieldValuesSnapshot: {
-          ...fieldValues,
-          ...paymentApprovalEvidence,
-          ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
-        },
-        pdfStoragePath: uploadedPath,
-        generatedBy: profile.key,
-        generatedByName: profile.name,
-      });
-      const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
-      downloadBlob(pdf, filename);
-      logDownload(filename, 'pdf', arrayBufferToDataUri(await pdf.arrayBuffer(), 'application/pdf'));
-      return contract;
+      try {
+        const generation = await ds.contractGenerations.create({
+          contractRequestId: contractRequestId ?? null,
+          leadId: isWalkIn ? null : lead.id,
+          clientName: lead.name,
+          templateId: template?.templateId ?? null,
+          templateVersionId: template?.templateVersionId ?? null,
+          versionNumberSnapshot: template?.versionNumber ?? null,
+          contentSnapshot,
+          fieldValuesSnapshot: {
+            ...fieldValues,
+            ...paymentApprovalEvidence,
+            ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
+          },
+          pdfStoragePath: uploadedPath,
+          generatedBy: profile.key,
+          generatedByName: profile.name,
+        });
+        const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
+        downloadBlob(pdf, filename);
+        logDownload(filename, 'pdf', arrayBufferToDataUri(await pdf.arrayBuffer(), 'application/pdf'));
+        return contract;
+      } catch (cause) {
+        // The Vault insert or issuance log might have committed even if its
+        // response failed. A new attempt would generate a second storage path.
+        throw new ContractIssuanceUnconfirmed(cause);
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['contracts'] });

@@ -74,14 +74,14 @@ function setup(name, { failsAt, clientSms = true } = {}) {
 
 test("a rejected Vault record prevents a template PDF and its download entry from escaping", async () => {
   const flow = setup("useGenerateContract", { failsAt: "record PDF" });
-  await assert.rejects(flow.generate({ template }), /record PDF/);
+  await assert.rejects(flow.generate({ template }), (error) => error.name === "ContractIssuanceUnconfirmed" && error.cause?.message === "Synthetic failure at record PDF");
   assert.deepEqual(flow.actions, ["upload PDF", "record PDF"]);
 });
 
 test("template and standard downloads wait for the issuance log", async () => {
   for (const input of [{ template }, {}]) {
     const failed = setup("useGenerateContract", { failsAt: "log issuance" });
-    await assert.rejects(failed.generate(input), /log issuance/);
+    await assert.rejects(failed.generate(input), (error) => error.name === "ContractIssuanceUnconfirmed" && error.cause?.message === "Synthetic failure at log issuance");
     assert.deepEqual(failed.actions, ["upload PDF", "record PDF", "log issuance"]);
     const success = setup("useGenerateContract");
     assert.equal((await success.generate(input)).id, "fixture-contract");
@@ -145,4 +145,10 @@ test("a reviewed PDF is exactly the file stored and downloaded; an edited input 
   assert.deepEqual(actions,[]);
   await mutation.mutationFn({...input, reviewedDocument});
   assert.deepEqual(actions,["upload","record","download","log download"]);
+});
+
+test("an upload failure remains a normal error because no Vault insertion was attempted", async () => {
+  const flow = setup("useGenerateContract", { failsAt: "upload PDF" });
+  await assert.rejects(flow.generate(), { name: "Error", message: "Synthetic failure at upload PDF" });
+  assert.deepEqual(flow.actions, ["upload PDF"]);
 });
