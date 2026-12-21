@@ -19,11 +19,11 @@ export function resolveMixedInterest(input: {
 }): string {
   if (input.cash) return '0.00';
   if (input.useAgreed || !canUseCompanyInterest(input.lines, input.months)) {
-    if (!input.agreed.trim()) throw new Error('Enter the agreed total interest, or enter 0 if no interest was agreed.');
-    return moneyInput(pesewas(input.agreed, 'Agreed total interest'));
+    if (!input.agreed.trim()) throw new Error('Enter the agreed extended payment charge, or enter 0 if there is no charge.');
+    return moneyInput(pesewas(input.agreed, 'Agreed extended payment charge'));
   }
-  if (!input.config) throw new Error('Quotation Settings have not loaded. Retry or enter the agreed interest.');
-  const rate = pesewas(String(interestFor(input.config, (input.months + ' Months') as PaymentPlanKey)), 'Company interest');
+  if (!input.config) throw new Error('Quotation Settings have not loaded. Retry or enter the agreed charge.');
+  const rate = pesewas(String(interestFor(input.config, (input.months + ' Months') as PaymentPlanKey)), 'Company extended payment charge');
   const units = input.lines.reduce((sum, line) => {
     if (!/^\d{1,4}$/.test(line.quantity.trim()) || Number(line.quantity) < 1) throw new Error('Quantity must be a whole number of plots.');
     return sum + BigInt(line.quantity.trim());

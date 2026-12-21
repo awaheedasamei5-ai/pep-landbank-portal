@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { commercialEstateName } from '../../../shared/lib/plotSizeCatalog';
 import { ESTATES, type EstateKey } from '../../../shared/lib/estates';
 import { pdfGeneratedStamp } from '../../../shared/lib/pdfReport';
 import { pdfStampSignature } from '../../../shared/lib/pdfSignature';
@@ -26,7 +27,7 @@ export function buildMixedQuotationPdf(quote:MixedQuote,client:QuoteClientInput,
   const doc=new jsPDF({unit:'mm',format:'a4',compress:true});
   const w=doc.internal.pageSize.getWidth(),h=doc.internal.pageSize.getHeight();
   const {config}=template;
-  const estateName=ESTATES[estate].name;
+  const estateName=commercialEstateName(estate);
   const theme=themeFromConfig({...config,quoteAccentColor:estate==='nova-royal'?ESTATES['nova-royal'].quotationAccent:config.quoteAccentColor} as Config);
   let y=0;
   function textStyle(size:number,weight:'bold'|'normal'='normal'){
@@ -85,7 +86,7 @@ export function buildMixedQuotationPdf(quote:MixedQuote,client:QuoteClientInput,
     ['Original total',amount(quote.gross)],
   ];
   if(quote.discount>zero)rightRows.push(['Total discount',amount(quote.discount)],['Net after discount',amount(quote.net)]);
-  if(quote.months)rightRows.push(['Total interest',amount(quote.financeCharge)]);
+  if(quote.months)rightRows.push(['Extended Payment Charges',amount(quote.financeCharge)]);
   rightRows.push(['Final payable',amount(quote.grandTotal)]);
   function column(x:number,width:number,rows:[string,string][]){
     let lineY=y;

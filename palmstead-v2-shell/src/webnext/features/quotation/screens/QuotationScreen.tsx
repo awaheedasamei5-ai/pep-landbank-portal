@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowRight, Download, UserPlus } from 'lucide-react';
+import { CASH_PLOT_SIZES, cashCatalogPrice, isCashPlotSize } from '../../../shared/lib/plotSizeCatalog';
 import { Link, useNavigate } from 'react-router';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
@@ -107,6 +108,21 @@ export function QuotationScreen() {
       {activeTab === 'calculator' && (
         <>
       {isLoading && <p style={{ color: 'var(--c-muted)' }}>Loading…</p>}
+      <section aria-labelledby="additional-plot-sizes" className="mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="additional-plot-sizes" className="text-sm font-semibold">Quote by plot size</h2>
+          <Link to="/dashboard/quotation/builder" className="rounded-md border px-3 py-2 text-sm font-semibold text-primary">Mixed plots &amp; custom payments</Link>
+        </div>
+        {config && <div className="mt-2 grid grid-cols-2 gap-2">
+          {Object.entries(CASH_PLOT_SIZES).map(([key, size]) => isCashPlotSize(key) && (
+            <Link key={key} to={`/dashboard/quotation/builder?size=${key}`} className="min-w-0 rounded-md border bg-card px-3 py-2 text-sm hover:border-primary">
+              <span className="block font-semibold">{size.label}</span>
+              <span className="block text-muted-foreground">GH₵{cashCatalogPrice(key, config).toLocaleString("en-GH")} cash</span>
+            </Link>
+          ))}
+        </div>}
+      </section>
+
 
       <div className={styles.card}>
         <div className={styles.grid2}>

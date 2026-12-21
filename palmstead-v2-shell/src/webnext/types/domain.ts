@@ -590,6 +590,8 @@ export interface Config {
   commissionPoolPerPlot: number;
   fullPrice: number;
   halfPrice: number;
+  plotPrice70x70?: number;
+  plotPrice100x100?: number;
   // Real columns full_discount/half_discount/int_3/int_6/int_9/int_12
   // (confirmed live -- note the underscored int_N naming, NOT int3/int6/
   // int9/int12 like the JS-side CONFIG object uses; a real place a naive

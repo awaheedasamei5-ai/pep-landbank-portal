@@ -5,6 +5,7 @@ import { ArrowRight, Check } from 'lucide-react';
 import { ghs, today as todayStr } from '../../../shared/lib/format';
 import { friendlyError } from '../../../shared/lib/friendlyError';
 import { useCreatePricingPromotion, useDeletePricingPromotion, useLogPricingChange, usePricingHistory, usePricingPromotions, useUpdateConfig } from '../../manager/hooks/useConfigSettings';
+import { cashCatalogPrice, isValidCatalogPrice } from '../../../shared/lib/plotSizeCatalog';
 import type { Config } from '../../../types/domain';
 import styles from './PricingQuotationSettingsTab.module.css';
 
@@ -23,6 +24,7 @@ export function PricingQuotationSettingsTab({ config }: { config: Config }) {
   return (
     <>
       <PricingSettingsSection config={config} />
+      <CatalogPricingSection config={config} />
       <PromotionalPricingSection />
       <PricingHistorySection />
     </>
@@ -32,6 +34,8 @@ export function PricingQuotationSettingsTab({ config }: { config: Config }) {
 const PRICING_FIELD_LABELS: Record<string, string> = {
   fullPrice: 'Full Plot price',
   halfPrice: 'Half Plot price',
+  plotPrice70x70: '70 × 70 ft cash price',
+  plotPrice100x100: '100 × 100 ft cash price',
   fullDiscount: 'Full Plot standard discount',
   halfDiscount: 'Half Plot standard discount',
   int3: '3 Months interest',
@@ -44,6 +48,65 @@ const PRICING_FIELD_LABELS: Record<string, string> = {
   techHalfPlotLengthFt: 'Half Plot length (ft)',
   techHalfPlotWidthFt: 'Half Plot width (ft)',
 };
+
+function CatalogPricingSection({ config }: { config: Config }) {
+  const current70 = cashCatalogPrice('70x70', config);
+  const current100 = cashCatalogPrice('100x100', config);
+  const [price70, setPrice70] = useState<{ value: string; original: number } | null>(null);
+  const [price100, setPrice100] = useState<{ value: string; original: number } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState('');
+  const update = useUpdateConfig();
+  const log = useLogPricingChange();
+  const value70 = price70?.value ?? String(current70);
+  const value100 = price100?.value ?? String(current100);
+  const changed70 = !!price70 && Number(value70) !== price70.original;
+  const changed100 = !!price100 && Number(value100) !== price100.original;
+  async function save() {
+    if (!isValidCatalogPrice(value70) || !isValidCatalogPrice(value100)) {
+      setStatus('Enter positive cash prices with no more than two decimal places.');
+      return;
+    }
+    const patch = {
+      ...(changed70 ? { plotPrice70x70: Number(value70) } : {}),
+      ...(changed100 ? { plotPrice100x100: Number(value100) } : {}),
+    };
+    if (saving || (!changed70 && !changed100)) return;
+    setSaving(true);
+    try {
+      await update.mutateAsync({
+        ...patch,
+        expectedPlotPrices: {
+          ...(changed70 ? { plotPrice70x70: price70.original } : {}),
+          ...(changed100 ? { plotPrice100x100: price100.original } : {}),
+        },
+      });
+      setPrice70(null);
+      setPrice100(null);
+      const changes = await Promise.allSettled([
+        ...(changed70 ? [log.mutateAsync({ field: 'plotPrice70x70', fieldLabel: PRICING_FIELD_LABELS.plotPrice70x70, oldValue: price70.original, newValue: Number(value70) })] : []),
+        ...(changed100 ? [log.mutateAsync({ field: 'plotPrice100x100', fieldLabel: PRICING_FIELD_LABELS.plotPrice100x100, oldValue: price100.original, newValue: Number(value100) })] : []),
+      ]);
+      setStatus(changes.some(change => change.status === 'rejected')
+        ? 'Cash prices saved, but the change history could not be updated.'
+        : 'Cash prices saved for new quotes.');
+    } catch (error) {
+      setStatus(friendlyError(error, 'The new cash prices were not saved.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <section className={styles.sectionCard} aria-labelledby="catalog-pricing">
+    <h2 id="catalog-pricing" className={styles.sectionTitle}>70 × 70 and 100 × 100 cash prices</h2>
+    <p className={styles.sectionHint}>Applies to both estates. Saved quotes, contracts and deals keep their original amounts. For installments, enter the agreed charge on the quote or deal.</p>
+    <div className={styles.grid2}>
+      <label className={styles.field}>70 × 70 ft cash price (GHS)<input className={styles.input} inputMode="decimal" value={value70} disabled={saving} onChange={(e) => { const value = e.target.value; setPrice70(previous => ({ value, original: previous?.original ?? current70 })); setStatus(''); }} /></label>
+      <label className={styles.field}>100 × 100 ft cash price (GHS)<input className={styles.input} inputMode="decimal" value={value100} disabled={saving} onChange={(e) => { const value = e.target.value; setPrice100(previous => ({ value, original: previous?.original ?? current100 })); setStatus(''); }} /></label>
+    </div>
+    {status && <p role="status">{status}</p>}
+    <button type="button" className={styles.saveBtn} disabled={saving || (!changed70 && !changed100)} onClick={() => void save()}>Save new-size cash prices</button>
+  </section>;
+}
 
 function PricingSettingsSection({ config }: { config: Config }) {
   const update = useUpdateConfig();

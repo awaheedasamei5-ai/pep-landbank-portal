@@ -1,3 +1,4 @@
+import { CASH_PLOT_SIZES } from '../shared/lib/plotSizeCatalog';
 import { visitClientPool } from '../features/site-visits/lib/visitClientPool';
 import type {
   AchievementDef,
@@ -830,6 +831,8 @@ export function mapConfigRow(r: Record<string, unknown>): Config {
     commissionPoolPerPlot: Number(r.commission_pool_per_plot ?? 500),
     fullPrice: Number(r.full_price ?? 48000),
     halfPrice: Number(r.half_price ?? 24000),
+    plotPrice70x70: Number(r.plot_price_70x70 ?? CASH_PLOT_SIZES['70x70'].unitPrice),
+    plotPrice100x100: Number(r.plot_price_100x100 ?? CASH_PLOT_SIZES['100x100'].unitPrice),
     fullDiscount: Number(r.full_discount ?? 0),
     halfDiscount: Number(r.half_discount ?? 0),
     int3: Number(r.int_3 ?? 750),

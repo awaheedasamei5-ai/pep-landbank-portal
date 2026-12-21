@@ -594,6 +594,8 @@ export interface DataSource {
           | "allocationThresholdPct"
           | "fullPrice"
           | "halfPrice"
+          | "plotPrice70x70"
+          | "plotPrice100x100"
           | "fullDiscount"
           | "halfDiscount"
           | "int3"
@@ -648,6 +650,7 @@ export interface DataSource {
           | "contractWordmarkImage"
         >
       >,
+      expectedPlotPrices?: { plotPrice70x70?: number; plotPrice100x100?: number },
     ): Promise<Config>;
   };
   // Real RLS restricts this to manager + specifically the 'elias'/
@@ -2697,7 +2700,7 @@ function createLiveDataSource(): DataSource {
         if (error) throw error;
         return mapConfigRow(data);
       },
-      async update(patch) {
+      async update(patch, expectedPlotPrices) {
         const dbPatch: Record<string, unknown> = {};
         if (patch.leaderboardWeights !== undefined) dbPatch.leaderboard_weights = patch.leaderboardWeights;
         if (patch.commissionFullCap !== undefined) dbPatch.commission_full_cap = patch.commissionFullCap;
@@ -2706,6 +2709,8 @@ function createLiveDataSource(): DataSource {
         if (patch.allocationThresholdPct !== undefined) dbPatch.allocation_threshold_pct = patch.allocationThresholdPct;
         if (patch.fullPrice !== undefined) dbPatch.full_price = patch.fullPrice;
         if (patch.halfPrice !== undefined) dbPatch.half_price = patch.halfPrice;
+        if (patch.plotPrice70x70 !== undefined) dbPatch.plot_price_70x70 = patch.plotPrice70x70;
+        if (patch.plotPrice100x100 !== undefined) dbPatch.plot_price_100x100 = patch.plotPrice100x100;
         if (patch.fullDiscount !== undefined) dbPatch.full_discount = patch.fullDiscount;
         if (patch.halfDiscount !== undefined) dbPatch.half_discount = patch.halfDiscount;
         if (patch.int3 !== undefined) dbPatch.int_3 = patch.int3;
@@ -2764,7 +2769,13 @@ function createLiveDataSource(): DataSource {
         if (patch.contractCeoName !== undefined) dbPatch.contract_ceo_name = patch.contractCeoName;
         if (patch.contractCoverImage !== undefined) dbPatch.contract_cover_image = patch.contractCoverImage;
         if (patch.contractWordmarkImage !== undefined) dbPatch.contract_wordmark_image = patch.contractWordmarkImage;
-        const { data, error } = await requireClient().from("app_config").update(dbPatch).eq("id", 1).select().single();
+        let query = requireClient().from("app_config").update(dbPatch).eq("id", 1);
+        if (expectedPlotPrices?.plotPrice70x70 !== undefined) query = query.eq("plot_price_70x70", expectedPlotPrices.plotPrice70x70);
+        if (expectedPlotPrices?.plotPrice100x100 !== undefined) query = query.eq("plot_price_100x100", expectedPlotPrices.plotPrice100x100);
+        const { data, error } = await query.select().single();
+        if (expectedPlotPrices && error?.code === "PGRST116") {
+          throw friendlyErrorObj("These cash prices could not be saved. Reload Quotation Settings and check the latest prices before trying again.");
+        }
         if (error) throw error;
         return mapConfigRow(data);
       },

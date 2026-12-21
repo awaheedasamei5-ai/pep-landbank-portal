@@ -18,7 +18,9 @@ export function useUpdateConfig() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (patch: Parameters<ReturnType<typeof getDataSource>['config']['update']>[0]) => getDataSource(demoMode).config.update(patch),
+    mutationFn: ({ expectedPlotPrices, ...patch }: Parameters<ReturnType<typeof getDataSource>['config']['update']>[0] & {
+      expectedPlotPrices?: Parameters<ReturnType<typeof getDataSource>['config']['update']>[1];
+    }) => getDataSource(demoMode).config.update(patch, expectedPlotPrices),
     onSuccess: (config: Config) => {
       queryClient.setQueryData(['config'], config);
       queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
