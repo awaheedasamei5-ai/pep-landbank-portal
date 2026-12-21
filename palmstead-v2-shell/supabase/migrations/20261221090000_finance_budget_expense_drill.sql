@@ -96,4 +96,3 @@ end;
 $$;
 revoke all on function public.finance_budget_expense_drill(uuid, integer, integer, text) from public, anon;
 grant execute on function public.finance_budget_expense_drill(uuid, integer, integer, text) to authenticated;
-

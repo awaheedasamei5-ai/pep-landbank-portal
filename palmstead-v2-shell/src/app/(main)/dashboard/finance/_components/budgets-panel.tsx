@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 12194)
-Total output lines: 1016
-
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
@@ -420,7 +417,193 @@ export function BudgetsPanel() {
         department: departmentName(budget.department_id),
         committed: canShowCommitment(budget) ? committed(budget) : null,
         verifiedExpense: canShowExpense(budget) ? verifiedExpense(budget) : null,
-        expenseIssue: hasUnreconciledExpense(budge…2194 tokens truncated…ose a year for this draft. Your entries stay unchanged.
+        expenseIssue: hasUnreconciledExpense(budget),
+        monthlyPlan: data?.monthsByBudget[budget.id] ?? null,
+      }).save(`Palmstead-budget-${budget.fiscal_year}-${budget.id.slice(0, 8)}.pdf`);
+    } catch {
+      setMessage("Could not prepare the budget PDF. Please try again.");
+    }
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Department budgets</CardTitle>
+          <CardDescription>
+            Annual approved plans, request commitments and receipt-backed staff expenses. Expenses are shown separately
+            because they can settle a commitment; they are not subtracted again from the uncommitted plan. Vendor,
+            transport and payroll spending are not included here. These figures are not bank balances.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {query.isLoading && <p className="text-sm text-muted-foreground">Loading budgets…</p>}
+          {query.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              {query.error.message}
+            </p>
+          )}
+          {message && (
+            <p role="status" className="text-sm">
+              {message}
+            </p>
+          )}
+          {manager && !query.isError && (
+            <form
+              className="grid gap-3 rounded-lg border p-4 md:grid-cols-2 xl:grid-cols-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (mutation.isPending || !manager || query.isError || !departmentId ||
+                    !validAmount(amount) || reason.trim().length < 3 || !createDistributionValid) return;
+                // Read the Ghana clock now, even if this was a sleeping tab and
+                // its last rendered default still shows December.
+                const selected = resolveBudgetYear(yearChoice);
+                if (selected.status === "confirm") {
+                  setYearReviewRequested(true);
+                  return;
+                }
+                if (selected.status !== "ready") return;
+                mutation.mutate({ kind: "create", fiscalYear: selected.year });
+              }}
+            >
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="budget-department">Department</Label>
+                <select
+                  id="budget-department"
+                  required
+                  value={departmentId}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setDepartmentId(event.target.value);
+                  }}
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="">Choose department</option>
+                  {data?.departments
+                    .filter((d) => d.active)
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="budget-year">Year</Label>
+                <Input
+                  id="budget-year"
+                  type="number"
+                  min="2020"
+                  max="2100"
+                  value={year}
+                  onChange={(event) => chooseYear(event.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="budget-category">Category</Label>
+                <Input
+                  id="budget-category"
+                  value={category}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setCategory(event.target.value);
+                  }}
+                  minLength={2}
+                  maxLength={80}
+                  required
+                  placeholder="e.g. Operations"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="budget-amount">Approved amount (GHS)</Label>
+                <Input
+                  id="budget-amount"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setAmount(event.target.value);
+                  }}
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="budget-reason">Reason or revision note</Label>
+                <Input
+                  id="budget-reason"
+                  value={reason}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setReason(event.target.value);
+                  }}
+                  minLength={3}
+                  maxLength={500}
+                  required
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
+                aria-expanded={showCreateMonths}
+                onClick={() => setShowCreateMonths((current) => !current)}
+              >
+                {showCreateMonths ? "Hide monthly plan" : "Set monthly plan · required"}
+              </Button>
+              {showCreateMonths && (
+                <fieldset className="min-w-0 rounded-md border p-3 md:col-span-2 xl:col-span-5">
+                  <legend className="px-1 text-sm font-medium">Monthly plan</legend>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="text-muted-foreground">
+                      Enter each month, or explicitly spread the annual amount evenly.
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!validAmount(amount)}
+                      onClick={() => {
+                        const months = evenBudgetMonths(amount);
+                        if (months) freezeDefaultYear(amount);
+                        setCreateMonths(months ?? Array(12).fill(""));
+                      }}
+                    >
+                      Spread evenly
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                    {BUDGET_MONTHS.map((month, index) => (
+                      <div className="flex flex-col gap-1" key={month}>
+                        <Label htmlFor={`create-budget-month-${index}`}>{month} · GHS</Label>
+                        <Input
+                          id={`create-budget-month-${index}`}
+                          inputMode="decimal"
+                          value={createMonths[index]}
+                          onChange={(event) => {
+                            const monthAmount = event.target.value;
+                            freezeDefaultYear(monthAmount);
+                            setCreateMonths((current) =>
+                              current.map((value, i) => (i === index ? monthAmount : value)),
+                            );
+                          }}
+                          required
+                          aria-invalid={createMonths[index] !== "" && amountToCents(createMonths[index]) === null}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-sm tabular-nums" role="status">
+                    Monthly total: {createTotal === null ? "Complete all twelve amounts" : money(createTotal / 100)}
+                    {annualCents !== null && createTotal !== null && createTotal !== annualCents
+                      ? ` · ${money(Math.abs(annualCents - createTotal) / 100)} ${createTotal < annualCents ? "to allocate" : "over plan"}`
+                      : ""}
+                  </p>
+                </fieldset>
+              )}
+              {needsYearReview && (
+                <section aria-label="Confirm fiscal year" className="space-y-2 rounded-md border p-3 md:col-span-2 xl:col-span-5">
+                  <p role="status" className="text-sm">
+                    The year changed in Ghana while this form was open. Choose a year for this draft. Your entries stay unchanged.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" className="min-h-11" onClick={() => chooseYear(year)}>
@@ -828,6 +1011,5 @@ export function BudgetsPanel() {
     </div>
   );
 }
-
 
 
