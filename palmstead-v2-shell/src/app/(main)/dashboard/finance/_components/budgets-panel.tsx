@@ -9,11 +9,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { amountToCents, BUDGET_MONTHS, evenBudgetMonths, monthlyBudgetTotal } from "@/lib/finance/budget-months";
-import { ghanaBudgetYear, resolveBudgetYear, type BudgetYearChoice } from "@/lib/finance/budget-year";
-import { useGhanaAttendanceDay } from "@/webnext/features/attendance/hooks/useGhanaAttendanceDay";
+import { type BudgetYearChoice, ghanaBudgetYear, resolveBudgetYear } from "@/lib/finance/budget-year";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
+import { useGhanaAttendanceDay } from "@/webnext/features/attendance/hooks/useGhanaAttendanceDay";
 
+import { BudgetCoverageExceptions } from "./budget-coverage-exceptions";
+import { BudgetExpenseDrill } from "./budget-expense-drill";
 import {
   type BudgetCommitment,
   type BudgetVerifiedExpense,
@@ -21,8 +23,7 @@ import {
   budgetVerifiedExpenseMap,
   completeBudgetRows,
 } from "./finance-budget-completeness";
-import { checkedMonthlyActuals, periodTotals, type MonthlyActual } from "./finance-monthly-actuals";
-import { BudgetCoverageExceptions } from "./budget-coverage-exceptions";
+import { checkedMonthlyActuals, type MonthlyActual, periodTotals } from "./finance-monthly-actuals";
 
 type Budget = {
   id: string;
@@ -87,6 +88,7 @@ export function BudgetsPanel() {
   const [reportDepartment, setReportDepartment] = useState("all");
   const [reportCategory, setReportCategory] = useState("all");
   const [reportPeriod, setReportPeriod] = useState("year");
+  const [drill, setDrill] = useState<{ budget: Budget; sourceKind: "staff" | "vendor" | "all" } | null>(null);
   const [preparingVariance, setPreparingVariance] = useState(false);
   const [varianceMessage, setVarianceMessage] = useState("");
   const varianceRequest = useRef<AbortController | null>(null);
@@ -330,6 +332,7 @@ export function BudgetsPanel() {
     : null;
   const monthChart = BUDGET_MONTHS.map((label, index) => ({
     label,
+    monthNumber: index + 1,
     totals: periodTotals(
       reportRows.flatMap(({ months }) => months.filter((month) => month.month_number === index + 1)),
     ),
@@ -906,10 +909,19 @@ export function BudgetsPanel() {
                   </span>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                  {monthChart.map(({ label, totals }) => (
+                  {monthChart.map(({ label, monthNumber, totals }) => (
                     <div key={label} className="rounded-md bg-muted/30 p-2">
                       <div className="mb-1 flex justify-between gap-2 text-xs">
-                        <span>{label}</span>
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0 text-xs"
+                          onClick={() => setReportPeriod(String(monthNumber))}
+                          aria-label={`Filter budget report to ${label}`}
+                        >
+                          {label}
+                        </Button>
                         <span className="tabular-nums">
                           {totals.actual === null ? "Needs review" : money(totals.actual)}
                         </span>
@@ -959,11 +971,22 @@ export function BudgetsPanel() {
                           </span>
                         </td>
                         <td className="p-3">{budget.fiscal_year}</td>
-                        {[plan, staff, vendor, actual, variance].map((value, i) => (
-                          <td key={i} className="p-3 text-right tabular-nums">
-                            {value === null ? "Needs review" : money(value)}
+                        <td className="p-3 text-right tabular-nums">{plan === null ? "Needs review" : money(plan)}</td>
+                        {([["staff", staff], ["vendor", vendor], ["all", actual]] as const).map(([sourceKind, value]) => (
+                          <td key={sourceKind} className="p-3 text-right">
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="sm"
+                              className="h-auto p-0 font-normal tabular-nums"
+                              aria-label={`View ${sourceKind === "all" ? "all" : sourceKind} source documents for ${departmentName(budget.department_id)} ${budget.category}`}
+                              onClick={() => setDrill({ budget, sourceKind })}
+                            >
+                              {value === null ? "Needs review" : money(value)}
+                            </Button>
                           </td>
                         ))}
+                        <td className="p-3 text-right tabular-nums">{variance === null ? "Needs review" : money(variance)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -973,6 +996,18 @@ export function BudgetsPanel() {
           )}
         </CardContent>
       </Card>
+      {drill && (
+        <BudgetExpenseDrill
+          key={`${drill.budget.id}-${drill.sourceKind}-${periodMonths.join("-")}`}
+          budgetId={drill.budget.id}
+          label={`${departmentName(drill.budget.department_id)} / ${drill.budget.category}`}
+          year={drill.budget.fiscal_year}
+          fromMonth={periodMonths[0]}
+          toMonth={periodMonths[1]}
+          sourceKind={drill.sourceKind}
+          onClose={() => setDrill(null)}
+        />
+      )}
     </div>
   );
 }

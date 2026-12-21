@@ -93,6 +93,17 @@ begin
     or result.unreconciled_vendor_count<>0 then
     raise exception 'December actuals or source counts are wrong';
   end if;
+  if (select count(*) from public.finance_budget_expense_drill(budget_id,12,12,'all')) <> 2
+    or (select sum(d.amount) from public.finance_budget_expense_drill(budget_id,12,12,'all') d) <> 50
+    or (select count(*) from public.finance_budget_expense_drill(budget_id,12,12,'staff') d
+        where d.source_kind='staff' and d.reconciled and d.source_label='QA merchant') <> 1
+    or (select count(*) from public.finance_budget_expense_drill(budget_id,12,12,'vendor') d
+        where d.source_kind='vendor' and d.reconciled and d.source_reference like 'QA-%') <> 1 then
+    raise exception 'Budget drill sources do not reconcile to monthly actuals';
+  end if;
+  if exists(select 1 from public.finance_budget_expense_drill(budget_id,11,11,'all')) then
+    raise exception 'Budget drill returned a source outside the requested month';
+  end if;
   select * into result from public.finance_budget_monthly_actuals() a
   where a.budget_id=monthly_actuals_test.budget_id and a.month_number=11;
   if result.plan_amount<>0 or result.staff_receipt_amount<>0 or result.vendor_bill_amount<>0 then
@@ -118,11 +129,21 @@ begin
     or result.vendor_bill_amount<>30 then
     raise exception 'Mismatched receipt was published as actual';
   end if;
+  if (select count(*) from public.finance_budget_expense_drill(budget_id,12,12,'staff') d
+      where not d.reconciled and d.amount=4) <> 1 then
+    raise exception 'Budget drill hid a mismatched posting';
+  end if;
   perform set_config('request.jwt.claim.sub',staff_id::text,true);
   if exists(select 1 from public.finance_budget_monthly_actuals() a
     where a.budget_id=monthly_actuals_test.budget_id) then
     raise exception 'Ordinary Staff saw department actuals';
   end if;
+  begin
+    perform 1 from public.finance_budget_expense_drill(budget_id,12,12,'all');
+    raise exception 'Ordinary Staff saw budget source documents';
+  exception when others then
+    if sqlerrm <> 'Budget detail is unavailable' then raise; end if;
+  end;
 end $$;
 rollback;
 
