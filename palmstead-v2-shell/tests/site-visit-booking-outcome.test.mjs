@@ -59,3 +59,13 @@ test('only the exact Company Lead slot conflict gets the booking-specific messag
   assert.equal(isCompanyVisitSlotConflict({code:'23514',constraint}),false);
   assert.equal(isCompanyVisitSlotConflict(null),false);
 });
+
+test('new plot preferences confirm exactly without weakening legacy visit checks', () => {
+  const input = { name: 'Fictional Visitor', site: 'Nova Royal Enclave', visitDate: '2099-12-25', clientPool: 'unlinked', plot: '2 plots · 100 × 100 ft' };
+  const saved = { ...input, id: 'visit', agentKey: 'fictional' };
+  assert.equal(isMatchingSavedVisit(saved, input, 'fictional', false), true);
+  assert.equal(isMatchingSavedVisit({ ...saved, plot: '1 plot · 100 × 100 ft' }, input, 'fictional', false), false);
+  assert.equal(isMatchingSavedVisit({ ...saved, plot: '2 plots · 70 × 70 ft' }, input, 'fictional', false), false);
+  assert.equal(isMatchingSavedVisit({ ...saved, plot: null }, input, 'fictional', false), false);
+  assert.equal(isMatchingSavedVisit(saved, { ...input, plot: 'Full Plot' }, 'fictional', false), true);
+});

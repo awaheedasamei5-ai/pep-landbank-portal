@@ -1,3 +1,5 @@
+import { isCatalogVisitInterest } from './catalogVisitInterest.ts';
+
 export function isCompanyVisitSlotConflict(error: unknown): boolean {
   const problem = error as { code?: unknown; message?: unknown; constraint?: unknown } | null;
   const constraint = 'site_visits_company_lead_exact_slot_uidx';
@@ -21,7 +23,7 @@ export function recordedClientPool(ownerKey: string | null | undefined, selected
   return ownerKey ? ownerKey === 'company' ? 'company' : 'personal' : selected;
 }
 
-type BookingFacts = { name: string; site: string; visitDate: string; leadId?: string | null; clientPool?: BookingClientPool | 'unknown' };
+type BookingFacts = { name: string; site: string; visitDate: string; plot?: string | null; leadId?: string | null; clientPool?: BookingClientPool | 'unknown' };
 type SavedBooking = BookingFacts & { id: string; agentKey: string };
 
 export function isMatchingSavedVisit(
@@ -32,6 +34,7 @@ export function isMatchingSavedVisit(
 ): boolean {
   return !!visit?.id && !!agentKey && visit.agentKey === agentKey &&
     visit.visitDate === input.visitDate && visit.name === input.name && visit.site === input.site &&
+    (!isCatalogVisitInterest(input.plot ?? null) || visit.plot === input.plot) &&
     (!input.clientPool || visit.clientPool === input.clientPool) &&
     (input.leadId ? visit.leadId === input.leadId : requireLead ? !!visit.leadId : !visit.leadId);
 }

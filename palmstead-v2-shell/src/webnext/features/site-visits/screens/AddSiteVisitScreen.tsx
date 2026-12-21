@@ -28,6 +28,8 @@ import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { previewGrandTotal } from '../../pipeline/lib/pipelineLogic';
+import { CASH_PLOT_SIZES, isCashPlotSize } from '../../../shared/lib/plotSizeCatalog';
+import { catalogVisitInterest, isCatalogVisitInterest } from '../lib/catalogVisitInterest';
 import { VISIT_DESTINATIONS } from '../../../shared/lib/estates';
 import type { SiteVisit, PlotType } from '../../../types/domain';
 import styles from './AddSiteVisitScreen.module.css';
@@ -183,6 +185,7 @@ export function AddSiteVisitScreen() {
   const [confirmedNewLeadCreated, setConfirmedNewLeadCreated] = useState(false);
   const [interestPreset, setInterestPreset] = useState<string>(PLOT_PRESETS[1]);
   const [interestCustom, setInterestCustom] = useState('');
+  const [catalogQuantity, setCatalogQuantity] = useState('1');
   const [newLeadSelection, setNewLeadSelection] = useState<{ identity: string; pool: BookingClientPool } | null>(null);
   const [recognizedId, setRecognizedId] = useState<string | null>(null);
   const [leadSelection, setLeadSelection] = useState<{ identity: string; id: string } | null>(null);
@@ -328,8 +331,11 @@ export function AddSiteVisitScreen() {
   const linkedLeadUnavailable = invalidLeadId || (!!leadId && exactLead.isSuccess && !linkedLead);
   const belongsToAnotherStaff = (owner: string) => owner !== 'company' && owner !== profile?.key;
   const differentStaffOwner = !!selectedExistingLead && belongsToAnotherStaff(selectedExistingLead.agent);
+  const catalogSelected = isCashPlotSize(interestPreset);
+  const visitInterest = catalogSelected ? catalogVisitInterest(interestPreset, catalogQuantity) : null;
   const newLeadPricing = useMemo(() => {
     if (!config) return null;
+    if (isCashPlotSize(interestPreset)) return null;
     const { plotType, noPlots } = inferPlotTypeAndCount(interestPreset, interestCustom);
     return previewGrandTotal(config, plotType, noPlots, 0, null, 'Full Payment');
   }, [config, interestPreset, interestCustom]);
@@ -374,7 +380,7 @@ export function AddSiteVisitScreen() {
     setSaveError(null);
     // The source choice can remain in state after the client details change.
     // Only a booking with no matching lead may create a new pipeline record.
-    const creatingNewLead = addToPipeline && fromGenericBooking && !isKnownClient;
+    const creatingNewLead = !catalogSelected && addToPipeline && fromGenericBooking && !isKnownClient;
     if (!canCheckBooking) {
       setSaveError('Could not verify existing visits and pipeline records. Wait for the checks before submitting.');
       return;
@@ -395,6 +401,10 @@ export function AddSiteVisitScreen() {
     }
     if (creatingNewLead && bookingPool === 'company' && !canCreateCompanyLead) {
       setSaveError('Company Leads creation access is required. Choose a personal lead or ask Management to grant access.');
+      return;
+    }
+    if (catalogSelected && !visitInterest) {
+      setSaveError('Enter a whole number of plots.');
       return;
     }
     if (creatingNewLead && !config) {
@@ -450,7 +460,7 @@ export function AddSiteVisitScreen() {
       }
       const rec = await createSiteVisit.mutateAsync({
         ...values,
-        plot: plotValue(interestPreset, interestCustom),
+        plot: visitInterest?.plot ?? plotValue(interestPreset, interestCustom),
         people: values.people ? Number(values.people) : undefined,
         leadId: selectedExistingLeadId,
         clientPool: bookingPool,
@@ -492,6 +502,7 @@ export function AddSiteVisitScreen() {
             {confirmedVisit.status.toLowerCase() === 'pending' ? 'This request is awaiting confirmation.' : 'Open the visit record to check its current status.'}
             {' '}Saving does not confirm SMS delivery.
           </p>
+          {isCatalogVisitInterest(confirmedVisit.plot) && <p className={styles.confirmNote}>Plot interest: {confirmedVisit.plot}</p>}
           {confirmedNewLeadCreated && confirmedLeadId && (
             <p className={styles.confirmNote}>{confirmedVisit.name.split(' ')[0]} was added to {confirmedVisit.clientPool === 'company' ? 'Company Leads' : 'your personal pipeline'} and linked to this visit.</p>
           )}
@@ -525,6 +536,7 @@ export function AddSiteVisitScreen() {
               });
               setInterestPreset(PLOT_PRESETS[1]);
               setInterestCustom('');
+              setCatalogQuantity('1');
               setPoolChoice(null);
               setNewLeadSelection(null);
               setLeadSelection(null);
@@ -629,10 +641,10 @@ export function AddSiteVisitScreen() {
               <>
                 {(newLeadPool === 'personal' || (newLeadPool === 'company' && canCreateCompanyLead)) && <>
                   <label className={styles.dupOverrideRow}>
-                    <input type="checkbox" checked={addToPipeline} onChange={(e) => setNewLeadSelection(e.target.checked ? { identity, pool: newLeadPool } : null)} />
+                    <input type="checkbox" checked={!catalogSelected && addToPipeline} disabled={catalogSelected} onChange={(e) => setNewLeadSelection(e.target.checked ? { identity, pool: newLeadPool } : null)} />
                     Add {watchedName.trim().split(' ')[0] || 'this client'} to {newLeadPool === 'company' ? 'Company Leads' : 'my personal pipeline'} and link this visit
                   </label>
-                  {addToPipeline && <p className={styles.sub}>{newLeadPricing ? `Opening quote: GHS ${newLeadPricing.grand.toLocaleString('en-GH', { minimumFractionDigits: 2 })} after GHS ${newLeadPricing.disc.toLocaleString('en-GH', { minimumFractionDigits: 2 })} standard discount. No payment is recorded.` : 'Loading the current plot price.'}</p>}
+                  {!catalogSelected && addToPipeline && <p className={styles.sub}>{newLeadPricing ? `Opening quote: GHS ${newLeadPricing.grand.toLocaleString('en-GH', { minimumFractionDigits: 2 })} after GHS ${newLeadPricing.disc.toLocaleString('en-GH', { minimumFractionDigits: 2 })} standard discount. No payment is recorded.` : 'Loading the current plot price.'}</p>}
                 </>}
                 <p className={styles.poolHint}>A booking can be recorded under its selected client source without creating a pipeline record.</p>
               </>
@@ -658,15 +670,22 @@ export function AddSiteVisitScreen() {
 
             <div className={styles.section}>Interested in buying</div>
             <div className={styles.field}>
-              <select aria-label="Plot of interest" className={styles.select} value={interestPreset} onChange={(e) => setInterestPreset(e.target.value)}>
+              <select aria-label="Plot of interest" className={styles.select} value={interestPreset} onChange={(e) => { setInterestPreset(e.target.value); if (isCashPlotSize(e.target.value)) setNewLeadSelection(null); }}>
                 {PLOT_PRESETS.map((p) => (
                   <option key={p} value={p}>
                     {p}
                   </option>
                 ))}
+                {Object.entries(CASH_PLOT_SIZES).map(([key, size]) => <option key={key} value={key}>{size.label}</option>)}
                 <option value={PLOT_MORE}>{PLOT_MORE}</option>
               </select>
             </div>
+            {catalogSelected && <div className={styles.field}>
+              <label className={styles.label} htmlFor="catalog-visit-quantity">Preferred number of plots</label>
+              <input id="catalog-visit-quantity" className={styles.input} type="number" min={1} step={1} required value={catalogQuantity}
+                onChange={(e) => setCatalogQuantity(e.target.value)} />
+              <p className={styles.sub}>Interest only. This does not reserve a plot or create a new deal.</p>
+            </div>}
             {interestPreset === PLOT_MORE && (
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="site-visit-plot-count">Preferred number of plots</label>

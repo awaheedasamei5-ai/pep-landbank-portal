@@ -1,5 +1,7 @@
 "use client";
 
+import { isCatalogVisitInterest } from '../lib/catalogVisitInterest';
+
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { sortedIds } from '../../../shared/lib/scopedEngagementRead';
@@ -462,6 +464,8 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                   </button>
                 ) : v.leadId ? (
                   <p className={styles.detailValue}>{(fromPipeline ? attendedLeadOwners.isLoading : leadOwners.isLoading) ? 'Checking linked lead…' : 'Linked lead unavailable to this account.'}</p>
+                ) : isCatalogVisitInterest(v.plot) ? (
+                  <p className={styles.detailValue}>Plot preference only. This visit can’t create a new deal for this size yet.</p>
                 ) : (v.agentKey === profile?.key || isManager) ? (<>
                   {pool !== 'company' && <button
                     type="button"

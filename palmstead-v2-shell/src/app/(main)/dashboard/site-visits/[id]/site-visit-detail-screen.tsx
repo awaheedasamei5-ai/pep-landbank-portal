@@ -1,5 +1,7 @@
 "use client";
 
+import { isCatalogVisitInterest } from '@/webnext/features/site-visits/lib/catalogVisitInterest';
+
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useNavigate } from 'react-router';
@@ -145,7 +147,7 @@ export function SiteVisitDetailScreen() {
     }
   }
   const addToPipeline = (company: boolean) => {
-    if (!visit || !canCreateLeadFromVisit || (company ? !canCreateCompanyLead : !allowPersonal)) return;
+    if (!visit || isCatalogVisitInterest(visit.plot) || !canCreateLeadFromVisit || (company ? !canCreateCompanyLead : !allowPersonal)) return;
     navigate('/dashboard/pipeline/new', { state: {
       name: visit.name, contact: visit.contact,
       returnTo: `/dashboard/site-visits/${visit.id}`,
@@ -333,10 +335,14 @@ export function SiteVisitDetailScreen() {
                   : 'No exact lead is linked. Payments and sales cannot be attributed to this visit yet.'}
               </p>
               {!visit.leadId && canCreateLeadFromVisit && <>
+                {isCatalogVisitInterest(visit.plot) ? (
+                  <p className="mt-2 text-xs text-muted-foreground">Plot preference only. This visit can’t create a new deal for this size yet.</p>
+                ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {allowPersonal && <Button type="button" variant="outline" onClick={() => addToPipeline(false)}>{profile?.key === visit.agentKey ? 'Add to my pipeline' : `Add to ${visit.agentName || 'staff'}’s pipeline`}</Button>}
                   {canCreateCompanyLead && <Button type="button" variant="outline" onClick={() => addToPipeline(true)}>Add to Company Leads</Button>}
                 </div>
+                )}
                 {companyAccess.error && <p role="alert" className="mt-2 text-xs text-destructive">Could not check Company Leads access. <button type="button" className="underline" onClick={() => void companyAccess.refetch()}>Retry access check</button></p>}
                 {clientPool === 'company' && !canViewCompanyLead && !companyAccess.isPending && !companyAccess.error && <p className="mt-2 text-xs text-muted-foreground">Company Leads access is required to link this visit.</p>}
                 {(allowPersonal || canViewCompanyLead) && <div className="mt-4 rounded-md border bg-background p-3">
