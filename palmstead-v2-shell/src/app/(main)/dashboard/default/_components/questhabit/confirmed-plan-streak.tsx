@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { Meh } from "lucide-react";
+import { Flame, Meh } from "lucide-react";
 import satisfaction from "../vision/vision-home-layout.module.css";
 import { Switch } from "@/components/ui/switch";
 import { operationDaySummary, type OperationDay } from "./operation-streak-state";
@@ -12,6 +12,8 @@ import { operationWeekKey, readOperationWeek } from "./operation-week";
 import { readStaffPlanReceiptPreview, staffPlanReceiptKey } from "./staff-plan-preview";
 import { PlanCompletionDetails } from "./plan-completion-details";
 import card from "./plan-streak.module.css";
+import quest from "@/components/operation-streak/quest-prod.module.css";
+import { QuestProgressFill } from "@/components/operation-streak/quest-progress-fill";
 
 
 import { requireSupabase } from "@/lib/supabase.client";
@@ -124,6 +126,10 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
   const failure = weekly ? weekQuery.isError || weekQuery.isPaused : unavailable || (Boolean(today) && !summary);
   const arc = weekly ? (week ? 68 * week.closedDays / 5 : 0)
     : (summary?.total ? 68 * summary.done / summary.total : 0);
+  const redesigned = process.env.NEXT_PUBLIC_OPERATION_STREAK_REDESIGN === "true";
+  const dailyCount = !weekly && !failure && summary && summary.total > 0 ? summary : undefined;
+  const weeklyCount = weekly && !failure ? week : undefined;
+  const showMeter = Boolean(dailyCount || weeklyCount);
   const complete = !failure && !weekly && Boolean(summary?.complete);
   const message = failure ? (weekly ? "Week unavailable" : "Tasks unavailable")
     : weekly ? (!week ? "Checking the week…" : week.closedDays >= 3 ? "Strong work this week." : week.closedDays ? "Nice progress. Keep going." : "One task at a time.")
@@ -137,8 +143,8 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
 
 
   return (
-    <section ref={region} aria-label="Operation Streak" className={card.panel} data-visible={inView || undefined}>
-      <TooltipProvider delayDuration={250}>
+    <section ref={region} aria-label="Operation Streak" className={redesigned ? `${card.panel} ${quest.nightStars} ${card.rewardPanel}` : card.panel} data-visible={inView || undefined}>
+      {!redesigned && <TooltipProvider delayDuration={250}>
         <Tooltip>
           <TooltipTrigger asChild>
             <Switch size="sm" aria-label="Weekly view" checked={weekly}
@@ -146,10 +152,10 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
           </TooltipTrigger>
           <TooltipContent sideOffset={6}>{weekly?"Switch to Day":"Switch to Week"}</TooltipContent>
         </Tooltip>
-      </TooltipProvider>
+      </TooltipProvider>}
       <Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <PopoverTrigger aria-label="Operation Streak details" className={card.trigger}>
-          <span className={card.ring} aria-hidden="true">
+        <PopoverTrigger aria-label="Operation Streak details" className={redesigned ? card.rewardTrigger : card.trigger}>
+          {redesigned ? <span className={card.rewardTitle}><Flame size={14} aria-hidden="true" /> Operation Streak</span> : <span className={card.ring} aria-hidden="true">
             <svg viewBox="0 0 170 170" focusable="false">
               <defs>
                 <linearGradient id={arcId} x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
@@ -164,11 +170,16 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
             </svg>
             {complete ? <span className={card.centerCheck} data-expression="complete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" pathLength={1} fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" /></svg></span> :
               <span className={`${satisfaction.gaugeGlyph} ${card.centerFace}`} data-face="neutral" data-testid="streak-face"><Meh size={42}/></span>}
-          </span>
+          </span>}
         </PopoverTrigger>
-        <div className={card.readout} role="status">
+        <div className={redesigned ? card.rewardReadout : card.readout} role="status">
           <strong>{weekly ? week && !failure ? `${week.closedDays}/5 weekdays` : "Weekly streak" :
             summary && summary.total > 0 && !failure ? `${summary.done}/${summary.total} tasks done` : "Daily streak"}</strong>
+          {redesigned && showMeter && (
+            <span className={card.rewardMeter} aria-hidden="true">
+              <QuestProgressFill percent={dailyCount ? 100 * dailyCount.done / dailyCount.total : weeklyCount ? 20 * weeklyCount.closedDays : 0} />
+            </span>
+          )}
           <span>{weekly && week && !failure ? "With tasks closed" : message}</span>
         </div>
         <PopoverContent align="end" className="max-w-[calc(100vw-2rem)] gap-1 p-3 text-xs text-muted-foreground motion-reduce:animate-none" aria-label="Operation Streak details">
@@ -194,6 +205,12 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
           </>}
         </PopoverContent>
       </Popover>
+      {redesigned && (
+        <div className={card.rewardPeriod} role="group" aria-label="Streak period">
+          <button type="button" aria-pressed={!weekly} onClick={() => setMode("day")}>Day</button>
+          <button type="button" aria-pressed={weekly} onClick={() => setMode("week")}>Week</button>
+        </div>
+      )}
     </section>
   );
 }

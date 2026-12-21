@@ -85,3 +85,39 @@ button.cutoff { text-decoration:underline; min-height:2rem; }
   80% { transform:scale(1.11) rotate(-6deg); }
   90% { transform:scale(1.04) rotate(3deg); }
 }
+
+/* Compact Home variant of Quest-Prod's Night Court panel. */
+.panel.rewardPanel {
+  grid-template-rows:auto auto 1fr;
+  justify-items:stretch;
+  text-align:start;
+  padding:.45rem;
+  gap:.35rem;
+  border-color:#375479;
+  color:#f5f9ff;
+  animation:none;
+}
+.rewardPeriod {
+  grid-row:2; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:.12rem; border-radius:.45rem; padding:.1rem; background:#102748;
+}
+.rewardPeriod button {
+  min-height:2.75rem; border-radius:.37rem; font-size:.64rem;
+  color:#dce9fc; font-weight:650;
+}
+.rewardPeriod button[aria-pressed=true] { color:#fff; background:#244f90; }
+.rewardTrigger {
+  grid-row:1; min-height:2.75rem; min-width:0; align-self:center; border-radius:.45rem;
+  text-align:start; padding:.18rem .15rem; overflow-wrap:anywhere;
+}
+.rewardTitle { display:flex; align-items:center; gap:.25rem; font-size:.72rem; font-weight:675; line-height:1.16; }
+.rewardTitle svg { flex:none; color:#f9d8a0; }
+.rewardReadout {
+  grid-row:3; align-self:end; display:grid; gap:.24rem; min-width:0; min-height:2.8rem;
+  padding:.35rem; font-size:.65rem; line-height:1.2; overflow-wrap:anywhere; color:#dce9fc;
+  border:1px solid #35547b; border-radius:.54rem; background:#102748;
+}
+.rewardReadout strong { color:#fff; font-size:.72rem; font-weight:700; font-variant-numeric:tabular-nums; }
+.rewardMeter { display:block; height:.32rem; position:relative; overflow:hidden; background:#0b1731; border-radius:999px; }
+.rewardMeter > div { background-image:linear-gradient(90deg,#4fa9ff,#a6c5ff,#8aa3ff); }
+.rewardTrigger:focus-visible,.rewardPeriod button:focus-visible { outline:2px solid #bfdbfe; outline-offset:2px; }
