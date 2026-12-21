@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
-import { readCompleteExpenseRows } from "./finance-expense-completeness";
+import { readCompleteExpenseRows } from "./finance-expense-completeness.ts";
 
 // Real Expenses (Finance app, Part B.3 -- docs/plans/04-finance-app-plan.md).
 // Schema, RLS and the prevent_non_manager_expense_approval trigger were all
