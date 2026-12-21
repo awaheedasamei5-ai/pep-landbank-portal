@@ -182,7 +182,7 @@ function ResumeContractDraft({ draftId }: { draftId: string }) {
             correctionSourceId={null} />
         ) : legacyResult ? (
           <SelectedLeadPreview key={legacyResult.draft.id} lead={legacyResult.lead} isWalkIn={false}
-            resumedDraft={legacyResult.draft} correctionSourceId={null} />
+            resumedDraft={legacyResult.draft} copyFields={legacyResult.draft.fieldValues} correctionSourceId={null} />
         ) : (
           <p role="alert">This draft or its original client is not available to your account.</p>
         )}
