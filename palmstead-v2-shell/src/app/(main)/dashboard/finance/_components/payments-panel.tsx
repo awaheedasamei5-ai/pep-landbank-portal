@@ -212,6 +212,10 @@ function LogPaymentDialog({
     (proofDecision === "unrelated" && canManage && manualReviewReady);
 
   useEffect(() => {
+    setError("");
+  }, [selectedLead, amount, paymentDate, proofFile, payerName, manualReviewReason, reference]);
+
+  useEffect(() => {
     if (!open) return;
     if (selectedLead) amountInput.current?.focus({ preventScroll: true });
     else if (restoreSearchFocus.current) {
