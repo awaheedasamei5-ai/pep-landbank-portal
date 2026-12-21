@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
+import { readCompleteExpenseRows } from "./finance-expense-completeness.ts";
 
 // Real Expenses (Finance app, Part B.3 -- docs/plans/04-finance-app-plan.md).
 // Schema, RLS and the prevent_non_manager_expense_approval trigger were all
@@ -50,7 +51,7 @@ type RawExpense = {
   payment_method: string;
   expense_date: string;
   description: string | null;
-  receipt_data: string | null;
+  receipt_data?: string | null;
   receipt_name: string | null;
   logged_by: string;
   logged_by_name: string | null;
@@ -69,7 +70,7 @@ function mapExpense(row: RawExpense): Expense {
     paymentMethod: row.payment_method,
     expenseDate: row.expense_date,
     description: row.description,
-    receiptData: row.receipt_data,
+    receiptData: row.receipt_data ?? null,
     receiptName: row.receipt_name,
     loggedBy: row.logged_by,
     loggedByName: row.logged_by_name,
@@ -103,15 +104,19 @@ export function useExpenses() {
     queryKey: ["finance-expenses"],
     queryFn: async (): Promise<Expense[]> => {
       const sb = requireSupabase();
-      const { data, error } = await sb
-        .from("expenses")
-        .select(
-          "id,category,amount,payment_method,expense_date,description,receipt_data,receipt_name,logged_by,logged_by_name,status,decided_by_name,decided_at,decision_note,created_at",
-        )
-        .order("created_at", { ascending: false })
-        .limit(300);
-      if (error) throw error;
-      return ((data ?? []) as RawExpense[]).map(mapExpense);
+      const rows = await readCompleteExpenseRows(async (from, to) => {
+        const { data, count, error } = await sb
+          .from("expenses")
+          .select(
+            "id,category,amount,payment_method,expense_date,description,receipt_name,logged_by,logged_by_name,status,decided_by_name,decided_at,decision_note,created_at",
+            { count: "exact" },
+          )
+          .order("created_at", { ascending: false })
+          .order("id")
+          .range(from, to);
+        return { data: data as RawExpense[] | null, count, error };
+      });
+      return rows.map(mapExpense);
     },
   });
 }

@@ -216,8 +216,10 @@ function DecideExpenseDialog({ expense, status, callerKey, callerName }: { expen
 export function ExpensesPanel() {
   const profile = useAuthStore((s) => s.profile);
   const isManager = profile?.role === "manager";
-  const { data: expenses, isLoading } = useExpenses();
+  const { data: expenses, isLoading, isError, error: expensesError } = useExpenses();
   const { data: categories } = useExpenseCategories();
+  const [registerPage, setRegisterPage] = useState(0);
+  const [queuePage, setQueuePage] = useState(0);
 
   const visible = useMemo(() => {
     if (!expenses) return [];
@@ -226,6 +228,12 @@ export function ExpensesPanel() {
   }, [expenses, isManager, profile?.key]);
 
   const pendingQueue = useMemo(() => visible.filter((e) => e.status === "pending"), [visible]);
+  const registerPageCount = Math.ceil(visible.length / 30);
+  const currentRegisterPage = Math.min(registerPage, Math.max(0, registerPageCount - 1));
+  const pageExpenses = visible.slice(currentRegisterPage * 30, currentRegisterPage * 30 + 30);
+  const queuePageCount = Math.ceil(pendingQueue.length / 20);
+  const currentQueuePage = Math.min(queuePage, Math.max(0, queuePageCount - 1));
+  const pagePending = pendingQueue.slice(currentQueuePage * 20, currentQueuePage * 20 + 20);
 
   const thisMonth = new Date().toISOString().slice(0, 7);
   const budgetRows = useMemo(() => {
@@ -246,6 +254,8 @@ export function ExpensesPanel() {
       </div>
     );
   }
+
+  if (isError) return <p role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive">The expense register could not be verified: {expensesError.message}</p>;
 
   return (
     <div className="flex flex-col gap-4">
@@ -287,7 +297,7 @@ export function ExpensesPanel() {
             <CardTitle className="text-base">Approval queue</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
-            {pendingQueue.map((e) => (
+            {pagePending.map((e) => (
               <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
                 <div>
                   <div className="font-medium">{e.category}</div>
@@ -301,6 +311,11 @@ export function ExpensesPanel() {
                 </div>
               </div>
             ))}
+            {queuePageCount > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span>{currentQueuePage * 20 + 1}–{Math.min((currentQueuePage + 1) * 20, pendingQueue.length)} of {pendingQueue.length} pending</span>
+              <div className="flex gap-2"><Button size="sm" variant="outline" disabled={currentQueuePage === 0} onClick={() => setQueuePage(currentQueuePage - 1)}>Previous</Button>
+                <Button size="sm" variant="outline" disabled={currentQueuePage + 1 >= queuePageCount} onClick={() => setQueuePage(currentQueuePage + 1)}>Next</Button></div>
+            </div>}
           </CardContent>
         </Card>
       )}
@@ -326,7 +341,7 @@ export function ExpensesPanel() {
                   </TableCell>
                 </TableRow>
               )}
-              {visible.map((e) => (
+              {pageExpenses.map((e) => (
                 <TableRow key={e.id}>
                   <TableCell className="font-medium">{e.category}</TableCell>
                   <TableCell className="tabular-nums">{money(e.amount)}</TableCell>
@@ -341,6 +356,11 @@ export function ExpensesPanel() {
               ))}
             </TableBody>
           </Table>
+          {registerPageCount > 1 && <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm text-muted-foreground">
+            <span>{currentRegisterPage * 30 + 1}–{Math.min((currentRegisterPage + 1) * 30, visible.length)} of {visible.length} expenses</span>
+            <div className="flex gap-2"><Button size="sm" variant="outline" disabled={currentRegisterPage === 0} onClick={() => setRegisterPage(currentRegisterPage - 1)}>Previous</Button>
+              <Button size="sm" variant="outline" disabled={currentRegisterPage + 1 >= registerPageCount} onClick={() => setRegisterPage(currentRegisterPage + 1)}>Next</Button></div>
+          </div>}
         </CardContent>
       </Card>
     </div>
