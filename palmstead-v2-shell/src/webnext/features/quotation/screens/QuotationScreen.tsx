@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowRight, Download, UserPlus } from 'lucide-react';
-import { CASH_PLOT_SIZES, cashCatalogPrice, isCashPlotSize } from '../../../shared/lib/plotSizeCatalog';
+import { CASH_PLOT_SIZES, isCashPlotSize, type CashPlotSize } from '../../../shared/lib/plotSizeCatalog';
 import { Link, useNavigate } from 'react-router';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
@@ -10,12 +10,20 @@ import { useDownloadQuotationPdf } from '../hooks/useQuotationPdf';
 import { computeQuotationTotals, defaultDepositPctFraction, pricingFor, quoteMoney, type DepositOverride, type QuoteDiscountOverride, type PaymentPlanKey } from '../lib/quotationLogic';
 import { saveQuotationLeadDraft } from '../lib/quotationLeadDraft';
 import type { PlotType } from '../../../types/domain';
+import { MixedQuotationScreen } from './MixedQuotationScreen';
+import type { QuoteClientInput } from '../lib/mixedQuotation';
 import { QuotationAppTabs, type QuotationAppTab } from './QuotationAppTabs';
 import { TemplateSettingsTab } from './TemplateSettingsTab';
 import { PricingQuotationSettingsTab } from './PricingQuotationSettingsTab';
 import styles from './QuotationScreen.module.css';
 
-const PLOT_TYPES: PlotType[] = ['Full Plot', 'Half Plot'];
+type QuotePlotChoice = PlotType | CashPlotSize;
+const PLOT_TYPES: readonly { value: QuotePlotChoice; label: string }[] = [
+  { value: 'Half Plot', label: '50 × 70 ft' },
+  { value: '70x70', label: CASH_PLOT_SIZES['70x70'].label },
+  { value: 'Full Plot', label: '70 × 100 ft' },
+  { value: '100x100', label: CASH_PLOT_SIZES['100x100'].label },
+];
 const PLANS: PaymentPlanKey[] = ['Full Payment', '3 Months', '6 Months', '9 Months', '12 Months'];
 
 // Standard Quotation calculator only -- port of computeQuotationTotals()
@@ -32,7 +40,9 @@ export function QuotationScreen() {
   const isManager = useSessionStore((s) => s.profile?.role === 'manager');
   const { data: config, isLoading } = useConfig();
   const [activeTab, setActiveTab] = useState<QuotationAppTab>('calculator');
-  const [plotType, setPlotType] = useState<PlotType>('Full Plot');
+  const [plotChoice, setPlotChoice] = useState<QuotePlotChoice>('Full Plot');
+  const catalogSize = isCashPlotSize(plotChoice) ? plotChoice : undefined;
+  const plotType = plotChoice === 'Half Plot' ? 'Half Plot' : 'Full Plot';
   // noPlots is a full-plot-equivalent count -- 0.5 is one standard Half
   // Plot (see computeQuotationTotals's own comment), so switching plot
   // type re-defaults it to the standard single-unit value unless the
@@ -56,10 +66,8 @@ export function QuotationScreen() {
   const [depositAmountInput, setDepositAmountInput] = useState('');
   const [discountMode, setDiscountMode] = useState<'none' | 'amount' | 'percent'>('none');
   const [discountInput, setDiscountInput] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [clientContact, setClientContact] = useState('');
-  const [clientAddress, setClientAddress] = useState('');
-  const [clientEmail, setClientEmail] = useState('');
+  const [client, setClient] = useState<QuoteClientInput>({name: '', contact: '', address: '', email: ''});
+  const { name: clientName, contact: clientContact, address: clientAddress, email: clientEmail } = client;
   const downloadPdf = useDownloadQuotationPdf();
 
   useEffect(() => {
@@ -92,7 +100,7 @@ export function QuotationScreen() {
     <div className={styles.wrap}>
       <div className={styles.eyebrow}>Standard Quotation</div>
       <h1 className={styles.title}>Quotation calculator</h1>
-      <p className={styles.sub}>Live pricing &mdash; nothing saved, nothing sent. Full or Half Plot(s) at the standard list price.</p>
+      <p className={styles.sub}>Choose a plot size to calculate a quote. Nothing is saved or sent from the calculator.</p>
       <p className={styles.sub} style={{ marginTop: -12 }}>
         Custom or irregular plots?{' '}
         <Link to="/dashboard/quotation/technical" style={{ color: 'var(--c-accent)', fontWeight: 700 }}>
@@ -108,37 +116,22 @@ export function QuotationScreen() {
       {activeTab === 'calculator' && (
         <>
       {isLoading && <p style={{ color: 'var(--c-muted)' }}>Loading…</p>}
-      <section aria-labelledby="additional-plot-sizes" className="mb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="additional-plot-sizes" className="text-sm font-semibold">Quote by plot size</h2>
-          <Link to="/dashboard/quotation/builder" className="rounded-md border px-3 py-2 text-sm font-semibold text-primary">Mixed plots &amp; custom payments</Link>
-        </div>
-        {config && <div className="mt-2 grid grid-cols-2 gap-2">
-          {Object.entries(CASH_PLOT_SIZES).map(([key, size]) => isCashPlotSize(key) && (
-            <Link key={key} to={`/dashboard/quotation/builder?size=${key}`} className="min-w-0 rounded-md border bg-card px-3 py-2 text-sm hover:border-primary">
-              <span className="block font-semibold">{size.label}</span>
-              <span className="block text-muted-foreground">GH₵{cashCatalogPrice(key, config).toLocaleString("en-GH")} cash</span>
-            </Link>
-          ))}
-        </div>}
-      </section>
-
-
       <div className={styles.card}>
         <div className={styles.grid2}>
           <div className={styles.field}>
-            <label className={styles.label}>Plot type</label>
-            <select className={styles.select} value={plotType} onChange={(e) => setPlotType(e.target.value as PlotType)}>
-              {PLOT_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
+            <label className={styles.label} htmlFor="quotation-plot-type">Plot type</label>
+            <select id="quotation-plot-type" className={styles.select} value={plotChoice} onChange={(e) => {
+              const next = PLOT_TYPES.find(option => option.value === e.target.value);
+              if (next) setPlotChoice(next.value);
+            }}>
+              {PLOT_TYPES.map(({value, label}) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
+          {!catalogSize && (
           <div className={styles.field}>
-            <label className={styles.label}>No. of plots</label>
+            <label className={styles.label} htmlFor="quotation-plot-quantity">No. of plots</label>
             <input
+              id="quotation-plot-quantity"
               className={styles.input}
               type="number"
               min={0.5}
@@ -150,7 +143,15 @@ export function QuotationScreen() {
               }}
             />
           </div>
+          )}
         </div>
+        <Link to="/dashboard/quotation/builder" className={styles.mixedLink}>Mixed plots &amp; custom payments <ArrowRight className="inline size-3" aria-hidden="true" /></Link>
+      </div>
+      {catalogSize ? (
+        <MixedQuotationScreen key={catalogSize} singlePlot={{size: catalogSize, client, onClientChange: setClient}} />
+      ) : (
+        <>
+      <div className={styles.card}>
         <div className={styles.field}>
           <label className={styles.label}>Payment plan</label>
           <select className={styles.select} value={plan} onChange={(e) => setPlan(e.target.value as PaymentPlanKey)}>
@@ -246,21 +247,21 @@ export function QuotationScreen() {
       <div className={styles.card}>
         <div className={styles.field}>
           <label className={styles.label}>Customer name</label>
-          <input className={styles.input} type="text" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Required to download a PDF" />
+          <input className={styles.input} type="text" value={clientName} onChange={(e) => setClient({...client, name: e.target.value})} placeholder="Required to download a PDF" />
         </div>
         <div className={styles.grid2}>
           <div className={styles.field}>
             <label className={styles.label}>Contact / phone</label>
-            <input className={styles.input} type="text" value={clientContact} onChange={(e) => setClientContact(e.target.value)} />
+            <input className={styles.input} type="text" value={clientContact} onChange={(e) => setClient({...client, contact: e.target.value})} />
           </div>
           <div className={styles.field}>
             <label className={styles.label}>Email</label>
-            <input className={styles.input} type="email" value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} />
+            <input className={styles.input} type="email" value={clientEmail} onChange={(e) => setClient({...client, email: e.target.value})} />
           </div>
         </div>
         <div className={styles.field}>
           <label className={styles.label}>Address</label>
-          <input className={styles.input} type="text" value={clientAddress} onChange={(e) => setClientAddress(e.target.value)} />
+          <input className={styles.input} type="text" value={clientAddress} onChange={(e) => setClient({...client, address: e.target.value})} />
         </div>
       </div>
 
@@ -372,6 +373,8 @@ export function QuotationScreen() {
               <span className="inline-flex items-center gap-1"><UserPlus className="size-4" aria-hidden="true" /> Save as lead</span>
             </button>
           </div>
+        </>
+      )}
         </>
       )}
         </>

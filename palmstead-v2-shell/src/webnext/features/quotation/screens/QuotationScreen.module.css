@@ -23,6 +23,8 @@
 .field { margin-bottom: 12px; }
 .field:last-child { margin-bottom: 0; }
 .label { display: block; font-size: 11.5px; font-weight: 700; color: var(--c-muted); margin-bottom: 6px; }
+.mixedLink { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; color: var(--c-accent); font-weight: 700; font-size: 13px; }
+.mixedLink:hover { text-decoration: underline; }
 .fieldHint { margin: 6px 0 0; color: var(--c-muted); font-size: 12px; line-height: 1.4; }
 .fieldError { margin: 6px 0 0; color: var(--c-danger); font-size: 12px; line-height: 1.4; }
 

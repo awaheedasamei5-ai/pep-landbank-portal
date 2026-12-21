@@ -29,7 +29,9 @@ const sectionClass='rounded-xl border bg-card p-4 sm:p-6';
 const actionClass='rounded-md border px-3 py-2 text-sm font-semibold disabled:opacity-50';
 const primaryClass='rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50';
 
-export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{leadId?:string;workspace?:'pipeline'|'company';initialSize?:CashPlotSize}={}) {
+type SinglePlotForm = { size: CashPlotSize; client: QuoteClientInput; onClientChange: (client: QuoteClientInput) => void };
+
+export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,singlePlot}:{leadId?:string;workspace?:'pipeline'|'company';initialSize?:CashPlotSize;singlePlot?:SinglePlotForm}={}) {
   const router=useRouter();
   const profile=useSessionStore(s=>s.profile);
   const demo=useSessionStore(s=>s.demoMode);
@@ -47,13 +49,15 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{
   const [estateChoice,setEstateChoice]=useState<{scope:string;estate:EstateKey}|null>(null);
   const estate=estateChoice?.scope===scope?estateChoice.estate:leadId?'':'royal-palm';
   const [sequence,setSequence]=useState(2);
-  const [lineDrafts,setLines]=useState(() => [newLine(1, initialSize)]);
+  const [lineDrafts,setLines]=useState(() => [newLine(1, singlePlot?.size ?? initialSize)]);
   const lines=lineDrafts.map(line=>line.useCatalogPrice && isCashPlotSize(line.preset)
     ? {...line,unitPrice:config?String(cashCatalogPrice(line.preset,config)):''} : line);
-  const [client,setClient]=useState<QuoteClientInput>({name:'',contact:'',email:'',address:''});
+  const [localClient,setLocalClient]=useState<QuoteClientInput>({name:'',contact:'',email:'',address:''});
+  const client=singlePlot?.client??localClient;
+  const setClient=singlePlot?.onClientChange??setLocalClient;
   useEffect(()=>{
     originalRef.current=null;setPendingAttach(null);setAttachStatus('idle');
-    setClient({name:'',contact:'',email:'',address:''});
+    setLocalClient({name:'',contact:'',email:'',address:''});
   },[scope]);
   const boundClient=target?{...client,name:target.name}:client;
   const [mode,setMode]=useState<ScheduleInput['mode']>('cash');
@@ -193,13 +197,14 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{
     }catch{setDownloadError('Could not prepare the PDF. Try again.');}
     finally{setDownloading(false);}
   }
-  return <main className="mx-auto grid w-full max-w-6xl gap-5 px-3 py-4 sm:px-6">
-    <header>
+  const Container = singlePlot ? 'div' : 'main';
+  return <Container className={singlePlot ? 'grid min-w-0 gap-4' : 'mx-auto grid w-full max-w-6xl gap-5 px-3 py-4 sm:px-6'}>
+    {!singlePlot&&<header>
       <Link href="/dashboard/quotation" className="text-sm font-medium text-primary">Back to Standard Quotation</Link>
       <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Quotation</p>
       <h1 className="text-2xl font-semibold sm:text-3xl">Build a custom quotation</h1>
       <p className="mt-1 text-sm text-muted-foreground">Combine plot sizes and set a schedule that matches the client’s agreement.</p>
-    </header>
+    </header>}
 
     {leadId&&<div className={sectionClass}>
       {target?<p className="text-sm">Client record: <strong>{target.name}</strong> · {target.agent==='company'?'Company Leads':'Pipeline'}</p>:<p role="status" className="text-sm">{leadQuery.isError||leadQuery.isFetchedAfterMount?'Could not verify this client record. Open the quotation from its Pipeline page.':'Verifying the client record…'}</p>}
@@ -220,16 +225,16 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{
     <section className={sectionClass} aria-labelledby="quote-plots">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 id="quote-plots" className="font-semibold">Plots and discounts</h2>
-        <button type="button" className={actionClass} disabled={lines.length>=40} onClick={()=>{setLines([...lineDrafts,newLine(sequence)]);setSequence(sequence+1);}}>Add plot line</button>
+        {!singlePlot&&<button type="button" className={actionClass} disabled={lines.length>=40} onClick={()=>{setLines([...lineDrafts,newLine(sequence)]);setSequence(sequence+1);}}>Add plot line</button>}
       </div>
       <div className="grid gap-3">
         {lines.map((line,i)=><fieldset key={line.id} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2 lg:grid-cols-4">
-          <legend className="px-2 text-xs font-semibold text-muted-foreground">Plot line {i+1}</legend>
-          <label className="text-sm">Size<select className={fieldClass} value={line.preset} onChange={e=>changeSize(line.id,e.target.value)}>
+          <legend className="px-2 text-xs font-semibold text-muted-foreground">{singlePlot ? line.label : `Plot line ${i+1}`}</legend>
+          {!singlePlot&&<label className="text-sm">Size<select className={fieldClass} value={line.preset} onChange={e=>changeSize(line.id,e.target.value)}>
             <option value="custom">Custom dimensions</option>
             <option value="full" disabled={!config}>70 × 100 ft · standard</option>
             {Object.entries(CASH_PLOT_SIZES).map(([key,size])=><option key={key} value={key}>{size.label}</option>)}
-          </select></label>
+          </select></label>}
           <label className="text-sm">Quantity<input inputMode="numeric" className={fieldClass} value={line.quantity} onChange={e=>patch(line.id,{quantity:e.target.value})}/></label>
           <label className="text-sm">Unit price (GHS)<input inputMode="decimal" className={fieldClass} value={line.unitPrice} onChange={e=>patch(line.id,{unitPrice:e.target.value,useCatalogPrice:false})}/></label>
           <label className="text-sm">Discount per plot (GHS)<input inputMode="decimal" className={fieldClass} value={line.discountPerPlot} placeholder="0.00" onChange={e=>patch(line.id,{discountPerPlot:e.target.value})}/></label>
@@ -307,5 +312,5 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{
       {attachStatus==='saved'&&<p role="status" className="mt-2 text-sm">Saved to the client record. The deal balance is unchanged.</p>}
       {downloadError&&<p role="alert" className="mt-2 text-sm text-destructive">{downloadError}</p>}
     </section>
-  </main>;
+  </Container>;
 }
