@@ -1,3 +1,5 @@
+import { CASH_PLOT_SIZES } from '../../../shared/lib/plotSizeCatalog';
+import { assertStandaloneCatalogContract } from './standaloneCatalogContract';
 import { jsPDF } from 'jspdf';
 import { fmtLongDate } from '../../../shared/lib/format';
 import { loadImageAsDataUri } from '../../../shared/lib/image';
@@ -446,6 +448,10 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   if (group && !novaRecord) throw new Error('Group purchase currently requires the Nova Royale legal record.');
   if (novaRecord && !coverDataUri) throw new Error('The Nova Royale contract cover is required.');
   const groupPurchase = Boolean(group);
+  const size = renderOptions?.standalonePlotSize;
+  assertStandaloneCatalogContract({ standalonePlotSize: size, isWalkIn: !group, acres: acresOverride,
+    quantity: lead.noPlots, agreedPrice: lead.grandTotal, plan: lead.paymentPlan, payment: renderOptions?.payment });
+
   const template = applyContractClauseOverrides(novaRecord ? novaRoyalClauseTemplate(groupPurchase) : config, clauseOverrides);
   const legal = novaRecord ? novaRoyalClauses(novaRecord, groupPurchase, group?.surveyPlanNumber, template) : template;
   // Company defaults must still match the reference. Per-client edits can
@@ -707,7 +713,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   contractCheckbox(doc, 52, y, '', Boolean(group));
   doc.text('Credit', 60, y);
   contractCheckbox(doc, 73, y, '', false);
-  contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', group ? String(group.groups.length) : qtyOfType + ' x ' + (lead.plotType || 'Full Plot'));
+  contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', group ? String(group.groups.length) : qtyOfType + ' x ' + (size ? CASH_PLOT_SIZES[size].pdfLabel : (lead.plotType || 'Full Plot')));
   y += 10;
   contractField(doc, 14, y, 86, 'Agreed price GHS', contractMoney(t.grand).replace('GHS ', ''));
   contractField(doc, 108, y, 86, 'Amount paid GHS', group ? '' : paymentFields?.amountPaidField ?? contractMoney(lead.amtPaid).replace('GHS ', ''));

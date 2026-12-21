@@ -1,3 +1,5 @@
+import { CASH_PLOT_SIZES, type CashPlotSize } from '../../../shared/lib/plotSizeCatalog';
+import { assertStandaloneCatalogContract } from '../lib/standaloneCatalogContract';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { getSupabaseClient } from '../../../data/client';
@@ -46,6 +48,7 @@ export type GenerateContractInput = {
   // no real lead.id to record. The standard renderer stores its PDF in
   // contract_generations with a null lead/template pointer.
   isWalkIn?: boolean;
+  standalonePlotSize?: CashPlotSize;
   // Overrides resolveContractFields' default (lead.amtPaid) -- the real
   // fix for "let us enter the amount already paid before generating",
   // used both for a walk-in's typed-in figure and for re-stating an
@@ -75,6 +78,15 @@ export function contractDocumentInputKey(input: GenerateContractInput): string {
   return JSON.stringify(fields);
 }
 
+function assertCatalogInput(input: GenerateContractInput) {
+  if (input.contractSite !== 'royal-palm' && input.contractSite !== 'nova-royal') {
+    throw new Error('Choose the estate for this standalone contract.');
+  }
+  assertStandaloneCatalogContract({ standalonePlotSize: input.standalonePlotSize, isWalkIn: input.isWalkIn,
+    hasCustomTemplate: !!input.template, hasLinkedRequest: !!input.contractRequestId, acres: input.acresOverride,
+    quantity: input.lead.noPlots, plan: input.lead.paymentPlan, agreedPrice: input.lead.grandTotal, payment: input.payment });
+}
+
 export function usePrepareContractDocument() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const canEditLegalText = useCanAdministerContracts();
@@ -86,6 +98,7 @@ export function usePrepareContractDocument() {
     const amountPaidOverride = payment ? payment.paidPesewas / 100 : input.amountPaidOverride;
     if (!config) throw new Error('Contract settings are not loaded.');
     if (!canFulfil) throw new Error('Your account cannot prepare contracts.');
+    if (input.standalonePlotSize) assertCatalogInput(input);
     if (payment?.source === 'manual-linked' && !canEditLegalText) {
       throw new Error('Only Management can enter a separate contract-only amount for an existing client.');
     }
@@ -100,6 +113,7 @@ export function usePrepareContractDocument() {
     const effectiveConfig = legalOverride ? { ...config, ...legalOverride } : config;
     const fieldValues: Record<string, string> = {
       ...resolveContractFields(effectiveLead, effectiveConfig, amountPaidOverride),
+      ...(input.standalonePlotSize ? { plotType: CASH_PLOT_SIZES[input.standalonePlotSize].label, unitPrice: "", standalonePlotSize: input.standalonePlotSize } : {}),
       ...(acresOverride != null ? { landAcres: String(acresOverride) } : {}),
       kycDob: lead.kyc?.dob ?? '',
       kycEmail: lead.kyc?.email ?? '',
@@ -123,7 +137,7 @@ export function usePrepareContractDocument() {
     const filename = contractFilename(lead.name, contractSite);
     const inputKey = contractDocumentInputKey(input);
     if (!template) {
-      const doc = await prepareStandardContractPdf(effectiveLead, effectiveConfig, acresOverride, contractSite, clauseOverrides, { payment, registration });
+      const doc = await prepareStandardContractPdf(effectiveLead, effectiveConfig, acresOverride, contractSite, clauseOverrides, { payment, registration, standalonePlotSize: input.standalonePlotSize });
       return { pdf: doc.output('blob'), filename, fieldValues, contentSnapshot: [], inputKey };
     }
     if (contractSite === 'nova-royal') throw new Error('Choose the standard estate layout for Nova Royale Enclave.');
@@ -156,6 +170,8 @@ export function useGenerateContract() {
     mutationFn: async (input: GenerateContractInput) => {
       const { lead, template, contractRequestId, isWalkIn, revisionOfGenerationId } = input;
       if (!profile || !canFulfil) throw new Error('Your account cannot issue contracts.');
+      if (input.standalonePlotSize) assertCatalogInput(input);
+      if (input.standalonePlotSize && !input.reviewedDocument) throw new Error('Preview and confirm this exact contract before issuing.');
       if (!canEdit && (input.legalOverride || input.clauseOverrides || input.payment?.source === 'manual-linked')) {
         throw new Error('The selected contract override requires Management.');
       }

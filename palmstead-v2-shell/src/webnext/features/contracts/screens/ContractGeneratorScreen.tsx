@@ -1,5 +1,7 @@
 "use client";
 
+import { CASH_PLOT_SIZES, cashCatalogPrice, isCashPlotSize, isValidCatalogPrice, type CashPlotSize } from "../../../shared/lib/plotSizeCatalog";
+
 import { useEffect, useId, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -487,6 +489,10 @@ function SelectedLeadPreview({
   const { data: publishedVersions, isLoading: publishedVersionsLoading } = usePublishedContractTemplateVersions();
   const savedPlots = restoreContractPlots(copyFields, lead);
   const [plotTypeForContract, setPlotTypeForContract] = useState<PlotType>(savedPlots.plotType);
+  const savedStandaloneSize = copyFields?.workspaceStandalonePlotSize ?? copyFields?.standalonePlotSize;
+  const [standalonePlotSize, setStandalonePlotSize] = useState<CashPlotSize | undefined>(
+    isWalkIn && isCashPlotSize(savedStandaloneSize) ? savedStandaloneSize : undefined,
+  );
   const [plotCountForContract, setPlotCountForContract] = useState(savedPlots.count);
   const [acresForContract, setAcresForContract] = useState(copyFields?.landAcres || "");
   const [priceForContract, setPriceForContract] = useState(copyFields?.grandTotal ? String(snapshotMoney(copyFields.grandTotal) ?? "") : "");
@@ -511,10 +517,16 @@ function SelectedLeadPreview({
     ...(paymentPlanForContract !== lead.paymentPlan ? { grandTotal: undefined, depositTarget: undefined } : {}),
     ...(priceForContract.trim() ? { grandTotal: Number(priceForContract) } : {}),
     ...(depositForContract.trim() ? { depositTarget: Number(depositForContract) } : {}),
+    ...(standalonePlotSize ? { plotType: "Full Plot", noPlots: plotCount, discount: 0, depositTarget: undefined,
+      unitPrice: undefined,
+      netTotal: isValidCatalogPrice(priceForContract) ? Number(priceForContract) : undefined,
+      grandTotal: isValidCatalogPrice(priceForContract) ? Number(priceForContract) : undefined } : {}),
   };
   const totals = config && Number.isFinite(plotCount) && plotCount > 0 ? computeLeadQuotationTotals(config, contractLead) : null;
   const acresOverride = acresForContract.trim() ? Number(acresForContract) : undefined;
-  const transactionValid = Number.isInteger(plotCount) && plotCount > 0 && (!priceForContract.trim() || (Number.isFinite(Number(priceForContract)) && Number(priceForContract) > 0)) && (!depositForContract.trim() || (Number.isFinite(Number(depositForContract)) && Number(depositForContract) >= 0 && Number(depositForContract) <= (totals?.grand ?? 0))) && (acresOverride === undefined || (Number.isFinite(acresOverride) && acresOverride > 0));
+  const validStandaloneTerms = !standalonePlotSize || (isWalkIn && paymentPlanForContract === "Full Payment" &&
+    !depositForContract.trim() && isValidCatalogPrice(priceForContract) && acresOverride != null && acresOverride > 0);
+  const transactionValid = validStandaloneTerms && Number.isInteger(plotCount) && plotCount > 0 && (!priceForContract.trim() || (Number.isFinite(Number(priceForContract)) && Number(priceForContract) > 0)) && (!depositForContract.trim() || (Number.isFinite(Number(depositForContract)) && Number(depositForContract) >= 0 && Number(depositForContract) <= (totals?.grand ?? 0))) && (acresOverride === undefined || (Number.isFinite(acresOverride) && acresOverride > 0));
   const [kycOverride, setKycOverride] = useState<typeof lead.kyc>(copyFields ? {
     ...lead.kyc,
     address: copyFields.clientAddress ?? lead.kyc?.address,
@@ -545,7 +557,7 @@ function SelectedLeadPreview({
     templateName: templates?.find((t) => t.id === v.templateId)?.name ?? "Untitled template",
   }));
   const selected = templateOptions.find((o) => o.version.id === templateVersionId) ?? null;
-  const siteLayoutValid = (templateVersionId === "__standard__" || !!selected) && (contractSite === "royal-palm" || !selected);
+  const siteLayoutValid = (!standalonePlotSize || !selected) && (templateVersionId === "__standard__" || !!selected) && (contractSite === "royal-palm" || !selected);
   const estateMismatch = !!(contractSite && previewRequest?.requestedEstate && contractSite !== previewRequest.requestedEstate);
 
   // Real gap fixed here: useUpdateContractDraft existed but was never
@@ -618,6 +630,7 @@ function SelectedLeadPreview({
     payment,
     registration,
     acresOverride,
+    standalonePlotSize,
     contractSite: contractSite || undefined,
     revisionOfGenerationId: correctionSourceId,
     clauseOverrides: contractSite && !selected && canEditLegalText ? clauseEdits[contractSite] : undefined,
@@ -629,6 +642,7 @@ function SelectedLeadPreview({
   const draftPayload: Record<string, string> = {
     workspaceVersion: "1", contractSite, clientLegalName: clientName, clientContact: clientPhone,
     plotType: plotTypeForContract, noPlots: plotCountForContract, landAcres: acresForContract,
+    ...(standalonePlotSize ? { workspaceStandalonePlotSize: standalonePlotSize } : {}),
     grandTotal: priceForContract, depositAmount: depositForContract,
     paymentPlanMonths: paymentPlanForContract === "Full Payment" ? "0" : paymentPlanForContract.split(" ")[0],
     workspaceTemplateVersionId: templateVersionId,
@@ -750,7 +764,7 @@ function SelectedLeadPreview({
 
       {!previewRequest && <div className="space-y-1.5">
         <Label>Document layout</Label>
-        <Select value={templateVersionId} onValueChange={changeDraftLayout} disabled={!restored}>
+        <Select value={templateVersionId} onValueChange={changeDraftLayout} disabled={!restored || !!standalonePlotSize}>
           <SelectTrigger className="w-full sm:w-80">
             <SelectValue />
           </SelectTrigger>
@@ -774,12 +788,21 @@ function SelectedLeadPreview({
           <p className="text-xs text-muted-foreground">{previewRequest ? "Changes here apply to this preview only." : isWalkIn ? "Details for this standalone PDF. A replacement keeps the earlier copy in the vault for audit." : "Pricing and purchaser changes here affect this contract only. Payments, Quotation and the client record stay unchanged."}</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1"><Label>Plot type</Label><Select value={plotTypeForContract} onValueChange={(v) => setPlotTypeForContract(v as PlotType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Full Plot">Full Plot</SelectItem><SelectItem value="Half Plot">Half Plot</SelectItem></SelectContent></Select></div>
+          <div className="space-y-1"><Label htmlFor="contract-plot-size">Plot type</Label><Select value={standalonePlotSize ?? plotTypeForContract} onValueChange={(value) => {
+            if (isWalkIn && isCashPlotSize(value)) {
+              setStandalonePlotSize(value); setPlotTypeForContract("Full Plot"); setPaymentPlanForContract("Full Payment");
+              setTemplateVersionId("__standard__"); setAcresForContract(""); setPriceForContract(""); setDepositForContract("");
+            } else if (value === "Full Plot" || value === "Half Plot") {
+              if (standalonePlotSize) { setPriceForContract(""); setAcresForContract(""); }
+              setStandalonePlotSize(undefined); setPlotTypeForContract(value);
+            }
+          }}><SelectTrigger id="contract-plot-size"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Full Plot">Full Plot</SelectItem><SelectItem value="Half Plot">Half Plot</SelectItem>{isWalkIn && Object.entries(CASH_PLOT_SIZES).map(([key, size]) => <SelectItem key={key} value={key}>{size.label}</SelectItem>)}</SelectContent></Select></div>
           <div className="space-y-1"><Label>Number of plots</Label><Input type="number" min={1} step={1} value={plotCountForContract} onChange={(e) => setPlotCountForContract(e.target.value)} /></div>
-          <div className="space-y-1"><Label>Acres, if different</Label><Input type="number" min={0} step="0.001" value={acresForContract} onChange={(e) => setAcresForContract(e.target.value)} placeholder={String(Math.round((contractLead.noPlots || 1) * 0.1607 * 100) / 100)} /></div>
-          <div className="space-y-1"><Label htmlFor="contract-agreed-total">Agreed total, if different (GHS)</Label><Input id="contract-agreed-total" type="number" min={0} step="0.01" value={priceForContract} onChange={(e) => setPriceForContract(e.target.value)} placeholder={totals ? totals.grand.toFixed(2) : ""} /></div>
-          <div className="space-y-1 sm:col-span-2"><Label>Agreed deposit, if different (GHS)</Label><Input type="number" min={0} step="0.01" value={depositForContract} onChange={(e) => setDepositForContract(e.target.value)} placeholder={totals ? totals.deposit.toFixed(2) : ""} /></div>
+          <div className="space-y-1"><Label htmlFor="contract-survey-acreage">{standalonePlotSize ? "Verified survey acreage (required)" : "Acres, if different"}</Label><Input id="contract-survey-acreage" aria-required={!!standalonePlotSize} type="number" min={0} step={standalonePlotSize ? "any" : "0.001"} value={acresForContract} onChange={(e) => setAcresForContract(e.target.value)} placeholder={standalonePlotSize ? "Enter surveyed area from the site plan" : String(Math.round((contractLead.noPlots || 1) * 0.1607 * 100) / 100)} /></div>
+          <div className="space-y-1"><Label htmlFor="contract-agreed-total">{standalonePlotSize ? "Agreed total (GHS, required)" : "Agreed total, if different (GHS)"}</Label><Input id="contract-agreed-total" type="number" min={0} step="0.01" value={priceForContract} onChange={(e) => setPriceForContract(e.target.value)} placeholder={standalonePlotSize ? "" : totals ? totals.grand.toFixed(2) : ""} /></div>
+          <div className="space-y-1 sm:col-span-2"><Label>Agreed deposit, if different (GHS)</Label><Input type="number" min={0} step="0.01" disabled={!!standalonePlotSize} value={depositForContract} onChange={(e) => setDepositForContract(e.target.value)} placeholder={totals ? totals.deposit.toFixed(2) : ""} /></div>
         </div>
+        {standalonePlotSize && <p className="text-xs text-muted-foreground">Standalone outright contract only. {config ? `Cash list price: GH₵${cashCatalogPrice(standalonePlotSize, config).toLocaleString("en-GH", { maximumFractionDigits: 2 })} per plot. ` : ""}Enter the agreed total and the surveyed area; this does not create a deal, record a payment, or reserve stock.</p>}
         {!transactionValid && <p className="text-sm text-destructive">Enter a whole number of plots, a positive price and land size, and a deposit no greater than the total.</p>}
       </div>
 
@@ -806,7 +829,7 @@ function SelectedLeadPreview({
         { id: "payment", title: "Price & payment", description: "Separate the agreed sale price from what has actually been paid.", content: <div className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="contract-payment-plan">Agreed payment plan</Label>
-            <Select value={paymentPlanForContract} onValueChange={(value) => setPaymentPlanForContract(value as PaymentPlan)}>
+            <Select value={paymentPlanForContract} disabled={!!standalonePlotSize} onValueChange={(value) => setPaymentPlanForContract(value as PaymentPlan)}>
               <SelectTrigger id="contract-payment-plan" className="w-full sm:w-80"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="Full Payment">Outright payment</SelectItem>

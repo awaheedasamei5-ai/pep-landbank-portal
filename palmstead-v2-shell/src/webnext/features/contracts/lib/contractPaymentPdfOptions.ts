@@ -1,3 +1,4 @@
+import type { CashPlotSize } from "../../../shared/lib/plotSizeCatalog";
 import {
   parseContractCediToPesewas, type ContractPaymentResult,
 } from "./contractPaymentBasis";
@@ -8,6 +9,7 @@ export type ContractPdfPaymentOptions = {
 };
 
 export type ContractPdfRenderOptions = Partial<ContractPdfPaymentOptions> & {
+  standalonePlotSize?: CashPlotSize;
   registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string };
 };
 
