@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { operationDaySummary, type OperationDay } from "./operation-streak-state";
 import { operationWeekKey, readOperationWeek } from "./operation-week";
 import { readStaffPlanReceiptPreview, staffPlanReceiptKey } from "./staff-plan-preview";
+import { PlanCompletionDetails } from "./plan-completion-details";
 import card from "./plan-streak.module.css";
 
 
@@ -187,6 +188,9 @@ export function OperationStreak({ staffKey, day, today, unavailable }: { staffKe
             <p>The check appears when all scheduled tasks are marked done. Schedule times are in Ghana time, from 8:00 a.m. to 5:00 p.m.</p>
             {dayTiming && <p>{dayTiming}</p>}
             {summary?.unfinishedTiming && <p>Some task times are missing or outside the workday.</p>}
+            {detailsOpen && process.env.NEXT_PUBLIC_OPERATION_COMPLETION_PILOT === "true" && (
+              <PlanCompletionDetails staffKey={staffKey} day={day} />
+            )}
           </>}
         </PopoverContent>
       </Popover>
