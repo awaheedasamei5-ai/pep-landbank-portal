@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { amountToCents, BUDGET_MONTHS, evenBudgetMonths, monthlyBudgetTotal } from "@/lib/finance/budget-months";
+import { ghanaBudgetYear, resolveBudgetYear, type BudgetYearChoice } from "@/lib/finance/budget-year";
+import { useGhanaAttendanceDay } from "@/webnext/features/attendance/hooks/useGhanaAttendanceDay";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
@@ -58,7 +60,21 @@ export function BudgetsPanel() {
   const manager = profile?.role === "manager";
   const qc = useQueryClient();
   const [departmentId, setDepartmentId] = useState("");
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const currentGhanaYear = useGhanaAttendanceDay().slice(0, 4);
+  const [yearChoice, setYearChoice] = useState<BudgetYearChoice>(null);
+  const [yearReviewRequested, setYearReviewRequested] = useState(false);
+  const year = yearChoice?.value ?? currentGhanaYear;
+  const needsYearReview = yearReviewRequested && yearChoice?.source === "implicit";
+  const reviewYear = needsYearReview ? ghanaBudgetYear() : currentGhanaYear;
+  const freezeDefaultYear = (value: string) => {
+    if (!value.trim()) return;
+    const valueAtFirstInput = ghanaBudgetYear();
+    setYearChoice((choice) => choice ?? { value: valueAtFirstInput, source: "implicit" });
+  };
+  const chooseYear = (value: string) => {
+    setYearChoice({ value, source: "selected" });
+    setYearReviewRequested(false);
+  };
   const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -175,13 +191,13 @@ export function BudgetsPanel() {
     },
   });
   const mutation = useMutation({
-    mutationFn: async (action: { kind: "create" | "activate" | "distribute"; id?: string }) => {
+    mutationFn: async (action: { kind: "create"; fiscalYear: number } | { kind: "activate" | "distribute"; id: string }) => {
       const sb = requireSupabase();
       let result: { error: { message: string } | null } = { error: null };
       if (action.kind === "create") {
         result = await sb.rpc("finance_create_distributed_budget", {
           p_department_id: departmentId,
-          p_fiscal_year: Number(year),
+          p_fiscal_year: action.fiscalYear,
           p_category: category.trim(),
           p_amount: Number(amount),
           p_reason: reason.trim(),
@@ -214,6 +230,8 @@ export function BudgetsPanel() {
         setReason("");
         setCreateMonths(Array(12).fill(""));
         setShowCreateMonths(false);
+        setYearChoice(null);
+        setYearReviewRequested(false);
       }
       if (kind === "distribute") setEditingBudgetId(null);
     },
@@ -369,7 +387,17 @@ export function BudgetsPanel() {
               className="grid gap-3 rounded-lg border p-4 md:grid-cols-2 xl:grid-cols-5"
               onSubmit={(event) => {
                 event.preventDefault();
-                mutation.mutate({ kind: "create" });
+                if (mutation.isPending || !manager || query.isError || !departmentId ||
+                    !validAmount(amount) || reason.trim().length < 3 || !createDistributionValid) return;
+                // Read the Ghana clock now, even if this was a sleeping tab and
+                // its last rendered default still shows December.
+                const selected = resolveBudgetYear(yearChoice);
+                if (selected.status === "confirm") {
+                  setYearReviewRequested(true);
+                  return;
+                }
+                if (selected.status !== "ready") return;
+                mutation.mutate({ kind: "create", fiscalYear: selected.year });
               }}
             >
               <div className="flex flex-col gap-1">
@@ -378,7 +406,10 @@ export function BudgetsPanel() {
                   id="budget-department"
                   required
                   value={departmentId}
-                  onChange={(event) => setDepartmentId(event.target.value)}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setDepartmentId(event.target.value);
+                  }}
                   className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                 >
                   <option value="">Choose department</option>
@@ -399,7 +430,7 @@ export function BudgetsPanel() {
                   min="2020"
                   max="2100"
                   value={year}
-                  onChange={(event) => setYear(event.target.value)}
+                  onChange={(event) => chooseYear(event.target.value)}
                   required
                 />
               </div>
@@ -408,7 +439,10 @@ export function BudgetsPanel() {
                 <Input
                   id="budget-category"
                   value={category}
-                  onChange={(event) => setCategory(event.target.value)}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setCategory(event.target.value);
+                  }}
                   minLength={2}
                   maxLength={80}
                   required
@@ -421,7 +455,10 @@ export function BudgetsPanel() {
                   id="budget-amount"
                   inputMode="decimal"
                   value={amount}
-                  onChange={(event) => setAmount(event.target.value)}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setAmount(event.target.value);
+                  }}
                   required
                 />
               </div>
@@ -430,7 +467,10 @@ export function BudgetsPanel() {
                 <Input
                   id="budget-reason"
                   value={reason}
-                  onChange={(event) => setReason(event.target.value)}
+                  onChange={(event) => {
+                    freezeDefaultYear(event.target.value);
+                    setReason(event.target.value);
+                  }}
                   minLength={3}
                   maxLength={500}
                   required
@@ -457,7 +497,11 @@ export function BudgetsPanel() {
                       variant="outline"
                       size="sm"
                       disabled={!validAmount(amount)}
-                      onClick={() => setCreateMonths(evenBudgetMonths(amount) ?? Array(12).fill(""))}
+                      onClick={() => {
+                        const months = evenBudgetMonths(amount);
+                        if (months) freezeDefaultYear(amount);
+                        setCreateMonths(months ?? Array(12).fill(""));
+                      }}
                     >
                       Spread evenly
                     </Button>
@@ -470,11 +514,13 @@ export function BudgetsPanel() {
                           id={`create-budget-month-${index}`}
                           inputMode="decimal"
                           value={createMonths[index]}
-                          onChange={(event) =>
+                          onChange={(event) => {
+                            const monthAmount = event.target.value;
+                            freezeDefaultYear(monthAmount);
                             setCreateMonths((current) =>
-                              current.map((value, i) => (i === index ? event.target.value : value)),
-                            )
-                          }
+                              current.map((value, i) => (i === index ? monthAmount : value)),
+                            );
+                          }}
                           required
                           aria-invalid={createMonths[index] !== "" && amountToCents(createMonths[index]) === null}
                         />
@@ -489,11 +535,32 @@ export function BudgetsPanel() {
                   </p>
                 </fieldset>
               )}
+              {needsYearReview && (
+                <section aria-label="Confirm fiscal year" className="space-y-2 rounded-md border p-3 md:col-span-2 xl:col-span-5">
+                  <p role="status" className="text-sm">
+                    The year changed in Ghana while this form was open. Choose a year for this draft. Your entries stay unchanged.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" className="min-h-11" onClick={() => chooseYear(year)}>
+                      Keep {year}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11"
+                      onClick={() => chooseYear(reviewYear)}
+                    >
+                      Use {reviewYear}
+                    </Button>
+                  </div>
+                </section>
+              )}
               <Button
                 type="submit"
                 className="md:col-span-2 xl:col-span-5 xl:justify-self-start"
                 disabled={
                   mutation.isPending ||
+                  needsYearReview ||
                   !departmentId ||
                   !validAmount(amount) ||
                   reason.trim().length < 3 ||
