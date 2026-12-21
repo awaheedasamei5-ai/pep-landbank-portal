@@ -1,7 +1,6 @@
 "use client";
 
-import { isCatalogVisitInterest } from '../lib/catalogVisitInterest';
-
+import { catalogDraftFromVisit, isCatalogVisitInterest } from '../lib/catalogVisitInterest';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { sortedIds } from '../../../shared/lib/scopedEngagementRead';
@@ -46,6 +45,7 @@ function formatVisitDate(value: string): string {
 // lets listAll() return every row -- same fact useWeekSiteVisits/Reports
 // already rely on), same isMaster-style widening Master Pipeline got
 // rather than a second bespoke screen.
+
 export function SiteVisitsScreen() {
   const profile = useSessionStore((s) => s.profile);
   const [urlFilters] = useSearchParams();
@@ -464,15 +464,15 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                   </button>
                 ) : v.leadId ? (
                   <p className={styles.detailValue}>{(fromPipeline ? attendedLeadOwners.isLoading : leadOwners.isLoading) ? 'Checking linked lead…' : 'Linked lead unavailable to this account.'}</p>
-                ) : isCatalogVisitInterest(v.plot) ? (
-                  <p className={styles.detailValue}>Plot preference only. This visit can’t create a new deal for this size yet.</p>
+                ) : isCatalogVisitInterest(v.plot) && !catalogDraftFromVisit(v) ? (
+                  <p className={styles.detailValue}>Verify the estate before creating a deal for this plot preference.</p>
                 ) : (v.agentKey === profile?.key || isManager) ? (<>
                   {pool !== 'company' && <button
                     type="button"
                     className={styles.pdfRowBtn}
                     onClick={(e) => {
                       e.stopPropagation();
-                      navigate('/dashboard/pipeline/new', { state: { name: v.name, contact: v.contact, returnTo: '/dashboard/site-visits', siteVisitIdToLink: v.id, agentKeyOverride: v.agentKey, agentNameOverride: v.agentName } });
+                      navigate('/dashboard/pipeline/new', { state: { name: v.name, contact: v.contact, ...catalogDraftFromVisit(v), returnTo: '/dashboard/site-visits', siteVisitIdToLink: v.id, agentKeyOverride: v.agentKey, agentNameOverride: v.agentName } });
                     }}
                   >
                     {v.agentKey === profile?.key ? 'Add to my pipeline' : 'Add to recorder’s pipeline'}
@@ -482,7 +482,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
                     className={styles.pdfRowBtn}
                     onClick={(e) => {
                       e.stopPropagation();
-                      navigate('/dashboard/pipeline/new', { state: { name: v.name, contact: v.contact, returnTo: '/dashboard/site-visits', siteVisitIdToLink: v.id, agentKeyOverride: 'company' } });
+                      navigate('/dashboard/pipeline/new', { state: { name: v.name, contact: v.contact, ...catalogDraftFromVisit(v), returnTo: '/dashboard/site-visits', siteVisitIdToLink: v.id, agentKeyOverride: 'company' } });
                     }}
                   >
                     Add to Company Leads

@@ -1,3 +1,5 @@
+import type { CatalogSalesPlotType } from '../shared/lib/plotSizeCatalog';
+import type { EstateKey } from '../shared/lib/estates';
 // App-level domain types -- deliberately only the fields Phase 1's Home/
 // StreakCard slice actually touches. Widened as later phases port more of
 // index.html's DB shape (leads/payments/schedule_items/etc.).
@@ -40,6 +42,7 @@ export interface StaffInvite {
 }
 
 export type PlotType = "Full Plot" | "Half Plot";
+export type SalesPlotType = PlotType | CatalogSalesPlotType;
 export type PaymentPlan = "Full Payment" | "3 Months" | "6 Months" | "9 Months" | "12 Months";
 export const PAYMENT_PLANS: readonly PaymentPlan[] = ["Full Payment", "3 Months", "6 Months", "9 Months", "12 Months"];
 export function isPaymentPlan(value: unknown): value is PaymentPlan {
@@ -55,7 +58,8 @@ export interface Lead {
   name: string;
   contact: string;
   date: string;
-  plotType: PlotType;
+  plotType: SalesPlotType;
+  salesEstateKey?: EstateKey | null;
   noPlots: number;
   unitPrice: number;
   paymentPlan: PaymentPlan;
@@ -156,7 +160,8 @@ export interface Lead {
 export interface LeadUpdate {
   name?: string;
   contact?: string;
-  plotType?: PlotType;
+  plotType?: SalesPlotType;
+  salesEstateKey?: EstateKey | null;
   noPlots?: number;
   unitPrice?: number;
   discount?: number;
@@ -228,7 +233,8 @@ export interface LeadKyc {
 export interface NewLead {
   name: string;
   contact: string;
-  plotType: PlotType;
+  plotType: SalesPlotType;
+  salesEstateKey?: EstateKey | null;
   noPlots: number;
   unitPrice: number;
   paymentPlan: PaymentPlan;

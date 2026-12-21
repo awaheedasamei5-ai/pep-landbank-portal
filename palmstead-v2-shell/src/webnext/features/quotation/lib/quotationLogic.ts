@@ -1,6 +1,8 @@
 "use client";
 
-import type { Config, Lead, PlotType } from '../../../types/domain';
+import { catalogEqualSchedule } from './catalogSalesTerms';
+import { catalogSalesSize, cashCatalogPrice } from '../../../shared/lib/plotSizeCatalog';
+import type { Config, Lead, SalesPlotType } from '../../../types/domain';
 
 // Ported exactly from index.html's computeInstallmentPlan()/
 // computeQuotationTotals() (index.html:16586-16613) -- Standard Quotation
@@ -87,7 +89,9 @@ export interface QuotationTotals {
   depositPercent: number | null;
 }
 
-export function pricingFor(config: Config, plotType: PlotType): { list: number; disc: number; eq: number } {
+export function pricingFor(config: Config, plotType: SalesPlotType): { list: number; disc: number; eq: number } {
+  const size = catalogSalesSize(plotType);
+  if (size) return { list: cashCatalogPrice(size.widthFt === 70 ? '70x70' : '100x100', config), disc: 0, eq: 1 };
   return plotType === 'Half Plot' ? { list: config.halfPrice, disc: config.halfDiscount, eq: 0.5 } : { list: config.fullPrice, disc: config.fullDiscount, eq: 1 };
 }
 
@@ -129,7 +133,10 @@ function computeInstallmentPlan(net: number, interestTotal: number, planMonths: 
   return { grand, deposit, balance, monthlyDue, schedule };
 }
 
-export function computeQuotationTotals(config: Config, plotType: PlotType, noPlots: number, plan: PaymentPlanKey, depositIncludesInterest = false, depositOverride: DepositOverride = null, discountOverride: QuoteDiscountOverride = null): QuotationTotals {
+export function computeQuotationTotals(config: Config, plotType: SalesPlotType, noPlots: number, plan: PaymentPlanKey, depositIncludesInterest = false, depositOverride: DepositOverride = null, discountOverride: QuoteDiscountOverride = null): QuotationTotals {
+  if (catalogSalesSize(plotType) && (plan !== 'Full Payment' || !Number.isSafeInteger(noPlots) || noPlots < 1)) {
+    throw new Error('Use the quotation builder for agreed installments and whole-plot quantities.');
+  }
   const p = pricingFor(config, plotType);
   // noPlots is a full-plot-equivalent count (0.5 = one Half Plot), matching
   // previewGrandTotal/computeLeadQuotationTotals below -- see
@@ -170,6 +177,25 @@ export function computeQuotationTotals(config: Config, plotType: PlotType, noPlo
 // to the same standard-pricing math computeQuotationTotals() uses.
 export function computeLeadQuotationTotals(config: Config, lead: Lead): QuotationTotals {
   const p = pricingFor(config, lead.plotType);
+  if (catalogSalesSize(lead.plotType)) {
+    if (!Number.isSafeInteger(lead.noPlots) || lead.noPlots < 1) throw new Error('Verify the whole-plot quantity.');
+    const listTotal = money((lead.unitPrice || p.list) * lead.noPlots);
+    const disc = lead.discount ?? 0;
+    const net = lead.netTotal ?? money(listTotal - disc);
+    const planMonths = PLAN_MONTHS[lead.paymentPlan];
+    const grand = lead.grandTotal ?? (planMonths === 0 ? net : NaN);
+    const interestTotal = money(grand - net);
+    if (!Number.isFinite(grand) || grand <= 0 || !Number.isFinite(net) || net < 0 || interestTotal < 0 || planMonths == null) {
+      throw new Error('Verify the saved commercial plot pricing and payment terms.');
+    }
+    const depositPct = defaultDepositPctFraction(config);
+    const details = computeInstallmentPlan(net, interestTotal, planMonths, depositPct, false, lead.depositTarget ?? null);
+    if (planMonths) {
+      details.schedule = catalogEqualSchedule(details.grand, details.deposit, planMonths);
+      details.monthlyDue = details.schedule[0].payment;
+    }
+    return { listTotal, standardDiscountTotal: 0, additionalDiscountTotal: disc, discountTotal: disc, net, interestTotal, ...details, planMonths, depositIncludesInterest: false, depositMode: lead.depositTarget != null ? 'amount' : 'percent', depositPercent: lead.depositTarget != null ? null : depositPct * 100 };
+  }
   // lead.noPlots is a full-plot-equivalent count -- see
   // previewGrandTotal's own comment (pipelineLogic.ts) for why.
   const eq = lead.noPlots || 1;

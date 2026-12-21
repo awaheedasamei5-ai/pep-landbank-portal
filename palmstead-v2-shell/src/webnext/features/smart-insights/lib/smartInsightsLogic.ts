@@ -1,6 +1,7 @@
 import type { Lead, Payment, Complaint, Referral, AllocationRequest, ContractRequest, LeaveRequest, Banner, SiteVisit } from '../../../types/domain';
 import { today, shiftMonth, monthKey, daysSince, ghs } from '../../../shared/lib/format';
 import { linearForecastNextMonth } from '../../../shared/lib/forecast';
+import { isCatalogSalesPlotType } from '../../../shared/lib/plotSizeCatalog';
 
 // docs/plans/18-smart-insights-plan.md -- port of index.html's real
 // getInsightLists()/computeSmartInsights() (index.html:9484-9954),
@@ -79,11 +80,13 @@ function lastActivityIso(l: Lead): string {
 export function getInsightLists(leads: Lead[]): Record<InsightKind, PctLead[]> {
   const active = leads.filter(isActive);
   const cold = active.filter((l) => !(l.nextAction ?? '').trim() && daysSince(lastActivityIso(l)) >= 10);
-  const nearTrigger = active
+  // These two sizes can be sold and paid for, but are not eligible for stock allocation yet.
+  const allocationCandidates = active.filter((lead) => !isCatalogSalesPlotType(lead.plotType));
+  const nearTrigger = allocationCandidates
     .filter((l) => l.grandTotal > 0 && pctPaid(l) >= 20 && pctPaid(l) < 30)
     .map((l) => ({ ...l, __pct: pctPaid(l) }))
     .sort((a, b) => (b.__pct ?? 0) - (a.__pct ?? 0));
-  const readyForAllocation = active
+  const readyForAllocation = allocationCandidates
     .filter((l) => l.grandTotal > 0 && pctPaid(l) >= 30)
     .map((l) => ({ ...l, __pct: pctPaid(l) }))
     .sort((a, b) => (b.__pct ?? 0) - (a.__pct ?? 0));

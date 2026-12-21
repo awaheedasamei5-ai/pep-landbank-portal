@@ -12,6 +12,29 @@ export function isCashPlotSize(value: unknown): value is CashPlotSize {
   return typeof value === 'string' && Object.hasOwn(CASH_PLOT_SIZES, value);
 }
 
+/** Match dimensions recorded in Inventory. Area alone cannot identify shape. */
+export function matchesCatalogDimensions(size: CashPlotSize, widthFt?: number | null, lengthFt?: number | null): boolean {
+  const expected = CASH_PLOT_SIZES[size];
+  return widthFt === expected.widthFt && lengthFt === expected.lengthFt;
+}
+
+export type CatalogSalesPlotType = (typeof CASH_PLOT_SIZES)[CashPlotSize]['label'];
+
+export function catalogSalesSize(plotType: unknown) {
+  return Object.values(CASH_PLOT_SIZES).find((size) => size.label === plotType);
+}
+
+export function isCatalogSalesPlotType(value: unknown): value is CatalogSalesPlotType {
+  return !!catalogSalesSize(value);
+}
+
+export function nominalCatalogAcres(plotType: unknown, quantity: number) {
+  const size = catalogSalesSize(plotType);
+  return size && Number.isSafeInteger(quantity) && quantity > 0
+    ? Math.round(size.widthFt * size.lengthFt * quantity / 43_560 * 10_000) / 10_000
+    : null;
+}
+
 export type CatalogPlotPrices = { plotPrice70x70?: number | null; plotPrice100x100?: number | null };
 
 export function cashCatalogPrice(size: CashPlotSize, pricing?: CatalogPlotPrices) {

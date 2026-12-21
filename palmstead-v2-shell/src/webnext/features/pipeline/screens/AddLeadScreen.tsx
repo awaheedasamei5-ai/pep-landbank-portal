@@ -7,6 +7,9 @@ import { ArrowLeft, Tag } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router';
 import { z } from 'zod';
 import { useCreateLead, useLeads } from '../hooks/useLeads';
+import { CASH_PLOT_SIZES, cashCatalogPrice, commercialEstateName, isCatalogSalesPlotType } from '../../../shared/lib/plotSizeCatalog';
+import { ESTATE_KEYS } from '../../../shared/lib/estates';
+import { calculateCatalogSalesTerms } from '../../quotation/lib/catalogSalesTerms';
 import { previewGrandTotal } from '../lib/pipelineLogic';
 import { ghs, today } from '../../../shared/lib/format';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -52,7 +55,9 @@ const schema = z.object({
   contact: z.string().trim().min(1, 'Required'),
   address: z.string().optional(),
   date: z.string().optional(),
-  plotType: z.enum(['Full Plot', 'Half Plot']),
+  plotType: z.enum(['Full Plot', 'Half Plot', CASH_PLOT_SIZES['70x70'].label, CASH_PLOT_SIZES['100x100'].label]),
+  salesEstateKey: z.enum(ESTATE_KEYS).optional(),
+  extendedCharge: z.string().optional(),
   noPlots: z.coerce.number().min(0.5),
   unitPrice: z.coerce.number().min(1, 'Required'),
   discount: z.string().optional(),
@@ -109,6 +114,8 @@ export function AddLeadScreen() {
     agentNameOverride?: string;
     siteVisitIdToLink?: string;
     plotType?: FormInput['plotType'];
+    salesEstateKey?: FormInput['salesEstateKey'];
+    extendedCharge?: string;
     noPlots?: number;
     paymentPlan?: FormInput['paymentPlan'];
     unitPrice?: number;
@@ -188,6 +195,8 @@ export function AddLeadScreen() {
     resolver: zodResolver(schema),
     defaultValues: {
       plotType: prefill?.plotType ?? 'Full Plot',
+      salesEstateKey: prefill?.salesEstateKey,
+      extendedCharge: prefill?.extendedCharge,
       noPlots: prefill?.noPlots ?? 1,
       paymentPlan: prefill?.paymentPlan ?? 'Full Payment',
       unitPrice: prefill?.unitPrice,
@@ -210,6 +219,8 @@ export function AddLeadScreen() {
   const canLogDeposit = profile?.role === 'manager' || profile?.key === 'elias';
 
   const plotType = watch('plotType') || 'Full Plot';
+  const catalog = isCatalogSalesPlotType(plotType);
+  const extendedCharge = watch('extendedCharge') ?? '';
   const unitPrice = watch('unitPrice') || 0;
   const noPlots = watch('noPlots') || 0;
   const amtPaid = watch('amtPaid') || 0;
@@ -234,7 +245,7 @@ export function AddLeadScreen() {
   // form's own default.
   const watchedDateRaw = watch('date');
   const watchedDate = watchedDateRaw?.trim() ? watchedDateRaw : today();
-  const activePromo = (promotions ?? []).find((p) => (p.plotType === 'Both' || p.plotType === plotType) && watchedDate >= p.dateFrom && watchedDate <= p.dateTo) ?? null;
+  const activePromo = catalog ? null : (promotions ?? []).find((p) => (p.plotType === 'Both' || p.plotType === plotType) && watchedDate >= p.dateFrom && watchedDate <= p.dateTo) ?? null;
   const activePromoId = activePromo?.id;
 
   // Real interest-by-payment-plan/discount-aware pricing (previewGrandTotal,
@@ -244,7 +255,12 @@ export function AddLeadScreen() {
   // 12-month plan's real interest was never included in what got stored.
   // Falls back to the plain multiplication for the one render before
   // config has loaded, rather than crashing on an undefined config.
-  const preview = config
+  const catalogTerms = catalog ? calculateCatalogSalesTerms({
+    plotType, quantity: Number(noPlots), unitPrice: Number(unitPrice), discount: discountNum ?? 0, paymentPlan, extendedCharge,
+  }) : null;
+  const preview = catalog
+    ? catalogTerms ?? { net: 0, interest: 0, grand: 0, disc: 0, listPrice: 0 }
+    : config
     ? previewGrandTotal(config, plotType, Number(noPlots), Number(unitPrice), discountNum, paymentPlan)
     : { net: Number(unitPrice) * Number(noPlots), interest: 0, grand: Number(unitPrice) * Number(noPlots), disc: 0, listPrice: 0 };
   const grandTotal = preview.grand;
@@ -260,7 +276,9 @@ export function AddLeadScreen() {
   // unitPriceManuallyEdited above).
   useEffect(() => {
     if (!config || unitPriceManuallyEdited) return;
-    const standard = plotType === 'Half Plot' ? config.halfPrice : config.fullPrice;
+    const standard = plotType === CASH_PLOT_SIZES['70x70'].label ? cashCatalogPrice('70x70', config)
+      : plotType === CASH_PLOT_SIZES['100x100'].label ? cashCatalogPrice('100x100', config)
+        : plotType === 'Half Plot' ? config.halfPrice : config.fullPrice;
     const promoBump = activePromo?.mode === 'increase' ? activePromo.amountPerPlot : 0;
     setValue('unitPrice', standard + promoBump);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -334,12 +352,20 @@ export function AddLeadScreen() {
     }
     const discount = values.discount?.trim() ? discountNum ?? undefined : undefined;
     const depositTarget = values.depositTarget?.trim() ? Number(values.depositTarget) : undefined;
+    if (catalog && (!catalogTerms || !values.salesEstateKey ||
+        (values.depositTarget?.trim() && (!Number.isFinite(depositTarget) || depositTarget! < 0 || depositTarget! > catalogTerms.grand)) ||
+        values.amtPaid > catalogTerms.grand)) {
+      setSaveError('Verify the estate, whole-plot quantity, price, agreed charge and deposit before saving.');
+      return;
+    }
+    const { extendedCharge: _charge, salesEstateKey, ...leadValues } = values;
     const { lead, depositError } = await createLead.mutateAsync({
-      ...values,
+      ...leadValues,
+      ...(catalog ? {salesEstateKey} : {}),
       address: values.address?.trim() || undefined,
       priority: values.priority || undefined,
-      discount,
-      depositTarget,
+      discount: catalog ? catalogTerms?.disc : discount,
+      depositTarget: catalog && paymentPlan !== 'Full Payment' ? depositTarget ?? depositTargetPreview : depositTarget,
       nextAction: values.nextAction?.trim() || undefined,
       netTotal: preview.net,
       grandTotal: preview.grand,
@@ -471,17 +497,26 @@ export function AddLeadScreen() {
               <div className={styles.grid2}>
                 <div className={styles.field}>
                   <label className={styles.label}>Plot type</label>
-                  <select className={styles.select} {...register('plotType')}>
+                  <select className={styles.select} {...register('plotType', { onChange: (event) => {
+                    if (catalog || isCatalogSalesPlotType(event.target.value)) {
+                      setNoPlotsManuallyEdited(false);
+                      setUnitPriceManuallyEdited(false);
+                      setValue('discount', '');
+                      setValue('extendedCharge', '');
+                      setValue('depositTarget', '');
+                    }
+                  } })}>
                     <option>Full Plot</option>
                     <option>Half Plot</option>
+                    {Object.values(CASH_PLOT_SIZES).map(size => <option key={size.label}>{size.label}</option>)}
                   </select>
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>No. of plots</label>
-                  <input className={styles.input} type="number" min={0.5} step={0.5} {...register('noPlots', { onChange: () => setNoPlotsManuallyEdited(true) })} />
+                  <input className={styles.input} type="number" min={catalog ? 1 : 0.5} step={catalog ? 1 : 0.5} {...register('noPlots', { onChange: () => setNoPlotsManuallyEdited(true) })} />
                 </div>
               </div>
-              {config && (
+              {config && !isCatalogSalesPlotType(plotType) && (
                 <PartialPlotAdder
                   config={config}
                   plotType={plotType}
@@ -491,13 +526,20 @@ export function AddLeadScreen() {
                   }}
                 />
               )}
+              {catalog && <label className={styles.field}>Estate
+                <select className={styles.select} {...register('salesEstateKey', { setValueAs: (value) => value || undefined })}>
+                  <option value="">Choose estate</option>
+                  {ESTATE_KEYS.map(key => <option key={key} value={key}>{commercialEstateName(key)}</option>)}
+                </select>
+              </label>}
               <div className={styles.field}>
                 <label className={styles.label}>Unit price (GHS) *</label>
-                <input className={styles.input} type="number" {...register('unitPrice', { onChange: () => setUnitPriceManuallyEdited(true) })} />
+                <input className={styles.input} type="number" step={catalog ? "0.01" : undefined} {...register('unitPrice', { onChange: () => setUnitPriceManuallyEdited(true) })} />
                 {errors.unitPrice && <div className={styles.err}>{errors.unitPrice.message}</div>}
                 {config && (
                   <p className={styles.hint}>
-                    Standard rate: Full Plot {ghs(config.fullPrice)} · Half Plot {ghs(config.halfPrice)}
+                    {catalog ? 'Cash list price: ' + ghs(plotType === CASH_PLOT_SIZES['70x70'].label ? cashCatalogPrice('70x70', config) : cashCatalogPrice('100x100', config))
+                      : `Standard rate: Full Plot ${ghs(config.fullPrice)} · Half Plot ${ghs(config.halfPrice)}`}
                     {unitPriceManuallyEdited && Number(unitPrice) !== preview.listPrice ? ' — you’ve entered a custom price.' : ''}
                   </p>
                 )}
@@ -515,7 +557,8 @@ export function AddLeadScreen() {
                 <input
                   className={styles.input}
                   type="number"
-                  placeholder="Leave blank to use the standard rate"
+                  step={catalog ? "0.01" : undefined}
+                  placeholder={catalog ? "No discount unless agreed" : "Leave blank to use the standard rate"}
                   {...register('discount', { onChange: () => setDiscountManuallyEdited(true) })}
                 />
                 {activePromo && (
@@ -525,6 +568,9 @@ export function AddLeadScreen() {
                   </p>
                 )}
               </div>
+              {catalog && paymentPlan !== 'Full Payment' && <label className={styles.field}>Agreed extended payment charge (GHS)
+                <input className={styles.input} inputMode="decimal" placeholder="Enter amount or 0" {...register('extendedCharge')} />
+              </label>}
               <div className={styles.grid2}>
                 <div className={styles.field}>
                   <label className={styles.label}>Payment plan</label>
@@ -689,7 +735,7 @@ export function AddLeadScreen() {
                 <div className={styles.cardTitle}>Deposit</div>
                 <div className={styles.field}>
                   <label className={styles.label}>Amount already paid</label>
-                  <input className={styles.input} type="number" {...register('amtPaid')} />
+                  <input className={styles.input} type="number" step={catalog ? "0.01" : undefined} {...register('amtPaid')} />
                   <p className={styles.hint}>Recorded as a real payment against this lead, same as Log Payment.</p>
                 </div>
               </div>

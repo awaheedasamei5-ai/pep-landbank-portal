@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { CASH_PLOT_SIZES, isCashPlotSize } from "../../../shared/lib/plotSizeCatalog";
 import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useCanAdministerContracts } from "../hooks/useContractRequests";
 import { contractClauseOptions, prepareGroupContractPdf } from "../lib/contractPdf";
@@ -129,6 +130,13 @@ export function GroupPurchaseForm() {
             <Label className="grid gap-2">Plot reference<Input required maxLength={16} value={row.plot} onChange={e => update(row.key, r => ({ ...r, plot: e.target.value }))} /></Label>
             <Label className="grid gap-2">Purchasing group address<Input required maxLength={130} value={row.address} onChange={e => update(row.key, r => ({ ...r, address: e.target.value }))} /></Label>
           </div>
+          <Label className="grid gap-2">Plot size (if recorded on the survey)
+            <select className="min-h-12 w-full rounded-md border bg-background px-3 text-sm" value={row.catalogSize ?? ""}
+              onChange={e => { const value = e.target.value; update(row.key, r => ({ ...r, catalogSize: isCashPlotSize(value) ? value : undefined })); }}>
+              <option value="">Not specified</option>
+              {Object.entries(CASH_PLOT_SIZES).map(([value, size]) => <option key={value} value={value}>{size.label}</option>)}
+            </select>
+          </Label>
           {row.members.map((member, memberIndex) => <div key={memberIndex} className="grid items-end gap-2 rounded-md bg-muted/30 p-3 sm:grid-cols-[1fr_1fr_auto]">
             <Label className="grid gap-2">Purchaser {memberIndex + 1} legal name<Input required maxLength={90} value={member.name} onChange={e => changeMember(row.key, memberIndex, "name", e.target.value)} /></Label>
             <Label className="grid gap-2">Ghana Card number<Input required maxLength={20} placeholder="GHA-000000000-0" value={member.ghanaCard} onChange={e => changeMember(row.key, memberIndex, "ghanaCard", e.target.value)} /></Label>

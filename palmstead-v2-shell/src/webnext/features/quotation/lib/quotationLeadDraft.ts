@@ -1,4 +1,5 @@
-import type { PlotType } from '../../../types/domain';
+import type { EstateKey } from '../../../shared/lib/estates';
+import type { SalesPlotType } from '../../../types/domain';
 import type { PaymentPlanKey } from './quotationLogic';
 
 // Next's pipeline layout mounts before its Add Lead child and reads the
@@ -11,7 +12,10 @@ export type QuotationLeadDraft = {
   name: string;
   contact: string;
   address: string;
-  plotType: PlotType;
+  plotType: SalesPlotType;
+  salesEstateKey?: EstateKey;
+  extendedCharge?: string;
+  agentKeyOverride?: 'company';
   noPlots: number;
   paymentPlan: PaymentPlanKey;
   unitPrice: number;

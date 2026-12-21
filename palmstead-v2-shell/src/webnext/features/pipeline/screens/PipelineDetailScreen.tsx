@@ -17,6 +17,8 @@ import { usePlots, useUpdatePlot } from '../../plots/hooks/usePlots';
 import { allocationHistory } from '../../allocations/lib/allocationWorkflowEvidence';
 import { useAllocationRequests, useCreateAllocationRequest } from '../../allocations/hooks/useAllocationRequests';
 import { isPaymentPlan, PAYMENT_PLANS, type Lead, type Payment } from '../../../types/domain';
+import { isCatalogSalesPlotType } from '../../../shared/lib/plotSizeCatalog';
+import { calculateCatalogSalesTerms } from '../../quotation/lib/catalogSalesTerms';
 import { computeAllocationEligibility, computeDepositStatus, computeMonthlySchedule, previewGrandTotal, qtyOfType } from '../lib/pipelineLogic';
 import { formatPipelineAmount } from '../lib/pipelineOverviewPresentation';
 import { clientEditPatch, startClientEdit, type ClientEdit } from '../lib/clientEdit';
@@ -623,10 +625,13 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
   const [discount, setDiscount] = useState(lead.discount != null ? String(lead.discount) : '');
   const [paymentPlan, setPaymentPlan] = useState<Lead['paymentPlan'] | ''>(isPaymentPlan(lead.paymentPlan) ? lead.paymentPlan : '');
   const [confirmedTerms, setConfirmedTerms] = useState(false);
+  const catalog = isCatalogSalesPlotType(lead.plotType);
+  const [extendedCharge, setExtendedCharge] = useState(lead.netTotal == null ? '' : String(Math.round((lead.grandTotal - lead.netTotal) * 100) / 100));
   const [error, setError] = useState<string | null>(null);
 
   const preview = paymentPlan
-    ? previewGrandTotal(config, plotType, Number(noPlots) || 1, Number(unitPrice) || 0, discount === '' ? null : Number(discount), paymentPlan)
+    ? catalog ? calculateCatalogSalesTerms({ plotType, quantity: Number(noPlots), unitPrice: Number(unitPrice), discount: Number(discount || 0), paymentPlan, extendedCharge })
+    : previewGrandTotal(config, plotType, Number(noPlots) || 1, Number(unitPrice) || 0, discount === '' ? null : Number(discount), paymentPlan)
     : null;
 
   if (!editing) {
@@ -668,6 +673,7 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
           <label className={styles.label}>Plot type</label>
           <select
             className={styles.input}
+            disabled={catalog}
             value={plotType}
             onChange={(e) => {
               const next = e.target.value as Lead['plotType'];
@@ -677,6 +683,7 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
           >
             <option>Full Plot</option>
             <option>Half Plot</option>
+            {catalog && <option>{lead.plotType}</option>}
           </select>
         </div>
         <div className={styles.field}>
@@ -684,8 +691,9 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
           <input
             className={styles.input}
             type="number"
-            step="0.5"
-            min="0.5"
+            step={catalog ? 1 : 0.5}
+            min={catalog ? 1 : 0.5}
+            readOnly={catalog}
             value={noPlots}
             onChange={(e) => {
               setNoPlotsManuallyEdited(true);
@@ -694,14 +702,19 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
           />
         </div>
       </div>
-      <PartialPlotAdder
+      {catalog && <p className={styles.helpText}>Size, quantity and estate stay with this deal. Use a new deal for different land.</p>}
+      {!isCatalogSalesPlotType(plotType) && <PartialPlotAdder
         config={config}
         plotType={plotType}
         onAdd={(eq) => {
           setNoPlotsManuallyEdited(true);
           setNoPlots(String(Math.round((Number(noPlots || 0) + eq) * 100) / 100));
         }}
-      />
+      />}
+      {catalog && paymentPlan && paymentPlan !== 'Full Payment' && <label className={styles.field}>
+        Agreed extended payment charge (GHS)
+        <input className={styles.input} inputMode="decimal" value={extendedCharge} onChange={e => setExtendedCharge(e.target.value)} />
+      </label>}
       <div className={styles.grid2}>
         <div className={styles.field}>
           <label className={styles.label}>Unit price (GHS)</label>
@@ -756,6 +769,10 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
           disabled={update.isPending}
           onClick={() => {
             setError(null);
+            if (catalog && (!preview || preview.grand < lead.amtPaid || (lead.depositTarget ?? 0) > preview.grand)) {
+              setError('Check the agreed terms. The total must cover money already paid and any saved deposit target.');
+              return;
+            }
             if (!paymentPlan || !preview) {
               setError('Choose the payment plan confirmed by the signed quotation or contract.');
               return;
@@ -772,7 +789,7 @@ export function PlotPricingSection({ lead, config }: { lead: Lead; config: NonNu
                   plotType,
                   noPlots: Number(noPlots) || 1,
                   unitPrice: Number(unitPrice) || 0,
-                  discount: discount === '' ? undefined : Number(discount),
+                  discount: catalog ? preview.disc : discount === '' ? undefined : Number(discount),
                   paymentPlan,
                   netTotal: preview.net,
                   grandTotal,
@@ -870,13 +887,14 @@ export function AllocationEligibilitySection({ lead, config }: { lead: Lead; con
   const create = useCreateAllocationRequest();
   const [error, setError] = useState<string | null>(null);
 
+  const deferred = isCatalogSalesPlotType(lead.plotType);
   const eligibility = computeAllocationEligibility(config, lead);
   const history = allocationHistory(requests.data ?? []);
   const existing = history.allocated[0] ?? history.open[0] ?? history.active[0];
   const ready = requests.isSuccess && !requests.isFetching && !requests.isPaused;
 
   async function request() {
-    if (!ready || existing || !eligibility.complete || create.isPending) return;
+    if (deferred || !ready || existing || !eligibility.complete || create.isPending) return;
     setError(null);
     try {
       await create.mutateAsync({ leadId: lead.id });
@@ -889,6 +907,12 @@ export function AllocationEligibilitySection({ lead, config }: { lead: Lead; con
   return (
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>Allocation</h2>
+      {deferred && (
+        <p className={styles.helpText}>
+          Allocation is not available for this plot size yet.
+          {ready && !existing && !history.conflict ? ' No plot has been reserved.' : ''}
+        </p>
+      )}
       {error && <p role="alert" className={styles.warnText}>{error}</p>}
       {ready && !existing && history.cancelled && <p className={styles.helpText}>A previous allocation request was cancelled.</p>}
       {requests.isError ? (
@@ -911,7 +935,7 @@ export function AllocationEligibilitySection({ lead, config }: { lead: Lead; con
             View in Allocations <ArrowRight className="inline size-3" aria-hidden="true" />
           </button>
         </p>
-      ) : eligibility.complete ? (
+      ) : deferred ? null : eligibility.complete ? (
         <>
           <p className={styles.helpText}>
             {config.allocationThresholdPct}% payment threshold met (GHS {formatPipelineAmount(eligibility.paid)} of GHS {formatPipelineAmount(eligibility.target)}) — eligible to request allocation.

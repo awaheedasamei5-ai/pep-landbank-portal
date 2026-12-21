@@ -1,5 +1,7 @@
 "use client";
 
+import { isCatalogSalesPlotType } from "@/webnext/shared/lib/plotSizeCatalog";
+import type { EstateKey } from "@/webnext/shared/lib/estates";
 import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 
 import { requireSupabase } from "@/lib/supabase.client";
@@ -124,7 +126,7 @@ export function useReceiptLeadInfo(leadId: string | null) {
       const sb = requireSupabase();
       const { data, error } = await sb
         .from("leads")
-        .select("name,contact,plot_type,grand_total,amt_paid,client_no")
+        .select("name,contact,plot_type,no_plots,sales_estate_key,grand_total,amt_paid,client_no")
         .eq("id", leadId as string)
         .single();
       if (error) throw error;
@@ -132,6 +134,8 @@ export function useReceiptLeadInfo(leadId: string | null) {
         name: string;
         contact: string | null;
         plot_type: string | null;
+        no_plots: number | null;
+        sales_estate_key: EstateKey | null;
         grand_total: number | null;
         amt_paid: number | null;
         client_no: string | null;
@@ -141,6 +145,8 @@ export function useReceiptLeadInfo(leadId: string | null) {
         name: row.name,
         contact: row.contact,
         plotType: row.plot_type,
+        noPlots: row.no_plots == null ? null : Number(row.no_plots),
+        salesEstateKey: row.sales_estate_key,
         grandTotal: Number(row.grand_total ?? 0),
         amtPaid: Number(row.amt_paid ?? 0),
         clientNo: row.client_no,
@@ -172,6 +178,8 @@ function toWebnextLead(input: {
   name: string;
   contact: string | null;
   plotType: string | null;
+  noPlots?: number | null;
+  salesEstateKey?: EstateKey | null;
   grandTotal: number;
   amtPaid: number;
   clientNo: string | null;
@@ -181,7 +189,8 @@ function toWebnextLead(input: {
     name: input.name,
     contact: input.contact ?? "",
     plotType: input.plotType ?? "Full Plot",
-    noPlots: 1,
+    noPlots: isCatalogSalesPlotType(input.plotType) ? input.noPlots : 1,
+    salesEstateKey: input.salesEstateKey,
     grandTotal: input.grandTotal,
     amtPaid: input.amtPaid,
     clientNo: input.clientNo,
@@ -200,6 +209,8 @@ export interface ReceiptLeadInfo {
   name: string;
   contact: string | null;
   plotType: string | null;
+  noPlots?: number | null;
+  salesEstateKey?: EstateKey | null;
   grandTotal: number;
   amtPaid: number;
   clientNo: string | null;
@@ -295,7 +306,7 @@ export function useDownloadEditorialReceipt(config: Config | undefined) {
         throw new Error("The approved receipt could not be verified. Refresh Payments and try again.");
       }
       const { data: leadRow, error: leadError } = await sb.from("leads")
-        .select("id,name,client_no,plot_type,no_plots,payment_plan")
+        .select("id,name,client_no,plot_type,no_plots,payment_plan,sales_estate_key")
         .eq("id", row.lead_id).maybeSingle();
       if (leadError || !leadRow || leadRow.id !== row.lead_id) throw new Error("The linked client could not be verified.");
 
@@ -346,6 +357,7 @@ export function useDownloadEditorialReceipt(config: Config | undefined) {
         lead: {
           id: leadRow.id, clientNo: leadRow.client_no, plotType: leadRow.plot_type,
           noPlots: leadRow.no_plots == null ? null : Number(leadRow.no_plots), paymentPlan: leadRow.payment_plan,
+          salesEstateKey: leadRow.sales_estate_key,
         } as unknown as Lead,
         ...receiptBalanceSnapshot(approval),
         paymentHistory: history,

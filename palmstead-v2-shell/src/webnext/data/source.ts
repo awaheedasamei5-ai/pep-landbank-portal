@@ -197,6 +197,7 @@ function buildLeadDbPatch(patch: LeadUpdate): Record<string, unknown> {
   if ("name" in patch) dbPatch.name = patch.name;
   if ("contact" in patch) dbPatch.contact = patch.contact;
   if ("plotType" in patch) dbPatch.plot_type = patch.plotType;
+  if ("salesEstateKey" in patch) dbPatch.sales_estate_key = patch.salesEstateKey;
   if ("noPlots" in patch) dbPatch.no_plots = patch.noPlots;
   if ("unitPrice" in patch) dbPatch.unit_price = patch.unitPrice;
   if ("discount" in patch) dbPatch.discount = patch.discount;
@@ -1800,6 +1801,7 @@ function createLiveDataSource(): DataSource {
             contact: input.contact,
             date_added: input.date || undefined,
             plot_type: input.plotType,
+            ...(input.salesEstateKey ? { sales_estate_key: input.salesEstateKey } : {}),
             no_plots: input.noPlots,
             unit_price: input.unitPrice,
             payment_plan: input.paymentPlan,

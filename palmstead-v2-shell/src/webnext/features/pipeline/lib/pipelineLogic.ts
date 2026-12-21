@@ -1,5 +1,6 @@
 "use client";
 
+import { catalogSalesSize } from '../../../shared/lib/plotSizeCatalog';
 import type { Config, Lead, Payment, PlotType, Stage } from '../../../types/domain';
 import { computeLeadQuotationTotals } from '../../quotation/lib/quotationLogic';
 import type { PaymentPlanKey } from '../../quotation/lib/quotationLogic';
@@ -15,7 +16,7 @@ export const STAGES: Stage[] = ['1', '2A', '2B', '3', '4', 'Lost'];
 // Plots, not 0.5/1.0) or it reads backwards to a client/staff member. The
 // eq factor only depends on plotType, not config, so no config lookup is
 // needed to convert.
-export function qtyOfType(plotType: PlotType, noPlots: number): number {
+export function qtyOfType(plotType: Lead['plotType'], noPlots: number): number {
   const eqPerUnit = plotType === 'Half Plot' ? 0.5 : 1;
   return (noPlots || eqPerUnit) / eqPerUnit;
 }
@@ -71,6 +72,7 @@ export function previewGrandTotal(
   discount: number | null,
   paymentPlan: PaymentPlanKey
 ): { net: number; interest: number; grand: number; disc: number; listPrice: number } {
+  if (catalogSalesSize(plotType)) throw new Error('Use explicit commercial plot pricing.');
   const p = plotType === 'Half Plot' ? { list: config.halfPrice, disc: config.halfDiscount, eq: 0.5 } : { list: config.fullPrice, disc: config.fullDiscount, eq: 1 };
   // noPlots is a full-plot-equivalent count, not "count of the selected
   // type's own units" -- 0.5 IS one standard Half Plot, matching how a
@@ -185,12 +187,16 @@ export function computeMonthlySchedule(config: Config, lead: Lead, paymentsForLe
   const grand = lead.grandTotal || totals.grand;
   if (!grand) return null;
   const dep = computeDepositStatus(config, lead, paymentsForLead);
-  if (!dep.complete || !dep.clearedDate) return null;
+  const catalog = !!catalogSalesSize(lead.plotType);
+  const planStart = dep.clearedDate || (catalog && dep.target === 0 ? lead.date : null);
+  if ((!dep.complete && !(catalog && dep.target === 0)) || !planStart) return null;
 
   const installmentTotal = Math.max(0, grand - dep.target);
-  const monthlyInstallment = Math.round(installmentTotal / planMonths);
-  const monthsElapsed = Math.min(planMonths, monthsElapsedSince(dep.clearedDate));
-  const cumulativeThrough = (n: number) => Math.min(installmentTotal, monthlyInstallment * Math.max(0, n));
+  const monthlyInstallment = catalog ? totals.monthlyDue : Math.round(installmentTotal / planMonths);
+  const monthsElapsed = Math.min(planMonths, monthsElapsedSince(planStart));
+  const cumulativeThrough = (n: number) => catalog
+    ? n <= 0 ? 0 : installmentTotal - (totals.schedule[Math.min(n, planMonths) - 1]?.closing ?? 0)
+    : Math.min(installmentTotal, monthlyInstallment * Math.max(0, n));
 
   const thisMonthStart = `${new Date().toISOString().slice(0, 7)}-01`;
   const totalPaid = paymentsForLead.reduce((s, p) => s + p.amount, 0);
@@ -200,11 +206,12 @@ export function computeMonthlySchedule(config: Config, lead: Lead, paymentsForLe
   const installmentPaidThisMonth = installmentPaidTotal - installmentPaidBeforeThisMonth;
 
   const thisMonthSlot = cumulativeThrough(monthsElapsed) - cumulativeThrough(monthsElapsed - 1);
-  const expectedThisMonth = Math.max(0, Math.round(thisMonthSlot - installmentPaidThisMonth));
-  const arrears = Math.max(0, Math.round(cumulativeThrough(monthsElapsed - 1) - installmentPaidBeforeThisMonth));
+  const toMoney = (value: number) => catalog ? Math.round(value * 100) / 100 : Math.round(value);
+  const expectedThisMonth = Math.max(0, toMoney(thisMonthSlot - installmentPaidThisMonth));
+  const arrears = Math.max(0, toMoney(cumulativeThrough(monthsElapsed - 1) - installmentPaidBeforeThisMonth));
   const monthsRemaining = Math.max(0, planMonths - monthsElapsed + 1);
 
-  const startDate = new Date(dep.clearedDate);
+  const startDate = new Date(planStart);
   if (isNaN(startDate.getTime())) return null;
   const nextDue = new Date(startDate.getFullYear(), startDate.getMonth() + monthsElapsed, startDate.getDate());
 

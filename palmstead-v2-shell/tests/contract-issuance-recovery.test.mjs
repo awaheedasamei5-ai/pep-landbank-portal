@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
+import { isCatalogSalesPlotType } from "../src/webnext/shared/lib/plotSizeCatalog.ts";
 
 function loadMutation(name, dependencies) {
   const moduleName = name === "useGenerateContract" ? "useContracts" : name;
@@ -9,7 +10,7 @@ function loadMutation(name, dependencies) {
   const source = readFileSync(filename, "utf8")
     .replace(/^import .*;$/gm, "")
     .replace(/^export /gm, "");
-  const mocks = { useMutation: (mutation) => mutation, ...dependencies };
+  const mocks = { isCatalogSalesPlotType, useMutation: (mutation) => mutation, ...dependencies };
   return new Function(...Object.keys(mocks), `${stripTypeScriptTypes(source)}; return ${name}();`)(...Object.values(mocks));
 }
 

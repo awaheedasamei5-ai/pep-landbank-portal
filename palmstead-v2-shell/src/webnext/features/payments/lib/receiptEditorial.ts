@@ -1,3 +1,4 @@
+import { catalogSalesSize, commercialEstateName } from '../../../shared/lib/plotSizeCatalog';
 import { jsPDF } from "jspdf";
 import { receiptMoney as ghs } from "./receiptMoney";
 import { pdfStampSignature } from "../../../shared/lib/pdfSignature";
@@ -46,7 +47,7 @@ export function buildEditorialFinanceReceipt(p: EditorialParams, fonts: { regula
   doc.addFont("ReceiptSans-Regular.ttf", "ReceiptSans", "normal");
   doc.addFont("ReceiptSans-Bold.ttf", "ReceiptSans", "bold");
   const company = config.quoteCompanyName || "Trulander JSF Limited";
-  const site = config.quoteSiteName || "Royal Palm Enclave, Tsopoli";
+  const site = catalogSalesSize(lead?.plotType) && lead?.salesEstateKey ? commercialEstateName(lead.salesEstateKey) : config.quoteSiteName || "Royal Palm Enclave, Tsopoli";
   const { paidAsOf, balanceAsOf, contractTotalAsOf } = p;
   const verified = typeof paidAsOf === "number" && Number.isFinite(paidAsOf)
     && typeof balanceAsOf === "number" && Number.isFinite(balanceAsOf)
@@ -88,21 +89,25 @@ export function buildEditorialFinanceReceipt(p: EditorialParams, fonts: { regula
 
   const plotType = lead?.plotType;
   const plotQty = lead?.noPlots;
+  const catalogPlot = catalogSalesSize(plotType);
+  if (catalogPlot && (!lead?.salesEstateKey || !Number.isSafeInteger(plotQty) || !plotQty || plotQty < 1)) {
+    throw new Error("The linked plot details could not be verified. Refresh the receipt and try again.");
+  }
   const quantity = typeof plotQty === "number" && Number.isFinite(plotQty) && plotQty > 0
     ? new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(plotQty / (plotType === "Half Plot" ? 0.5 : 1))
     : null;
-  const [length, width] = plotType === "Half Plot" ? [p.standardDimensions?.halfLength, p.standardDimensions?.halfWidth]
+  const [length, width] = catalogPlot ? [catalogPlot.lengthFt, catalogPlot.widthFt] : plotType === "Half Plot" ? [p.standardDimensions?.halfLength, p.standardDimensions?.halfWidth]
     : plotType === "Full Plot" ? [p.standardDimensions?.fullLength, p.standardDimensions?.fullWidth] : [null, null];
   const validDimension = (value: unknown): value is number =>
     typeof value === "number" && Number.isFinite(value) && value > 0;
   const dims = validDimension(length) && validDimension(width) ? `${length} x ${width} ft` : "Not recorded";
   label("PLOT TYPE / QUANTITY", left, 191);
-  label("STANDARD SIZE*", 79, 191);
+  label(catalogPlot ? "QUOTED SIZE*" : "STANDARD SIZE*", 79, 191);
   label("PAYMENT PLAN", 139, 191);
-  txt(doc, plotType ? [plotType, quantity && `x ${quantity}`].filter(Boolean).join(" ") : "Not recorded", left, 198, { bold: true, max: 54 });
+  txt(doc, plotType ? [catalogPlot ? "Plot" : plotType, quantity && `x ${quantity}`].filter(Boolean).join(" ") : "Not recorded", left, 198, { bold: true, max: 54 });
   txt(doc, dims, 79, 198, { bold: true, max: 46 });
   txt(doc, lead?.paymentPlan || "Not recorded", 139, 198, { bold: true, max: 54 });
-  txt(doc, "*Current configured standard size, not an allocated parcel measurement.", left, 210, { quiet: true, size: 8.5 });
+  txt(doc, catalogPlot && lead?.salesEstateKey ? `*Quoted at ${commercialEstateName(lead.salesEstateKey)}, not a survey measurement.` : "*Current configured standard size, not an allocated parcel measurement.", left, 210, { quiet: true, size: 8.5 });
   if (p.issuerSignature) pdfStampSignature(doc, left, 234, 48, 11, p.issuerSignature);
   rule(doc, 234, true, 71);
   txt(doc, "Authorized signature", left, 240, { bold: true, size: 9 });

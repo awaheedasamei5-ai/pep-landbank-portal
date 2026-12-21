@@ -86,6 +86,7 @@ export function mapLeadRow(r: Record<string, unknown>): Lead {
     contact: (r.contact as string) ?? "",
     date: r.date_added as string,
     plotType: (r.plot_type as Lead["plotType"]) ?? "Full Plot",
+    salesEstateKey: r.sales_estate_key === "royal-palm" || r.sales_estate_key === "nova-royal" ? r.sales_estate_key : undefined,
     noPlots: Number(r.no_plots ?? 1),
     unitPrice: Number(r.unit_price ?? 0),
     paymentPlan: (r.payment_plan as Lead["paymentPlan"]) ?? "Full Payment",

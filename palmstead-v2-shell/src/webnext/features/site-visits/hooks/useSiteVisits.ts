@@ -16,11 +16,13 @@ import { VisitRescheduleConflict, type VisitScheduleSnapshot } from '../lib/resc
 import { bookingTransportMessage } from '../lib/bookingTransportMessage';
 import { fmtLongDate } from '../../site-visit-auth/lib/siteVisitAuthLogic';
 import { isoPlusDays, today } from '../../../shared/lib/format';
-import type { NewSiteVisit, PlotType } from '../../../types/domain';
+import { visitEstateName } from '../../../shared/lib/estates';
+import { isCatalogSalesPlotType } from '../../../shared/lib/plotSizeCatalog';
+import type { NewSiteVisit, SalesPlotType } from '../../../types/domain';
 
 export type NewVisitLead = {
   pool: 'personal' | 'company';
-  plotType: PlotType;
+  plotType: SalesPlotType;
   noPlots: number;
   unitPrice: number;
   discount: number;
@@ -135,6 +137,7 @@ export function useCreateSiteVisit() {
           name: input.name,
           contact: input.contact,
           plotType: input.newLead.plotType,
+          ...(isCatalogSalesPlotType(input.newLead.plotType) ? { salesEstateKey: visitEstateName(input.site) === 'Royal Palm Enclave' ? 'royal-palm' : 'nova-royal' } : {}),
           noPlots: input.newLead.noPlots,
           unitPrice: input.newLead.unitPrice,
           discount: input.newLead.discount,

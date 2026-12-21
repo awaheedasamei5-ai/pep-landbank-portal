@@ -20,6 +20,7 @@ function render({ url='?correct=issued-a&lead=lead-a', generations=ok([original]
   const jsx=(type,props)=>({type,...props});
   const withRetry=(v,name)=>({...v,refetch:()=>retries.push(name)});
   const deps={
+    '../../../shared/lib/plotSizeCatalog': require('../src/webnext/shared/lib/plotSizeCatalog.ts'),
     'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},
     react:{useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],useEffect:()=>{}},
     'next/navigation':{useSearchParams:()=>new URLSearchParams(url)},

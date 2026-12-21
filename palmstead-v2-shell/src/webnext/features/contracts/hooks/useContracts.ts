@@ -1,4 +1,4 @@
-import { CASH_PLOT_SIZES, type CashPlotSize } from '../../../shared/lib/plotSizeCatalog';
+import { CASH_PLOT_SIZES, isCatalogSalesPlotType, type CashPlotSize } from '../../../shared/lib/plotSizeCatalog';
 import { assertStandaloneCatalogContract } from '../lib/standaloneCatalogContract';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
@@ -96,8 +96,15 @@ export function usePrepareContractDocument() {
   return async (input: GenerateContractInput): Promise<PreparedContractDocument> => {
     const { lead, template, payment, registration, acresOverride, legalOverride, clauseOverrides, contractSite = 'royal-palm' } = input;
     const amountPaidOverride = payment ? payment.paidPesewas / 100 : input.amountPaidOverride;
+    if (isCatalogSalesPlotType(lead.plotType) && (
+      !acresOverride || !Number.isFinite(acresOverride) || acresOverride <= 0 || !Number.isSafeInteger(lead.noPlots) || lead.noPlots < 1 ||
+      (!!template || (!input.isWalkIn && lead.salesEstateKey !== contractSite))
+    )) throw new Error('Check the linked estate and enter the verified survey acreage for this plot size.');
     if (!config) throw new Error('Contract settings are not loaded.');
     if (!canFulfil) throw new Error('Your account cannot prepare contracts.');
+    if (!input.isWalkIn && isCatalogSalesPlotType(lead.plotType) && payment && payment.source !== 'approved-ledger') {
+      throw new Error('Use verified Finance payments for a contract linked to this plot size.');
+    }
     if (input.standalonePlotSize) assertCatalogInput(input);
     if (payment?.source === 'manual-linked' && !canEditLegalText) {
       throw new Error('Only Management can enter a separate contract-only amount for an existing client.');
@@ -113,6 +120,13 @@ export function usePrepareContractDocument() {
     const effectiveConfig = legalOverride ? { ...config, ...legalOverride } : config;
     const fieldValues: Record<string, string> = {
       ...resolveContractFields(effectiveLead, effectiveConfig, amountPaidOverride),
+      ...(!input.isWalkIn && isCatalogSalesPlotType(lead.plotType) ? {
+        reviewedCommercialTerms: JSON.stringify({
+          size: lead.plotType, estate: contractSite, quantity: lead.noPlots,
+          unit_price: lead.unitPrice ?? null, discount: lead.discount ?? null, net: lead.netTotal ?? null,
+          total: lead.grandTotal ?? null, deposit_target: lead.depositTarget ?? null, term: lead.paymentPlan,
+        }),
+      } : {}),
       ...(input.standalonePlotSize ? { plotType: CASH_PLOT_SIZES[input.standalonePlotSize].label, unitPrice: "", standalonePlotSize: input.standalonePlotSize } : {}),
       ...(acresOverride != null ? { landAcres: String(acresOverride) } : {}),
       kycDob: lead.kyc?.dob ?? '',
@@ -171,7 +185,7 @@ export function useGenerateContract() {
       const { lead, template, contractRequestId, isWalkIn, revisionOfGenerationId } = input;
       if (!profile || !canFulfil) throw new Error('Your account cannot issue contracts.');
       if (input.standalonePlotSize) assertCatalogInput(input);
-      if (input.standalonePlotSize && !input.reviewedDocument) throw new Error('Preview and confirm this exact contract before issuing.');
+      if ((input.standalonePlotSize || (!isWalkIn && isCatalogSalesPlotType(lead.plotType))) && !input.reviewedDocument) throw new Error('Preview and confirm this exact contract before issuing.');
       if (!canEdit && (input.legalOverride || input.clauseOverrides || input.payment?.source === 'manual-linked')) {
         throw new Error('The selected contract override requires Management.');
       }
@@ -179,6 +193,20 @@ export function useGenerateContract() {
         throw new Error('The document changed after review. Preview it again.');
       }
       const ds = getDataSource(demoMode);
+      if (!demoMode && !isWalkIn && isCatalogSalesPlotType(lead.plotType)) {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('The saved deal could not be verified. Refresh it before issuing.');
+        const { data: current, error } = await client.from('leads')
+          .select('plot_type,no_plots,sales_estate_key,unit_price,discount,grand_total,net_total,deposit_target,payment_plan')
+          .eq('id', lead.id).is('deleted_at', null).maybeSingle();
+        if (error || !current || current.plot_type !== lead.plotType || Number(current.no_plots) !== lead.noPlots
+          || current.sales_estate_key !== input.contractSite || Number(current.unit_price) !== lead.unitPrice
+          || Number(current.discount) !== lead.discount || Number(current.grand_total) !== lead.grandTotal
+          || Number(current.net_total) !== lead.netTotal || (current.deposit_target == null ? null : Number(current.deposit_target)) !== (lead.depositTarget ?? null)
+          || current.payment_plan !== lead.paymentPlan) {
+          throw new Error('The saved plot terms changed. Refresh the deal and preview the contract again.');
+        }
+      }
       if (revisionOfGenerationId) {
         const source = (await ds.contractGenerations.list()).find((row) => row.id === revisionOfGenerationId);
         if (!source || source.voidedAt || !source.pdfStoragePath || source.leadId !== (isWalkIn ? null : lead.id)) {

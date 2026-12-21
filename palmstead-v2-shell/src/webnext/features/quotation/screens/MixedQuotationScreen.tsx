@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ESTATE_KEYS, type EstateKey } from '../../../shared/lib/estates';
@@ -8,6 +9,8 @@ import { useLead } from '../../pipeline/hooks/useLead';
 import { prepareMixedQuoteOriginal, saveOriginalQuoteDownload, type MixedQuoteOriginal } from '../lib/mixedQuoteOriginal';
 import { requireSupabase } from '@/lib/supabase.client';
 import { checkMixedQuotation, mixedReviewMaterial, MIXED_REVIEW_WARNINGS, type ReviewWarning } from '../lib/mixedQuoteReview';
+import { saveQuotationLeadDraft } from '../lib/quotationLeadDraft';
+import type { PaymentPlanKey } from '../lib/quotationLogic';
 import { mixedQuoteRelease } from '../lib/mixedQuoteRelease';
 import { attachMixedQuoteProposal } from '../lib/mixedQuotePipeline';
 import { makeMixedSnapshot, type MixedQuoteSnapshot } from '../lib/mixedQuoteSnapshot';
@@ -27,6 +30,7 @@ const actionClass='rounded-md border px-3 py-2 text-sm font-semibold disabled:op
 const primaryClass='rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50';
 
 export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{leadId?:string;workspace?:'pipeline'|'company';initialSize?:CashPlotSize}={}) {
+  const router=useRouter();
   const profile=useSessionStore(s=>s.profile);
   const demo=useSessionStore(s=>s.demoMode);
   const leadQuery=useLead(leadId??'',workspace);
@@ -160,6 +164,23 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{
     setFinanceCharge('');
     setAmounts(previous=>Array.from({length:term},(_,i)=>previous[i]??''));
   }
+  const lineSize = lines.length === 1 && isCashPlotSize(lines[0].preset) ? CASH_PLOT_SIZES[lines[0].preset] : null;
+  const convertible = !leadId && !!lineSize && !!quote && !!estate && (mode === 'cash' || (mode === 'equal' && [3,6,9,12].includes(months)));
+  function startDeal(company: boolean) {
+    if (!convertible || !lineSize || !quote || !estate || !boundClient.name.trim() || !boundClient.contact.trim()) return;
+    const { quantity, unitPrice } = quote.lines[0];
+    if (![unitPrice, quote.discount, quote.deposit, quote.financeCharge, quote.grandTotal].every(value=>Number.isSafeInteger(Number(value)))) return;
+    saveQuotationLeadDraft({
+      name: boundClient.name.trim(), contact: boundClient.contact.trim(), address: boundClient.address.trim(),
+      plotType: lineSize.label, salesEstateKey: estate, noPlots: quantity,
+      paymentPlan: mode === 'cash' ? 'Full Payment' : `${months} Months` as PaymentPlanKey,
+      unitPrice: Number(unitPrice)/100, discount: Number(quote.discount)/100,
+      extendedCharge: (Number(quote.financeCharge)/100).toFixed(2),
+      depositTarget: mode === 'cash' ? undefined : Number(quote.deposit)/100,
+      ...(company ? {agentKeyOverride: 'company'} : {}), leadSource: 'Quotation', returnTo: '/dashboard/quotation',
+    });
+    router.push('/dashboard/pipeline/new');
+  }
   async function download(){
     if(!quote||!estate||!boundClient.name.trim()||downloading||(leadId&&!target))return;
     setDownloading(true);setDownloadError('');
@@ -269,10 +290,13 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize}:{
           </div>}
       </aside>}
       {!estate&&<p className="mb-2 text-sm text-muted-foreground">Choose the estate before downloading or saving this proposal.</p>}
-      {!leadId && quote && lines.some(line => isCashPlotSize(line.preset)) && <p className="mb-2 text-sm text-muted-foreground">
-        The PDF keeps every plot line. Downloading this quotation won’t create a deal or change a balance.
+      {convertible && <p className="mb-2 text-sm text-muted-foreground">Start a deal using this exact quote. Name and phone are required. Nothing is saved until you confirm in Pipeline.</p>}
+      {quote && lines.length > 1 && lines.some(line => isCashPlotSize(line.preset)) && <p className="mb-2 text-sm text-muted-foreground">
+        The PDF keeps every plot line. Pipeline deals can carry only one plot size, so this quotation won’t create or change a deal.
       </p>}
       <div className="flex flex-wrap gap-2">
+        {convertible && <button type="button" className={actionClass} disabled={!client.name.trim() || !client.contact.trim()} onClick={() => startDeal(false)}>Start Pipeline deal</button>}
+        {convertible && profile?.role === 'manager' && <button type="button" className={actionClass} disabled={!client.name.trim() || !client.contact.trim()} onClick={() => startDeal(true)}>Start Company Lead deal</button>}
         <button type="button" className={primaryClass} disabled={!config||!quote||!estate||!boundClient.name.trim()||downloading||attachStatus==='saving'||(!!leadId&&!target)} onClick={()=>void download()}>{downloading?'Preparing PDF…':'Download quotation PDF'}</button>
         {canAttach&&<button type="button" className={actionClass} disabled={!config||!estate||(!quote&&!pendingAttach)||downloading||attachStatus==='saving'||attachStatus==='saved'} onClick={()=>void saveProposal()}>
           {attachStatus==='saving'?'Saving proposal…':attachStatus==='failed'?'Retry saving this proposal':attachStatus==='saved'?'Proposal saved':'Save as Pipeline proposal'}

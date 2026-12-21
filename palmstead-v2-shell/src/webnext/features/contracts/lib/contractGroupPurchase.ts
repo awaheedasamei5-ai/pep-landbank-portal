@@ -1,5 +1,6 @@
+import { isCashPlotSize, type CashPlotSize } from '../../../shared/lib/plotSizeCatalog.ts';
 export type GroupMember = { name: string; ghanaCard: string };
-export type PlotPurchase = { plot: string; address: string; members: GroupMember[] };
+export type PlotPurchase = { plot: string; catalogSize?: CashPlotSize; address: string; members: GroupMember[] };
 export type GroupPurchaseInput = {
   groups: PlotPurchase[];
   representative: string;
@@ -44,7 +45,8 @@ export function validateGroupPurchase(input: GroupPurchaseInput): GroupPurchase 
       people++;
       return { name, ghanaCard: `GHA-${number.slice(0, 9)}-${number.slice(-1)}` };
     });
-    return { plot, address, members };
+    if (row.catalogSize !== undefined && !isCashPlotSize(row.catalogSize)) throw new Error(`Choose a valid plot size for group ${index + 1}.`);
+    return { plot, address, members, ...(row.catalogSize && { catalogSize: row.catalogSize }) };
   });
   if (people < 2 || people > 24) throw new Error('A group purchase requires between two and twenty-four purchasers.');
   const representative = gha(input.representative);

@@ -1,6 +1,6 @@
 "use client";
 
-import { isCatalogVisitInterest } from '@/webnext/features/site-visits/lib/catalogVisitInterest';
+import { catalogDraftFromVisit, isCatalogVisitInterest } from '@/webnext/features/site-visits/lib/catalogVisitInterest';
 
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -147,9 +147,9 @@ export function SiteVisitDetailScreen() {
     }
   }
   const addToPipeline = (company: boolean) => {
-    if (!visit || isCatalogVisitInterest(visit.plot) || !canCreateLeadFromVisit || (company ? !canCreateCompanyLead : !allowPersonal)) return;
+    if (!visit || (isCatalogVisitInterest(visit.plot) && !catalogDraftFromVisit(visit)) || !canCreateLeadFromVisit || (company ? !canCreateCompanyLead : !allowPersonal)) return;
     navigate('/dashboard/pipeline/new', { state: {
-      name: visit.name, contact: visit.contact,
+      name: visit.name, contact: visit.contact, ...catalogDraftFromVisit(visit),
       returnTo: `/dashboard/site-visits/${visit.id}`,
       siteVisitIdToLink: visit.id,
       agentKeyOverride: company ? 'company' : visit.agentKey,
@@ -335,8 +335,8 @@ export function SiteVisitDetailScreen() {
                   : 'No exact lead is linked. Payments and sales cannot be attributed to this visit yet.'}
               </p>
               {!visit.leadId && canCreateLeadFromVisit && <>
-                {isCatalogVisitInterest(visit.plot) ? (
-                  <p className="mt-2 text-xs text-muted-foreground">Plot preference only. This visit can’t create a new deal for this size yet.</p>
+                {isCatalogVisitInterest(visit.plot) && !catalogDraftFromVisit(visit) ? (
+                  <p className="mt-2 text-xs text-muted-foreground">Verify the estate before creating a deal for this plot preference.</p>
                 ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {allowPersonal && <Button type="button" variant="outline" onClick={() => addToPipeline(false)}>{profile?.key === visit.agentKey ? 'Add to my pipeline' : `Add to ${visit.agentName || 'staff'}’s pipeline`}</Button>}

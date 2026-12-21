@@ -1,3 +1,4 @@
+import { catalogSalesSize } from '../../../shared/lib/plotSizeCatalog';
 import { fmtLongDate, today } from '../../../shared/lib/format';
 import { computeLeadQuotationTotals, defaultDepositPctFraction, pricingFor, quoteMoney } from '../../quotation/lib/quotationLogic';
 import type { Config, ContractSection, Lead, LeadKyc } from '../../../types/domain';
@@ -104,7 +105,7 @@ export function resolveContractFields(lead: Lead, config: Config, amountPaidOver
     clientContact: lead.contact || '',
     plotType: lead.plotType || '',
     noPlots: String((lead.noPlots || 1) / pricingFor(config, lead.plotType).eq),
-    landAcres: String(Math.round(0.1607 * (lead.noPlots || 1) * 100) / 100),
+    landAcres: catalogSalesSize(lead.plotType) ? "" : String(Math.round(0.1607 * (lead.noPlots || 1) * 100) / 100),
     unitPrice: quoteMoney(lead.unitPrice || 0),
     discount: quoteMoney(lead.discount || 0),
     grandTotal: quoteMoney(totals.grand),

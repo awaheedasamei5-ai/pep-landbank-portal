@@ -28,8 +28,8 @@ import { bookingSuggestions } from '../lib/bookingRecognition';
 import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { previewGrandTotal } from '../../pipeline/lib/pipelineLogic';
-import { CASH_PLOT_SIZES, isCashPlotSize } from '../../../shared/lib/plotSizeCatalog';
-import { catalogVisitInterest, isCatalogVisitInterest } from '../lib/catalogVisitInterest';
+import { CASH_PLOT_SIZES, cashCatalogPrice, isCashPlotSize } from '../../../shared/lib/plotSizeCatalog';
+import { catalogVisitInterest } from '../lib/catalogVisitInterest';
 import { VISIT_DESTINATIONS } from '../../../shared/lib/estates';
 import type { SiteVisit, PlotType } from '../../../types/domain';
 import styles from './AddSiteVisitScreen.module.css';
@@ -335,10 +335,16 @@ export function AddSiteVisitScreen() {
   const visitInterest = catalogSelected ? catalogVisitInterest(interestPreset, catalogQuantity) : null;
   const newLeadPricing = useMemo(() => {
     if (!config) return null;
-    if (isCashPlotSize(interestPreset)) return null;
+    if (isCashPlotSize(interestPreset)) {
+      const entry = catalogVisitInterest(interestPreset, catalogQuantity);
+      if (!entry) return null;
+      const unitPrice = cashCatalogPrice(interestPreset, config);
+      const grand = Math.round(unitPrice * entry.quantity * 100) / 100;
+      return { disc: 0, listPrice: unitPrice, grand, net: grand, interest: 0 };
+    }
     const { plotType, noPlots } = inferPlotTypeAndCount(interestPreset, interestCustom);
     return previewGrandTotal(config, plotType, noPlots, 0, null, 'Full Payment');
-  }, [config, interestPreset, interestCustom]);
+  }, [config, interestPreset, interestCustom, catalogQuantity]);
 
   function pickDay(dow: number) {
     const [nextDate] = upcomingDatesForDay(dow, 1);
@@ -380,7 +386,7 @@ export function AddSiteVisitScreen() {
     setSaveError(null);
     // The source choice can remain in state after the client details change.
     // Only a booking with no matching lead may create a new pipeline record.
-    const creatingNewLead = !catalogSelected && addToPipeline && fromGenericBooking && !isKnownClient;
+    const creatingNewLead = addToPipeline && fromGenericBooking && !isKnownClient;
     if (!canCheckBooking) {
       setSaveError('Could not verify existing visits and pipeline records. Wait for the checks before submitting.');
       return;
@@ -453,8 +459,12 @@ export function AddSiteVisitScreen() {
       // the selected pool. Existing clients must choose the exact deal.
       let newLead;
       if (creatingNewLead && config && bookingPool !== 'unlinked') {
-        const { plotType, noPlots } = inferPlotTypeAndCount(interestPreset, interestCustom);
-        const pricing = previewGrandTotal(config, plotType, noPlots, 0, null, 'Full Payment');
+        const legacy = catalogSelected ? null : inferPlotTypeAndCount(interestPreset, interestCustom);
+        const plotType = catalogSelected ? CASH_PLOT_SIZES[interestPreset].label : legacy!.plotType;
+        const noPlots = catalogSelected ? visitInterest!.quantity : legacy!.noPlots;
+        const pricing = newLeadPricing;
+        if (!pricing) throw new Error('The current plot price could not be verified.');
+
         newLead = { pool: bookingPool, plotType, noPlots, unitPrice: pricing.listPrice,
           discount: pricing.disc, netTotal: pricing.net, grandTotal: pricing.grand };
       }
@@ -502,7 +512,7 @@ export function AddSiteVisitScreen() {
             {confirmedVisit.status.toLowerCase() === 'pending' ? 'This request is awaiting confirmation.' : 'Open the visit record to check its current status.'}
             {' '}Saving does not confirm SMS delivery.
           </p>
-          {isCatalogVisitInterest(confirmedVisit.plot) && <p className={styles.confirmNote}>Plot interest: {confirmedVisit.plot}</p>}
+          {confirmedVisit.plot && <p className={styles.confirmNote}>Plot interest: {confirmedVisit.plot}</p>}
           {confirmedNewLeadCreated && confirmedLeadId && (
             <p className={styles.confirmNote}>{confirmedVisit.name.split(' ')[0]} was added to {confirmedVisit.clientPool === 'company' ? 'Company Leads' : 'your personal pipeline'} and linked to this visit.</p>
           )}
@@ -641,10 +651,10 @@ export function AddSiteVisitScreen() {
               <>
                 {(newLeadPool === 'personal' || (newLeadPool === 'company' && canCreateCompanyLead)) && <>
                   <label className={styles.dupOverrideRow}>
-                    <input type="checkbox" checked={!catalogSelected && addToPipeline} disabled={catalogSelected} onChange={(e) => setNewLeadSelection(e.target.checked ? { identity, pool: newLeadPool } : null)} />
+                    <input type="checkbox" checked={addToPipeline} onChange={(e) => setNewLeadSelection(e.target.checked ? { identity, pool: newLeadPool } : null)} />
                     Add {watchedName.trim().split(' ')[0] || 'this client'} to {newLeadPool === 'company' ? 'Company Leads' : 'my personal pipeline'} and link this visit
                   </label>
-                  {!catalogSelected && addToPipeline && <p className={styles.sub}>{newLeadPricing ? `Opening quote: GHS ${newLeadPricing.grand.toLocaleString('en-GH', { minimumFractionDigits: 2 })} after GHS ${newLeadPricing.disc.toLocaleString('en-GH', { minimumFractionDigits: 2 })} standard discount. No payment is recorded.` : 'Loading the current plot price.'}</p>}
+                  {addToPipeline && <p className={styles.sub}>{newLeadPricing ? `Opening quote: GHS ${newLeadPricing.grand.toLocaleString('en-GH', { minimumFractionDigits: 2 })} after GHS ${newLeadPricing.disc.toLocaleString('en-GH', { minimumFractionDigits: 2 })} standard discount. No payment is recorded.` : 'Loading the current plot price.'}</p>}
                 </>}
                 <p className={styles.poolHint}>A booking can be recorded under its selected client source without creating a pipeline record.</p>
               </>
@@ -670,7 +680,7 @@ export function AddSiteVisitScreen() {
 
             <div className={styles.section}>Interested in buying</div>
             <div className={styles.field}>
-              <select aria-label="Plot of interest" className={styles.select} value={interestPreset} onChange={(e) => { setInterestPreset(e.target.value); if (isCashPlotSize(e.target.value)) setNewLeadSelection(null); }}>
+              <select aria-label="Plot of interest" className={styles.select} value={interestPreset} onChange={(e) => setInterestPreset(e.target.value)}>
                 {PLOT_PRESETS.map((p) => (
                   <option key={p} value={p}>
                     {p}
@@ -684,7 +694,7 @@ export function AddSiteVisitScreen() {
               <label className={styles.label} htmlFor="catalog-visit-quantity">Preferred number of plots</label>
               <input id="catalog-visit-quantity" className={styles.input} type="number" min={1} step={1} required value={catalogQuantity}
                 onChange={(e) => setCatalogQuantity(e.target.value)} />
-              <p className={styles.sub}>Interest only. This does not reserve a plot or create a new deal.</p>
+              <p className={styles.sub}>{config ? `Cash list price: GH₵${cashCatalogPrice(interestPreset, config).toLocaleString('en-GH')} per plot. ` : ''}Booking does not reserve a plot.</p>
             </div>}
             {interestPreset === PLOT_MORE && (
               <div className={styles.field}>

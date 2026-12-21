@@ -1,3 +1,4 @@
+import { catalogSalesSize, commercialEstateName } from '../../../shared/lib/plotSizeCatalog';
 import { jsPDF } from "jspdf";
 
 import { receiptMoney as ghs } from "./receiptMoney";
@@ -106,7 +107,11 @@ export function buildReceiptPdf({
   const dateStr = payment.date
     ? new Date(`${payment.date}T00:00:00`).toLocaleDateString("en-GB")
     : new Date().toLocaleDateString("en-GB");
-  const siteName = config.quoteSiteName || "Royal Palm Enclave, Tsopoli";
+  const catalogPlot = catalogSalesSize(lead?.plotType);
+  if (catalogPlot && (!lead?.salesEstateKey || !Number.isSafeInteger(lead.noPlots) || lead.noPlots < 1)) {
+    throw new Error("The linked plot details could not be verified. Refresh the receipt and try again.");
+  }
+  const siteName = catalogPlot && lead?.salesEstateKey ? commercialEstateName(lead.salesEstateKey) : config.quoteSiteName || "Royal Palm Enclave, Tsopoli";
   const companyName = config.quoteCompanyName || "Trulander JSF Limited";
   const L = 14;
   const R = 196;
@@ -149,7 +154,7 @@ export function buildReceiptPdf({
   const qtyOfType = lead ? (lead.noPlots || eqPerUnit) / eqPerUnit : 1;
   const billRows: [string, string][] = [
     ["Name", clientName],
-    ["Plot", lead ? `${lead.plotType || "Plot"} × ${qtyOfType}` : "—"],
+    ["Plot", lead ? `${(catalogPlot?.pdfLabel ?? (lead.plotType || "Plot"))} × ${qtyOfType}` : "—"],
     ["Phone", lead?.contact ?? "—"],
   ];
   const issuedRows: [string, string][] = [
@@ -186,7 +191,7 @@ export function buildReceiptPdf({
   doc.text("AMOUNT", tblX[3] + tblW[3] - 3, y + 5.3, { align: "right" });
   y += 8;
   const grand = contractTotalAsOf ?? 0;
-  const desc = lead ? `Installment toward ${lead.plotType ?? "plot"} — ${siteName}` : "Payment received";
+  const desc = lead ? `Installment toward ${catalogPlot?.pdfLabel ?? lead.plotType ?? "plot"} — ${siteName}` : "Payment received";
   const reference = payment.referenceNumber?.trim() || "Not provided";
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);

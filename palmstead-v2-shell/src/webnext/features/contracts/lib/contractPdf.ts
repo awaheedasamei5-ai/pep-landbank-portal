@@ -1,4 +1,4 @@
-import { CASH_PLOT_SIZES } from '../../../shared/lib/plotSizeCatalog';
+import { CASH_PLOT_SIZES, catalogSalesSize } from '../../../shared/lib/plotSizeCatalog';
 import { assertStandaloneCatalogContract } from './standaloneCatalogContract';
 import { jsPDF } from 'jspdf';
 import { fmtLongDate } from '../../../shared/lib/format';
@@ -475,6 +475,10 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   const vendorAddress = contractAddress(config.contractCompanyAddress || 'Post Office Box CO 3644 Tema');
   const purchaserAddress = contractAddress(lead.kyc?.address || lead.address || lead.kyc?.location || '');
   const ceo = (config.contractCeoName || 'FRANK ADU PEPRAH').toUpperCase();
+  const catalogPlot = catalogSalesSize(lead.plotType);
+  if (catalogPlot && (!acresOverride || !Number.isFinite(acresOverride) || acresOverride <= 0 || !Number.isSafeInteger(lead.noPlots) || lead.noPlots < 1)) {
+    throw new Error('Enter the verified survey acreage and whole-plot quantity before preparing the contract.');
+  }
   const acres = acresOverride ?? contractAcres(lead);
   if (!Number.isFinite(acres) || acres <= 0 || (novaRecord && acres > 40.21)) {
     throw new Error(novaRecord ? 'Enter a Nova Royale contract area between zero and 40.21 acres.' : 'Contract land size must be greater than zero acres.');
@@ -713,7 +717,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   contractCheckbox(doc, 52, y, '', Boolean(group));
   doc.text('Credit', 60, y);
   contractCheckbox(doc, 73, y, '', false);
-  contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', group ? String(group.groups.length) : qtyOfType + ' x ' + (size ? CASH_PLOT_SIZES[size].pdfLabel : (lead.plotType || 'Full Plot')));
+  contractField(doc, 81, y, pageW - 14 - 81, 'Number of plots', group ? String(group.groups.length) : qtyOfType + ' x ' + (size ? CASH_PLOT_SIZES[size].pdfLabel : (catalogPlot?.pdfLabel ?? (lead.plotType || 'Full Plot'))));
   y += 10;
   contractField(doc, 14, y, 86, 'Agreed price GHS', contractMoney(t.grand).replace('GHS ', ''));
   contractField(doc, 108, y, 86, 'Amount paid GHS', group ? '' : paymentFields?.amountPaidField ?? contractMoney(lead.amtPaid).replace('GHS ', ''));
@@ -944,7 +948,7 @@ function drawGroupSchedule(doc: jsPDF, page: number, group: GroupPurchase): numb
     doc.setFontSize(9);
     const address = doc.splitTextToSize(row.address, 88) as string[];
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-    const plotLines = doc.splitTextToSize(row.plot, 26) as string[];
+    const plotLines = doc.splitTextToSize(row.catalogSize ? row.plot + '\n' + CASH_PLOT_SIZES[row.catalogSize].pdfLabel : row.plot, 26) as string[];
     const nameHeight = names.reduce((sum, lines) => sum + 4.3 * lines.length + 1, 0);
     const height = Math.max(10 + nameHeight + 4 * address.length, 10 + 4.3 * plotLines.length);
     if (y + height > bottom) start();
