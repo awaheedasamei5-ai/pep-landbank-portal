@@ -16,8 +16,8 @@ runInNewContext(code(panel.replace("budgets-panel.tsx","finance-monthly-actuals.
 const tag=(type,props)=>({...props,type});
 const walk=x=>Array.isArray(x)?x.flatMap(walk):x&&typeof x==="object"?[x,...walk(x.children)]:[];
 function setup(start,{role="manager",failSave=false}={}) {
-  let utc=Date.parse(start), shown=new Date(utc).toISOString().slice(0,10), index;
-  const states=[],exports={},yearHelper={},calls=[],pending=[];
+  let utc=Date.parse(start), shown=new Date(utc).toISOString().slice(0,10), index, deps, cleanup;
+  const states=[],refs=[],exports={},yearHelper={},calls=[],pending=[];
   const FakeDate=class extends Date {
     constructor(...args){super(...(args.length?args:[utc]));}
     static now(){return utc;}
@@ -32,6 +32,11 @@ function setup(start,{role="manager",failSave=false}={}) {
         const i=index++;
         if(!(i in states))states[i]=typeof initial==="function"?initial():initial;
         return [states[i],value=>{states[i]=typeof value==="function"?value(states[i]):value;}];
+      },
+      useRef(initial){return refs[index++] ??= {current:initial};},
+      useLayoutEffect(effect,nextDeps){
+        if(deps?.length===nextDeps.length && deps.every((v,i)=>Object.is(v,nextDeps[i])))return;
+        cleanup?.();deps=nextDeps;cleanup=effect();
       }};
       if(id==="react/jsx-runtime")return {jsx:tag,jsxs:tag};
       if(id==="@tanstack/react-query")return {

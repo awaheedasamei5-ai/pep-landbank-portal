@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -87,108 +87,122 @@ export function BudgetsPanel() {
   const [reportDepartment, setReportDepartment] = useState("all");
   const [reportCategory, setReportCategory] = useState("all");
   const [reportPeriod, setReportPeriod] = useState("year");
+  const [preparingVariance, setPreparingVariance] = useState(false);
+  const [varianceMessage, setVarianceMessage] = useState("");
+  const varianceRequest = useRef<AbortController | null>(null);
+  const varianceScope = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    varianceScope.current = {};
+    return () => {
+      varianceScope.current = null;
+      varianceRequest.current?.abort();
+    };
+  }, [reportYear, reportDepartment, reportCategory, reportPeriod, profile?.key, profile?.active, profile?.role]);
+  const readBudgetData = async (signal: AbortSignal) => {
+    const sb = requireSupabase();
+    const auth = await sb.auth.getUser();
+    signal.throwIfAborted();
+    if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
+    const [budgets, departments, commitments, expenses, roles, monthRecords, integrity, monthlyActuals] =
+      await Promise.all([
+        sb
+          .from("finance_budgets")
+          .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", {
+            count: "exact",
+          })
+          .order("fiscal_year", { ascending: false })
+          .order("category").abortSignal(signal),
+        sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name").abortSignal(signal),
+        sb.rpc("finance_budget_commitments", {}, { count: "exact" }).abortSignal(signal),
+        sb.rpc("finance_budget_verified_expense", {}, { count: "exact" }).abortSignal(signal),
+        sb
+          .from("finance_role_assignments")
+          .select("finance_role", { count: "exact" })
+          .eq("profile_id", auth.data.user.id)
+          .is("revoked_at", null).abortSignal(signal),
+        sb.from("finance_budget_months").select("budget_id,month_number,amount", { count: "exact" }).abortSignal(signal),
+        sb.rpc("finance_budget_receipt_integrity", {}, { count: "exact" }).abortSignal(signal),
+        sb.rpc("finance_budget_monthly_actuals", {}, { count: "exact" }).abortSignal(signal),
+      ]);
+    signal.throwIfAborted();
+    const budgetRows = completeBudgetRows<Budget>(budgets);
+    const departmentRows = completeBudgetRows<Department>(departments);
+    const commitmentRows = completeBudgetRows<BudgetCommitment>(commitments);
+    const expenseRows = completeBudgetRows<BudgetVerifiedExpense>(expenses);
+    const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
+    const monthRows = completeBudgetRows<BudgetMonth>(monthRecords);
+    const integrityRows = completeBudgetRows<ReceiptIntegrity>(integrity);
+    const actualRows = completeBudgetRows<MonthlyActual>(monthlyActuals);
+    const actualsByBudget = checkedMonthlyActuals(
+      actualRows,
+      budgetRows.filter((row) => row.status === "active").map((row) => row.id),
+    );
+    const integrityByBudget: Record<string, ReceiptIntegrity> = Object.create(null);
+    for (const row of integrityRows) {
+      if (
+        !row.budget_id ||
+        Object.hasOwn(integrityByBudget, row.budget_id) ||
+        !Number.isSafeInteger(Number(row.receipt_count)) ||
+        !Number.isSafeInteger(Number(row.unreconciled_count)) ||
+        Number(row.receipt_count) < 0 ||
+        Number(row.unreconciled_count) < 0 ||
+        Number(row.unreconciled_count) > Number(row.receipt_count) ||
+        !Number.isFinite(Number(row.receipt_amount)) ||
+        Number(row.receipt_amount) < 0
+      ) {
+        throw new Error("The budget receipt review could not be verified. Refresh before using these figures.");
+      }
+      integrityByBudget[row.budget_id] = row;
+    }
+    for (const row of expenseRows) {
+      const checked = integrityByBudget[row.budget_id];
+      if (
+        !checked ||
+        Number(checked.unreconciled_count) !== 0 ||
+        Number(row.verified_expense) !== Number(checked.receipt_amount)
+      ) {
+        throw new Error("The budget expense and receipt journal disagree. Refresh before using these figures.");
+      }
+    }
+    const monthsByBudget: Record<string, (number | null)[]> = {};
+    for (const row of monthRows) {
+      const amount = Number(row.amount);
+      if (
+        !row.budget_id ||
+        !Number.isInteger(row.month_number) ||
+        row.month_number < 1 ||
+        row.month_number > 12 ||
+        !Number.isFinite(amount) ||
+        amount < 0 ||
+        !Number.isSafeInteger(Math.round(amount * 100)) ||
+        amount !== Math.round(amount * 100) / 100
+      ) {
+        throw new Error("The monthly budget plan could not be verified. Refresh before using it.");
+      }
+      const months = monthsByBudget[row.budget_id] ?? Array(12).fill(null);
+      if (months[row.month_number - 1] !== null) {
+        throw new Error("The monthly budget plan has duplicate months.");
+      }
+      months[row.month_number - 1] = amount;
+      monthsByBudget[row.budget_id] = months;
+    }
+    return {
+      budgets: budgetRows,
+      departments: departmentRows,
+      commitments: budgetCommitmentMap(commitmentRows),
+      expenses: budgetVerifiedExpenseMap(expenseRows),
+      roles: roleRows,
+      monthsByBudget,
+      integrityByBudget,
+      actualsByBudget,
+      canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
+      userId: auth.data.user.id,
+    };
+  };
   const query = useQuery({
     queryKey: ["finance-budgets", profile?.key],
     enabled: !!profile?.key && profile.active,
-    queryFn: async () => {
-      const sb = requireSupabase();
-      const auth = await sb.auth.getUser();
-      if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
-      const [budgets, departments, commitments, expenses, roles, monthRecords, integrity, monthlyActuals] =
-        await Promise.all([
-          sb
-            .from("finance_budgets")
-            .select("id,department_id,fiscal_year,category,revision,amount,status,reason,created_by,activated_at", {
-              count: "exact",
-            })
-            .order("fiscal_year", { ascending: false })
-            .order("category"),
-          sb.from("finance_departments").select("id,name,active", { count: "exact" }).order("name"),
-          sb.rpc("finance_budget_commitments", {}, { count: "exact" }),
-          sb.rpc("finance_budget_verified_expense", {}, { count: "exact" }),
-          sb
-            .from("finance_role_assignments")
-            .select("finance_role", { count: "exact" })
-            .eq("profile_id", auth.data.user.id)
-            .is("revoked_at", null),
-          sb.from("finance_budget_months").select("budget_id,month_number,amount", { count: "exact" }),
-          sb.rpc("finance_budget_receipt_integrity", {}, { count: "exact" }),
-          sb.rpc("finance_budget_monthly_actuals", {}, { count: "exact" }),
-        ]);
-      const budgetRows = completeBudgetRows<Budget>(budgets);
-      const departmentRows = completeBudgetRows<Department>(departments);
-      const commitmentRows = completeBudgetRows<BudgetCommitment>(commitments);
-      const expenseRows = completeBudgetRows<BudgetVerifiedExpense>(expenses);
-      const roleRows = completeBudgetRows<{ finance_role: string }>(roles);
-      const monthRows = completeBudgetRows<BudgetMonth>(monthRecords);
-      const integrityRows = completeBudgetRows<ReceiptIntegrity>(integrity);
-      const actualRows = completeBudgetRows<MonthlyActual>(monthlyActuals);
-      const actualsByBudget = checkedMonthlyActuals(
-        actualRows,
-        budgetRows.filter((row) => row.status === "active").map((row) => row.id),
-      );
-      const integrityByBudget: Record<string, ReceiptIntegrity> = Object.create(null);
-      for (const row of integrityRows) {
-        if (
-          !row.budget_id ||
-          Object.hasOwn(integrityByBudget, row.budget_id) ||
-          !Number.isSafeInteger(Number(row.receipt_count)) ||
-          !Number.isSafeInteger(Number(row.unreconciled_count)) ||
-          Number(row.receipt_count) < 0 ||
-          Number(row.unreconciled_count) < 0 ||
-          Number(row.unreconciled_count) > Number(row.receipt_count) ||
-          !Number.isFinite(Number(row.receipt_amount)) ||
-          Number(row.receipt_amount) < 0
-        ) {
-          throw new Error("The budget receipt review could not be verified. Refresh before using these figures.");
-        }
-        integrityByBudget[row.budget_id] = row;
-      }
-      for (const row of expenseRows) {
-        const checked = integrityByBudget[row.budget_id];
-        if (
-          !checked ||
-          Number(checked.unreconciled_count) !== 0 ||
-          Number(row.verified_expense) !== Number(checked.receipt_amount)
-        ) {
-          throw new Error("The budget expense and receipt journal disagree. Refresh before using these figures.");
-        }
-      }
-      const monthsByBudget: Record<string, (number | null)[]> = {};
-      for (const row of monthRows) {
-        const amount = Number(row.amount);
-        if (
-          !row.budget_id ||
-          !Number.isInteger(row.month_number) ||
-          row.month_number < 1 ||
-          row.month_number > 12 ||
-          !Number.isFinite(amount) ||
-          amount < 0 ||
-          !Number.isSafeInteger(Math.round(amount * 100)) ||
-          amount !== Math.round(amount * 100) / 100
-        ) {
-          throw new Error("The monthly budget plan could not be verified. Refresh before using it.");
-        }
-        const months = monthsByBudget[row.budget_id] ?? Array(12).fill(null);
-        if (months[row.month_number - 1] !== null) {
-          throw new Error("The monthly budget plan has duplicate months.");
-        }
-        months[row.month_number - 1] = amount;
-        monthsByBudget[row.budget_id] = months;
-      }
-      return {
-        budgets: budgetRows,
-        departments: departmentRows,
-        commitments: budgetCommitmentMap(commitmentRows),
-        expenses: budgetVerifiedExpenseMap(expenseRows),
-        roles: roleRows,
-        monthsByBudget,
-        integrityByBudget,
-        actualsByBudget,
-        canActivate: roleRows.some((r) => r.finance_role === "finance_head"),
-        userId: auth.data.user.id,
-      };
-    },
+    queryFn: ({ signal }) => readBudgetData(signal),
   });
   const mutation = useMutation({
     mutationFn: async (action: { kind: "create"; fiscalYear: number } | { kind: "activate" | "distribute"; id: string }) => {
@@ -289,20 +303,20 @@ export function BudgetsPanel() {
                 : reportPeriod === "h2"
                   ? [7, 12]
                   : [1, Number(reportPeriod)];
-  const reportBudgets =
-    data?.budgets.filter(
+  const rowsForReport = (source: typeof data) =>
+    (source?.budgets.filter(
       (budget) =>
         budget.status === "active" &&
         (reportYear === "all" || budget.fiscal_year === Number(reportYear)) &&
         (reportDepartment === "all" || budget.department_id === reportDepartment) &&
         (reportCategory === "all" || budget.category === reportCategory),
-    ) ?? [];
-  const reportRows = reportBudgets.map((budget) => ({
-    budget,
-    months: (data?.actualsByBudget[budget.id] ?? []).filter(
-      (row) => row.month_number >= periodMonths[0] && row.month_number <= periodMonths[1],
-    ),
-  }));
+    ) ?? []).map((budget) => ({
+      budget,
+      months: (source?.actualsByBudget[budget.id] ?? []).filter(
+        (row) => row.month_number >= periodMonths[0] && row.month_number <= periodMonths[1],
+      ),
+    }));
+  const reportRows = rowsForReport(data);
   const reportSummary = reportRows.map(({ budget, months }) => ({ budget, ...periodTotals(months) }));
   const reportComplete = reportSummary.every((row) => row.plan !== null && row.actual !== null);
   const reportTotal = reportComplete
@@ -322,18 +336,62 @@ export function BudgetsPanel() {
     inPeriod: index + 1 >= periodMonths[0] && index + 1 <= periodMonths[1],
   })).filter((month) => month.inPeriod);
   const chartMax = Math.max(1, ...monthChart.flatMap((month) => [month.totals.plan ?? 0, month.totals.actual ?? 0]));
+  const varianceReady =
+    Boolean(profile?.active) && query.isSuccess && !query.isPaused && !query.isFetching &&
+    reportRows.length > 0 && reportComplete;
   const downloadVariance = async () => {
+    const scope = varianceScope.current;
+    if (!scope || !varianceReady || !data || varianceRequest.current) return;
+    if (!onlineManager.isOnline()) {
+      setVarianceMessage("Reconnect to verify the latest figures before downloading the variance PDF.");
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    varianceRequest.current = controller;
+    setPreparingVariance(true);
+    setVarianceMessage("");
+    const deadline = setTimeout(() => controller.abort(), 15_000);
+    const abort = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("Variance export stopped")), { once: true });
+    });
     try {
-      const { buildFinanceBudgetVariancePdf } = await import("./approval-documents");
+      // The export must not join a screen fetch that started before the click.
+      const fresh = await Promise.race([readBudgetData(signal), abort]);
+      if (varianceScope.current !== scope || signal.aborted) return;
+      if (!onlineManager.isOnline() || fresh.userId !== data.userId) {
+        throw new Error("Variance totals could not be verified");
+      }
+      const rows = rowsForReport(fresh);
+      const revisions = (list: typeof reportRows) =>
+        list.map(({ budget }) => JSON.stringify([budget.id, budget.revision])).sort().join("|");
+      if (revisions(rows) !== revisions(reportRows)) {
+        setVarianceMessage("The active budgets changed. Review the refreshed report before downloading again.");
+        void query.refetch();
+        return;
+      }
+      if (!rows.length || rows.some(({ months }) => {
+        const totals = periodTotals(months);
+        return months.length !== periodMonths[1] - periodMonths[0] + 1 || totals.plan === null || totals.actual === null;
+      })) throw new Error("Variance totals are incomplete");
+      const [{ buildFinanceBudgetVariancePdf }, auth] = await Promise.race([
+        Promise.all([import("./approval-documents"), requireSupabase().auth.getUser()]),
+        abort,
+      ]);
+      if (varianceScope.current !== scope || signal.aborted) return;
+      if (!onlineManager.isOnline() || auth.error || auth.data.user?.id !== fresh.userId) {
+        throw new Error("Connection or account changed before export");
+      }
+      const freshDepartmentName = (id: string) => fresh.departments.find((d) => d.id === id)?.name ?? "Department";
       buildFinanceBudgetVariancePdf({
         period: reportPeriod,
         monthStart: periodMonths[0],
         monthEnd: periodMonths[1],
         year: reportYear,
-        department: reportDepartment === "all" ? "All departments" : departmentName(reportDepartment),
+        department: reportDepartment === "all" ? "All departments" : freshDepartmentName(reportDepartment),
         category: reportCategory === "all" ? "All categories" : reportCategory,
-        rows: reportRows.map(({ budget, months }) => ({
-          department: departmentName(budget.department_id),
+        rows: rows.map(({ budget, months }) => ({
+          department: freshDepartmentName(budget.department_id),
           category: budget.category,
           fiscalYear: budget.fiscal_year,
           revision: budget.revision,
@@ -341,7 +399,11 @@ export function BudgetsPanel() {
         })),
       }).save(`Palmstead-budget-variance-${reportYear}-${reportPeriod}.pdf`);
     } catch {
-      setMessage("Could not prepare the variance PDF. Please try again.");
+      if (varianceScope.current === scope) setVarianceMessage("Could not verify the latest variance figures. No PDF was saved. Please try again.");
+    } finally {
+      clearTimeout(deadline);
+      varianceRequest.current = null;
+      if (varianceScope.current) setPreparingVariance(false);
     }
   };
   const downloadBudget = async (budget: Budget) => {
@@ -794,12 +856,13 @@ export function BudgetsPanel() {
               type="button"
               variant="outline"
               className="self-end"
-              disabled={!reportRows.length || !reportComplete}
+              disabled={!varianceReady || preparingVariance}
               onClick={downloadVariance}
             >
-              Download filtered PDF
+              {preparingVariance ? "Verifying figures…" : "Download filtered PDF"}
             </Button>
           </div>
+          {varianceMessage && <p role="status" className="text-sm">{varianceMessage}</p>}
           {query.isLoading && <p className="text-sm text-muted-foreground">Loading monthly actuals…</p>}
           {query.isError && (
             <p role="alert" className="text-sm text-destructive">
