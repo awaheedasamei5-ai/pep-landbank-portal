@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 
+import { readCompleteVendorRows, type VendorPaymentAmount, vendorPaidCents } from "./finance-vendor-completeness";
 import { VendorBudgetClassification } from "./vendor-budget-classification";
 import { VendorSettlementPanel } from "./vendor-settlement-panel";
 
@@ -42,7 +43,6 @@ type Bill = {
 };
 type BillEvent = { id: number; actor_id: string; action: string; note: string; occurred_at: string };
 type Person = { id: string; name: string };
-type PaymentSummary = { id: string; bill_id: string; amount: number };
 const money = (value: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(value);
 const validAmount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && Number(value) > 0;
 
@@ -67,6 +67,9 @@ export function VendorsPanel() {
   const [amount, setAmount] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
   const [message, setMessage] = useState("");
+  const [billSearch, setBillSearch] = useState("");
+  const [billStatus, setBillStatus] = useState("all");
+  const [billPage, setBillPage] = useState(0);
 
   const query = useQuery({
     queryKey: ["finance-vendor-bills", profile?.key],
@@ -76,55 +79,89 @@ export function VendorsPanel() {
       const auth = await sb.auth.getUser();
       if (auth.error || !auth.data.user) throw new Error("Your session has expired. Please sign in again.");
       const [vendors, bills, roles, people] = await Promise.all([
-        sb
-          .from("finance_vendors")
-          .select("id,legal_name,contact_name,contact_email,contact_phone,tax_reference,status,created_by,activated_at")
-          .order("legal_name"),
-        sb
-          .from("finance_vendor_bills")
-          .select(
-            "id,vendor_id,vendor_name_snapshot,invoice_number,invoice_date,due_date,category,description,amount,status,revision,created_by,approved_at",
-          )
-          .order("due_date")
-          .limit(200),
+        readCompleteVendorRows<Vendor>(
+          "Vendors",
+          async (from, to) =>
+            sb
+              .from("finance_vendors")
+              .select(
+                "id,legal_name,contact_name,contact_email,contact_phone,tax_reference,status,created_by,activated_at",
+                { count: "exact" },
+              )
+              .order("legal_name")
+              .order("id")
+              .range(from, to),
+          (row) => row.id,
+        ),
+        readCompleteVendorRows<Bill>(
+          "Vendor bills",
+          async (from, to) =>
+            sb
+              .from("finance_vendor_bills")
+              .select(
+                "id,vendor_id,vendor_name_snapshot,invoice_number,invoice_date,due_date,category,description,amount,status,revision,created_by,approved_at",
+                { count: "exact" },
+              )
+              .order("due_date")
+              .order("id")
+              .range(from, to),
+          (row) => row.id,
+        ),
         sb
           .from("finance_role_assignments")
           .select("finance_role")
           .eq("profile_id", auth.data.user.id)
           .is("revoked_at", null),
-        sb.from("profiles").select("id,name").eq("active", true),
+        readCompleteVendorRows<Person>(
+          "Staff names",
+          async (from, to) =>
+            sb.from("profiles").select("id,name", { count: "exact" }).eq("active", true).order("id").range(from, to),
+          (row) => row.id,
+        ),
       ]);
-      for (const result of [vendors, bills, roles, people]) if (result.error) throw result.error;
-      const approvedIds = (bills.data ?? []).filter((bill) => bill.status === "approved").map((bill) => bill.id);
-      const payments = approvedIds.length
-        ? await sb.from("finance_vendor_payments").select("id,bill_id,amount").in("bill_id", approvedIds)
-        : { data: [] as PaymentSummary[], error: null };
-      if (payments.error) throw payments.error;
-      const paymentRows = (payments.data ?? []) as PaymentSummary[];
-      const reversals = paymentRows.length
-        ? await sb
-            .from("finance_vendor_payment_reversals")
-            .select("payment_id")
-            .in(
-              "payment_id",
-              paymentRows.map((payment) => payment.id),
-            )
-        : { data: [] as { payment_id: string }[], error: null };
-      if (reversals.error) throw reversals.error;
-      const reversedIds = new Set((reversals.data ?? []).map((reversal) => reversal.payment_id));
-      const paidByBill = new Map<string, number>();
-      for (const payment of paymentRows) {
-        if (reversedIds.has(payment.id)) continue;
-        paidByBill.set(
-          payment.bill_id,
-          (paidByBill.get(payment.bill_id) ?? 0) + Math.round(Number(payment.amount) * 100),
+      if (roles.error) throw roles.error;
+      const approvedIds = bills.filter((bill) => bill.status === "approved").map((bill) => bill.id);
+      const paymentRows: VendorPaymentAmount[] = [];
+      for (let index = 0; index < approvedIds.length; index += 40) {
+        const ids = approvedIds.slice(index, index + 40);
+        paymentRows.push(
+          ...(await readCompleteVendorRows<VendorPaymentAmount>(
+            "Vendor payments",
+            async (from, to) =>
+              sb
+                .from("finance_vendor_payments")
+                .select("id,bill_id,amount", { count: "exact" })
+                .in("bill_id", ids)
+                .order("id")
+                .range(from, to),
+            (row) => row.id,
+          )),
         );
+        if (paymentRows.length > 5_000)
+          throw new Error("Vendor payments exceed the verified screen limit. Totals are withheld.");
       }
+      const reversedIds = new Set<string>();
+      for (let index = 0; index < paymentRows.length; index += 40) {
+        const ids = paymentRows.slice(index, index + 40).map((payment) => payment.id);
+        const reversals = await readCompleteVendorRows<{ payment_id: string }>(
+          "Vendor payment reversals",
+          async (from, to) =>
+            sb
+              .from("finance_vendor_payment_reversals")
+              .select("payment_id", { count: "exact" })
+              .in("payment_id", ids)
+              .order("payment_id")
+              .range(from, to),
+          (row) => row.payment_id,
+        );
+        for (const reversal of reversals) reversedIds.add(reversal.payment_id);
+      }
+      const paidByBill = vendorPaidCents(bills, paymentRows, reversedIds);
       return {
-        vendors: (vendors.data ?? []) as Vendor[],
-        bills: (bills.data ?? []) as Bill[],
+        vendors,
+        bills,
         roles: roles.data ?? [],
-        people: (people.data ?? []) as Person[],
+        people,
         userId: auth.data.user.id,
         paidByBill,
       };
@@ -224,6 +261,19 @@ export function VendorsPanel() {
   const approvedBills = data?.bills.filter((bill) => bill.status === "approved") ?? [];
   const openBills = approvedBills.filter((bill) => outstanding(bill) > 0);
   const overdueBills = openBills.filter((bill) => bill.due_date < new Date().toISOString().slice(0, 10));
+  const searchTerm = billSearch.trim().toLowerCase();
+  const filteredBills =
+    data?.bills.filter(
+      (bill) =>
+        (billStatus === "all" || bill.status === billStatus) &&
+        (!searchTerm ||
+          [bill.vendor_name_snapshot || vendor(bill.vendor_id), bill.invoice_number, bill.category].some((value) =>
+            value.toLowerCase().includes(searchTerm),
+          )),
+    ) ?? [];
+  const billPageSize = 40;
+  const currentBillPage = Math.min(billPage, Math.max(0, Math.ceil(filteredBills.length / billPageSize) - 1));
+  const visibleBills = filteredBills.slice(currentBillPage * billPageSize, (currentBillPage + 1) * billPageSize);
   const decide = (decision: string) =>
     selected && mutation.mutate({ kind: "decide", id: selected.id, decision, revision: selected.revision });
   const startEdit = (bill: Bill) => {
@@ -239,7 +289,7 @@ export function VendorsPanel() {
     setAmount(String(bill.amount));
   };
 
-  if (!query.isLoading && !allowed)
+  if (query.isSuccess && !allowed)
     return (
       <Card>
         <CardHeader>
@@ -533,10 +583,43 @@ export function VendorsPanel() {
               </CardDescription>
             </CardHeader>
             <CardContent className="flex max-h-[26rem] flex-col gap-2 overflow-y-auto">
-              {!data?.bills.length && !query.isLoading && (
-                <p className="text-muted-foreground text-sm">No vendor bills yet.</p>
+              {query.isSuccess && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Input
+                    aria-label="Search vendor bills"
+                    placeholder="Search vendor, invoice or category"
+                    value={billSearch}
+                    onChange={(event) => {
+                      setBillSearch(event.target.value);
+                      setBillPage(0);
+                    }}
+                  />
+                  <select
+                    aria-label="Filter vendor bills by status"
+                    className="h-9 rounded-md border bg-background px-2 text-sm"
+                    value={billStatus}
+                    onChange={(event) => {
+                      setBillStatus(event.target.value);
+                      setBillPage(0);
+                    }}
+                  >
+                    <option value="all">All statuses</option>
+                    {["draft", "submitted", "approved", "rejected", "cancelled"].map((status) => (
+                      <option key={status} value={status}>
+                        {status.replaceAll("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
-              {data?.bills.map((bill) => (
+              {query.isSuccess && (
+                <p className="text-muted-foreground text-xs" role="status">
+                  {filteredBills.length === 0
+                    ? "No bills match this view."
+                    : `Showing ${currentBillPage * billPageSize + 1}–${currentBillPage * billPageSize + visibleBills.length} of ${filteredBills.length} matching bills · ${data?.bills.length ?? 0} verified in the register`}
+                </p>
+              )}
+              {visibleBills.map((bill) => (
                 <button
                   type="button"
                   key={bill.id}
@@ -556,6 +639,31 @@ export function VendorsPanel() {
                   </span>
                 </button>
               ))}
+              {filteredBills.length > billPageSize && (
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={currentBillPage === 0}
+                    onClick={() => setBillPage(currentBillPage - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-muted-foreground text-xs">
+                    Page {currentBillPage + 1} of {Math.ceil(filteredBills.length / billPageSize)}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={(currentBillPage + 1) * billPageSize >= filteredBills.length}
+                    onClick={() => setBillPage(currentBillPage + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
           <Card>
@@ -650,8 +758,14 @@ export function VendorsPanel() {
                   </div>
                   {selected.status === "approved" && data && (
                     <>
-                      <VendorBudgetClassification key={selected.id} billId={selected.id} financeHead={financeHead}
-                        viewerId={data.userId} invoiceDate={selected.invoice_date} category={selected.category} />
+                      <VendorBudgetClassification
+                        key={selected.id}
+                        billId={selected.id}
+                        financeHead={financeHead}
+                        viewerId={data.userId}
+                        invoiceDate={selected.invoice_date}
+                        category={selected.category}
+                      />
                       <VendorSettlementPanel
                         bill={selected}
                         vendorName={selected.vendor_name_snapshot || vendor(selected.vendor_id)}
@@ -671,4 +785,3 @@ export function VendorsPanel() {
     </div>
   );
 }
-
