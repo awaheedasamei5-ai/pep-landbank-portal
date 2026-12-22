@@ -13,11 +13,20 @@ export type ContractPdfRenderOptions = Partial<ContractPdfPaymentOptions> & {
   registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string };
 };
 
-export const CONTRACT_REGISTRATION_PAYMENT_METHODS = ["Cheque", "Bank deposit", "Momo", "Bank Transfer"] as const;
+const registrationPaymentOptions = [
+  ["Cheque", "1. Cheque"],
+  ["Bank deposit", "2. Bank deposit"],
+  ["Momo", "3. Momo"],
+  ["Cash", "4. Cash"],
+  ["Bank Transfer", "5. Bank Transfer"],
+] as const;
+export const CONTRACT_REGISTRATION_PAYMENT_METHODS = registrationPaymentOptions.map(([method]) => method);
+export const CONTRACT_REGISTRATION_PAYMENT_CHECKBOXES = registrationPaymentOptions.map(([, label]) => label);
+export const GROUP_REGISTRATION_PAYMENT_CHECKBOXES = registrationPaymentOptions
+  .filter(([method]) => method !== "Cash").map(([, label]) => label);
 export const CONTRACT_REGISTRATION_REFERRALS = ["Facebook", "Instagram", "LinkedIn", "Google", "TikTok", "Website", "Friends and Relatives", "Sales Executive"] as const;
 // The printed form uses exact legacy option labels, so translate the editor's
 // friendly names once and never infer checkboxes from receipts or customer data.
-const paymentCheckboxes = ["1. Cheque", "2. Bank deposit", "3. Momo", "5. Bank Transfer"] as const;
 const referralCheckboxes = ["1.Facebook", "2. Instagram", "3. LinkedIn", "4. Google", "5. TikTok", "6. Website", "7.Friends and Relatives", "8. Sales Executive"] as const;
 
 export function contractRegistrationPdfFields(registration?: ContractPdfRenderOptions["registration"]) {
@@ -31,7 +40,7 @@ export function contractRegistrationPdfFields(registration?: ContractPdfRenderOp
     throw new Error("Check the Contract of Sale registration details before previewing the document.");
   }
   return {
-    paymentCheckbox: paymentCheckboxes[paymentIndex] ?? "",
+    paymentCheckbox: CONTRACT_REGISTRATION_PAYMENT_CHECKBOXES[paymentIndex] ?? "",
     referralCheckbox: referralCheckboxes[referralIndex] ?? "",
     salesExecutive,
   };

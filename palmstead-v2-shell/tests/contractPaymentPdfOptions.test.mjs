@@ -57,7 +57,10 @@ test("registration fields use the exact printed options and reject unsupported c
   });
   assert.equal(out.contractRegistrationPdfFields({paymentMethod:"Bank Transfer",referral:"TikTok"}).referralCheckbox,"5. TikTok");
   assert.equal(out.contractRegistrationPdfFields().paymentCheckbox,"");
-  assert.throws(()=>out.contractRegistrationPdfFields({paymentMethod:"Cash"}),/registration details/);
+  assert.equal(out.contractRegistrationPdfFields({paymentMethod:"Cash"}).paymentCheckbox,"4. Cash");
+  assert.deepEqual(out.CONTRACT_REGISTRATION_PAYMENT_METHODS, ["Cheque", "Bank deposit", "Momo", "Cash", "Bank Transfer"]);
+  assert.deepEqual(out.GROUP_REGISTRATION_PAYMENT_CHECKBOXES, ["1. Cheque", "2. Bank deposit", "3. Momo", "5. Bank Transfer"]);
+  assert.throws(()=>out.contractRegistrationPdfFields({paymentMethod:"Unknown"}),/registration details/);
   assert.throws(()=>out.contractRegistrationPdfFields({referral:"tik tok"}),/registration details/);
   assert.throws(()=>out.contractRegistrationPdfFields({salesExecutive:"Name\nUnexpected lines"}),/registration details/);
 });

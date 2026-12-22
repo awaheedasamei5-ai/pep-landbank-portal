@@ -10,7 +10,7 @@ import { novaRoyalClauses, novaRoyalClauseTemplate, type NovaRoyalLandRecord } f
 import { drawNovaRoyalCoverBenefits } from './novaRoyalCover';
 import { loadNovaRoyalContractRecord } from './readNovaRoyalContractRecord';
 import { groupRepresentative, validateGroupPurchase, type GroupPurchase, type GroupPurchaseInput } from './contractGroupPurchase';
-import { contractPaymentPdfFields, contractRegistrationPdfFields, type ContractPdfRenderOptions } from './contractPaymentPdfOptions';
+import { CONTRACT_REGISTRATION_PAYMENT_CHECKBOXES, GROUP_REGISTRATION_PAYMENT_CHECKBOXES, contractPaymentPdfFields, contractRegistrationPdfFields, type ContractPdfRenderOptions } from './contractPaymentPdfOptions';
 
 // Faithful port of index.html's Contract of Sale document (index.html:
 // 17794-18136) -- a long, multi-page legal contract, not just a summary:
@@ -690,8 +690,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
   y += 10;
   setContractFont(doc, 'normal');
   doc.setFontSize(10.5);
-  contractCheckRow(doc, 14, y, pageW, ['1. Cheque', '2. Bank deposit', '3. Momo', '5. Bank Transfer'], registration.paymentCheckbox);
-  y += 10;
+  y = contractCheckRow(doc, 14, y, pageW, group ? GROUP_REGISTRATION_PAYMENT_CHECKBOXES : CONTRACT_REGISTRATION_PAYMENT_CHECKBOXES, registration.paymentCheckbox) + 2;
   doc.text('All cheques should be written in the name of "' + vendorName + '"', 14, y);
   y += 10;
 

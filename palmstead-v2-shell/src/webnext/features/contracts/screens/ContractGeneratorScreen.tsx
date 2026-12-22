@@ -22,6 +22,7 @@ import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { getSupabaseClient } from "../../../data/client";
 import { readContractLedgerForReview } from "../lib/readContractLedgerForReview";
+import { CONTRACT_REGISTRATION_PAYMENT_METHODS } from "../lib/contractPaymentPdfOptions";
 import { resolveContractPayment, type ContractLedgerSnapshot, type ContractPaymentPurpose } from "../lib/contractPaymentBasis";
 import { ghs } from "../../../shared/lib/format";
 import { ContractHistoryPanel } from "../components/ContractHistoryPanel";
@@ -863,7 +864,7 @@ function SelectedLeadPreview({
           <Label className="grid gap-1.5 sm:max-w-80">Payment method, if known
             <select className="min-h-10 rounded-md border bg-background px-2" value={registration.paymentMethod} onChange={(event) => setRegistration((current) => ({ ...current, paymentMethod: event.target.value }))}>
               <option value="">Not recorded</option>
-              {["Cheque", "Bank deposit", "Momo", "Bank Transfer"].map((value) => <option key={value} value={value}>{value}</option>)}
+              {CONTRACT_REGISTRATION_PAYMENT_METHODS.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </Label>
           {totals && <p className="font-medium">Agreed price: {ghs(totals.grand)}</p>}
