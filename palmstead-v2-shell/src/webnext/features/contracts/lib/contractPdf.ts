@@ -8,7 +8,7 @@ import type { Config, Lead } from '../../../types/domain';
 import { applyContractClauseOverrides, listContractClauseOptions, type ContractClauseOverrides, type ContractLegalText } from './contractClauseOverrides';
 import { novaRoyalClauses, novaRoyalClauseTemplate, type NovaRoyalLandRecord } from './novaRoyalLegal';
 import { drawNovaRoyalCoverBenefits } from './novaRoyalCover';
-import { standardSampleContractText } from './standardSampleContractText';
+import { SAMPLE_VENDOR_CEO, standardSampleContractText, type SampleEstateRecord } from './standardSampleContractText';
 import { loadNovaRoyalContractRecord } from './readNovaRoyalContractRecord';
 import { groupRepresentative, validateGroupPurchase, type GroupPurchase, type GroupPurchaseInput } from './contractGroupPurchase';
 import { CONTRACT_REGISTRATION_PAYMENT_CHECKBOXES, GROUP_REGISTRATION_PAYMENT_CHECKBOXES, contractPaymentPdfFields, contractRegistrationPdfFields, type ContractPdfRenderOptions } from './contractPaymentPdfOptions';
@@ -459,8 +459,8 @@ export async function prepareGroupContractPdf(input: GroupPurchaseInput, config:
   return buildContractOfSalePdf(lead, config, cover, wordmark, group.totalAcres, font, novaRecord, group, clauseOverrides);
 }
 
-// Public rendering accepts only bundled artwork, an estate and the bundled font.
-export function buildStandardContractReadingCopy(site: ContractSite, cover: string, wordmark: string, fontBase64: string): jsPDF {
+// Public rendering takes bundled artwork and a validated estate record, never a client record.
+export function buildStandardContractReadingCopy(site: ContractSite, cover: string, wordmark: string, fontBase64: string, estateRecord: SampleEstateRecord): jsPDF {
   if (!cover || !wordmark || !fontBase64) throw new Error('The standard contract artwork is unavailable.');
   const lead: Lead = {
     id: '', agent: '', name: '', address: '', contact: '', date: '',
@@ -469,7 +469,8 @@ export function buildStandardContractReadingCopy(site: ContractSite, cover: stri
   const branding = {
     quoteCompanyName: 'Trulander JSF Limited',
     contractCompanyAddress: 'Post Office Box CO 3644\nTema',
-    ...standardSampleContractText(site),
+    contractCeoName: SAMPLE_VENDOR_CEO,
+    ...standardSampleContractText(site, estateRecord),
   } as Config;
   return renderContractOfSalePdf(lead, branding, cover, wordmark, undefined, fontBase64, undefined, undefined, undefined, undefined, site);
 }
@@ -514,7 +515,7 @@ function renderContractOfSalePdf(lead: Lead, config: Config, coverDataUri: strin
   const vendorName = (config.quoteCompanyName || 'Trulander JSF Limited').toUpperCase();
   const vendorAddress = contractAddress(config.contractCompanyAddress || 'Post Office Box CO 3644 Tema');
   const purchaserAddress = contractAddress(lead.kyc?.address || lead.address || lead.kyc?.location || '');
-  const ceo = readingCopy ? '____________________' : (config.contractCeoName || 'FRANK ADU PEPRAH').toUpperCase();
+  const ceo = (config.contractCeoName || 'FRANK ADU PEPRAH').toUpperCase();
   const catalogPlot = catalogSalesSize(lead.plotType);
   if (catalogPlot && (!acresOverride || !Number.isFinite(acresOverride) || acresOverride <= 0 || !Number.isSafeInteger(lead.noPlots) || lead.noPlots < 1)) {
     throw new Error('Enter the verified survey acreage and whole-plot quantity before preparing the contract.');

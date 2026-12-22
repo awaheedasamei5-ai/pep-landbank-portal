@@ -6,7 +6,12 @@ export const runtime = "nodejs";
 export async function GET(_request: Request, { params }: { params: Promise<{ estate: string }> }) {
   const estate = sampleContractEstate((await params).estate);
   if (!estate) return new Response("Sample not found.", { status: 404 });
-  const pdf = (await buildContractSamplePdf(estate)).output("arraybuffer");
+  let pdf: ArrayBuffer;
+  try {
+    pdf = (await buildContractSamplePdf(estate)).output("arraybuffer");
+  } catch {
+    return new Response("The sample contract is temporarily unavailable.", { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   return new Response(pdf, {
     headers: {
       "Content-Type": "application/pdf",
