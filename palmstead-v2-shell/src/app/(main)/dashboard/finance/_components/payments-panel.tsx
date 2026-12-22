@@ -31,6 +31,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { requireSupabase } from "@/lib/supabase.client";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
+
+import { checkPaymentApproval } from "./payment-approval-recovery";
 import { PAYMENT_LEDGER_PAGE_SIZE, paymentLedgerRange } from "./payment-ledger-page";
 import { uniquePendingApprovalRows } from "./pending-approval-pagination";
 import { checkReceiptText, classifyReceipt, type ReceiptCheck } from "./receipt-check";
@@ -915,6 +919,7 @@ export function PaymentsPanel() {
       : [],
   );
   const approve = useApprovePayment();
+  const queryClient = useQueryClient();
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [correction, setCorrection] = useState<{ payment: Payment; mode: "edit" | "void" } | null>(null);
   const [evidencePayment, setEvidencePayment] = useState<Payment | null>(null);
@@ -986,6 +991,52 @@ export function PaymentsPanel() {
   const allocationOptions = useAllocationCorrectionOptions(manager && canManage ? profile.key : undefined, correctionLeadIds);
   const [replacementFor, setReplacementFor] = useState<Record<string, string>>({});
   const [approvalError, setApprovalError] = useState<{ paymentId: string; message: string } | null>(null);
+  const [approvalChecks, setApprovalChecks] = useState<Record<string, { viewer: string; payment: Pick<Payment, "id" | "leadId">; resolved?: boolean }>>({});
+  const [approvalNotice, setApprovalNotice] = useState<{ viewer: string; message: string } | null>(null);
+  const [checkingApproval, setCheckingApproval] = useState<string | null>(null);
+  const approvalCheckInFlight = useRef(false);
+  const viewerKey = manager && canManage ? profile.key : null;
+
+  async function verifyApproval(payment: Pick<Payment, "id" | "leadId">) {
+    if (!viewerKey || approvalCheckInFlight.current || approvalChecks[payment.id]?.viewer !== viewerKey
+      || approvalChecks[payment.id]?.resolved) return;
+    approvalCheckInFlight.current = true;
+    setCheckingApproval(payment.id);
+    setApprovalNotice(null);
+    try {
+      const current = await checkPaymentApproval(payment, (id, leadId) => requireSupabase()
+        .from("payments").select("id,lead_id,status").eq("id", id).eq("lead_id", leadId).maybeSingle());
+      if (current === "unknown") {
+        setApprovalNotice({ viewer: viewerKey, message: "The payment status still could not be verified. Check again before trying to approve it." });
+        return;
+      }
+      if (current === "approved" || current === "changed") {
+        setApprovalChecks((previous) => ({ ...previous, [payment.id]: { viewer: viewerKey, payment, resolved: true } }));
+        void invalidatePostedPaymentViews(queryClient);
+      } else void ledger.refetch({ cancelRefetch: false });
+      // Refresh the visible queue after reading. A stale pending button still
+      // stays blocked if the saved row is no longer pending.
+      const refreshed = await queue.refetch({ cancelRefetch: false });
+      if (current === "pending" && !refreshed.isError) {
+        setApprovalChecks((previous) => {
+          const next = { ...previous };
+          delete next[payment.id];
+          return next;
+        });
+      }
+      setApprovalNotice({
+        viewer: viewerKey,
+        message: current === "approved" ? `Payment ${payment.id} is already approved in the ledger. Open its saved receipt there. No second approval was sent.`
+          : current === "changed" ? `Payment ${payment.id} is no longer pending. Review its current status in the ledger.`
+          : refreshed.isError ? "The payment is still pending, but the approval queue could not be refreshed. Check again before retrying."
+          : "The payment is still pending. Review the current proof before retrying approval.",
+      });
+    } finally {
+      approvalCheckInFlight.current = false;
+      setCheckingApproval(null);
+    }
+  }
+
   const queueFailed = queue.isError || !uniquePendingApprovalRows(pendingQueue);
   const queueUsable = permission.isSuccess && !permission.isPaused && queue.isSuccess && !queueFailed && !queue.isPaused && !queueRestarting;
   const canActOnQueue = queueUsable && !queue.isFetching && !permission.isFetching;
@@ -1094,6 +1145,23 @@ export function PaymentsPanel() {
         <LogPaymentDialog canLog={logPermission.data === true || !!canManage} canManage={!!canManage} callerRole={profile?.role} onRecoverSavedPayment={setRecoveringPayment} />
       </div>
 
+      {viewerKey && (approvalNotice?.viewer === viewerKey || Object.values(approvalChecks).some((entry) => entry.viewer === viewerKey && !entry.resolved)) && (
+        <Card>
+          <CardContent className="flex flex-col gap-2 pt-4">
+            {approvalNotice?.viewer === viewerKey && <p role="status" className="text-sm">{approvalNotice.message}</p>}
+            {Object.values(approvalChecks).filter((entry) => entry.viewer === viewerKey && !entry.resolved).map(({ payment }) => (
+              <div key={payment.id} className="flex flex-wrap items-center gap-2">
+                <p className="break-all text-sm">Approval was not confirmed for payment {payment.id}.</p>
+                <Button type="button" size="sm" variant="outline" disabled={checkingApproval !== null}
+                  onClick={() => void verifyApproval(payment)}>
+                  {checkingApproval === payment.id ? "Checking…" : "Check payment status"}
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {showRecords && manager && (
         <Card>
           <CardHeader>
@@ -1133,6 +1201,7 @@ export function PaymentsPanel() {
             {queueUsable && pendingQueue.map((p) => {
               const options = allocationOptions.data?.filter((option) => option.lead_id === p.leadId) ?? [];
               const replacementId = replacementFor[p.id] ?? "";
+              const approvalNeedsCheck = !!viewerKey && approvalChecks[p.id]?.viewer === viewerKey;
               const hasMatchedProof = !!p.receiptProofPath && p.proofReviewStatus === "matched";
               let proofStatus = "Proof marked as matched";
               if (!p.receiptProofPath) {
@@ -1183,9 +1252,10 @@ export function PaymentsPanel() {
                       size="sm"
                       aria-describedby={`pending-proof-${p.id}`}
                       onClick={async (event) => {
-                        if (!canActOnQueue || approve.isPending || !hasMatchedProof) return;
+                        if (!canActOnQueue || approve.isPending || approvalNeedsCheck || !hasMatchedProof) return;
                         const trigger = event.currentTarget;
                         setApprovalError(null);
+                        setApprovalNotice(null);
                         try {
                           const snapshot = await approve.mutateAsync(replacementId
                             ? { paymentId: p.id, voidedPaymentId: replacementId } : p.id);
@@ -1193,15 +1263,15 @@ export function PaymentsPanel() {
                           setReceiptPayment({ ...p, status: "approved", ...snapshot });
                         } catch (failure) {
                           const issue = failure as { code?: string; message?: string } | null;
-                          let message = failure instanceof Error ? failure.message : "The payment could not be approved.";
                           if (issue?.code === "22023"
                             && issue.message === "Management must review the attached original proof and confirm settlement before approval.") {
-                            message = "Approval blocked until proof is verified. Open Inspect proof. Attach the original if needed, open it and confirm settlement with the bank or mobile-money account. Select Confirm matched before retrying.";
+                            setApprovalError({ paymentId: p.id, message: "Approval blocked until proof is verified. Open Inspect proof. Attach the original if needed, open it and confirm settlement with the bank or mobile-money account. Select Confirm matched before retrying." });
+                          } else if (viewerKey) {
+                            setApprovalChecks((previous) => ({ ...previous, [p.id]: { viewer: viewerKey, payment: { id: p.id, leadId: p.leadId } } }));
                           }
-                          setApprovalError({ paymentId: p.id, message });
                         }
                       }}
-                      disabled={approve.isPending || !canActOnQueue || !hasMatchedProof
+                      disabled={approve.isPending || !canActOnQueue || approvalNeedsCheck || !hasMatchedProof
                         || Boolean(replacementId && (allocationOptions.isFetching || allocationOptions.isError
                           || !options.some((option) => option.payment_id === replacementId)))}
                     >
