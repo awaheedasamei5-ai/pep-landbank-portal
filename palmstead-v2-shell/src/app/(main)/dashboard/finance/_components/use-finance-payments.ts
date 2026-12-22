@@ -5,6 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { requireSupabase } from "@/lib/supabase.client";
 import { invalidateClientPaymentHistory, invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
 
+import { validatePaymentProofFile } from "./receipt-file";
 import { paymentLedgerRange, verifyPaymentLedgerPage } from "./payment-ledger-page";
 import {
   PENDING_APPROVAL_PAGE_SIZE,
@@ -303,6 +304,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       referenceNumber: string;
       proofFile: File;
     }) => {
+      validatePaymentProofFile(input.proofFile);
       const sb = requireSupabase();
       const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
         p_lead_id: input.lead.id, p_amount: input.amount,
@@ -359,17 +361,14 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
 }
 
 export async function attachClientPaymentProof(paymentId: string, file: File): Promise<void> {
-  if (!["image/jpeg", "image/png", "application/pdf"].includes(file.type) ||
-    file.size === 0 || file.size > 5 * 1024 * 1024) {
-    throw new Error("Choose a PDF, JPEG or PNG payment proof up to 5 MB.");
-  }
+  const type = validatePaymentProofFile(file);
   const sb = requireSupabase();
   const { data: key, error: keyError } = await sb.rpc("my_key");
   if (keyError || typeof key !== "string" || !key) throw new Error("Staff identity could not be verified.");
-  const extension = file.type === "application/pdf" ? "pdf" : file.type === "image/png" ? "png" : "jpg";
+  const extension = type === "application/pdf" ? "pdf" : type === "image/png" ? "png" : "jpg";
   const path = `${key}/${paymentId}/${crypto.randomUUID()}.${extension}`;
   const { error: uploadError } = await sb.storage.from("payment-proofs").upload(path, file, {
-    upsert: false, contentType: file.type,
+    upsert: false, contentType: type,
   });
   if (uploadError) throw uploadError;
   const { error: attachError } = await sb.rpc("finance_attach_client_payment_proof", {

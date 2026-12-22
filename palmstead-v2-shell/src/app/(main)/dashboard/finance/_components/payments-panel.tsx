@@ -33,7 +33,8 @@ import { requireSupabase } from "@/lib/supabase.client";
 
 import { PAYMENT_LEDGER_PAGE_SIZE, paymentLedgerRange } from "./payment-ledger-page";
 import { uniquePendingApprovalRows } from "./pending-approval-pagination";
-import { checkReceiptText, type ReceiptCheck } from "./receipt-check";
+import { checkReceiptText, classifyReceipt, type ReceiptCheck } from "./receipt-check";
+import { validatePaymentProofFile } from "./receipt-file";
 import { readReceiptText } from "./receipt-reader";
 import { ReceiptModal } from "./receipt-modal";
 import { receiptSmsLabels, useVoidedReceiptSmsStatus } from "./use-finance-receipts";
@@ -182,6 +183,7 @@ function LogPaymentDialog({
   const [note, setNote] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [proofText, setProofText] = useState<string | null>(null);
+  const [scanError, setScanError] = useState("");
   const [payerName, setPayerName] = useState("");
   const [manualReviewReason, setManualReviewReason] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -191,6 +193,7 @@ function LogPaymentDialog({
   const amountInput = useRef<HTMLInputElement>(null);
   const restoreSearchFocus = useRef(false);
   const loggingInFlight = useRef(false);
+  const scanRequest = useRef(0);
   const [logIssue, setLogIssue] = useState<{ paymentId?: string } | null>(null);
 
   const { data: leads, isFetching: searching, isError: searchFailed, refetch: retrySearch } = useLeadSearch(
@@ -200,11 +203,19 @@ function LogPaymentDialog({
   );
   const logPayment = useLogPayment(callerRole);
   const proofCheck = useMemo(() => proofText === null ? null : checkReceiptText(proofText, {
+    clientPayment: true,
     amount: Number(amount), merchant: selectedLead?.name ?? "", reference, payerName,
   }), [proofText, amount, selectedLead?.name, reference, payerName]);
-  const proofMatches = proofCheck?.paymentSignal === "found" && proofCheck.amount === "found" &&
-    (proofCheck.merchant === "found" || proofCheck.payer === "found");
-  const manualReviewReady = canManage && manualReviewReason.trim().length >= 20;
+  const proofDecision = classifyReceipt(proofCheck);
+  const manualReviewReady = manualReviewReason.trim().length >= 20;
+  const canSubmitEvidence = proofDecision === "matched" ||
+    (proofDecision === "review" && manualReviewReady) ||
+    (proofDecision === "unreadable" && manualReviewReady) ||
+    (proofDecision === "unrelated" && canManage && manualReviewReady);
+
+  useEffect(() => {
+    setError("");
+  }, [selectedLead, amount, paymentDate, proofFile, payerName, manualReviewReason, reference]);
 
   useEffect(() => {
     if (!open) return;
@@ -225,6 +236,8 @@ function LogPaymentDialog({
   }, [actionParam]);
 
   function reset() {
+    scanRequest.current += 1;
+    setScanning(false);
     setSearch("");
     setSelectedLead(null);
     setAmount("");
@@ -235,6 +248,7 @@ function LogPaymentDialog({
     setLogIssue(null);
     setProofFile(null);
     setProofText(null);
+    setScanError("");
     setPayerName("");
     setManualReviewReason("");
     setError("");
@@ -242,27 +256,47 @@ function LogPaymentDialog({
   }
 
   async function selectProof(file: File | null) {
+    const request = ++scanRequest.current;
     setProofFile(file);
     setProofText(null);
+    setScanError("");
+    setManualReviewReason("");
     setError("");
-    if (!file) return;
+    if (!file) { setScanning(false); return; }
+    try {
+      validatePaymentProofFile(file);
+    } catch (invalidProof) {
+      setScanning(false);
+      setProofFile(null);
+      setScanError(invalidProof instanceof Error ? invalidProof.message : "Choose a valid payment proof.");
+      return;
+    }
     setScanning(true);
     try {
       const text = await readReceiptText(file);
-      setProofText(text);
+      if (request === scanRequest.current) setProofText(text);
     } catch (scanError) {
-      setError(`Proof could not be read automatically. Management must inspect the original: ${scanError instanceof Error ? scanError.message : "Unknown error"}`);
+      if (request === scanRequest.current) setScanError(scanError instanceof Error ? scanError.message : "Unknown reading error");
     } finally {
-      setScanning(false);
+      if (request === scanRequest.current) setScanning(false);
     }
   }
 
   async function submit() {
-    if (!selectedLead || !proofFile || scanning || loggingInFlight.current || logIssue) return;
+    if (scanning || loggingInFlight.current || logIssue) return;
+    if (!selectedLead) { setError("Select the client whose payment is being logged."); return; }
+    if (!proofFile) { setError("Attach the client's bank or mobile-money receipt."); return; }
     const parsed = Number(amount);
-    if (!parsed || parsed <= 0 || !paymentDate || paymentDate > new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })) return;
-    if (!proofMatches && !manualReviewReady) {
-      setError("The scanned file does not match this payment. Check the amount and payer, or ask Management to inspect the original.");
+    if (!Number.isFinite(parsed) || parsed <= 0 || !/^\d+(?:\.\d{1,2})?$/.test(amount.trim())) {
+      setError("Enter a positive amount in Ghana cedis, with at most two decimal places."); return;
+    }
+    if (!paymentDate || paymentDate > new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })) {
+      setError("Enter the actual payment date. It cannot be in the future."); return;
+    }
+    if (!canSubmitEvidence) {
+      setError(proofDecision === "unrelated"
+        ? "This file does not show a matching completed payment and amount. Upload the correct receipt. Management can document an exception after checking the original."
+        : "Explain the unreadable or unmatched details so Management can review this payment, or upload a clearer receipt.");
       return;
     }
     setError("");
@@ -270,8 +304,9 @@ function LogPaymentDialog({
     try {
       await logPayment.mutateAsync({
         lead: selectedLead, amount: parsed, paymentDate, paymentMethod: method,
-        note: [note.trim(), payerName.trim() ? `Payer on proof: ${payerName.trim()}` : "",
-          manualReviewReady ? `Management scan exception: ${manualReviewReason.trim()}` : ""].filter(Boolean).join("\n"),
+        note: [note.trim(), payerName.trim() ? `Declared payer: ${payerName.trim()}` : "",
+          `Receipt screening: ${proofDecision}`,
+          manualReviewReady ? `Receipt review note: ${manualReviewReason.trim()}` : ""].filter(Boolean).join("\n"),
         referenceNumber: reference, proofFile,
       });
       reset();
@@ -460,18 +495,29 @@ function LogPaymentDialog({
               onChange={(event) => void selectProof(event.target.files?.[0] ?? null)} required />
             <p className="text-xs text-muted-foreground">PDF, JPEG or PNG, up to 5 MB. The original stays with this client payment.</p>
           </div>
+          {!proofFile && scanError && <p role="alert" className="text-sm text-destructive">{scanError}</p>}
           {scanning && <p role="status" className="text-sm">Reading the client's proof…</p>}
-          {proofCheck && <div className="rounded-md border p-3 text-xs">
-            <p className="font-medium">Automatic comparison — check the original and bank statement</p>
-            <p>Payment details: {proofCheck.paymentSignal.replace("_", " ")} · Amount: {proofCheck.amount.replace("_", " ")} · Client: {proofCheck.merchant.replace("_", " ")} · Payer: {proofCheck.payer.replace("_", " ")} · Reference: {reference ? proofCheck.reference.replace("_", " ") : "not entered"}</p>
-            {!proofMatches && <p role="alert" className="text-amber-700">The scan cannot match this proof to the payment. Check the original file, amount and payer. Management can record an exception after inspecting it.</p>}
-            <p className="text-muted-foreground">Text recognition checks relevance only. Management must independently confirm settlement before approval.</p>
+          {proofFile && !scanning && <div className="space-y-2 rounded-md border p-3 text-sm" role="status">
+            <p className="font-medium">{proofDecision === "matched" ? "Details found — ready to log for review" :
+              proofDecision === "review" ? "Receipt details need Management review" :
+                proofDecision === "unrelated" ? "Receipt details conflict" : "Receipt needs manual review"}</p>
+            {proofCheck && <>
+              <p className="text-xs">Completed payment: {proofCheck.paymentSignal.replace("_", " ")} · Amount: {proofCheck.amount.replace("_", " ")} · Client: {proofCheck.merchant.replace("_", " ")} · Declared payer: {proofCheck.payer.replace("_", " ")} · Reference: {reference ? proofCheck.reference.replace("_", " ") : "not entered"}</p>
+              {proofCheck.needsAmountReview && <p className="text-xs">Check which figure is the payment amount, excluding any fees.</p>}
+              {proofCheck.needsReferenceReview && <p className="text-xs">The entered reference was not found as an exact value.</p>}
+              {proofCheck.visibleAmounts.length > 0 && <p className="text-xs">Amounts read: {proofCheck.visibleAmounts.map(money).join(", ")}</p>}
+              {proofCheck.text && <details className="text-xs"><summary className="cursor-pointer">View text read from receipt</summary><p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{proofCheck.text}</p></details>}
+            </>}
+            {scanError && <p className="text-xs text-amber-700">The reader could not extract text: {scanError}</p>}
+            {proofDecision === "unrelated" && <p className="text-xs text-destructive">Upload the correct payment receipt. Only Management can record a documented exception.</p>}
+            <p className="text-xs text-muted-foreground">This checks document relevance only. Management must confirm the transfer in the bank or mobile-money statement before approving it.</p>
           </div>}
-          {canManage && proofFile && !scanning && !proofMatches && <div className="space-y-1.5">
-            <Label htmlFor="payment-scan-exception">Management scan exception</Label>
+          {proofFile && !scanning && proofDecision !== "matched" && (canManage || proofDecision !== "unrelated") && <div className="space-y-1.5">
+            <Label htmlFor="payment-scan-exception">{canManage && proofDecision === "unrelated" ? "Management exception reason" : "Explain what is unclear on the receipt"}</Label>
             <Textarea id="payment-scan-exception" value={manualReviewReason} maxLength={300}
               onChange={(event) => setManualReviewReason(event.target.value)} rows={2}
-              placeholder="Explain why this genuine proof could not be read or matched. You must still verify settlement before approval." />
+              placeholder="For example, the payer is a family member or the bank scan is faint. Include at least 20 characters." />
+            <p className="text-xs text-muted-foreground">This payment will remain pending for independent Management review.</p>
           </div>}
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <AlertTriangle className="size-3.5" />All entries stay pending until Management verifies the client proof and payment.
@@ -491,8 +537,8 @@ function LogPaymentDialog({
             <Button type="button" onClick={() => { reset(); setOpen(false); }}>Return to payments</Button>
           ) : (
             <SubmitButton onClick={submit} loading={logPayment.isPending}
-              disabled={!selectedLead || !amount || !paymentDate || !proofFile || scanning || !!recordedId || (!proofMatches && !manualReviewReady)}>
-              Log payment
+              disabled={scanning || !!recordedId || logPayment.isPending}>
+              Log pending payment
             </SubmitButton>
           )}
         </DialogFooter>

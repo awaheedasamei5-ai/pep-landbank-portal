@@ -12,6 +12,7 @@ const compiled = ts.transpileModule(source, {
 const moduleExports = {};
 vm.runInNewContext(compiled, { exports: moduleExports });
 const check = moduleExports.checkReceiptText;
+const classify = moduleExports.classifyReceipt;
 
 test('direct client proof with matching amount and reference is relevant', () => {
   const result = check('Bank transfer successful. Receipt GHS 1,250.00. Payer John Doe. Ref ABCD1234', {
@@ -21,6 +22,7 @@ test('direct client proof with matching amount and reference is relevant', () =>
   assert.equal(result.amount, 'found');
   assert.equal(result.merchant, 'found');
   assert.equal(result.reference, 'found');
+  assert.equal(classify(result), 'matched');
 });
 
 test('third-party payment can match a declared payer without matching the client name', () => {
@@ -31,6 +33,7 @@ test('third-party payment can match a declared payer without matching the client
   assert.equal(result.amount, 'found');
   assert.equal(result.merchant, 'not_found');
   assert.equal(result.payer, 'found');
+  assert.equal(classify(result), 'matched');
 });
 
 test('an invoice is not classified as completed payment evidence', () => {
@@ -38,6 +41,7 @@ test('an invoice is not classified as completed payment evidence', () => {
     amount: 1250, merchant: 'John Doe', reference: '',
   });
   assert.equal(result.paymentSignal, 'not_found');
+  assert.equal(classify(result), 'unrelated');
 });
 
 test('a real-looking transfer with a different amount must not match', () => {
@@ -45,10 +49,82 @@ test('a real-looking transfer with a different amount must not match', () => {
     amount: 1250, merchant: 'John Doe', reference: '',
   });
   assert.equal(result.amount, 'not_found');
+  assert.equal(classify(result), 'unrelated');
 });
 
 test('unreadable text cannot be treated as a match', () => {
   const result = check('?', { amount: 1250, merchant: 'John Doe', reference: '' });
   assert.equal(result.amount, 'unreadable');
   assert.equal(result.paymentSignal, 'unreadable');
+  assert.equal(classify(result), 'unreadable');
+});
+
+test('a bank transfer paid by another person stays available for review', () => {
+  const result = check('Transfer completed. Amount paid: GHC 1,250.00. Sender Ama Mensah. Beneficiary Trulander JSF Limited', {
+    amount: 1250, merchant: 'John Doe', reference: '',
+  });
+  assert.equal(result.amount, 'found');
+  assert.equal(classify(result), 'review');
+});
+
+test('the claimed amount must still match even when the client name appears', () => {
+  const result = check('MoMo transfer successful. Amount: 950.00. John Doe', {
+    amount: 1250, merchant: 'John Doe', reference: '',
+  });
+  assert.equal(classify(result), 'unrelated');
+});
+
+test('a fee or total including fees is not a positive payment match', () => {
+  const statement = 'Bank transfer successful. Amount transferred: GHS 1,250.00. Fee: GHS 12.00. Total debited: GHS 1,262.00. John Doe. Ref ABCD1234';
+  for (const amount of [12, 1250, 1262]) {
+    const result = check(statement, { amount, clientPayment:true, merchant: 'John Doe', reference: 'ABCD1234' });
+    assert.equal(result.needsAmountReview, true);
+    assert.equal(classify(result), 'review');
+  }
+  assert.equal(classify(check('Bank transfer fee GHS 12.00. John Doe', {amount:12,clientPayment:true, merchant:'John Doe',reference:''})), 'review');
+});
+
+test('conflicting or partial reference does not get a positive label', () => {
+  const statement = 'Bank transfer successful. Amount: GHS 1,250.00. John Doe. Ref ABCD12345';
+  assert.equal(classify(check(statement, {amount:1250,clientPayment:true, merchant:'John Doe',reference:'ABCD12345'})), 'matched');
+  for (const ref of ['WXYZ1234', 'ABCD1234']) {
+    const result = check(statement, {amount:1250,clientPayment:true, merchant:'John Doe',reference:ref});
+    assert.equal(result.reference, 'not_found');
+    assert.equal(result.needsReferenceReview, true);
+    assert.equal(classify(result), 'review');
+  }
+});
+
+test('logs no pending payment for invalid files and retains the ID for a real upload error', async () => {
+  const dir = path.join(__dirname, '../src/app/(main)/dashboard/finance/_components');
+  const load = (name, imports) => {
+    const output = ts.transpileModule(fs.readFileSync(path.join(dir, name), 'utf8'), {
+      compilerOptions: {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+    }).outputText;
+    const exports = {};
+    vm.runInNewContext(output, { exports, require: imports, crypto });
+    return exports;
+  };
+  const fileRules = load('receipt-file.ts', () => {throw Error('Unexpected import');});
+  const calls = [];
+  const active = load('use-finance-payments.ts', (name) => {
+    if (name === './receipt-file') return fileRules;
+    if (name === '@tanstack/react-query') return {useQueryClient: () => ({}),useMutation: (options) => options};
+    if (name === '@/lib/supabase.client') return {requireSupabase: () => ({
+      rpc:async (name) => { calls.push(name); return {data:name === 'my_key' ? 'fixture' : 'payment-fixture'}; },
+      storage:{from: () => ({upload:async () => {calls.push('upload');return {error:Error('Offline fixture')};}})},
+    })};
+    return {};
+  });
+  const submit = active.useLogPayment('agent').mutationFn;
+  const fields = {lead:{id:'lead-fixture'},amount:1250,paymentDate:'2026-12-22'};
+  assert.equal(fileRules.validatePaymentProofFile(new File(['%PDF-fixture'],'proof.pdf')), 'application/pdf');
+  for (const proofFile of [
+    new File([Buffer.alloc(5*1024*1024+1)],'oversize.pdf'),
+    new File(['unsupported'],'invalid.svg',{type:'image/svg+xml'}),
+    new File([],'empty.pdf'),
+  ]) await assert.rejects(submit({...fields,proofFile}), /Choose a PDF/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(submit({...fields,proofFile:new File(['%PDF-fixture'],'proof.pdf')}), e => e.paymentId === 'payment-fixture');
+  assert.deepEqual(calls, ['finance_log_client_payment','my_key','upload']);
 });

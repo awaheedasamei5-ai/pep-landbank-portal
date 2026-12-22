@@ -4,25 +4,44 @@ export type ReceiptCheck = {
   payer: "found" | "not_found" | "unreadable" | "not_entered";
   paymentSignal: "found" | "not_found" | "unreadable";
   reference: "found" | "not_found" | "unreadable";
+  needsAmountReview?: boolean;
+  needsReferenceReview?: boolean;
   visibleAmounts: number[];
   text: string;
 };
+
+export type ReceiptDecision = "matched" | "review" | "unrelated" | "unreadable";
+
+// A document match is only a relevance check. It never confirms that funds
+// reached the company's account; Management still reconciles the transaction.
+export function classifyReceipt(check: ReceiptCheck | null): ReceiptDecision {
+  if (!check || check.paymentSignal === "unreadable") return "unreadable";
+  if (check.paymentSignal === "not_found" || check.amount === "not_found") return "unrelated";
+  if (check.amount === "unreadable") return "unreadable";
+  if (check.needsAmountReview || check.needsReferenceReview) return "review";
+  return check.merchant === "found" || check.payer === "found" ? "matched" : "review";
+}
 
 const normalized = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 const cents = (value: number) => Math.round(value * 100);
 
 export function checkReceiptText(text: string, claim: {
-  amount: number; merchant: string; reference: string; payerName?: string;
+  amount: number; merchant: string; reference: string; payerName?: string; clientPayment?: boolean;
 }): ReceiptCheck {
   const clean = text.replace(/\s+/g, " ").trim();
   const readable = clean.length >= 12;
-  const amounts = [...clean.matchAll(/(?:GHS|GH₵|GH¢|₵|GH\s*C|(?:amount|total)\s*(?:paid|received)?\s*[:\-])\s*(?:GHS\s*)?([\d,]+(?:\.\d{1,2})?)/gi)]
+  const amounts = [...clean.matchAll(/(?:GHS|GH₵|GH¢|GHC|₵|(?:amount|total|paid|received)\s*(?:paid|received|transferred)?\s*[:-])\s*(?:GHS|GHC|GH₵|GH¢|₵)?\s*([\d,]+(?:\.\d{1,2})?)/gi)]
     .map((match) => Number(match[1].replaceAll(",", "")))
     .filter((amount) => Number.isFinite(amount) && amount > 0);
-  // An unlabelled amount can be a line item, so it is useful for review but never proof of a total.
+  // Multiple figures or fee/total labels require manual confirmation of the principal.
   const visibleAmounts = [...new Set(amounts)].slice(0, 20);
   const hasClaim = visibleAmounts.some((amount) => cents(amount) === cents(claim.amount));
+  const needsAmountReview = !!claim.clientPayment && hasClaim && (visibleAmounts.length > 1 ||
+    /\b(?:fees?|charges?|commission|levy|tax|vat|total\s+(?:debited|charged))\b/i.test(clean));
   const compact = normalized(clean);
+  const referenceFound = claim.clientPayment ? hasReference(clean, claim.reference) :
+    normalized(claim.reference).length >= 4 && compact.includes(normalized(claim.reference));
+  const needsReferenceReview = !!claim.clientPayment && Boolean(claim.reference.trim()) && !referenceFound;
   const hasMerchant = normalized(claim.merchant).length >= 4 && compact.includes(normalized(claim.merchant));
   const hasPayer = !!claim.payerName && normalized(claim.payerName).length >= 4 && compact.includes(normalized(claim.payerName));
   // This only detects whether the file resembles completed payment evidence.
@@ -33,13 +52,15 @@ export function checkReceiptText(text: string, claim: {
     merchant: readable ? hasMerchant ? "found" : "not_found" : "unreadable",
     payer: !claim.payerName ? "not_entered" : readable ? hasPayer ? "found" : "not_found" : "unreadable",
     paymentSignal: readable ? hasPaymentSignal ? "found" : "not_found" : "unreadable",
-    reference: readable ? hasReference(compact, claim.reference) ? "found" : "not_found" : "unreadable",
+    reference: readable ? referenceFound ? "found" : "not_found" : "unreadable",
+    needsAmountReview,
+    needsReferenceReview,
     visibleAmounts,
     text: clean.slice(0, 3000),
   };
 }
 
-function hasReference(compactText: string, reference: string): boolean {
+function hasReference(text: string, reference: string): boolean {
   const value = normalized(reference);
-  return value.length >= 4 && compactText.includes(value);
+  return value.length >= 4 && (text.match(/[a-z0-9]+(?:[-/_][a-z0-9]+)*/gi) ?? []).some((token) => normalized(token) === value);
 }
