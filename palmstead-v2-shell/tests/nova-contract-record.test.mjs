@@ -47,8 +47,21 @@ test('Nova Royale legal text names the estate and association, and never reuses 
  const covenant=legal.contractTerms.split('2.2.10 ')[1].split('2.2.11 ')[0];
  assert.match(covenant,/claims and expenses which may be suffered or incurred by the Vendor or their successors in title/);
  assert.doesNotMatch(covenant,/incurred by the Purchasers/);
- assert.match(novaRoyalClauses(record).contractTerms,/suffered or incurred by the Vendor/);
+ const individual = novaRoyalClauses(record).contractTerms.split('2.2.10 ')[1].split('2.2.11 ')[0];
+ assert.match(individual,/indemnify and keep the Vendor and his successors in title fully indemnified/);
+ assert.match(individual,/claims and expenses which may be suffered or incurred by the Purchaser or their successors in title/);
+ assert.doesNotMatch(individual,/suffered or incurred by the Vendor/);
  assert.doesNotMatch(novaRoyalClauses(record,true).contractPreamble,/Y1902/);
  assert.throws(()=>validateGroupPurchase({...group,surveyPlanNumber:'Y1902 annexed'}));
  assert.throws(()=>novaRoyalClauses(record,true,'Y1902 annexed'));
+});
+
+test('individual Nova contracts use a document-only Plot ID or a blank line; group schedule remains unchanged',()=>{
+ const print = (plotId) => novaRoyalClauses(record,false,'',undefined,plotId).contractPreamble;
+ assert.match(print(' NR-A/014 '),/more or less, Plot ID: NR-A\/014, situated within Nova Royale Enclave/);
+ assert.match(print(''),/more or less, Plot ID: _+, situated within Nova Royale Enclave/);
+ for (const invalid of ['NR-\n014','<svg>','a'.repeat(49)]) assert.throws(()=>print(invalid),/valid Plot ID/);
+ const groupPreamble=novaRoyalClauses(record,true,'',undefined,'NR-A/014').contractPreamble;
+ assert.doesNotMatch(groupPreamble,/Plot ID:|NR-A/);
+ assert.match(groupPreamble,/plots listed in the Schedule/);
 });

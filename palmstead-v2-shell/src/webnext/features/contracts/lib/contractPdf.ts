@@ -453,7 +453,7 @@ export function buildContractOfSalePdf(lead: Lead, config: Config, coverDataUri:
     quantity: lead.noPlots, agreedPrice: lead.grandTotal, plan: lead.paymentPlan, payment: renderOptions?.payment });
 
   const template = applyContractClauseOverrides(novaRecord ? novaRoyalClauseTemplate(groupPurchase) : config, clauseOverrides);
-  const legal = novaRecord ? novaRoyalClauses(novaRecord, groupPurchase, group?.surveyPlanNumber, template) : template;
+  const legal = novaRecord ? novaRoyalClauses(novaRecord, groupPurchase, group?.surveyPlanNumber, template, renderOptions?.registration?.plotId) : template;
   // Company defaults must still match the reference. Per-client edits can
   // run longer than a reference page; contractBody supplies numbered pages.
   const hasClauseEdits = Boolean(clauseOverrides && Object.keys(clauseOverrides).length);

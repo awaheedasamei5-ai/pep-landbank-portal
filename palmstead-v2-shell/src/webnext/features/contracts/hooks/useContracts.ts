@@ -55,7 +55,7 @@ export type GenerateContractInput = {
   // existing lead's current real amount at generation time.
   amountPaidOverride?: number;
   payment?: Extract<ContractPaymentResult, { kind: 'ready' }>;
-  registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string };
+  registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string; plotId?: string };
   acresOverride?: number;
   legalOverride?: Pick<Config, 'contractPreamble' | 'contractDefinitions' | 'contractTerms'>;
   contractSite?: ContractSite;
@@ -140,6 +140,7 @@ export function usePrepareContractDocument() {
       registrationPaymentMethod: registration?.paymentMethod ?? '',
       registrationReferral: registration?.referral ?? '',
       registrationSalesExecutive: registration?.salesExecutive ?? '',
+      ...(contractSite === 'nova-royal' && !template ? { registrationPlotId: registration?.plotId?.trim() ?? '' } : {}),
       ...(clauseOverrides ? { contractClauseOverrides: JSON.stringify(clauseOverrides) } : {}),
       ...(payment ? {
         paymentSource: payment.source,

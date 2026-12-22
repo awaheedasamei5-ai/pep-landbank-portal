@@ -22,7 +22,7 @@ test('a per-client override keeps the default contract, clause marker, and disti
  const match=listContractClauseOptions(base).find(x=>x.marker==='2.2.10');
  const edited=applyContractClauseOverrides(base,{[match.id]:match.text.replace('future breach','material breach')});
  assert.equal(novaRoyalClauses(record).contractTerms,base.contractTerms);
- assert.match(novaRoyalClauses(record,false,'QA-01',edited).contractTerms,/2\.2\.10 The Purchaser .*incurred by the Vendor .*material breach/);
+ assert.match(novaRoyalClauses(record,false,'QA-01',edited).contractTerms,/2\.2\.10 The Purchaser .*incurred by the Purchaser .*material breach/);
  assert.match(novaRoyalClauses(record,false,'QA-01',edited).contractPreamble,/consent of the Head lessors to lease/);
  assert.match(novaRoyalClauses(record,false,'QA-01',edited).contractPreamble,/TEST\.DEED.*TEST\.LODGMENT.*QA-01/);
  assert.doesNotMatch(novaRoyalClauses(record).contractTerms,/material breach/);
@@ -38,4 +38,13 @@ test('clause edits reject arbitrary keys, blank bodies, and missing or inserted 
  assert.throws(()=>applyContractClauseOverrides(base,{[iv.id]:iv.text+' {ADDED}'}),/placeholders/);
  assert.throws(()=>applyContractClauseOverrides(base,{[iv.id]:' '}),/needs wording/);
  assert.throws(()=>applyContractClauseOverrides(base,{obsolete:'Edit'}),/selected template/);
+});
+
+test('a Nova preamble edit keeps the individual Plot ID position',()=>{
+ const base=novaRoyalClauseTemplate();
+ const clause=listContractClauseOptions(base).find(x=>x.marker==='i.');
+ const edited=applyContractClauseOverrides(base,{[clause.id]:clause.text.replace('approximate area','approximate area on the site plan')});
+ assert.match(novaRoyalClauses(record,false,'',edited,'NR-QA/4').contractPreamble,
+   /more or less, Plot ID: NR-QA\/4, situated within Nova Royale Enclave/);
+ assert.throws(()=>applyContractClauseOverrides(base,{[clause.id]:clause.text.replace('{PLOT_REFERENCES}','')}),/placeholders/);
 });

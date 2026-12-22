@@ -10,7 +10,7 @@ export type ContractPdfPaymentOptions = {
 
 export type ContractPdfRenderOptions = Partial<ContractPdfPaymentOptions> & {
   standalonePlotSize?: CashPlotSize;
-  registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string };
+  registration?: { paymentMethod?: string; referral?: string; salesExecutive?: string; plotId?: string };
 };
 
 const registrationPaymentOptions = [

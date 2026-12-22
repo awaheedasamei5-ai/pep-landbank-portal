@@ -49,17 +49,32 @@ export function novaRoyalClauseTemplate(group = false) {
   return {
     contractPreamble: NOVA_ROYAL_PREAMBLE,
     contractDefinitions: parties(NOVA_ROYAL_DEFINITIONS),
-    contractTerms: parties(NOVA_ROYAL_TERMS),
+    contractTerms: parties(group ? NOVA_ROYAL_TERMS : NOVA_ROYAL_TERMS.replace(
+      'claims and expenses which may be suffered or incurred by the Vendor or their successors in title',
+      'claims and expenses which may be suffered or incurred by the Purchaser or their successors in title',
+    )),
   };
 }
 
-export function novaRoyalClauses(record: NovaRoyalLandRecord, group = false, surveyPlanNumber = '', template = novaRoyalClauseTemplate(group)) {
+export const NOVA_ROYAL_PLOT_ID_MAX_LENGTH = 48;
+
+export function normalizeNovaRoyalPlotId(value = ""): string {
+  const id = value.trim();
+  if (/[\u0000-\u001f\u007f]/.test(value) || id.length > NOVA_ROYAL_PLOT_ID_MAX_LENGTH ||
+    (id && !/^[A-Za-z0-9][A-Za-z0-9 .,#/()&-]*$/.test(id))) {
+    throw new Error("Enter a valid Plot ID using letters, numbers, spaces or common plot-reference separators.");
+  }
+  return id;
+}
+
+export function novaRoyalClauses(record: NovaRoyalLandRecord, group = false, surveyPlanNumber = '', template = novaRoyalClauseTemplate(group), individualPlotId = '') {
   const recordFields = readNovaRoyalLandRecord(record);
   const plan = surveyPlanNumber.trim().toUpperCase();
   if (plan && !/^[A-Z0-9][A-Z0-9./-]{0,29}$/.test(plan)) throw new Error('Enter the survey plan number only.');
+  const plotId = group ? '' : normalizeNovaRoyalPlotId(individualPlotId);
   const preamble = template.contractPreamble
     .replace(/\{SURVEY_PLAN\}/g, () => plan || '________________')
-    .replace(/\{PLOT_REFERENCES\}/g, () => group ? ' comprising the plots listed in the Schedule,' : '')
+    .replace(/\{PLOT_REFERENCES\}/g, () => group ? ' comprising the plots listed in the Schedule,' : ` Plot ID: ${plotId || '________________'},`)
     .replace(/\{(LESSOR|REPRESENTATIVE|TITLE|DEED|LODGMENT)\}/g, (_, field: string) => recordFields[field.toLowerCase() as keyof NovaRoyalLandRecord]);
   return {
     ...template,

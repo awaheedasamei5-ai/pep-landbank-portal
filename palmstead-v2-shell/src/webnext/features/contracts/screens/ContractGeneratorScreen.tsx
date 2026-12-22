@@ -22,6 +22,7 @@ import { useConfig } from "../../manager/hooks/useConfigSettings";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { getSupabaseClient } from "../../../data/client";
 import { readContractLedgerForReview } from "../lib/readContractLedgerForReview";
+import { NOVA_ROYAL_PLOT_ID_MAX_LENGTH } from "../lib/novaRoyalLegal";
 import { CONTRACT_REGISTRATION_PAYMENT_METHODS } from "../lib/contractPaymentPdfOptions";
 import { resolveContractPayment, type ContractLedgerSnapshot, type ContractPaymentPurpose } from "../lib/contractPaymentBasis";
 import { ghs } from "../../../shared/lib/format";
@@ -471,6 +472,7 @@ function SelectedLeadPreview({
     paymentMethod: copyFields?.registrationPaymentMethod ?? "",
     referral: copyFields?.registrationReferral ?? "",
     salesExecutive: copyFields?.registrationSalesExecutive ?? "",
+    plotId: copyFields?.registrationPlotId ?? "",
   });
   const [reviewed, setReviewed] = useState<{ key: string; document: PreparedContractDocument; bytes: Uint8Array; progress?: PdfReviewProgress } | null>(null);
   const [approvedReview, setApprovedReview] = useState<string | null>(null);
@@ -638,7 +640,7 @@ function SelectedLeadPreview({
     lead: { ...contractLead, kyc: effectiveKyc },
     isWalkIn,
     payment,
-    registration,
+    registration: contractSite === "nova-royal" ? registration : { ...registration, plotId: undefined },
     acresOverride,
     standalonePlotSize,
     contractSite: contractSite || undefined,
@@ -664,6 +666,7 @@ function SelectedLeadPreview({
     kycContactAddress: effectiveKyc.contactAddress ?? "", kycLandUsageDetail: effectiveKyc.landUsageDetail ?? "",
     registrationPaymentMethod: registration.paymentMethod, registrationReferral: registration.referral,
     registrationSalesExecutive: registration.salesExecutive,
+    ...(contractSite === "nova-royal" ? { registrationPlotId: registration.plotId } : {}),
     workspacePaymentMode: paymentMode, workspacePaymentPurpose: paymentPurpose,
     workspaceManualAmount: manualAmount, workspaceManualReason: manualReason,
     correctionSourceId: correctionSourceId ?? "",
@@ -834,6 +837,14 @@ function SelectedLeadPreview({
             <div className="space-y-1"><Label htmlFor="contract-client-phone">Purchaser phone</Label><Input id="contract-client-phone" type="tel" autoComplete="off" value={clientPhone} onChange={(event) => setClientPhone(event.target.value)} maxLength={60} /></div>
           </div>
           <ContractPurchaserFields kyc={effectiveKyc} onChange={setKycOverride} />
+          {contractSite === "nova-royal" && <div className="space-y-1.5 sm:max-w-80">
+            <Label htmlFor="nova-contract-plot-id">Plot ID</Label>
+            <Input id="nova-contract-plot-id" aria-describedby="nova-contract-plot-id-help"
+              value={registration.plotId} maxLength={NOVA_ROYAL_PLOT_ID_MAX_LENGTH} autoComplete="off"
+              onChange={(event) => setRegistration((current) => ({ ...current, plotId: event.target.value }))} />
+            <p id="nova-contract-plot-id-help" className="text-xs text-muted-foreground">Use the plot reference on the land documents. It prints in the first Whereas clause. If blank, the PDF leaves a line.</p>
+          </div>}
+
           <fieldset className="min-w-0 rounded-lg border p-3">
             <legend className="px-1 text-sm font-semibold">Registration details</legend>
             <div className="grid gap-3 sm:grid-cols-2">
