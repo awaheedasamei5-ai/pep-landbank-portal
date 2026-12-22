@@ -441,6 +441,28 @@ function WalkInClientForm({ onCancel, onSubmit }: { onCancel: () => void; onSubm
   );
 }
 
+type DraftIssueMarker = "check-vault" | "issued";
+
+function readDraftIssueMarker(key: string | null): DraftIssueMarker | null {
+  if (!key) return null;
+  try {
+    const marker = sessionStorage.getItem(key);
+    return marker === "check-vault" || marker === "issued" ? marker : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraftIssueMarker(key: string | null, marker: DraftIssueMarker | null) {
+  if (!key) return;
+  try {
+    if (marker) sessionStorage.setItem(key, marker);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // Keep the existing open-screen guard when browser storage is unavailable.
+  }
+}
+
 function SelectedLeadPreview({
   lead,
   isWalkIn,
@@ -487,6 +509,14 @@ function SelectedLeadPreview({
   const deletePrivateDraft = useDeleteContractWorkspaceDraft();
   const saveDraft = useSaveContractWorkspaceDraft();
   const [savedIdentity, setSavedIdentity] = useState(workspaceIdentity ?? (resumedDraft ? { id: resumedDraft.id, updatedAt: undefined } : undefined));
+  const staffKey = useSessionStore((state) => state.demoMode ? null : state.profile?.key);
+  const issueMarkerKey = !previewRequest && staffKey && savedIdentity?.updatedAt
+    ? `palmstead:contract-draft-issuance:${encodeURIComponent(staffKey)}:${encodeURIComponent(savedIdentity.id)}`
+    : null;
+  const [issueMarker, setIssueMarker] = useState<DraftIssueMarker | null>(null);
+  useEffect(() => {
+    setIssueMarker(readDraftIssueMarker(issueMarkerKey));
+  }, [issueMarkerKey]);
   const [savedDraftKey, setSavedDraftKey] = useState<string | null>(null);
   const [draftCleanupFailed, setDraftCleanupFailed] = useState(false);
   const { data: templates } = useContractTemplates();
@@ -690,7 +720,9 @@ function SelectedLeadPreview({
   const documentReady = !!((!contractSite || canEditLegalText || !Object.keys(clauseEdits[contractSite] ?? {}).length) && restored && contractSite && clientName.trim() && !estateMismatch && config && transactionValid && siteLayoutValid && (previewRequest || (payment && paymentSaleReady)));
   const currentReview = reviewed?.key === reviewKey ? reviewed : null;
   const issuanceUnconfirmed = generate.error instanceof ContractIssuanceUnconfirmed;
-  const reviewInstruction = issuanceUnconfirmed
+  const reviewInstruction = issueMarker === "issued"
+    ? "This draft already has an issued PDF. Open the Contract Vault."
+    : issuanceUnconfirmed || issueMarker
     ? "Check the Contract Vault before trying to issue another copy."
     : !documentReady
     ? "Complete the required contract details to open the preview."
@@ -702,18 +734,44 @@ function SelectedLeadPreview({
   const confirmedReview = !previewOpen && currentReview?.progress?.complete && approvedReview === reviewKey && !draftCleanupFailed;
 
   function generateNow() {
-    if (previewRequest || issuanceUnconfirmed || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
-    generate.mutate({ ...input, reviewedDocument: reviewed.document }, { onSuccess: () => {
-      setReviewed(null);
-      setApprovedReview(null);
-      const openVault = () => router.replace("/dashboard/contract-of-sale/vault");
-      const cleanupFailed = () => setDraftCleanupFailed(true);
-      if (resumeDraftId && savedIdentity?.updatedAt) {
-        deletePrivateDraft.mutate({ id: resumeDraftId, updatedAt: savedIdentity.updatedAt }, { onSuccess: openVault, onError: cleanupFailed });
-      } else if (resumeDraftId) {
-        deleteDraft.mutate(resumeDraftId, { onSuccess: openVault, onError: cleanupFailed });
-      } else openVault();
-    } });
+    if (previewRequest || issuanceUnconfirmed || issueMarker || readDraftIssueMarker(issueMarkerKey) || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
+    writeDraftIssueMarker(issueMarkerKey, "check-vault");
+    generate.mutate({ ...input, reviewedDocument: reviewed.document }, {
+      onError: (error) => {
+        if (error instanceof ContractIssuanceUnconfirmed) setIssueMarker(issueMarkerKey ? "check-vault" : null);
+        else writeDraftIssueMarker(issueMarkerKey, null);
+      },
+      onSuccess: () => {
+        setReviewed(null);
+        setApprovedReview(null);
+        writeDraftIssueMarker(issueMarkerKey, "issued");
+        const openVault = () => router.replace("/dashboard/contract-of-sale/vault");
+        const cleanupFailed = () => {
+          setDraftCleanupFailed(true);
+          if (issueMarkerKey) setIssueMarker("issued");
+        };
+        if (resumeDraftId && savedIdentity?.updatedAt) {
+          deletePrivateDraft.mutate({ id: resumeDraftId, updatedAt: savedIdentity.updatedAt }, {
+            onSuccess: () => {
+              writeDraftIssueMarker(issueMarkerKey, null);
+              openVault();
+            },
+            onError: cleanupFailed,
+          });
+        } else if (resumeDraftId) {
+          deleteDraft.mutate(resumeDraftId, { onSuccess: openVault, onError: cleanupFailed });
+        } else openVault();
+      },
+    });
+  }
+
+  function confirmNoIssuedCopy() {
+    if (!issueMarkerKey || issueMarker !== "check-vault" || issuanceUnconfirmed || generate.isPending) return;
+    writeDraftIssueMarker(issueMarkerKey, null);
+    generate.reset();
+    setIssueMarker(null);
+    setReviewed(null);
+    setApprovedReview(null);
   }
 
   async function previewDocument() {
@@ -767,7 +825,7 @@ function SelectedLeadPreview({
           {saveDraft.isError && <p role="alert" className="text-sm text-destructive">{friendlyError(saveDraft.error, "The draft was not saved. Your entries are still on this page.")}</p>}
           {draftCleanupFailed && <p role="status" className="text-sm">The PDF is in the Vault, but the draft could not be cleared. Do not issue another copy.</p>}
         </div>
-        <Button className="min-h-12 w-full sm:w-auto" type="button" variant="outline" disabled={!restored || saveDraft.isPending || generate.isPending || draftCleanupFailed || savedDraftKey === draftKey} onClick={() => void saveWorkspaceDraft()}>{saveDraft.isPending ? "Saving…" : "Save as draft"}</Button>
+        <Button className="min-h-12 w-full sm:w-auto" type="button" variant="outline" disabled={!restored || saveDraft.isPending || generate.isPending || draftCleanupFailed || issueMarker === "issued" || savedDraftKey === draftKey} onClick={() => void saveWorkspaceDraft()}>{saveDraft.isPending ? "Saving…" : "Save as draft"}</Button>
       </div>}
       <ContractWorkspaceSections initialSection={correctionSourceId ? "purchaser" : undefined} sections={[
         { id: "estate", title: "Estate & plots", description: "Choose the property and confirm the land details for this sale.", content: <div className="space-y-4">
@@ -936,7 +994,7 @@ function SelectedLeadPreview({
               <Eye />
               {previewPending ? "Preparing preview…" : "Preview in Palmstead"}
             </Button>
-            {!previewRequest && <Button className="min-h-12" type="button" aria-describedby="contract-generate-instruction" disabled={issuanceUnconfirmed || !documentReady || !confirmedReview || saveDraft.isPending || previewPending || generate.isPending} onClick={generateNow}>
+            {!previewRequest && <Button className="min-h-12" type="button" aria-describedby="contract-generate-instruction" disabled={issuanceUnconfirmed || !!issueMarker || !documentReady || !confirmedReview || saveDraft.isPending || previewPending || generate.isPending} onClick={generateNow}>
               <FileDown />
               {generate.isPending ? "Generating…" : "Generate & download PDF"}
             </Button>}
@@ -944,9 +1002,12 @@ function SelectedLeadPreview({
           {!previewRequest && <p id="contract-generate-instruction" className="text-sm text-muted-foreground">{reviewInstruction}</p>}
           {previewRequest && <p className="text-xs text-muted-foreground">Closing the preview keeps your place. Preview again after changes.</p>}
           {previewError && <p className="text-sm text-destructive" role="alert">{previewError}</p>}
-          {issuanceUnconfirmed && <div role="alert" className="space-y-2 rounded-md border border-amber-500/50 p-3 text-sm">
-            <p>Issuance could not be confirmed. The PDF or issuance record may already be saved. Check the Vault before creating another copy.</p>
+          {(issuanceUnconfirmed || issueMarker) && <div role="alert" className="space-y-2 rounded-md border border-amber-500/50 p-3 text-sm">
+            <p>{issueMarker === "issued"
+              ? "An issued copy was recorded. Open the Vault to get the PDF. Do not issue another copy from this draft."
+              : "Issuance could not be confirmed. The PDF or issuance record may already be saved. Check the Vault before creating another copy."}</p>
             <Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/vault">Open Contract Vault</Link></Button>
+            {issueMarker === "check-vault" && !issuanceUnconfirmed && <Button className="min-h-12 whitespace-normal" type="button" variant="ghost" onClick={confirmNoIssuedCopy}>I checked the Vault and confirmed no copy was issued</Button>}
           </div>}
           {generate.isError && !issuanceUnconfirmed && <p className="text-sm text-destructive" role="alert">{friendlyError(generate.error, "The contract could not be generated.")}</p>}
         </div> },
