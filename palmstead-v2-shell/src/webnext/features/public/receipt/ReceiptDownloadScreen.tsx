@@ -15,7 +15,7 @@ import styles from './ReceiptDownloadScreen.module.css';
 export function ReceiptDownloadScreen() {
   const { token } = useParams<{ token: string }>();
   const [opening, setOpening] = useState(false);
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['receiptLink', token],
     queryFn: () => resolveReceiptLink(token as string),
     enabled: !!token,
@@ -70,8 +70,8 @@ export function ReceiptDownloadScreen() {
         {state === 'not_found' && (
           <div className={`${styles.card} ${styles.centerState}`}>
             <div className={styles.centerIcon}><Link2 className="mx-auto size-8" aria-hidden="true" /></div>
-            <div className={styles.centerTitle}>This link isn&apos;t valid</div>
-            <p className={styles.centerSub}>Double-check the link you were sent, or ask the staff member for a fresh one.</p>
+            <div className={styles.centerTitle}>This receipt link is no longer available</div>
+            <p className={styles.centerSub}>Double-check the link, or ask the staff member who sent it for the current receipt.</p>
           </div>
         )}
 
@@ -79,7 +79,11 @@ export function ReceiptDownloadScreen() {
           <div className={`${styles.card} ${styles.centerState}`}>
             <div className={styles.centerIcon}><AlertTriangle className="mx-auto size-8" aria-hidden="true" /></div>
             <div className={styles.centerTitle}>This receipt isn&apos;t available right now</div>
-            <p className={styles.centerSub}>Please try again in a little while, or ask the staff member to send the link again.</p>
+            <p className={styles.centerSub}>Try again when your connection is back, or check with the staff member who sent the link.</p>
+            <button type="button" className={styles.downloadBtn} disabled={isFetching}
+              onClick={() => { if (!isFetching) void refetch({ cancelRefetch: false }); }}>
+              {isFetching ? 'Checking receipt…' : 'Try again'}
+            </button>
           </div>
         )}
 
