@@ -1,13 +1,7 @@
 import { jsPDF } from "jspdf";
 import { sampleContractEstate, type SampleContractEstate } from "./contractSampleFiles";
-import { novaRoyalClauseTemplate } from "./novaRoyalLegal";
+import { NOVA_ROYALE_SAMPLE_DEFINITIONS, NOVA_ROYALE_SAMPLE_TERMS } from "./novaRoyaleSampleText";
 import { ROYAL_PALM_SAMPLE_DEFINITIONS, ROYAL_PALM_SAMPLE_TERMS } from "./royalPalmSampleText";
-
-const asSampleNovaTerms = (value: string) => value
-  .replace(/GHS100 per plot/g, "[amount not shown] per plot")
-  .replace(/not less than 10% of previous rent/g, "[renewal rate not shown]")
-  .replace(/a 5% monthly penal charge/g, "a monthly penal charge [rate not shown]")
-  .replace(/Ten percent \(10%\) of the land value/g, "An administrative percentage of the land value [rate not shown]");
 
 // The only input is an allowlisted estate. Never feed this renderer a Lead,
 // managed template, document upload, payment record, settings, or session.
@@ -15,9 +9,8 @@ export function buildContractSamplePdf(estate: SampleContractEstate): jsPDF {
   if (!sampleContractEstate(estate)) throw new Error("Unknown sample contract.");
   const nova = estate === "nova-royal";
   const estateName = nova ? "Nova Royale Enclave" : "Royal Palm Enclave";
-  const source = nova ? novaRoyalClauseTemplate() : null;
-  const definitions = source ? source.contractDefinitions.split("\n\n") : ROYAL_PALM_SAMPLE_DEFINITIONS;
-  const terms = source ? asSampleNovaTerms(source.contractTerms).split("\n\n") : ROYAL_PALM_SAMPLE_TERMS;
+  const definitions = nova ? NOVA_ROYALE_SAMPLE_DEFINITIONS : ROYAL_PALM_SAMPLE_DEFINITIONS;
+  const terms = nova ? NOVA_ROYALE_SAMPLE_TERMS : ROYAL_PALM_SAMPLE_TERMS;
   const content = [
     "PARTIES AND PROPERTY",
     "Vendor: Trulander JSF Limited",
