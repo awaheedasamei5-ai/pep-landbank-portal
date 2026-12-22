@@ -3,7 +3,7 @@ const PROOF_TYPES = ["application/pdf", "image/jpeg", "image/png"] as const;
 
 export function validatePaymentProofFile(file: Blob & { name?: string }) {
   const name = file.name?.toLowerCase() ?? "";
-  const type = file.type || (name.endsWith(".pdf") ? "application/pdf" :
+  const type = (file.type && file.type !== "application/octet-stream" ? file.type : "") || (name.endsWith(".pdf") ? "application/pdf" :
     name.endsWith(".png") ? "image/png" : /\.jpe?g$/.test(name) ? "image/jpeg" : "");
   const allowed = PROOF_TYPES.find((value) => value === type);
   if (!allowed || file.size <= 0 || file.size > MAX_PROOF_BYTES) {

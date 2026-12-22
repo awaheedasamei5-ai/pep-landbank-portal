@@ -116,6 +116,7 @@ test('proof content must match its claimed PDF, PNG or JPEG type', async () => {
   await assert.rejects(validate(new File(['<html>Not a receipt</html>'], 'bank.pdf', {type:'application/pdf'})), /not a valid PDF/);
   await assert.rejects(validate(new File(['wrong image'], 'bank.png', {type:'image/png'})), /not a valid PDF/);
   assert.equal(await validate(new File(['%PDF-1.7\nsynthetic'], 'bank.pdf', {type:'application/pdf'})), 'application/pdf');
+  assert.equal(await validate(new File(['%PDF-1.7\nsynthetic'], 'bank.pdf', {type:'application/octet-stream'})), 'application/pdf');
   assert.equal(await validate(new File([Uint8Array.from([137,80,78,71,13,10,26,10,1])], 'bank.png', {type:'image/png'})), 'image/png');
   assert.equal(await validate(new File([Uint8Array.from([255,216,255,1])], 'bank.jpg', {type:'image/jpeg'})), 'image/jpeg');
 });
