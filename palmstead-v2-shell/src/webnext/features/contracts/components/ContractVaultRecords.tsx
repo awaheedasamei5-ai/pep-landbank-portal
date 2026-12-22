@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ContractGeneration } from "../../../types/domain";
+import { issuedNovaPlotId } from "../lib/contractVaultSearch";
 
 type VaultRecordProps = {
   records: readonly ContractGeneration[];
@@ -36,6 +37,11 @@ function RecordBadges({ record }: { record: ContractGeneration }) {
       {record.voidedAt && <Badge variant="secondary">Removed</Badge>}
     </span>
   );
+}
+
+function PlotId({ record }: { record: ContractGeneration }) {
+  const plotId = issuedNovaPlotId(record);
+  return plotId ? <p className="mt-1 break-all text-xs text-muted-foreground">Plot ID: <span className="font-medium text-foreground">{plotId}</span></p> : null;
 }
 
 function RemovedNote({ record }: { record: ContractGeneration }) {
@@ -125,6 +131,7 @@ export function ContractVaultRecords({ records, templateName, ...actions }: Vaul
                   <h2 className="break-words text-sm font-semibold">{record.clientName}</h2>
                   <p className="mt-0.5 break-words text-xs text-muted-foreground"><TemplateLabel record={record} getName={templateName} /></p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5"><RecordBadges record={record} /></div>
+                  <PlotId record={record} />
                   <RemovedNote record={record} />
                 </div>
               </div>
@@ -151,6 +158,7 @@ export function ContractVaultRecords({ records, templateName, ...actions }: Vaul
               <TableRow key={`${record.isLegacyRecord ? "log" : "pdf"}-${record.id}`}>
                 <TableCell className="min-w-40 whitespace-normal">
                   <div className="flex flex-wrap items-center gap-2"><span className="break-words font-medium">{record.clientName}</span><RecordBadges record={record} /></div>
+                  <PlotId record={record} />
                   <RemovedNote record={record} />
                 </TableCell>
                 <TableCell className="whitespace-normal"><TemplateLabel record={record} getName={templateName} /></TableCell>

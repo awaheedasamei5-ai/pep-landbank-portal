@@ -15,6 +15,7 @@ import { friendlyError } from "../../../shared/lib/friendlyError";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useSessionStore } from "../../../auth/useSessionStore";
 import { ContractVaultRecords } from "../components/ContractVaultRecords";
+import { filterContractVaultRows } from "../lib/contractVaultSearch";
 import { LegacyContractLinkReview } from "../components/LegacyContractLinkReview";
 import { LegacyContractLinkHistory, LegacyContractLinkWithdrawal } from "../components/LegacyContractLinkWithdrawal";
 import type { ContractGeneration } from "../../../types/domain";
@@ -48,8 +49,7 @@ export function ContractVaultScreen() {
   const removeFromVault = useRemoveContractFromActiveVault();
   const removeLegacy = useRemoveLegacyContractFromActiveVault();
 
-  const q = query.trim().toLowerCase();
-  const filtered = (generations ?? []).filter((g) => (showRemoved || !g.voidedAt) && (!q || g.clientName.toLowerCase().includes(q)));
+  const filtered = filterContractVaultRows(generations ?? [], query, manager && showRemoved);
 
   function closeRemove() {
     setRemoveTarget(null);
@@ -65,7 +65,7 @@ export function ContractVaultScreen() {
       <Card className="mb-4">
         <CardContent className="pt-6">
           <div className="flex flex-wrap items-center gap-3">
-            <Input aria-label="Search contracts by client name" placeholder="Search by client name…" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-sm" />
+            <Input aria-label="Search contracts by client name or Nova Royale Plot ID" placeholder="Client name or Nova Royale Plot ID" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-sm" />
             {manager && <Button type="button" variant="outline" size="sm" onClick={() => setShowRemoved((value) => !value)}>{showRemoved ? "Hide removed" : "Show removed"}</Button>}
           </div>
         </CardContent>
@@ -73,7 +73,7 @@ export function ContractVaultScreen() {
 
       {isLoading || isError || filtered.length === 0 ? <Card><CardContent className="flex flex-wrap items-center gap-3">
         <p role={isError ? "alert" : "status"} className="text-sm text-muted-foreground">
-          {isLoading ? "Loading contracts…" : isError ? "Could not load the complete Contract Vault." : q ? "No contracts match that search." : "No contracts in this view."}
+          {isLoading ? "Loading contracts…" : isError ? "Could not load the complete Contract Vault." : query.trim() ? "No contracts match that search." : "No contracts in this view."}
         </p>
         {isError && <Button type="button" variant="outline" onClick={() => void refetch()}>Retry</Button>}
       </CardContent></Card> : <ContractVaultRecords
