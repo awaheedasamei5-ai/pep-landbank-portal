@@ -6,6 +6,7 @@ export type ReceiptCheck = {
   reference: "found" | "not_found" | "unreadable";
   needsAmountReview?: boolean;
   needsReferenceReview?: boolean;
+  negativeStatus?: boolean;
   visibleAmounts: number[];
   text: string;
 };
@@ -47,14 +48,21 @@ export function checkReceiptText(text: string, claim: {
   // This only detects whether the file resembles completed payment evidence.
   // It cannot prove authenticity or settlement in the company's account.
   const hasPaymentSignal = /\b(?:receipt|transaction|transfer(?:red)?|payment received|paid|cash deposit|mobile money|momo|credited|debited|successful|completed)\b/i.test(clean);
+  const negativeStatusPattern = new RegExp(
+    "\\b(?:transaction|transfer|payment|deposit|status)\\b.{0,30}\\b(?:failed|declined|unsuccessful|cancelled|canceled|reversed|pending|not paid|not completed)\\b" +
+      "|\\b(?:failed|declined|unsuccessful|cancelled|canceled|reversed|pending|not paid|not completed)\\b.{0,30}\\b(?:transaction|transfer|payment|deposit)\\b",
+    "i",
+  );
+  const negativeStatus = negativeStatusPattern.test(clean);
   return {
     amount: readable ? hasClaim ? "found" : "not_found" : "unreadable",
     merchant: readable ? hasMerchant ? "found" : "not_found" : "unreadable",
     payer: !claim.payerName ? "not_entered" : readable ? hasPayer ? "found" : "not_found" : "unreadable",
-    paymentSignal: readable ? hasPaymentSignal ? "found" : "not_found" : "unreadable",
+    paymentSignal: readable ? hasPaymentSignal && !negativeStatus ? "found" : "not_found" : "unreadable",
     reference: readable ? referenceFound ? "found" : "not_found" : "unreadable",
     needsAmountReview,
     needsReferenceReview,
+    negativeStatus,
     visibleAmounts,
     text: clean.slice(0, 3000),
   };

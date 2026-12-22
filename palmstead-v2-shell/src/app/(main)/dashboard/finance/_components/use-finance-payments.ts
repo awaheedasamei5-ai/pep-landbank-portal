@@ -5,7 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { requireSupabase } from "@/lib/supabase.client";
 import { invalidateClientPaymentHistory, invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/invalidatePaymentViews";
 
-import { validatePaymentProofFile } from "./receipt-file";
+import { validatePaymentProofContent } from "./receipt-file";
 import { paymentLedgerRange, verifyPaymentLedgerPage } from "./payment-ledger-page";
 import {
   PENDING_APPROVAL_PAGE_SIZE,
@@ -322,7 +322,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       referenceNumber: string;
       proofFile: File;
     }) => {
-      validatePaymentProofFile(input.proofFile);
+      await validatePaymentProofContent(input.proofFile);
       const sb = requireSupabase();
       const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
         p_lead_id: input.lead.id, p_amount: input.amount,
@@ -357,7 +357,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
 }
 
 export async function attachClientPaymentProof(paymentId: string, file: File): Promise<void> {
-  const type = validatePaymentProofFile(file);
+  const type = await validatePaymentProofContent(file);
   const sb = requireSupabase();
   const { data: key, error: keyError } = await sb.rpc("my_key");
   if (keyError || typeof key !== "string" || !key) throw new Error("Staff identity could not be verified.");

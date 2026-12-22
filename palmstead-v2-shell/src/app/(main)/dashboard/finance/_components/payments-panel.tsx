@@ -38,7 +38,7 @@ import { checkPaymentApproval } from "./payment-approval-recovery";
 import { PAYMENT_LEDGER_PAGE_SIZE, paymentLedgerRange } from "./payment-ledger-page";
 import { uniquePendingApprovalRows } from "./pending-approval-pagination";
 import { checkReceiptText, classifyReceipt, type ReceiptCheck } from "./receipt-check";
-import { validatePaymentProofFile } from "./receipt-file";
+import { validatePaymentProofContent } from "./receipt-file";
 import { readReceiptText } from "./receipt-reader";
 import { ReceiptModal } from "./receipt-modal";
 import { receiptSmsLabels, useVoidedReceiptSmsStatus } from "./use-finance-receipts";
@@ -273,7 +273,7 @@ function LogPaymentDialog({
     setError("");
     if (!file) { setScanning(false); return; }
     try {
-      validatePaymentProofFile(file);
+      await validatePaymentProofContent(file);
     } catch (invalidProof) {
       setScanning(false);
       setProofFile(null);
@@ -529,6 +529,7 @@ function LogPaymentDialog({
               proofDecision === "review" ? "Receipt details need Management review" :
                 proofDecision === "unrelated" ? "Receipt details conflict" : "Receipt needs manual review"}</p>
             {proofCheck && <>
+              {proofCheck.negativeStatus && <p className="text-xs text-destructive">The document says the transaction failed, was reversed, or is still pending. Ask for completed-payment evidence.</p>}
               <p className="text-xs">Completed payment: {proofCheck.paymentSignal.replace("_", " ")} · Amount: {proofCheck.amount.replace("_", " ")} · Client: {proofCheck.merchant.replace("_", " ")} · Declared payer: {proofCheck.payer.replace("_", " ")} · Reference: {reference ? proofCheck.reference.replace("_", " ") : "not entered"}</p>
               {proofCheck.needsAmountReview && <p className="text-xs">Check which figure is the payment amount, excluding any fees.</p>}
               {proofCheck.needsReferenceReview && <p className="text-xs">The entered reference was not found as an exact value.</p>}

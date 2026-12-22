@@ -74,6 +74,52 @@ test('the claimed amount must still match even when the client name appears', ()
   assert.equal(classify(result), 'unrelated');
 });
 
+test('failed, pending and reversed payment documents cannot be accepted as completed proof', () => {
+  for (const status of ['failed', 'pending', 'reversed', 'not paid', 'not completed']) {
+    const result = check(`Bank receipt. Transaction ${status}. GHS 1,250.00. John Doe`, {
+      amount: 1250, merchant: 'John Doe', reference: '', clientPayment: true,
+    });
+    assert.equal(result.negativeStatus, true);
+    assert.equal(result.paymentSignal, 'not_found');
+    assert.equal(classify(result), 'unrelated');
+  }
+});
+
+test('a generated failed-payment PDF is rejected after PDF text extraction', async () => {
+  const { PDFDocument, StandardFonts } = require('pdf-lib');
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([400, 260]);
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  page.drawText('QA SYNTHETIC RECEIPT - NOT A REAL PAYMENT', { x: 30, y: 205, font, size: 12 });
+  page.drawText('Bank receipt. Transaction FAILED. GHS 1,250.00. John Doe.', { x: 30, y: 175, font, size: 11 });
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const document = await getDocument({ data: new Uint8Array(await pdf.save()) }).promise;
+  try {
+    const content = await (await document.getPage(1)).getTextContent();
+    const text = content.items.map((item) => 'str' in item ? item.str : '').join(' ');
+    const result = check(text, { amount: 1250, merchant: 'John Doe', reference: '', clientPayment: true });
+    assert.equal(result.amount, 'found');
+    assert.equal(result.negativeStatus, true);
+    assert.equal(classify(result), 'unrelated');
+  } finally {
+    await document.destroy();
+  }
+});
+
+test('proof content must match its claimed PDF, PNG or JPEG type', async () => {
+  const fileSource = fs.readFileSync(path.join(__dirname, '../src/app/(main)/dashboard/finance/_components/receipt-file.ts'), 'utf8');
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fileSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports });
+  const validate = exports.validatePaymentProofContent;
+  await assert.rejects(validate(new File(['<html>Not a receipt</html>'], 'bank.pdf', {type:'application/pdf'})), /not a valid PDF/);
+  await assert.rejects(validate(new File(['wrong image'], 'bank.png', {type:'image/png'})), /not a valid PDF/);
+  assert.equal(await validate(new File(['%PDF-1.7\nsynthetic'], 'bank.pdf', {type:'application/pdf'})), 'application/pdf');
+  assert.equal(await validate(new File([Uint8Array.from([137,80,78,71,13,10,26,10,1])], 'bank.png', {type:'image/png'})), 'image/png');
+  assert.equal(await validate(new File([Uint8Array.from([255,216,255,1])], 'bank.jpg', {type:'image/jpeg'})), 'image/jpeg');
+});
+
 test('a fee or total including fees is not a positive payment match', () => {
   const statement = 'Bank transfer successful. Amount transferred: GHS 1,250.00. Fee: GHS 12.00. Total debited: GHS 1,262.00. John Doe. Ref ABCD1234';
   for (const amount of [12, 1250, 1262]) {
@@ -123,7 +169,8 @@ test('logs no pending payment for invalid files and retains the ID for a real up
     new File([Buffer.alloc(5*1024*1024+1)],'oversize.pdf'),
     new File(['unsupported'],'invalid.svg',{type:'image/svg+xml'}),
     new File([],'empty.pdf'),
-  ]) await assert.rejects(submit({...fields,proofFile}), /Choose a PDF/);
+    new File(['a renamed document'],'bank.pdf',{type:'application/pdf'}),
+  ]) await assert.rejects(submit({...fields,proofFile}), /PDF, JPEG or PNG|not a valid PDF/);
   assert.deepEqual(calls, []);
   await assert.rejects(submit({...fields,proofFile:new File(['%PDF-fixture'],'proof.pdf')}), e => e.paymentId === 'payment-fixture');
   assert.deepEqual(calls, ['finance_log_client_payment','my_key','upload']);
