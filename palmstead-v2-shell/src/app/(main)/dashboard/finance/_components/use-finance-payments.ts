@@ -330,40 +330,18 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
         p_reference: input.referenceNumber || null, p_note: input.note || null,
       });
       if (error) throw error;
-      const paymentId = inserted as string;
+      if (typeof inserted !== "string" || !inserted.trim()) {
+        throw new Error("Palmstead could not confirm the payment entry ID. Check the ledger before logging again.");
+      }
+      const paymentId = inserted;
       try {
         await attachClientPaymentProof(paymentId, input.proofFile);
       } catch (uploadError) {
         throw new PaymentProofAttachmentError(paymentId, uploadError);
       }
-      const payment: Payment = {
-        id: paymentId,
-        leadId: input.lead.id,
-        leadName: input.lead.name,
-        agentKey: input.lead.agentKey,
-        clientName: input.lead.name,
-        amount: input.amount,
-        paymentMethod: input.paymentMethod || null,
-        status: "pending",
-        loggedBy: (await sb.auth.getUser()).data.user?.id ?? null,
-        voidReason: null,
-        receiptNumber: null,
-        receiptProofPath: null,
-        proofReviewStatus: "unreviewed",
-        proofReviewNote: null,
-        referenceNumber: input.referenceNumber || null,
-        note: input.note || null,
-        correctionReason: null,
-        decidedByName: null,
-        decidedAt: null,
-        paidAfterApproval: null,
-        balanceAfterApproval: null,
-        contractTotalAtApproval: null,
-        approvalSnapshotIsLegacy: false,
-        paymentDate: input.paymentDate,
-        createdAt: new Date().toISOString(),
-      };
-      return payment;
+      // Both writes have succeeded. Return the confirmed ID without another
+      // account request; the ledger provides the actual recorder and proof.
+      return { id: paymentId, status: "pending" as const };
     },
     onSettled: (result, error, input) => {
       void invalidateUnpostedPaymentViews(qc);

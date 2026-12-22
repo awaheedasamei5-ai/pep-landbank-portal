@@ -274,10 +274,30 @@ for (const role of ['agent', 'manager']) test(`a new ${role} payment saves pendi
   const env = environment(t, { role });
   const commands = [];
   const input = proofFixture(globalThis[namespace].client, commands);
+  globalThis[namespace].client.auth.getUser = async () => {
+    commands.push('unexpected-identity-read');
+    throw Error('Fictional account request failed');
+  };
   const saved = await useLogPayment(role).mutate(input);
+  assert.equal(saved.id, 'fictional-saved-payment');
   assert.equal(saved.status, 'pending');
   assert.deepEqual(commands, ['finance_log_client_payment','my_key','upload-original-proof','finance_attach_client_payment_proof']);
   assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
+});
+
+test('an unconfirmed payment ID never starts proof upload', async t => {
+  const env = environment(t);
+  const commands = [];
+  const sb = globalThis[namespace].client;
+  const input = proofFixture(sb, commands);
+  const rpc = sb.rpc;
+  sb.rpc = async (name, params) => {
+    const response = await rpc(name, params);
+    return name === 'finance_log_client_payment' ? { ...response, data: null } : response;
+  };
+  await assert.rejects(useLogPayment('agent').mutate(input), /check the ledger before logging again/i);
+  assert.deepEqual(commands, ['finance_log_client_payment']);
+  assert.deepEqual(env.needed.sort(), ['finance','financeReport','queue']);
 });
 
 for (const failure of ['upload', 'attach']) test(`a saved entry with failed proof retains its ID: ${failure}`, async t => {
