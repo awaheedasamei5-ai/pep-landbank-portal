@@ -128,3 +128,43 @@ test('logs no pending payment for invalid files and retains the ID for a real up
   await assert.rejects(submit({...fields,proofFile:new File(['%PDF-fixture'],'proof.pdf')}), e => e.paymentId === 'payment-fixture');
   assert.deepEqual(calls, ['finance_log_client_payment','my_key','upload']);
 });
+
+test('saved-payment recovery only reads the exact entry for its authenticated recorder', async () => {
+  const dir = path.join(__dirname, '../src/app/(main)/dashboard/finance/_components');
+  const output = ts.transpileModule(fs.readFileSync(path.join(dir, 'use-finance-payments.ts'), 'utf8'), {
+    compilerOptions: {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  }).outputText;
+  const exports = {};
+  const calls = [];
+  let actor = 'fictional-recorder';
+  let data = {id:'saved-id',lead_id:'fixture',logged_by:actor,client_name:'Fictional client',amount:'1250.25',status:'pending',receipt_proof_path:null,leads:null};
+  let error = null;
+  const read = {
+    select() { return this; },
+    eq(column,value) { calls.push([column,value]); return this; },
+    async maybeSingle() { return {data,error}; },
+  };
+  vm.runInNewContext(output,{exports,require:(name) => name === '@/lib/supabase.client' ? {
+    requireSupabase: () => ({auth:{getUser: async () => ({ data:{user:actor ? {id:actor} : null},error:null })},
+      from(table) {assert.equal(table,'payments');return read;},
+      rpc(){assert.fail('Recovery must not log or alter any payment');}}),
+  } : {}});
+  const recover = exports.readSavedPaymentProofRecovery;
+  const missing = await recover('saved-id');
+  assert.equal(missing.status,'pending');
+  assert.equal(missing.receiptProofPath,null);
+  assert.equal(missing.amount,1250.25);
+  assert.deepEqual(calls,[['id','saved-id'],['logged_by','fictional-recorder']]);
+  data = {...data,receipt_proof_path:'fixture/prior-proof.pdf'};
+  assert.equal((await recover('saved-id')).receiptProofPath,'fixture/prior-proof.pdf');
+  data = {...data,status:'approved'};
+  assert.equal((await recover('saved-id')).status,'approved');
+  await assert.rejects(recover('different-id'), /could not be confirmed/);
+  data = {...data,logged_by:'another-staff'};
+  await assert.rejects(recover('saved-id'), /could not be confirmed/);
+  data = null;
+  error = new Error('Offline fixture');
+  await assert.rejects(recover('saved-id'), /could not be confirmed/);
+  actor = null;
+  await assert.rejects(recover('saved-id'), /Sign in again/);
+});

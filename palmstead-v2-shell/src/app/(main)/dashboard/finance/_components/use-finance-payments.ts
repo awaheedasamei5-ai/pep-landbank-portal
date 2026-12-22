@@ -176,6 +176,24 @@ export function useCurrentPaymentUserId() {
   });
 }
 
+const PAYMENT_LEDGER_COLUMNS = "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,proof_review_status,proof_review_note,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)";
+
+// Use the returned payment ID, not a name, amount, reference, or paged ledger search.
+// Use the signed-in user's normal read permissions and allow only their own saved entry.
+export async function readSavedPaymentProofRecovery(paymentId: string): Promise<Payment> {
+  const sb = requireSupabase();
+  const { data: session, error: authError } = await sb.auth.getUser();
+  const actor = session?.user?.id;
+  if (authError || !actor) throw new Error("Sign in again to check the saved payment.");
+  const { data, error } = await sb.from("payments")
+    .select(PAYMENT_LEDGER_COLUMNS).eq("id", paymentId).eq("logged_by", actor).maybeSingle();
+  const row = data as unknown as RawPayment | null;
+  if (error || !row || row.id !== paymentId || row.logged_by !== actor) {
+    throw new Error("This payment could not be confirmed. Check the ledger or ask Management before logging again.");
+  }
+  return mapPayment(row);
+}
+
 export function usePayments(viewer: { key: string; role: string; active: boolean } | null, page: number) {
   return useQuery({
     queryKey: ["finance-payments", "ledger", viewer?.key, viewer?.role, page],
@@ -187,7 +205,7 @@ export function usePayments(viewer: { key: string; role: string; active: boolean
       const { data, error, count } = await sb
         .from("payments")
         .select(
-          "id,lead_id,agent_key,client_name,amount,payment_method,status,logged_by,void_reason,receipt_number,receipt_proof_path,proof_review_status,proof_review_note,reference_number,note,correction_reason,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,payment_date,created_at,leads(name)",
+          PAYMENT_LEDGER_COLUMNS,
           { count: "exact" },
         )
         .order("created_at", { ascending: false, nullsFirst: false })
