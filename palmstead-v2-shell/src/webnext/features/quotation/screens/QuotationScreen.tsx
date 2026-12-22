@@ -7,7 +7,7 @@ import { Link, useNavigate } from 'react-router';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useDownloadQuotationPdf } from '../hooks/useQuotationPdf';
-import { computeQuotationTotals, defaultDepositPctFraction, pricingFor, quoteMoney, type DepositOverride, type QuoteDiscountOverride, type PaymentPlanKey } from '../lib/quotationLogic';
+import { computeQuotationTotals, defaultDepositPctFraction, readNoDepositTerms, pricingFor, quoteMoney, type DepositOverride, type QuoteDiscountOverride, type PaymentPlanKey } from '../lib/quotationLogic';
 import { saveQuotationLeadDraft } from '../lib/quotationLeadDraft';
 import type { PlotType } from '../../../types/domain';
 import { MixedQuotationScreen } from './MixedQuotationScreen';
@@ -61,7 +61,10 @@ export function QuotationScreen() {
   // later Settings change is picked up live, not frozen at page-load);
   // 'percent'/'amount' are this-quotation-only overrides, typed as a
   // string so the field can be legitimately empty mid-edit.
-  const [depositMode, setDepositMode] = useState<'standard' | 'percent' | 'amount'>('standard');
+  const [depositMode, setDepositMode] = useState<'standard' | 'percent' | 'amount' | 'none'>('standard');
+  const [customNoDepositTerm, setCustomNoDepositTerm] = useState(false);
+  const [customMonths, setCustomMonths] = useState('');
+  const [customCharge, setCustomCharge] = useState('');
   const [depositPercentInput, setDepositPercentInput] = useState('');
   const [depositAmountInput, setDepositAmountInput] = useState('');
   const [discountMode, setDiscountMode] = useState<'none' | 'amount' | 'percent'>('none');
@@ -87,13 +90,24 @@ export function QuotationScreen() {
   const pricedTotals = config && !discountError ? computeQuotationTotals(config, plotType, noPlots, plan, depositIncludesInterest, null, discountOverride) : null;
   const depositValue = Number(depositMode === 'amount' ? depositAmountInput : depositPercentInput);
   const depositInput = depositMode === 'amount' ? depositAmountInput : depositPercentInput;
-  const depositError = plan === 'Full Payment' || depositMode === 'standard' ? '' :
+  const depositError = plan === 'Full Payment' || depositMode === 'standard' || depositMode === 'none' ? '' :
     !depositInput.trim() ? 'Enter the deposit before generating this quotation.' :
     depositMode === 'amount' && !/^\d+(?:\.\d{1,2})?$/.test(depositInput) ? 'Enter a valid deposit with at most two decimal places.' :
     !Number.isFinite(depositValue) || depositValue < 0 || (depositMode === 'amount' ? depositValue > (pricedTotals?.grand ?? 0) : depositValue > 100)
       ? depositMode === 'amount' ? `Deposit cannot exceed the quotation total of ${quoteMoney(pricedTotals?.grand ?? 0)}.` : 'Deposit percent must be between 0 and 100.' : '';
-  const depositOverride: DepositOverride = plan === 'Full Payment' || depositMode === 'standard' || depositError ? null : { mode: depositMode, value: depositValue };
-  const totals = config && !discountError && !depositError ? computeQuotationTotals(config, plotType, noPlots, plan, depositIncludesInterest, depositOverride, discountOverride) : null;
+  let totals: ReturnType<typeof computeQuotationTotals> | null = null;
+  let scheduleError = '';
+  if (config && !discountError && !depositError) {
+    try {
+      const depositOverride: DepositOverride = plan === 'Full Payment' || depositMode === 'standard' ? null :
+        depositMode === 'none' ? { mode: 'none', terms: customNoDepositTerm ? readNoDepositTerms(customMonths, customCharge) : undefined } :
+          { mode: depositMode, value: depositValue };
+      totals = computeQuotationTotals(config, plotType, noPlots, plan, depositIncludesInterest, depositOverride, discountOverride);
+    } catch (issue) {
+      scheduleError = issue instanceof Error ? issue.message : 'Could not calculate this quotation.';
+    }
+  }
+  const reviewedTotals = totals;
   const standardPct = config ? Math.round(defaultDepositPctFraction(config) * 1000) / 10 : 30;
 
   return (
@@ -183,24 +197,39 @@ export function QuotationScreen() {
             className={styles.select}
             value={depositIncludesInterest ? 'with' : 'without'}
             onChange={(e) => setDepositIncludesInterest(e.target.value === 'with')}
-            disabled={depositMode === 'amount'}
+            disabled={depositMode === 'amount' || depositMode === 'none'}
           >
             <option value="without">Before interest &mdash; percent of the net price only</option>
             <option value="with">After interest &mdash; percent of net + interest combined</option>
           </select>
         </div>
         <div className={styles.field}>
-          <label className={styles.label}>Deposit amount</label>
+          <label className={styles.label} htmlFor="quote-deposit-mode">Deposit method</label>
           <select
             className={styles.select}
+            id="quote-deposit-mode"
             value={depositMode}
             onChange={(e) => setDepositMode(e.target.value as typeof depositMode)}
           >
             <option value="standard">Standard &mdash; {standardPct}% (set in Quotation Settings)</option>
             <option value="percent">Custom percent</option>
             <option value="amount">Fixed amount the client wants to pay</option>
+            <option value="none">No deposit</option>
           </select>
         </div>
+        {depositMode === 'none' && <div className={styles.field}>
+          <p className={styles.fieldHint}>The full total, including extended payment charges, is split across the selected months.</p>
+          <label className={styles.label}><input type="checkbox" checked={customNoDepositTerm}
+            onChange={e => setCustomNoDepositTerm(e.target.checked)} /> Use a custom no-deposit term</label>
+          {customNoDepositTerm && <>
+            <label className={styles.label}>Agreed months
+              <input className={styles.input} type="number" min={1} max={36} step={1} value={customMonths} onChange={e => setCustomMonths(e.target.value)} />
+            </label>
+            <label className={styles.label}>Agreed total extended payment charge (GHS)
+              <input className={styles.input} inputMode="decimal" value={customCharge} onChange={e => setCustomCharge(e.target.value)} placeholder="Enter amount or 0" />
+            </label>
+          </>}
+        </div>}
         {depositMode === 'percent' && (
           <div className={styles.field}>
             <label className={styles.label}>Deposit percent (%)</label>
@@ -265,6 +294,7 @@ export function QuotationScreen() {
         </div>
       </div>
 
+      {scheduleError && <p role="alert" className={styles.fieldError}>{scheduleError}</p>}
       {totals && (
         <>
           <div className={styles.card}>
@@ -272,7 +302,7 @@ export function QuotationScreen() {
             {totals.standardDiscountTotal > 0 && <SummaryRow label="Company plot discount" value={`-${quoteMoney(totals.standardDiscountTotal)}`} />}
             {totals.additionalDiscountTotal > 0 && <SummaryRow label="Additional quotation discount" value={`-${quoteMoney(totals.additionalDiscountTotal)}`} />}
             <SummaryRow label="Net price before interest" value={quoteMoney(totals.net)} />
-            {totals.interestTotal > 0 && <SummaryRow label={`Interest (${plan})`} value={quoteMoney(totals.interestTotal)} />}
+            {totals.interestTotal > 0 && <SummaryRow label={totals.depositMode === 'none' ? `Extended payment charges (${totals.planMonths} months)` : `Interest (${plan})`} value={quoteMoney(totals.interestTotal)} />}
             <SummaryRow label="Grand total" value={quoteMoney(totals.grand)} strong />
           </div>
 
@@ -281,7 +311,7 @@ export function QuotationScreen() {
               <div className={styles.card}>
                 <SummaryRow
                   label={
-                    depositMode === 'amount'
+                    totals.depositMode === 'none' ? 'Deposit (none)' : depositMode === 'amount'
                       ? 'Deposit (fixed amount)'
                       : depositMode === 'percent' && depositPercentInput !== ''
                         ? `Deposit (${depositPercentInput}% of ${depositIncludesInterest ? 'net + interest' : 'net'})`
@@ -290,7 +320,7 @@ export function QuotationScreen() {
                   value={quoteMoney(totals.deposit)}
                 />
                 <SummaryRow label="Balance after deposit" value={quoteMoney(totals.balance)} />
-                <SummaryRow label={`Monthly due (${totals.planMonths} months)`} value={quoteMoney(totals.monthlyDue)} strong />
+                <SummaryRow label={`Monthly due (${totals.planMonths} months)`} value={totals.depositMode === 'none' && totals.schedule.some(row => row.payment !== totals.monthlyDue) ? 'See exact schedule' : quoteMoney(totals.monthlyDue)} strong />
               </div>
 
               <div className={styles.sectitle}>Payment schedule</div>
@@ -327,12 +357,12 @@ export function QuotationScreen() {
               className={styles.btn}
               disabled={!clientName.trim() || downloadPdf.isPending}
               onClick={() =>
-                config &&
+                config && reviewedTotals &&
                 downloadPdf.mutate({
-                  totals,
+                  totals: reviewedTotals,
                   noPlots,
                   plotType,
-                  plan,
+                  plan: reviewedTotals.depositMode === 'none' ? `${reviewedTotals.planMonths} Months` : plan,
                   client: { name: clientName.trim(), contact: clientContact.trim(), address: clientAddress.trim(), email: clientEmail.trim() },
                   config,
                 })
@@ -347,12 +377,12 @@ export function QuotationScreen() {
                 already computed above straight into Add Lead instead of
                 someone retyping them from scratch (or, worse, the prospect
                 never becoming a lead at all). */}
-            <button
+            {totals.depositMode === 'none' ? <p className={styles.fieldHint}>Quotation only. This option does not create a deal.</p> : <button
               type="button"
               className={styles.btn}
               disabled={!clientName.trim()}
               onClick={() => {
-                if (!config) return;
+                if (!config || !reviewedTotals) return;
                 const draft = {
                     name: clientName.trim(),
                     contact: clientContact.trim(),
@@ -361,8 +391,8 @@ export function QuotationScreen() {
                     noPlots,
                     paymentPlan: plan,
                     unitPrice: pricingFor(config, plotType).list,
-                    discount: totals.discountTotal,
-                    depositTarget: totals.planMonths ? totals.deposit : undefined,
+                    discount: reviewedTotals.discountTotal,
+                    depositTarget: reviewedTotals.planMonths ? reviewedTotals.deposit : undefined,
                     leadSource: 'Quotation',
                     returnTo: '/dashboard/quotation',
                   } as const;
@@ -371,7 +401,7 @@ export function QuotationScreen() {
               }}
             >
               <span className="inline-flex items-center gap-1"><UserPlus className="size-4" aria-hidden="true" /> Save as lead</span>
-            </button>
+            </button>}
           </div>
         </>
       )}

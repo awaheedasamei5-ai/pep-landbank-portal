@@ -119,7 +119,7 @@ export function buildTechnicalQuotationPdf(
   // screen (net alone, or net+interest) -- reading it against net alone
   // regardless would show something other than 30% whenever interest was
   // included, looking like a miscalculation.
-  const depositBasis = q.depositMode === 'amount' ? 'Fixed agreed amount' : `${q.depositPercent ?? 0}% of ${q.depositIncludesInterest ? 'net + interest' : 'net'}`;
+  const depositBasis = q.depositMode === 'none' ? 'No deposit' : q.depositMode === 'amount' ? 'Fixed agreed amount' : `${q.depositPercent ?? 0}% of ${q.depositIncludesInterest ? 'net + interest' : 'net'}`;
   const groups = Number(q.fullCount > 0) + Number(q.halfCount > 0) + q.customLots.length;
   const units = groups === 1 ? q.fullCount || q.halfCount || 1 : 0;
   const leftRows: [string, string][] = [
@@ -195,7 +195,7 @@ export function buildTechnicalQuotationPdf(
         { label: 'Total Value', value: quoteMoney(q.grand) },
         { label: 'Deposit', value: quoteMoney(q.deposit) },
         { label: 'Balance', value: quoteMoney(q.balance) },
-        { label: 'Monthly Due', value: quoteMoney(q.monthlyDue) },
+        { label: 'Monthly Due', value: q.depositMode === 'none' && q.schedule.some(row => row.payment !== q.monthlyDue) ? 'See schedule' : quoteMoney(q.monthlyDue) },
       ],
       theme
     );

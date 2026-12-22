@@ -68,12 +68,14 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   const [mode,setMode]=useState<ScheduleInput['mode']>('cash');
   const [months,setMonths]=useState(6);
   const [deposit,setDeposit]=useState('');
-  const [depositMode,setDepositMode]=useState<'standard'|'percent'|'amount'>('standard');
+  const [depositMode,setDepositMode]=useState<'standard'|'percent'|'amount'|'none'>('standard');
+  const noDeposit=mode!=='cash'&&depositMode==='none';
+  const scheduleMode=noDeposit?'equal':mode;
   const [depositPercent,setDepositPercent]=useState('');
   const [depositIncludesInterest,setDepositIncludesInterest]=useState(false);
   const ratePercent=depositMode==='standard'?String(config?.defaultDepositPct??30):depositPercent;
-  const percentDeposit=depositMode==='amount'?undefined:{percent:ratePercent,includeInterest:depositIncludesInterest};
-  const depositBasis=depositMode==='amount'?'Fixed agreed amount':ratePercent+'% of '+(depositIncludesInterest?'net price plus extended payment charges':'net price');
+  const percentDeposit=(depositMode==='amount'||noDeposit)?undefined:{percent:ratePercent,includeInterest:depositIncludesInterest};
+  const depositBasis=noDeposit?'No deposit':depositMode==='amount'?'Fixed agreed amount':ratePercent+'% of '+(depositIncludesInterest?'net price plus extended payment charges':'net price');
   const [financeCharge,setFinanceCharge]=useState('');
   const [overrideCompanyInterest,setOverrideCompanyInterest]=useState(false);
   const canUseSettings=canUseCompanyInterest(lines,months);
@@ -92,7 +94,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   let error='';
   try {
     appliedInterest=resolveMixedInterest({lines,months,cash:mode==='cash',useAgreed,agreed:financeCharge,config});
-    quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode,months,deposit,percentDeposit,financeCharge:appliedInterest,amounts});
+    quote=reconcileMixedQuote(lines,mode==='cash'?{mode}:{mode:scheduleMode==='manual'?'manual':'equal',months,deposit,percentDeposit,noDeposit,financeCharge:appliedInterest,amounts});
     figures=mixedReviewMaterial(quote);
     warnings=checkMixedQuotation(figures).warnings;
   } catch (e) { quote=undefined; error=e instanceof Error?e.message:'Could not calculate this quotation.'; }
@@ -174,7 +176,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
     setAmounts(previous=>Array.from({length:term},(_,i)=>previous[i]??''));
   }
   const lineSize = lines.length === 1 && isCashPlotSize(lines[0].preset) ? CASH_PLOT_SIZES[lines[0].preset] : null;
-  const convertible = !leadId && !!lineSize && !!quote && !!estate && (mode === 'cash' || (mode === 'equal' && [3,6,9,12].includes(months)));
+  const convertible = !noDeposit && !leadId && !!lineSize && !!quote && !!estate && (mode === 'cash' || (mode === 'equal' && [3,6,9,12].includes(months)));
   function startDeal(company: boolean) {
     if (!convertible || !lineSize || !quote || !estate || !boundClient.name.trim() || !boundClient.contact.trim()) return;
     const { quantity, unitPrice } = quote.lines[0];
@@ -253,13 +255,13 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
     <section className={sectionClass} aria-labelledby="quote-schedule">
       <h2 id="quote-schedule" className="mb-3 font-semibold">Payment schedule</h2>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Payment method<select className={fieldClass} value={mode} onChange={e=>setMode(e.target.value as ScheduleInput['mode'])}>
-          <option value="cash">Cash payment</option><option value="equal">Equal monthly installments</option><option value="manual">Custom monthly installments</option>
+        <label className="text-sm">Payment method<select className={fieldClass} value={scheduleMode} onChange={e=>setMode(e.target.value as ScheduleInput['mode'])}>
+          <option value="cash">Cash payment</option><option value="equal">Equal monthly installments</option><option value="manual" disabled={noDeposit}>Custom monthly installments</option>
         </select></label>
         {mode!=='cash'&&<>
           <label className="text-sm">Payment term<select className={fieldClass} value={months} onChange={e=>changeTerm(Number(e.target.value))}>{Array.from({length:36},(_,i)=><option key={i} value={i+1}>{i+1} {i===0?'month':'months'}</option>)}</select></label>
-          <label className="text-sm">Deposit method<select className={fieldClass} value={depositMode} onChange={e=>setDepositMode(e.target.value as typeof depositMode)}><option value="standard">Standard deposit ({config?.defaultDepositPct??30}%)</option><option value="percent">Agreed percentage</option><option value="amount">Agreed amount</option></select></label>
-          {depositMode==='amount'?<label className="text-sm">Initial deposit (GHS)<input className={fieldClass} inputMode="decimal" value={deposit} onChange={e=>setDeposit(e.target.value)} placeholder="0.00"/></label>:<>
+          <label className="text-sm">Deposit method<select className={fieldClass} value={depositMode} onChange={e=>setDepositMode(e.target.value as typeof depositMode)}><option value="standard">Standard deposit ({config?.defaultDepositPct??30}%)</option><option value="percent">Agreed percentage</option><option value="amount">Agreed amount</option><option value="none">No deposit</option></select></label>
+          {noDeposit?<p className="text-sm text-muted-foreground">The full total, including extended payment charges, is split across the selected months.</p>:depositMode==='amount'?<label className="text-sm">Initial deposit (GHS)<input className={fieldClass} inputMode="decimal" value={deposit} onChange={e=>setDeposit(e.target.value)} placeholder="0.00"/></label>:<>
             {depositMode==='percent'&&<label className="text-sm">Deposit percent (%)<input className={fieldClass} inputMode="decimal" value={depositPercent} onChange={e=>setDepositPercent(e.target.value)}/></label>}
             <label className="text-sm">Calculate deposit on<select className={fieldClass} value={depositIncludesInterest?'with':'without'} onChange={e=>setDepositIncludesInterest(e.target.value==='with')}><option value="without">Net price before extended payment charges</option><option value="with">Net price plus extended payment charges</option></select></label>
           </>}
@@ -269,7 +271,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
 
         </>}
       </div>
-      {mode==='manual'&&<div className="mt-4 grid gap-3 sm:grid-cols-3">{amounts.map((value,i)=><label className="text-sm" key={i}>Month {i+1} amount (GHS)<input className={fieldClass} inputMode="decimal" value={value} onChange={e=>setAmounts(items=>items.map((m,j)=>i===j?e.target.value:m))}/></label>)}</div>}
+      {scheduleMode==='manual'&&<div className="mt-4 grid gap-3 sm:grid-cols-3">{amounts.map((value,i)=><label className="text-sm" key={i}>Month {i+1} amount (GHS)<input className={fieldClass} inputMode="decimal" value={value} onChange={e=>setAmounts(items=>items.map((m,j)=>i===j?e.target.value:m))}/></label>)}</div>}
     </section>
 
     </fieldset>
@@ -301,6 +303,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
           </div>}
       </aside>}
       {!estate&&<p className="mb-2 text-sm text-muted-foreground">Choose the estate before downloading or saving this proposal.</p>}
+      {noDeposit&&quote&&<p className="mb-2 text-sm text-muted-foreground">Quotation only. This option does not create a deal.</p>}
       {convertible && <p className="mb-2 text-sm text-muted-foreground">Start a deal using this exact quote. Name and phone are required. Nothing is saved until you confirm in Pipeline.</p>}
       {quote && lines.length > 1 && lines.some(line => isCashPlotSize(line.preset)) && <p className="mb-2 text-sm text-muted-foreground">
         The PDF keeps every plot line. Pipeline deals can carry only one plot size, so this quotation won’t create or change a deal.

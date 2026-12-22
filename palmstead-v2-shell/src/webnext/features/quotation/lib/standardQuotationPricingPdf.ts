@@ -57,7 +57,7 @@ export function buildStandardQuotationPricingPdf(q: QuotationTotals, qtyOfType: 
   // net+interest) -- same reasoning as technicalQuotationPdf.ts's own
   // depositBase, otherwise this reads as some other percentage than 30%
   // whenever interest was included.
-  const depositBasis = q.depositMode === 'amount' ? 'Fixed agreed amount' : `${q.depositPercent ?? 0}% of ${q.depositIncludesInterest ? 'net + interest' : 'net'}`;
+  const depositBasis = q.depositMode === 'none' ? 'No deposit' : q.depositMode === 'amount' ? 'Fixed agreed amount' : `${q.depositPercent ?? 0}% of ${q.depositIncludesInterest ? 'net + interest' : 'net'}`;
   const units = qtyOfType;
   const leftRows: [string, string][] = [
     ['Customer Name', client.name],
@@ -128,7 +128,7 @@ export function buildStandardQuotationPricingPdf(q: QuotationTotals, qtyOfType: 
         { label: 'Total Value', value: quoteMoney(q.grand) },
         { label: 'Deposit', value: quoteMoney(q.deposit) },
         { label: 'Balance', value: quoteMoney(q.balance) },
-        { label: 'Monthly Due', value: quoteMoney(q.monthlyDue) },
+        { label: 'Monthly Due', value: q.depositMode === 'none' && q.schedule.some(row => row.payment !== q.monthlyDue) ? 'See schedule' : quoteMoney(q.monthlyDue) },
       ],
       theme
     );

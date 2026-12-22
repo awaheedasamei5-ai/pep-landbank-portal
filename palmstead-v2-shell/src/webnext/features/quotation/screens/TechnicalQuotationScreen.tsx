@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useDownloadTechnicalQuotationPdf } from '../hooks/useTechnicalQuotationPdf';
-import { computeTechnicalQuotationTotals, defaultDepositPctFraction, quoteMoney, techCustomLotArea, type DepositOverride, type QuoteDiscountOverride, type PaymentPlanKey, type TechLot, type TechLotShape } from '../lib/quotationLogic';
+import { computeTechnicalQuotationTotals, defaultDepositPctFraction, readNoDepositTerms, quoteMoney, techCustomLotArea, type DepositOverride, type QuoteDiscountOverride, type PaymentPlanKey, type TechLot, type TechLotShape } from '../lib/quotationLogic';
 import { QuotationAppTabs, type QuotationAppTab } from './QuotationAppTabs';
 import { TemplateSettingsTab } from './TemplateSettingsTab';
 import { PricingQuotationSettingsTab } from './PricingQuotationSettingsTab';
@@ -51,7 +51,10 @@ export function TechnicalQuotationScreen() {
   // the chosen months. Technical Quotation only -- computeInstallmentPlan
   // defaults to the old net-only behavior everywhere else it's called.
   const [depositIncludesInterest, setDepositIncludesInterest] = useState(false);
-  const [depositMode, setDepositMode] = useState<'standard' | 'percent' | 'amount'>('standard');
+  const [depositMode, setDepositMode] = useState<'standard' | 'percent' | 'amount' | 'none'>('standard');
+  const [customNoDepositTerm, setCustomNoDepositTerm] = useState(false);
+  const [customMonths, setCustomMonths] = useState('');
+  const [customCharge, setCustomCharge] = useState('');
   const [depositPercentInput, setDepositPercentInput] = useState('');
   const [depositAmountInput, setDepositAmountInput] = useState('');
   const [discountMode, setDiscountMode] = useState<'none' | 'percent' | 'amount'>('none');
@@ -69,13 +72,24 @@ export function TechnicalQuotationScreen() {
   const pricedTotals = config && !discountError ? computeTechnicalQuotationTotals(config, fullCount, halfCount, lots, plan, null, depositIncludesInterest, null, discountOverride) : null;
   const depositInput = depositMode === 'amount' ? depositAmountInput : depositPercentInput;
   const depositValue = Number(depositInput);
-  const depositError = plan === 'Full Payment' || depositMode === 'standard' ? '' :
+  const depositError = plan === 'Full Payment' || depositMode === 'standard' || depositMode === 'none' ? '' :
     !depositInput.trim() ? 'Enter the deposit before generating this quotation.' :
     depositMode === 'amount' && !/^\d+(?:\.\d{1,2})?$/.test(depositInput) ? 'Enter a valid deposit with at most two decimal places.' :
     !Number.isFinite(depositValue) || depositValue < 0 || (depositMode === 'amount' ? depositValue > (pricedTotals?.grand ?? 0) : depositValue > 100)
       ? depositMode === 'amount' ? `Deposit cannot exceed the quotation total of ${quoteMoney(pricedTotals?.grand ?? 0)}.` : 'Deposit percent must be between 0 and 100.' : '';
-  const depositOverride: DepositOverride = plan === 'Full Payment' || depositMode === 'standard' || depositError ? null : { mode: depositMode, value: depositValue };
-  const totals = config && !discountError && !depositError ? computeTechnicalQuotationTotals(config, fullCount, halfCount, lots, plan, null, depositIncludesInterest, depositOverride, discountOverride) : null;
+  let totals: ReturnType<typeof computeTechnicalQuotationTotals> | null = null;
+  let scheduleError = '';
+  if (config && !discountError && !depositError) {
+    try {
+      const depositOverride: DepositOverride = plan === 'Full Payment' || depositMode === 'standard' ? null :
+        depositMode === 'none' ? { mode: 'none', terms: customNoDepositTerm ? readNoDepositTerms(customMonths, customCharge) : undefined } :
+          { mode: depositMode, value: depositValue };
+      totals = computeTechnicalQuotationTotals(config, fullCount, halfCount, lots, plan, null, depositIncludesInterest, depositOverride, discountOverride);
+    } catch (issue) {
+      scheduleError = issue instanceof Error ? issue.message : 'Could not calculate this quotation.';
+    }
+  }
+
   const standardPct = config ? Math.round(defaultDepositPctFraction(config) * 1000) / 10 : 30;
   const hasAnyPlot = fullCount > 0 || halfCount > 0 || lots.length > 0;
 
@@ -180,21 +194,35 @@ export function TechnicalQuotationScreen() {
             className={styles.select}
             value={depositIncludesInterest ? 'with' : 'without'}
             onChange={(e) => setDepositIncludesInterest(e.target.value === 'with')}
-            disabled={depositMode === 'amount'}
+            disabled={depositMode === 'amount' || depositMode === 'none'}
           >
             <option value="without">Before interest &mdash; percent of the net price only</option>
             <option value="with">After interest &mdash; percent of net + interest combined</option>
           </select>
         </div>
         <div className={styles.field}>
-          <label className={styles.label} htmlFor="tech-deposit-mode">Deposit choice</label>
+          <label className={styles.label} htmlFor="tech-deposit-mode">Deposit method</label>
           <select id="tech-deposit-mode" className={styles.select} value={depositMode} onChange={(e) => setDepositMode(e.target.value as typeof depositMode)}>
             <option value="standard">Standard &mdash; {standardPct}% (Quotation Settings)</option>
             <option value="percent">Custom percent</option>
             <option value="amount">Fixed amount agreed with client</option>
+            <option value="none">No deposit</option>
           </select>
         </div>
-        {depositMode !== 'standard' && <div className={styles.field}>
+        {depositMode === 'none' && <div className={styles.field}>
+          <p className={styles.fieldHint}>The full total, including extended payment charges, is split across the selected months.</p>
+          <label className={styles.label}><input type="checkbox" checked={customNoDepositTerm}
+            onChange={e => setCustomNoDepositTerm(e.target.checked)} /> Use a custom no-deposit term</label>
+          {customNoDepositTerm && <>
+            <label className={styles.label}>Agreed months
+              <input className={styles.input} type="number" min={1} max={36} step={1} value={customMonths} onChange={e => setCustomMonths(e.target.value)} />
+            </label>
+            <label className={styles.label}>Agreed total extended payment charge (GHS)
+              <input className={styles.input} inputMode="decimal" value={customCharge} onChange={e => setCustomCharge(e.target.value)} placeholder="Enter amount or 0" />
+            </label>
+          </>}
+        </div>}
+        {(depositMode === 'percent' || depositMode === 'amount') && <div className={styles.field}>
           <label className={styles.label} htmlFor="tech-deposit-value">{depositMode === 'amount' ? 'Deposit amount (GHS)' : 'Deposit percent (%)'}</label>
           <input id="tech-deposit-value" className={styles.input} type="number" min={0} max={depositMode === 'amount' ? pricedTotals?.grand : 100} step={depositMode === 'amount' ? '0.01' : 'any'} value={depositMode === 'amount' ? depositAmountInput : depositPercentInput} onChange={(e) => depositMode === 'amount' ? setDepositAmountInput(e.target.value) : setDepositPercentInput(e.target.value)} aria-invalid={!!depositError} aria-describedby={depositError ? 'tech-deposit-error' : undefined} />
           {depositError && <p id="tech-deposit-error" className={styles.fieldError} role="alert">{depositError}</p>}
@@ -202,6 +230,7 @@ export function TechnicalQuotationScreen() {
         </>}
       </div>
 
+      {scheduleError && <p role="alert" className={styles.fieldError}>{scheduleError}</p>}
       {totals && (
         <>
           <div className={styles.card}>
@@ -213,16 +242,16 @@ export function TechnicalQuotationScreen() {
             <SummaryRow label="Area price" value={quoteMoney(totals.gross)} />
             {totals.discountTotal > 0 && <SummaryRow label="Quotation discount" value={`-${quoteMoney(totals.discountTotal)}`} />}
             <SummaryRow label="Net price before interest" value={quoteMoney(totals.net)} />
-            {totals.interestTotal > 0 && <SummaryRow label={`Interest (${plan})`} value={quoteMoney(totals.interestTotal)} />}
+            {totals.interestTotal > 0 && <SummaryRow label={totals.depositMode === 'none' ? `Extended payment charges (${totals.planMonths} months)` : `Interest (${plan})`} value={quoteMoney(totals.interestTotal)} />}
             <SummaryRow label="Total" value={quoteMoney(totals.grand)} strong />
           </div>
 
           {totals.planMonths > 0 ? (
             <>
               <div className={styles.card}>
-                <SummaryRow label={depositMode === 'amount' ? 'Deposit (fixed amount)' : `Deposit (${totals.depositPercent}% of ${depositIncludesInterest ? 'net + interest' : 'net'})`} value={quoteMoney(totals.deposit)} />
+                <SummaryRow label={totals.depositMode === 'none' ? 'Deposit (none)' : depositMode === 'amount' ? 'Deposit (fixed amount)' : `Deposit (${totals.depositPercent}% of ${depositIncludesInterest ? 'net + interest' : 'net'})`} value={quoteMoney(totals.deposit)} />
                 <SummaryRow label="Balance after deposit" value={quoteMoney(totals.balance)} />
-                <SummaryRow label={`Monthly due (${totals.planMonths} months)`} value={quoteMoney(totals.monthlyDue)} strong />
+                <SummaryRow label={`Monthly due (${totals.planMonths} months)`} value={totals.depositMode === 'none' && totals.schedule.some(row => row.payment !== totals.monthlyDue) ? 'See exact schedule' : quoteMoney(totals.monthlyDue)} strong />
               </div>
 
               <div className={styles.sectitle}>Payment schedule</div>

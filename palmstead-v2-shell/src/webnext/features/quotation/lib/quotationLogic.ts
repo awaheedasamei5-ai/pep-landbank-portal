@@ -42,7 +42,7 @@ export function defaultDepositPctFraction(config: Config): number {
 // figure when the client already knows exactly what they want to pay as
 // deposit, and everything else (balance, monthly schedule) is derived from
 // grand-total minus that amount instead of from any percent at all.
-export type DepositOverride = { mode: 'percent'; value: number } | { mode: 'amount'; value: number } | null;
+export type DepositOverride = { mode: 'none'; terms?: { months: number; charge: number } } | { mode: 'percent'; value: number } | { mode: 'amount'; value: number } | null;
 export type QuoteDiscountOverride = { mode: 'percent'; value: number } | { mode: 'amount'; value: number } | null;
 
 export function quoteMoney(value: number): string {
@@ -85,7 +85,7 @@ export interface QuotationTotals {
   // deposit is its own stored depositTarget override, not a % choice),
   // so it's always false there.
   depositIncludesInterest: boolean;
-  depositMode: 'percent' | 'amount';
+  depositMode: 'percent' | 'amount' | 'none';
   depositPercent: number | null;
 }
 
@@ -133,6 +133,24 @@ function computeInstallmentPlan(net: number, interestTotal: number, planMonths: 
   return { grand, deposit, balance, monthlyDue, schedule };
 }
 
+// Reuse the catalog schedule so zero-deposit quotes use the same per-pesewa
+// distribution: installments differ by at most one pesewa.
+function computeNoDepositPlan(net: number, charge: number, months: number) {
+  if (!Number.isSafeInteger(months) || months < 1 || months > 36) throw new RangeError('Enter a term from 1 to 36 months.');
+  const grand = money(net + money(charge));
+  if (!Number.isSafeInteger(Math.round(grand * 100)) || Math.round(grand * 100) < months || charge < 0) {
+    throw new RangeError('Choose a positive quotation total with at least one pesewa per installment.');
+  }
+  const schedule = catalogEqualSchedule(grand, 0, months);
+  return { grand, deposit: 0, balance: grand, monthlyDue: schedule[0].payment, schedule };
+}
+
+export function readNoDepositTerms(months: string, charge: string) {
+  if (!/^[1-9]\d?$/.test(months) || Number(months) > 36) throw new RangeError('Enter a term from 1 to 36 months.');
+  if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(charge.trim())) throw new RangeError('Enter the agreed total extended payment charge (or 0).');
+  return { months: Number(months), charge: Number(charge) };
+}
+
 export function computeQuotationTotals(config: Config, plotType: SalesPlotType, noPlots: number, plan: PaymentPlanKey, depositIncludesInterest = false, depositOverride: DepositOverride = null, discountOverride: QuoteDiscountOverride = null): QuotationTotals {
   if (catalogSalesSize(plotType) && (plan !== 'Full Payment' || !Number.isSafeInteger(noPlots) || noPlots < 1)) {
     throw new Error('Use the quotation builder for agreed installments and whole-plot quantities.');
@@ -154,16 +172,18 @@ export function computeQuotationTotals(config: Config, plotType: SalesPlotType, 
   }
   const discountTotal = money(standardDiscountTotal + additionalDiscountTotal);
   const net = money(discountBase - additionalDiscountTotal);
-  const interestTotal = interestFor(config, plan) * eq;
-  const planMonths = PLAN_MONTHS[plan] ?? 0;
+  const terms = plan !== 'Full Payment' && depositOverride?.mode === 'none' ? depositOverride.terms : undefined;
+  const interestTotal = terms?.charge ?? interestFor(config, plan) * eq;
+  const planMonths = terms?.months ?? (PLAN_MONTHS[plan] ?? 0);
   // 'percent' mode overrides just this one quotation's %, clamped to a
   // sane 0-100 range; 'amount' mode bypasses % entirely (see
   // computeInstallmentPlan's own comment). Neither mode touches
   // config.defaultDepositPct itself -- that only changes via Settings.
   const depositPct = depositOverride?.mode === 'percent' ? Math.max(0, Math.min(100, depositOverride.value)) / 100 : defaultDepositPctFraction(config);
   const depositAmountOverride = depositOverride?.mode === 'amount' ? depositOverride.value : null;
-  const ip = computeInstallmentPlan(net, interestTotal, planMonths, depositPct, depositIncludesInterest, depositAmountOverride);
-  return { listTotal, standardDiscountTotal, additionalDiscountTotal, discountTotal, net, interestTotal, grand: ip.grand, planMonths, deposit: ip.deposit, balance: ip.balance, monthlyDue: ip.monthlyDue, schedule: ip.schedule, depositIncludesInterest, depositMode: depositOverride?.mode === 'amount' ? 'amount' : 'percent', depositPercent: depositOverride?.mode === 'amount' ? null : depositOverride?.mode === 'percent' ? depositOverride.value : defaultDepositPctFraction(config) * 100 };
+  const noDeposit = plan !== 'Full Payment' && depositOverride?.mode === 'none';
+  const ip = noDeposit ? computeNoDepositPlan(net, interestTotal, planMonths) : computeInstallmentPlan(net, interestTotal, planMonths, depositPct, depositIncludesInterest, depositAmountOverride);
+  return { listTotal, standardDiscountTotal, additionalDiscountTotal, discountTotal, net, interestTotal: noDeposit ? money(interestTotal) : interestTotal, grand: ip.grand, planMonths, deposit: ip.deposit, balance: ip.balance, monthlyDue: ip.monthlyDue, schedule: ip.schedule, depositIncludesInterest: noDeposit ? false : depositIncludesInterest, depositMode: noDeposit ? 'none' : depositOverride?.mode === 'amount' ? 'amount' : 'percent', depositPercent: noDeposit || depositOverride?.mode === 'amount' ? null : depositOverride?.mode === 'percent' ? depositOverride.value : defaultDepositPctFraction(config) * 100 };
 }
 
 // Ported from index.html's computeLead()+computeLeadQuotationTotals()
@@ -291,7 +311,7 @@ export interface TechnicalQuotationTotals {
   monthlyDue: number;
   schedule: InstallmentScheduleRow[];
   depositIncludesInterest: boolean;
-  depositMode: 'percent' | 'amount';
+  depositMode: 'percent' | 'amount' | 'none';
   depositPercent: number | null;
 }
 
@@ -310,10 +330,12 @@ export function computeTechnicalQuotationTotals(config: Config, fullCount: numbe
   }
   const net = money(gross - discountTotal);
   const eq = baseArea > 0 ? totalArea / baseArea : 0;
-  const interestTotal = Math.round(interestFor(config, plan) * eq);
-  const planMonths = PLAN_MONTHS[plan] ?? 0;
+  const terms = plan !== 'Full Payment' && depositOverride?.mode === 'none' ? depositOverride.terms : undefined;
+  const interestTotal = terms?.charge ?? Math.round(interestFor(config, plan) * eq);
+  const planMonths = terms?.months ?? (PLAN_MONTHS[plan] ?? 0);
   const depositPct = depositOverride?.mode === 'percent' ? depositOverride.value / 100 : depositPctOverride != null ? Math.max(0, Math.min(100, depositPctOverride)) / 100 : defaultDepositPctFraction(config);
-  const ip = computeInstallmentPlan(net, interestTotal, planMonths, depositPct, depositIncludesInterest, depositOverride?.mode === 'amount' ? depositOverride.value : null);
-  return { rate, fullCount, halfCount, fullArea, halfArea, customLots, customAreas, customArea, totalArea, gross, discountTotal, net, interestTotal, grand: ip.grand, planMonths, deposit: ip.deposit, balance: ip.balance, monthlyDue: ip.monthlyDue, schedule: ip.schedule, depositIncludesInterest, depositMode: depositOverride?.mode === 'amount' ? 'amount' : 'percent', depositPercent: depositOverride?.mode === 'amount' ? null : depositPct * 100 };
+  const noDeposit = plan !== 'Full Payment' && depositOverride?.mode === 'none';
+  const ip = noDeposit ? computeNoDepositPlan(net, interestTotal, planMonths) : computeInstallmentPlan(net, interestTotal, planMonths, depositPct, depositIncludesInterest, depositOverride?.mode === 'amount' ? depositOverride.value : null);
+  return { rate, fullCount, halfCount, fullArea, halfArea, customLots, customAreas, customArea, totalArea, gross, discountTotal, net, interestTotal: noDeposit ? money(interestTotal) : interestTotal, grand: ip.grand, planMonths, deposit: ip.deposit, balance: ip.balance, monthlyDue: ip.monthlyDue, schedule: ip.schedule, depositIncludesInterest: noDeposit ? false : depositIncludesInterest, depositMode: noDeposit ? 'none' : depositOverride?.mode === 'amount' ? 'amount' : 'percent', depositPercent: noDeposit || depositOverride?.mode === 'amount' ? null : depositPct * 100 };
 }
 
