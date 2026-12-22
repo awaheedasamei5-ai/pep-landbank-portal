@@ -60,6 +60,8 @@ import {
   useCurrentPaymentUserId,
   useLeadSearch,
   useLogPayment,
+  financePaymentLedgerKey,
+  UnconfirmedPaymentSaveError,
   usePayments,
   usePendingApprovalQueue,
   useResubmitPayment,
@@ -173,11 +175,13 @@ function LogPaymentDialog({
   canManage,
   callerRole,
   onRecoverSavedPayment,
+  onCheckLatestPayments,
 }: {
   canLog: boolean;
   canManage: boolean;
   callerRole: "agent" | "manager" | undefined;
   onRecoverSavedPayment: (payment: Payment) => void;
+  onCheckLatestPayments: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -322,8 +326,12 @@ function LogPaymentDialog({
       setOpen(false);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not save the payment.");
-      if (saveError instanceof PaymentProofAttachmentError) setRecordedId(saveError.paymentId);
-      setLogIssue(saveError instanceof PaymentProofAttachmentError ? { paymentId: saveError.paymentId } : {});
+      if (saveError instanceof PaymentProofAttachmentError) {
+        setRecordedId(saveError.paymentId);
+        setLogIssue({ paymentId: saveError.paymentId });
+      } else if (saveError instanceof UnconfirmedPaymentSaveError) {
+        setLogIssue({});
+      }
     } finally {
       loggingInFlight.current = false;
     }
@@ -354,6 +362,7 @@ function LogPaymentDialog({
       open={open}
       onOpenChange={(next) => {
         if (!next && (loggingInFlight.current || checkingSavedRef.current)) return;
+        if (!next && logIssue && !logIssue.paymentId) onCheckLatestPayments();
         setOpen(next);
         if (!next) reset();
       }}
@@ -554,14 +563,18 @@ function LogPaymentDialog({
         {logIssue && (
           <div role="alert" className="rounded-md border border-amber-600/40 bg-amber-500/10 p-3 text-sm">
             <p className="font-medium">{logIssue.paymentId ? "Payment saved; proof attachment not confirmed" : "Payment submission not confirmed"}</p>
-            <p className="mt-1">{logIssue.paymentId ? "Open the saved entry to check whether the proof arrived. Do not log another payment." : "Check the payment ledger before trying again. Do not log this payment twice."}</p>
+            <p className="mt-1">{logIssue.paymentId ? "Open the saved entry to check whether the proof arrived. Do not log another payment." : "Check the latest entries before trying again, even if the payment was backdated. If you cannot confirm the entry, ask Management before logging it again."}</p>
             {logIssue.paymentId && <p className="mt-1 break-all text-xs">Entry ID: {logIssue.paymentId}</p>}
           </div>
         )}
         <DialogFooter>
           {logIssue ? (
             <>
-              <Button variant="outline" type="button" disabled={checkingSaved} onClick={() => { reset(); setOpen(false); }}>Return to payments</Button>
+              <Button variant="outline" type="button" disabled={checkingSaved} onClick={() => {
+                if (!logIssue.paymentId) onCheckLatestPayments();
+                reset();
+                setOpen(false);
+              }}>{logIssue.paymentId ? "Return to payments" : "Check latest payments"}</Button>
               {logIssue.paymentId && <Button type="button" disabled={checkingSaved}
                 onClick={() => void openSavedPayment(logIssue.paymentId!)}>
                 {checkingSaved ? "Checking…" : "Open saved payment"}
@@ -924,6 +937,9 @@ export function PaymentsPanel() {
   const [correction, setCorrection] = useState<{ payment: Payment; mode: "edit" | "void" } | null>(null);
   const [evidencePayment, setEvidencePayment] = useState<Payment | null>(null);
   const [recoveringPayment, setRecoveringPayment] = useState<Payment | null>(null);
+  const [recoveryViewer, setRecoveryViewer] = useState<string | null>(null);
+  const activeViewer = profile?.active ? JSON.stringify([profile.key, profile.role]) : null;
+  const checkingLatest = activeViewer !== null && recoveryViewer === activeViewer;
   const [retrying, setRetrying] = useState(false);
   const [queueRestarting, setQueueRestarting] = useState(false);
   const queueHeading = useRef<HTMLDivElement>(null);
@@ -952,7 +968,7 @@ export function PaymentsPanel() {
   const refocusOnRecovery = useRef(false);
   const retryInFlight = useRef<boolean>(false);
   const showUnavailable = retrying || ledger.isError || ledger.isPaused;
-  const showLoading = !showUnavailable && ledger.isPending;
+  const showLoading = !showUnavailable && (ledger.isPending || (checkingLatest && ledger.isFetching));
   const showRecords = !showUnavailable && !showLoading;
 
   useEffect(() => {
@@ -962,6 +978,15 @@ export function PaymentsPanel() {
       heading.current?.focus({ preventScroll: true });
     }
   }, [ledger.isFetching, ledger.isSuccess, retrying]);
+
+  function checkLatestPayments() {
+    if (!activeViewer) return;
+    setRecoveryViewer(activeViewer);
+    changeLedgerPage(0);
+    // Refetch even if page 1 is cached/inactive. Only the existing scoped
+    // ledger query can supply rows, and an empty page is not proof of rollback.
+    void queryClient.invalidateQueries({ queryKey: financePaymentLedgerKey(profile, 0), exact: true, refetchType: "all" });
+  }
 
   async function retryPayments() {
     if (retryInFlight.current || ledger.isFetching || ledger.isPaused) return;
@@ -1142,7 +1167,7 @@ export function PaymentsPanel() {
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
         </div>
-        <LogPaymentDialog canLog={logPermission.data === true || !!canManage} canManage={!!canManage} callerRole={profile?.role} onRecoverSavedPayment={setRecoveringPayment} />
+        <LogPaymentDialog canLog={logPermission.data === true || !!canManage} canManage={!!canManage} callerRole={profile?.role} onRecoverSavedPayment={setRecoveringPayment} onCheckLatestPayments={checkLatestPayments} />
       </div>
 
       {viewerKey && (approvalNotice?.viewer === viewerKey || Object.values(approvalChecks).some((entry) => entry.viewer === viewerKey && !entry.resolved)) && (
@@ -1314,6 +1339,14 @@ export function PaymentsPanel() {
         </Card>
       )}
 
+      {checkingLatest && (
+        <div role="status" className="space-y-1 rounded-lg border border-amber-600/40 bg-amber-500/10 p-3 text-sm">
+          <p className="font-medium">Check the ledger before logging again</p>
+          <p>Entries are ordered by when they were logged, not the payment date. Compare the client, amount, date and reference with the original proof. If you can’t confirm an exact entry, ask Management. Don’t log it again based on a missing or similar entry.</p>
+          <Button size="sm" variant="ghost" type="button" onClick={() => setRecoveryViewer(null)}>Dismiss reminder</Button>
+        </div>
+      )}
+
       {showUnavailable && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-sm">
           <div>
@@ -1379,7 +1412,7 @@ export function PaymentsPanel() {
                 {visible.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                      No payments logged yet.
+                      {checkingLatest ? "No entries in this view. This does not confirm the payment failed." : "No payments logged yet."}
                     </TableCell>
                   </TableRow>
                 )}
@@ -1388,7 +1421,12 @@ export function PaymentsPanel() {
                   const smsLabel = smsStatus ? receiptSmsLabels.get(smsStatus) : undefined;
                   return (
                       <TableRow key={p.id}>
-                        <TableCell className="font-medium">{p.leadName}</TableCell>
+                        <TableCell className="font-medium">
+                          {p.leadName}
+                          {checkingLatest && <div className="mt-1 break-all text-xs text-muted-foreground">
+                            {p.referenceNumber ? `Ref: ${p.referenceNumber}` : "No reference recorded"}
+                          </div>}
+                        </TableCell>
                         <TableCell className="tabular-nums">{money(p.amount)}</TableCell>
                         <TableCell>{p.paymentMethod ?? "—"}</TableCell>
                         <TableCell>

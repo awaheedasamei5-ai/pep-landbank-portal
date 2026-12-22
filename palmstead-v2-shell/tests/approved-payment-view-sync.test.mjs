@@ -33,7 +33,7 @@ const resolution = registerHooks({
     }
   },
 });
-const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useVoidClientPayment, useLogPayment, PaymentProofAttachmentError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
+const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useVoidClientPayment, useLogPayment, PaymentProofAttachmentError, UnconfirmedPaymentSaveError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
 const keys = {
@@ -285,7 +285,7 @@ for (const role of ['agent', 'manager']) test(`a new ${role} payment saves pendi
   assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
 });
 
-test('an unconfirmed payment ID never starts proof upload', async t => {
+for (const failure of ['missing ID', 'response error', 'transport throw']) test(`an unconfirmed payment refreshes only its client and pending views: ${failure}`, async t => {
   const env = environment(t);
   const commands = [];
   const sb = globalThis[namespace].client;
@@ -293,11 +293,23 @@ test('an unconfirmed payment ID never starts proof upload', async t => {
   const rpc = sb.rpc;
   sb.rpc = async (name, params) => {
     const response = await rpc(name, params);
-    return name === 'finance_log_client_payment' ? { ...response, data: null } : response;
+    if (name !== 'finance_log_client_payment') return response;
+    if (failure === 'transport throw') throw Error('Fictional response lost');
+    return {data: null, error: failure === 'response error' ? Error('Fictional response lost') : null};
   };
-  await assert.rejects(useLogPayment('agent').mutate(input), /check the ledger before logging again/i);
+  await assert.rejects(useLogPayment('agent').mutate(input), UnconfirmedPaymentSaveError);
   assert.deepEqual(commands, ['finance_log_client_payment']);
-  assert.deepEqual(env.needed.sort(), ['finance','financeReport','queue']);
+  assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
+});
+
+test('a rejected proof before submission does not enter recovery or refresh views', async t => {
+  const env = environment(t);
+  const commands = [];
+  const input = proofFixture(globalThis[namespace].client, commands);
+  input.proofFile = new File(['bad-proof'], 'proof.txt', {type:'text/plain'});
+  await assert.rejects(useLogPayment('agent').mutate(input), error => !(error instanceof UnconfirmedPaymentSaveError));
+  assert.deepEqual(commands, []);
+  assert.deepEqual(env.needed, []);
 });
 
 for (const failure of ['upload', 'attach']) test(`a saved entry with failed proof retains its ID: ${failure}`, async t => {

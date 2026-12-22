@@ -38,6 +38,13 @@ export class PaymentProofAttachmentError extends Error {
   }
 }
 
+export class UnconfirmedPaymentSaveError extends Error {
+  constructor() {
+    super("Palmstead did not receive an entry ID. The payment may already be in the ledger.");
+    this.name = "UnconfirmedPaymentSaveError";
+  }
+}
+
 export interface LeadOption {
   id: string;
   name: string;
@@ -194,9 +201,13 @@ export async function readSavedPaymentProofRecovery(paymentId: string): Promise<
   return mapPayment(row);
 }
 
+export function financePaymentLedgerKey(viewer: { key: string; role: string } | null, page: number) {
+  return ["finance-payments", "ledger", viewer?.key, viewer?.role, page] as const;
+}
+
 export function usePayments(viewer: { key: string; role: string; active: boolean } | null, page: number) {
   return useQuery({
-    queryKey: ["finance-payments", "ledger", viewer?.key, viewer?.role, page],
+    queryKey: financePaymentLedgerKey(viewer, page),
     enabled: viewer?.active === true,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -313,6 +324,7 @@ export function useLeadSearch(search: string, enabled = true, ownerKey?: string)
 export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
   const qc = useQueryClient();
   return useMutation({
+    retry: false,
     mutationFn: async (input: {
       lead: LeadOption;
       amount: number;
@@ -324,16 +336,19 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
     }) => {
       validatePaymentProofFile(input.proofFile);
       const sb = requireSupabase();
-      const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
-        p_lead_id: input.lead.id, p_amount: input.amount,
-        p_payment_date: input.paymentDate, p_method: input.paymentMethod,
-        p_reference: input.referenceNumber || null, p_note: input.note || null,
-      });
-      if (error) throw error;
-      if (typeof inserted !== "string" || !inserted.trim()) {
-        throw new Error("Palmstead could not confirm the payment entry ID. Check the ledger before logging again.");
+      let paymentId: string;
+      try {
+        const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
+          p_lead_id: input.lead.id, p_amount: input.amount,
+          p_payment_date: input.paymentDate, p_method: input.paymentMethod,
+          p_reference: input.referenceNumber || null, p_note: input.note || null,
+        });
+        if (error || typeof inserted !== "string" || !inserted.trim()) throw new UnconfirmedPaymentSaveError();
+        paymentId = inserted;
+      } catch {
+        // The call has started. A lost or invalid response does not prove the insert rolled back.
+        throw new UnconfirmedPaymentSaveError();
       }
-      const paymentId = inserted;
       try {
         await attachClientPaymentProof(paymentId, input.proofFile);
       } catch (uploadError) {
@@ -344,10 +359,9 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       return { id: paymentId, status: "pending" as const };
     },
     onSettled: (result, error, input) => {
+      if (!result && !(error instanceof PaymentProofAttachmentError || error instanceof UnconfirmedPaymentSaveError)) return;
       void invalidateUnpostedPaymentViews(qc);
-      if (result || error instanceof PaymentProofAttachmentError) {
-        void invalidateClientPaymentHistory(qc, input.lead.id);
-      }
+      void invalidateClientPaymentHistory(qc, input.lead.id);
       void Promise.all([
         qc.invalidateQueries({ queryKey: ["finance-payments"] }),
         qc.invalidateQueries({ queryKey: ["finance-lead-search"] }),
