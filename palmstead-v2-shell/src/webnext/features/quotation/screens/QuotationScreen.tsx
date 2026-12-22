@@ -114,7 +114,7 @@ export function QuotationScreen() {
     <div className={styles.wrap}>
       <div className={styles.eyebrow}>Standard Quotation</div>
       <h1 className={styles.title}>Quotation calculator</h1>
-      <p className={styles.sub}>Choose a plot size to calculate a quote. Nothing is saved or sent from the calculator.</p>
+      <p className={styles.sub}>Choose a plot size to calculate a quote.</p>
       <p className={styles.sub} style={{ marginTop: -12 }}>
         Custom or irregular plots?{' '}
         <Link to="/dashboard/quotation/technical" style={{ color: 'var(--c-accent)', fontWeight: 700 }}>
@@ -129,6 +129,8 @@ export function QuotationScreen() {
 
       {activeTab === 'calculator' && (
         <>
+      {downloadPdf.isPending && <p role="status" className={styles.fieldHint}>Preparing this quotation. You can edit it when the download finishes.</p>}
+      <fieldset disabled={downloadPdf.isPending} aria-label="Quotation details" className="m-0 min-w-0 border-0 p-0">
       {isLoading && <p style={{ color: 'var(--c-muted)' }}>Loading…</p>}
       <div className={styles.card}>
         <div className={styles.grid2}>
@@ -351,6 +353,7 @@ export function QuotationScreen() {
             <p className={styles.fullPaymentNote}>Full Payment &mdash; the whole grand total is due at once, no installment schedule.</p>
           )}
 
+          <p className={styles.fieldHint}>If you enter a phone number, Download PDF also tries to text the client a link to this quote.</p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -407,6 +410,7 @@ export function QuotationScreen() {
       )}
         </>
       )}
+      </fieldset>
         </>
       )}
     </div>
