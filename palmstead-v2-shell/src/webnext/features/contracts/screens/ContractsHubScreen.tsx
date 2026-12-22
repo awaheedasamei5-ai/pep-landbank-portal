@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ChevronRight, FileCheck2, FilePlus2, FileText, Inbox, Layers, PenTool, Vault as VaultIcon, FileBarChart } from "lucide-react";
+import { ArrowRight, ChevronRight, Download, FileCheck2, FilePlus2, FileText, Inbox, Layers, PenTool, Vault as VaultIcon, FileBarChart } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/page-header";
 import { useContractRequests, useCanAdministerContracts } from "../hooks/useContractRequests";
+
+import { CONTRACT_SAMPLE_FILES } from "../lib/contractSampleFiles";
 
 const ROOT = "/dashboard/contract-of-sale";
 const WORKSPACE = [
@@ -38,6 +40,19 @@ export function ContractsHubScreen() {
         </span>
         <ArrowRight className="size-5 shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
       </Link>
+
+      <section aria-labelledby="contract-sample-title" className="rounded-xl border bg-card p-4">
+        <h2 id="contract-sample-title" className="font-semibold">Download sample contract</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Share a draft for reading. No client details or prices are included.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {CONTRACT_SAMPLE_FILES.map(({ estate, label, filename }) => (
+            <a key={estate} href={"/contract-sample/" + estate} download={filename} aria-label={"Download " + label + " sample contract"}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Download className="size-4" aria-hidden="true" /> {label}
+            </a>
+          ))}
+        </div>
+      </section>
 
       <nav className="space-y-2" aria-labelledby="contract-workspace-title">
         <h2 id="contract-workspace-title" className="text-base font-semibold">Your contract workspace</h2>
