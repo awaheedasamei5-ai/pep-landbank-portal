@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export async function GET(_request: Request, { params }: { params: Promise<{ estate: string }> }) {
   const estate = sampleContractEstate((await params).estate);
   if (!estate) return new Response("Sample not found.", { status: 404 });
-  const pdf = buildContractSamplePdf(estate).output("arraybuffer");
+  const pdf = (await buildContractSamplePdf(estate)).output("arraybuffer");
   return new Response(pdf, {
     headers: {
       "Content-Type": "application/pdf",

@@ -56,6 +56,8 @@ export function novaRoyalClauseTemplate(group = false) {
   };
 }
 
+export const NOVA_ROYALE_SURVEY_PLAN_NUMBER = "Y1902";
+
 export const NOVA_ROYAL_PLOT_ID_MAX_LENGTH = 48;
 
 export function normalizeNovaRoyalPlotId(value = ""): string {
@@ -69,7 +71,7 @@ export function normalizeNovaRoyalPlotId(value = ""): string {
 
 export function novaRoyalClauses(record: NovaRoyalLandRecord, group = false, surveyPlanNumber = '', template = novaRoyalClauseTemplate(group), individualPlotId = '') {
   const recordFields = readNovaRoyalLandRecord(record);
-  const plan = surveyPlanNumber.trim().toUpperCase();
+  const plan = surveyPlanNumber.trim().toUpperCase() || (group ? '' : NOVA_ROYALE_SURVEY_PLAN_NUMBER);
   if (plan && !/^[A-Z0-9][A-Z0-9./-]{0,29}$/.test(plan)) throw new Error('Enter the survey plan number only.');
   const plotId = group ? '' : normalizeNovaRoyalPlotId(individualPlotId);
   const preamble = template.contractPreamble
