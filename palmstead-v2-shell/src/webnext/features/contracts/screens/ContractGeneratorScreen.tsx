@@ -2,7 +2,7 @@
 
 import { CASH_PLOT_SIZES, cashCatalogPrice, isCashPlotSize, isValidCatalogPrice, isCatalogSalesPlotType, type CashPlotSize } from "../../../shared/lib/plotSizeCatalog";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Eye, FileDown, UserPlus, ExternalLink, Search } from "lucide-react";
@@ -486,6 +486,7 @@ function SelectedLeadPreview({
   const router = useRouter();
   const canEditLegalText = useCanAdministerContracts();
   const generate = useGenerateContract();
+  const issueInFlight = useRef(false);
   const prepare = usePrepareContractDocument();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [clientName, setClientName] = useState(copyFields?.clientLegalName ?? lead.name);
@@ -675,6 +676,8 @@ function SelectedLeadPreview({
     standalonePlotSize,
     contractSite: contractSite || undefined,
     revisionOfGenerationId: correctionSourceId,
+    workspaceIssueDraft: !demoMode && savedIdentity?.updatedAt
+      ? { id: savedIdentity.id, updatedAt: savedIdentity.updatedAt } : undefined,
     clauseOverrides: contractSite && !selected && canEditLegalText ? clauseEdits[contractSite] : undefined,
     template: selected ? {
       templateId: selected.version.templateId, templateVersionId: selected.version.id,
@@ -734,10 +737,12 @@ function SelectedLeadPreview({
   const confirmedReview = !previewOpen && currentReview?.progress?.complete && approvedReview === reviewKey && !draftCleanupFailed;
 
   function generateNow() {
-    if (previewRequest || issuanceUnconfirmed || issueMarker || readDraftIssueMarker(issueMarkerKey) || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
+    if (issueInFlight.current || previewRequest || issuanceUnconfirmed || issueMarker || readDraftIssueMarker(issueMarkerKey) || !documentReady || !confirmedReview || !reviewed || previewPending || generate.isPending) return;
+    issueInFlight.current = true;
     writeDraftIssueMarker(issueMarkerKey, "check-vault");
     generate.mutate({ ...input, reviewedDocument: reviewed.document }, {
       onError: (error) => {
+        issueInFlight.current = false;
         if (error instanceof ContractIssuanceUnconfirmed) setIssueMarker(issueMarkerKey ? "check-vault" : null);
         else writeDraftIssueMarker(issueMarkerKey, null);
       },

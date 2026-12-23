@@ -61,6 +61,7 @@ export type GenerateContractInput = {
   contractSite?: ContractSite;
   revisionOfGenerationId?: string | null;
   reviewedDocument?: PreparedContractDocument;
+  workspaceIssueDraft?: { id: string; updatedAt: string };
   clauseOverrides?: ContractClauseOverrides;
 };
 
@@ -236,6 +237,25 @@ export function useGenerateContract() {
           paymentApprovedPesewas: String(input.payment.paidPesewas),
         };
       }
+      const workspaceEvidence: Record<string, string> = {};
+      if (!demoMode && input.workspaceIssueDraft) {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('The saved draft could not be verified. Reopen the draft.');
+        const { id, updatedAt } = input.workspaceIssueDraft;
+        const existing = await client.from('contract_generations').select('id')
+          .contains('field_values_snapshot', { issuanceWorkspaceDraftId: id }).maybeSingle();
+        if (existing.error) throw new Error('The Contract Vault could not be checked. Try again before issuing.');
+        if (existing.data) throw new ContractIssuanceUnconfirmed(new Error('This draft already has an issuance record.'));
+        const current = await client.from('contract_workspace_drafts').select('id,updated_at,lead_id')
+          .eq('id', id).maybeSingle();
+        if (current.error) throw new Error('The saved draft could not be verified. Reopen the draft.');
+        if (!current.data) throw new ContractIssuanceUnconfirmed(new Error('This draft is unavailable.'));
+        if (Date.parse(current.data.updated_at) !== Date.parse(updatedAt) || current.data.lead_id !== (isWalkIn ? null : lead.id)) {
+          throw new Error('The saved draft changed. Reopen and review it before issuing.');
+        }
+        workspaceEvidence.issuanceWorkspaceDraftId = id;
+        workspaceEvidence.issuanceWorkspaceDraftUpdatedAt = updatedAt;
+      }
       const { pdf, filename, fieldValues, contentSnapshot } = input.reviewedDocument ?? await prepare(input);
       const storagePath = isWalkIn
         ? `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`
@@ -253,6 +273,7 @@ export function useGenerateContract() {
           fieldValuesSnapshot: {
             ...fieldValues,
             ...paymentApprovalEvidence,
+            ...workspaceEvidence,
             ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
           },
           pdfStoragePath: uploadedPath,
