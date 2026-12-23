@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
+import { readVaultGenerations, readVaultLogs } from '../lib/readContractVaultList';
 import { listContractVaultRecords } from '../lib/contractVaultRecords';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { ContractTemplateVersionStatus, NewContractTemplate, ContractSection } from '../../../types/domain';
@@ -141,14 +143,33 @@ export function useRemoveLegacyContractFromActiveVault() {
   });
 }
 
-export function useAllContractsForVault() {
+export function useAllContractsForVault(leadId?: string) {
   const demoMode = useSessionStore((s) => s.demoMode);
-  const generationsQuery = useContractGenerations();
-  const contractsQuery = useQuery({ queryKey: ['contracts'], queryFn: () => getDataSource(demoMode).contracts.list() });
+  const profile = useSessionStore((s) => s.profile);
+  const scope = [demoMode, profile?.key, profile?.role, leadId ?? null] as const;
+  const generationsQuery = useQuery({
+    queryKey: ['contractGenerations', 'vault-metadata', ...scope], enabled: !!profile, retry: false,
+    queryFn: async ({ signal }) => {
+      if (demoMode) return (await getDataSource(true).contractGenerations.list()).filter(row => !leadId || row.leadId === leadId);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Contract Vault is unavailable.');
+      return readVaultGenerations(client, leadId, signal);
+    },
+  });
+  const contractsQuery = useQuery({
+    queryKey: ['contracts', 'vault-metadata', ...scope], enabled: !!profile, retry: false,
+    queryFn: async ({ signal }) => {
+      if (demoMode) return (await getDataSource(true).contracts.list()).filter(row => !leadId || row.leadId === leadId);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Contract Vault is unavailable.');
+      return readVaultLogs(client, leadId, signal);
+    },
+  });
 
   return {
-    data: listContractVaultRecords(generationsQuery.data ?? [], contractsQuery.data ?? []),
-    isLoading: generationsQuery.isLoading || contractsQuery.isLoading,
+    data: generationsQuery.isSuccess && contractsQuery.isSuccess
+      ? listContractVaultRecords(generationsQuery.data, contractsQuery.data) : [],
+    isLoading: generationsQuery.isPending || contractsQuery.isPending,
     isSuccess: generationsQuery.isSuccess && contractsQuery.isSuccess,
     isError: generationsQuery.isError || contractsQuery.isError,
     refetch: () => Promise.all([generationsQuery.refetch(), contractsQuery.refetch()]),

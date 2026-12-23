@@ -18,8 +18,9 @@ const lead = { id: "buyer-1", agent: "fixture-agent", name: "Synthetic Buyer", c
 const profile = { key: "fixture-staff", name: "Fixture Staff" };
 const template = { content: [], templateName: "Fixture Template", templateVersionId: "fixture-version" };
 
-function setup(name, { failsAt, clientSms = true } = {}) {
+function setup(name, { failsAt, clientSms = true, existingContract = false, vaultError = false, contractAppearsDuringPreparation = false } = {}) {
   const actions = [];
+  let vaultChecks = 0;
   const step = (event, result) => async () => {
     actions.push(event);
     if (event === failsAt) throw new Error(`Synthetic failure at ${event}`);
@@ -57,6 +58,13 @@ function setup(name, { failsAt, clientSms = true } = {}) {
     useQueryClient: () => ({ invalidateQueries() {} }),
     useLogDownload: () => () => actions.push("log download"),
     getDataSource: () => ds,
+    getSupabaseClient: () => ({}),
+    hasActiveContractForLead: async (_client, leadId) => {
+      assert.equal(leadId, lead.id);
+      if (vaultError) throw new Error("The client's Contract Vault could not be verified.");
+      vaultChecks += 1;
+      return existingContract || (contractAppearsDuringPreparation && vaultChecks > 1);
+    },
     contractFilename: () => "fixture.pdf",
     buildContractFromSections: () => doc,
     prepareStandardContractPdf: async () => doc,
@@ -151,4 +159,12 @@ test("an upload failure remains a normal error because no Vault insertion was at
   const flow = setup("useGenerateContract", { failsAt: "upload PDF" });
   await assert.rejects(flow.generate(), { name: "Error", message: "Synthetic failure at upload PDF" });
   assert.deepEqual(flow.actions, ["upload PDF"]);
+});
+
+test("an active older Vault record or an unverifiable lead lookup blocks Pipeline issuance and all texts", async () => {
+  for (const options of [{existingContract:true},{vaultError:true},{contractAppearsDuringPreparation:true}]) {
+    const flow=setup("useSendContractToClient",options);
+    await assert.rejects(flow.generate(), /already has an issued contract|could not be verified/);
+    assert.deepEqual(flow.actions,[]);
+  }
 });

@@ -34,6 +34,7 @@ export function ContractVaultScreen() {
   const { data: templates } = useContractTemplates();
   const [query, setQuery] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
+  const [page, setPage] = useState(0);
   const [legacyLinkMode, setLegacyLinkMode] = useState<"review" | "replace" | null>(null);
   const [historyTarget, setHistoryTarget] = useState<ContractGeneration | null>(null);
   const [shareTarget, setShareTarget] = useState<ContractGeneration | null>(null);
@@ -50,6 +51,10 @@ export function ContractVaultScreen() {
   const removeLegacy = useRemoveLegacyContractFromActiveVault();
 
   const filtered = filterContractVaultRows(generations ?? [], query, manager && showRemoved);
+  const pageSize = 25;
+  const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const visible = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
   function closeRemove() {
     setRemoveTarget(null);
@@ -65,8 +70,8 @@ export function ContractVaultScreen() {
       <Card className="mb-4">
         <CardContent className="pt-6">
           <div className="flex flex-wrap items-center gap-3">
-            <Input aria-label="Search contracts by client name or Nova Royale Plot ID" placeholder="Client name or Nova Royale Plot ID" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-sm" />
-            {manager && <Button type="button" variant="outline" size="sm" onClick={() => setShowRemoved((value) => !value)}>{showRemoved ? "Hide removed" : "Show removed"}</Button>}
+            <Input aria-label="Search contracts by client name or Nova Royale Plot ID" placeholder="Client name or Nova Royale Plot ID" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} className="max-w-sm" />
+            {manager && <Button type="button" variant="outline" size="sm" onClick={() => { setShowRemoved((value) => !value); setPage(0); }}>{showRemoved ? "Hide removed" : "Show removed"}</Button>}
           </div>
         </CardContent>
       </Card>
@@ -76,15 +81,24 @@ export function ContractVaultScreen() {
           {isLoading ? "Loading contracts…" : isError ? "Could not load the complete Contract Vault." : query.trim() ? "No contracts match that search." : "No contracts in this view."}
         </p>
         {isError && <Button type="button" variant="outline" onClick={() => void refetch()}>Retry</Button>}
-      </CardContent></Card> : <ContractVaultRecords
-        records={filtered}
+      </CardContent></Card> : <>
+      <ContractVaultRecords
+        records={visible}
         templateName={(record) => (templates ?? []).find((template) => template.id === record.templateId)?.name ?? "Template"}
         manager={manager}
         onDownload={downloadVaultPdf}
         onShare={(record) => { setShareTarget(record); shareLink.mutate(record.id); }}
         onHistory={setHistoryTarget}
         onRemove={setRemoveTarget}
-      />}
+      />
+      <nav aria-label="Contract Vault pages" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className="text-xs text-muted-foreground">Showing {currentPage * pageSize + 1}–{Math.min((currentPage + 1) * pageSize, filtered.length)} of {filtered.length} contracts and issuance logs</p>
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+          <Button type="button" size="sm" variant="outline" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
+        </div>
+      </nav>
+      </>}
 
       <Dialog open={!!shareTarget} onOpenChange={(open) => { if (!open) { setShareTarget(null); setLegacyLinkMode(null); shareLink.reset(); } }}>
         <DialogContent>

@@ -29,7 +29,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const contractSite = estateChoice?.leadId === lead.id ? estateChoice.site : "";
   const [sendError, setSendError] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<{ leadId: string; smsOk: boolean; link: string } | null>(null);
-  const contractsQuery = useAllContractsForVault();
+  const contractsQuery = useAllContractsForVault(lead.id);
   const { data: contracts } = contractsQuery;
   const requestsQuery = useContractRequests();
   const { data: requests } = requestsQuery;

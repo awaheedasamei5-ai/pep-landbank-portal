@@ -1,5 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
+import { getSupabaseClient } from '../../../data/client';
+import { hasActiveContractForLead } from '../lib/readContractVaultList';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { contractFilename, prepareStandardContractPdf, type ContractSite } from '../lib/contractPdf';
@@ -33,22 +35,33 @@ export function useSendContractToClient() {
       if (!profile) throw new Error('Not signed in');
 
       const ds = getDataSource(demoMode);
-      const [requests, contracts, generations] = await Promise.all([
-        ds.contractRequests.list(profile.key, profile.role, true),
-        ds.contracts.list(),
-        ds.contractGenerations.list(),
-      ]);
+      const requests = await ds.contractRequests.list(profile.key, profile.role, true);
       const current = resolvePipelineContractRequest(requests, lead.id, contractSite);
       if (current.issue) throw new Error(current.issue);
       if ((current.request?.id ?? null) !== contractRequestId) {
         throw new Error('The contract request changed. Review it before sending.');
       }
-      if (findActiveContractForLead(listContractVaultRecords(generations, contracts), lead.id)) {
-        throw new Error('This client already has an issued contract. Check the Contract Vault.');
+      let exists: boolean;
+      if (demoMode) {
+        const [contracts, generations] = await Promise.all([ds.contracts.list(), ds.contractGenerations.list()]);
+        exists = !!findActiveContractForLead(listContractVaultRecords(generations, contracts), lead.id);
+      } else {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('The client’s Contract Vault could not be verified.');
+        exists = await hasActiveContractForLead(client, lead.id);
       }
+      if (exists) throw new Error('This client already has an issued contract. Check the Contract Vault.');
 
       const doc = await prepareStandardContractPdf(lead, config, undefined, contractSite);
       const pdfBlob = doc.output('blob') as Blob;
+      if (!demoMode) {
+        // Rendering can take time. Check the exact client again before the
+        // first write; this is not a cross-device atomic issuance reservation.
+        const client = getSupabaseClient();
+        if (!client || await hasActiveContractForLead(client, lead.id)) {
+          throw new Error('This client already has an issued contract or the Vault is unavailable. Check the Contract Vault.');
+        }
+      }
 
       const storagePath = `${lead.id}/${contractFilename(lead.name, contractSite).replace(/\.pdf$/i, '')}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
