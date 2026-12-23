@@ -23,6 +23,18 @@ export function classifyReceipt(check: ReceiptCheck | null): ReceiptDecision {
   return check.merchant === "found" || check.payer === "found" ? "matched" : "review";
 }
 
+export function canSubmitReceiptEvidence(
+  check: ReceiptCheck | null,
+  decision: ReceiptDecision,
+  canManage: boolean,
+  reasonLength: number,
+): boolean {
+  if (check?.negativeStatus) return false;
+  if (decision === "matched") return true;
+  if (reasonLength < 20) return false;
+  return decision !== "unrelated" || canManage;
+}
+
 const normalized = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 const cents = (value: number) => Math.round(value * 100);
 
@@ -49,8 +61,8 @@ export function checkReceiptText(text: string, claim: {
   // It cannot prove authenticity or settlement in the company's account.
   const hasPaymentSignal = /\b(?:receipt|transaction|transfer(?:red)?|payment received|paid|cash deposit|mobile money|momo|credited|debited|successful|completed)\b/i.test(clean);
   const negativeStatusPattern = new RegExp(
-    "\\b(?:transaction|transfer|payment|deposit|status)\\b.{0,30}\\b(?:failed|declined|unsuccessful|cancelled|canceled|reversed|pending|not paid|not completed)\\b" +
-      "|\\b(?:failed|declined|unsuccessful|cancelled|canceled|reversed|pending|not paid|not completed)\\b.{0,30}\\b(?:transaction|transfer|payment|deposit)\\b",
+    "\\b(?:transaction|transfer|payment|deposit|status)\\b.{0,30}\\b(?:failed|declined|rejected|unsuccessful|not successful|cancelled|canceled|reversed|pending|processing|queued|ongoing|abandoned|timed out|timeout|not paid|not completed)\\b" +
+      "|\\b(?:failed|declined|rejected|unsuccessful|not successful|cancelled|canceled|reversed|pending|processing|queued|ongoing|abandoned|timed out|timeout|not paid|not completed)\\b.{0,30}\\b(?:transaction|transfer|payment|deposit)\\b",
     "i",
   );
   const negativeStatus = negativeStatusPattern.test(clean);
