@@ -44,6 +44,7 @@ import { ReceiptModal } from "./receipt-modal";
 import { receiptSmsLabels, useVoidedReceiptSmsStatus } from "./use-finance-receipts";
 import {
   downloadClientPaymentProof,
+  findSavedPaymentAttempt,
   readSavedPaymentProofRecovery,
   type LeadOption,
   PaymentProofAttachmentError,
@@ -362,14 +363,17 @@ function LogPaymentDialog({
           manualReviewReady ? `Receipt review note: ${manualReviewReason.trim()}` : ""].filter(Boolean).join("\n"),
         referenceNumber: reference, proofFile,
       });
-      onLogResolved();
       if (saved.existing) {
-        const payment = await readSavedPaymentProofRecovery(saved.id);
+        let payment: Payment;
+        try { payment = await readSavedPaymentProofRecovery(saved.id); }
+        catch { throw new UnconfirmedPaymentSaveError(requestId); }
+        onLogResolved();
         reset();
         setOpen(false);
         onRecoverSavedPayment(payment);
         return;
       }
+      onLogResolved();
       reset();
       setOpen(false);
     } catch (saveError) {
@@ -1033,6 +1037,8 @@ export function PaymentsPanel() {
   const [ledgerVerification, setLedgerVerification] = useState<{
     key: string; phase: "requested" | "ready" | "failed";
   } | null>(null);
+  const [checkingAttempt, setCheckingAttempt] = useState(false);
+  const [attemptCheckError, setAttemptCheckError] = useState("");
   const needsTabRecovery = tabKey !== null && tabRecovery?.key === tabKey && tabRecovery.pending;
   const recoveryBlocked = !tabKey || tabRecovery?.key !== tabKey || needsTabRecovery;
   useEffect(() => {
@@ -1072,17 +1078,30 @@ export function PaymentsPanel() {
     setTabRecovery((current) => current?.key === tabKey ? { key: tabKey, pending: false, requestId: null } : current);
   }
 
-  function acknowledgeLogAttempt() {
-    if (!tabKey || !canConfirmPreviousPayment) return;
+  async function acknowledgeLogAttempt() {
+    if (!tabKey || !canConfirmPreviousPayment || checkingAttempt) return;
     const requestId = tabRecovery?.requestId ?? null;
-    pendingInMemory.current.delete(tabKey);
+    setCheckingAttempt(true);
+    setAttemptCheckError("");
     try {
-      if (requestId) window.sessionStorage.setItem(tabKey, JSON.stringify({ pending: false, requestId }));
-      else window.sessionStorage.removeItem(tabKey);
-    } catch { /* In-memory fallback. */ }
-    setTabRecovery({ key: tabKey, pending: false, requestId });
+      if (requestId) {
+        const savedId = await findSavedPaymentAttempt(requestId);
+        if (savedId) {
+          const payment = await readSavedPaymentProofRecovery(savedId);
+          setRecoveringPayment(payment);
+        }
+      }
+    } catch (error) {
+      setAttemptCheckError(error instanceof Error ? error.message : "The payment attempt could not be checked.");
+      setCheckingAttempt(false);
+      return;
+    }
+    pendingInMemory.current.delete(tabKey);
+    try { window.sessionStorage.removeItem(tabKey); } catch { /* In-memory fallback. */ }
+    setTabRecovery({ key: tabKey, pending: false, requestId: null });
     setRecoveryViewer(null);
     setLedgerVerification(null);
+    setCheckingAttempt(false);
   }
 
   const verifyFirstPage = ledger.refetch;
@@ -1525,10 +1544,11 @@ export function PaymentsPanel() {
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" type="button" disabled={activeVerification?.phase === "requested"}
                 onClick={checkLatestPayments}>Check latest payments</Button>
-              <Button size="sm" type="button" disabled={!canConfirmPreviousPayment}
-                onClick={acknowledgeLogAttempt}>I’ve confirmed the previous payment status</Button>
+              <Button size="sm" type="button" disabled={!canConfirmPreviousPayment || checkingAttempt}
+                onClick={() => void acknowledgeLogAttempt()}>{checkingAttempt ? "Checking exact attempt…" : "Resolve previous attempt"}</Button>
             </div>
           ) : <Button size="sm" variant="ghost" type="button" onClick={() => setRecoveryViewer(null)}>Dismiss reminder</Button>}
+          {attemptCheckError && <p role="alert" className="text-destructive">{attemptCheckError}</p>}
         </div>
       )}
 
