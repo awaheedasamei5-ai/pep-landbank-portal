@@ -13,11 +13,11 @@ function clock(initial) {
   return { DateClass: class extends Date { constructor(...args) { super(...(args.length ? args : [instant])); } }, set: next => { instant = next; } };
 }
 function methods(getClient, DateClass) {
-  const s = readFileSync('src/webnext/data/source.ts','utf8');
+  const s = readFileSync('src/webnext/data/source.ts','utf8').replace(/\r\n/g,'\n');
   const start = s.indexOf('    attendance: {\n      async today(staffKey, workDate)');
   const end = s.indexOf('      // Match what Management reviewed',start);
   return runInNewContext(js('({' + s.slice(start+'    attendance: {'.length,end) + '})'),
-    { requireClient:getClient, mapAttendanceRow:x=>x, Date:DateClass });
+    { exports:{}, requireClient:getClient, mapAttendanceRow:x=>x, Date:DateClass });
 }
 function fakeDB(fetch) {
   return createClient('http://127.0.0.1:21569','fictional', { global:{fetch},auth:{persistSession:false,autoRefreshToken:false} });

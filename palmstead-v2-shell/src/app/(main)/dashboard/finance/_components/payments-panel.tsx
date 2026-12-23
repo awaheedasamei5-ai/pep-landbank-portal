@@ -191,6 +191,7 @@ function LogPaymentDialog({
   onRecoverSavedPayment,
   onCheckLatestPayments,
   recoveryBlocked,
+  recoveryRequestId,
   onLogStarted,
   onLogResolved,
 }: {
@@ -200,7 +201,8 @@ function LogPaymentDialog({
   onRecoverSavedPayment: (payment: Payment) => void;
   onCheckLatestPayments: () => void;
   recoveryBlocked: boolean;
-  onLogStarted: () => boolean;
+  recoveryRequestId: string | null;
+  onLogStarted: (requestId: string) => boolean;
   onLogResolved: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -223,12 +225,13 @@ function LogPaymentDialog({
   const searchInput = useRef<HTMLInputElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   const proofInput = useRef<HTMLInputElement>(null);
+  const paymentRequestId = useRef<string | null>(null);
   const restoreSearchFocus = useRef(false);
   const loggingInFlight = useRef(false);
   const scanRequest = useRef(0);
   const [checkingSaved, setCheckingSaved] = useState(false);
   const checkingSavedRef = useRef(false);
-  const [logIssue, setLogIssue] = useState<{ paymentId?: string } | null>(null);
+  const [logIssue, setLogIssue] = useState<{ paymentId?: string; requestId?: string } | null>(null);
 
   const { data: leads, isFetching: searching, isError: searchFailed, refetch: retrySearch } = useLeadSearch(
     search,
@@ -273,7 +276,8 @@ function LogPaymentDialog({
     }
   }, [actionParam, recoveryBlocked]);
 
-  function reset() {
+  function reset(clearRequest = true) {
+    if (clearRequest) paymentRequestId.current = null;
     scanRequest.current += 1;
     setScanning(false);
     setSearch("");
@@ -326,8 +330,8 @@ function LogPaymentDialog({
     }
   }
 
-  async function submit() {
-    if (scanning || loggingInFlight.current || logIssue) return;
+  async function submit(retrying = false) {
+    if (scanning || loggingInFlight.current || (logIssue && !retrying)) return;
     if (!selectedLead) { setError("Select the client whose payment is being logged."); return; }
     if (!proofFile) { setError("Attach the client's bank or mobile-money receipt."); return; }
     const parsed = Number(amount);
@@ -345,18 +349,27 @@ function LogPaymentDialog({
         : "Explain the unreadable or unmatched details so Management can review this payment, or upload a clearer receipt.");
       return;
     }
-    if (!onLogStarted()) return;
+    const requestId = paymentRequestId.current ?? recoveryRequestId ?? crypto.randomUUID();
+    if (!retrying && !onLogStarted(requestId)) return;
+    paymentRequestId.current = requestId;
     setError("");
     loggingInFlight.current = true;
     try {
-      await logPayment.mutateAsync({
-        lead: selectedLead, amount: parsed, paymentDate, paymentMethod: method,
+      const saved = await logPayment.mutateAsync({
+        lead: selectedLead, requestId, amount: parsed, paymentDate, paymentMethod: method,
         note: [note.trim(), payerName.trim() ? `Declared payer: ${payerName.trim()}` : "",
           `Receipt screening: ${proofDecision}`,
           manualReviewReady ? `Receipt review note: ${manualReviewReason.trim()}` : ""].filter(Boolean).join("\n"),
         referenceNumber: reference, proofFile,
       });
       onLogResolved();
+      if (saved.existing) {
+        const payment = await readSavedPaymentProofRecovery(saved.id);
+        reset();
+        setOpen(false);
+        onRecoverSavedPayment(payment);
+        return;
+      }
       reset();
       setOpen(false);
     } catch (saveError) {
@@ -365,7 +378,7 @@ function LogPaymentDialog({
         setRecordedId(saveError.paymentId);
         setLogIssue({ paymentId: saveError.paymentId });
       } else if (saveError instanceof UnconfirmedPaymentSaveError) {
-        setLogIssue({});
+        setLogIssue({ requestId: saveError.requestId });
       } else {
         onLogResolved();
       }
@@ -402,7 +415,7 @@ function LogPaymentDialog({
         if (!next && (loggingInFlight.current || checkingSavedRef.current)) return;
         if (!next && logIssue && !logIssue.paymentId) onCheckLatestPayments();
         setOpen(next);
-        if (!next) reset();
+        if (!next) reset(!logIssue?.requestId);
       }}
     >
       <DialogTrigger asChild>
@@ -603,7 +616,7 @@ function LogPaymentDialog({
         {logIssue && (
           <div role="alert" className="rounded-md border border-amber-600/40 bg-amber-500/10 p-3 text-sm">
             <p className="font-medium">{logIssue.paymentId ? "Payment saved; proof attachment not confirmed" : "Payment submission not confirmed"}</p>
-            <p className="mt-1">{logIssue.paymentId ? "Open the saved entry to check whether the proof arrived. Do not log another payment." : "Check the latest entries before trying again, even if the payment was backdated. If you cannot confirm the entry, ask Management before logging it again."}</p>
+            <p className="mt-1">{logIssue.paymentId ? "Open the saved entry to check whether the proof arrived. Do not log another payment." : "Retry this same request safely or check the ledger. A retry uses the original request ID and cannot create a second entry."}</p>
             {logIssue.paymentId && <p className="mt-1 break-all text-xs">Entry ID: {logIssue.paymentId}</p>}
           </div>
         )}
@@ -612,16 +625,20 @@ function LogPaymentDialog({
             <>
               <Button variant="outline" type="button" disabled={checkingSaved} onClick={() => {
                 if (!logIssue.paymentId) onCheckLatestPayments();
-                reset();
+                reset(!logIssue.requestId);
                 setOpen(false);
               }}>{logIssue.paymentId ? "Return to payments" : "Check latest payments"}</Button>
+              {logIssue.requestId && <Button type="button" disabled={logPayment.isPending}
+                onClick={() => void submit(true)}>
+                {logPayment.isPending ? "Checking request…" : "Retry same request"}
+              </Button>}
               {logIssue.paymentId && <Button type="button" disabled={checkingSaved}
                 onClick={() => void openSavedPayment(logIssue.paymentId!)}>
                 {checkingSaved ? "Checking…" : "Open saved payment"}
               </Button>}
             </>
           ) : (
-            <SubmitButton onClick={submit} loading={logPayment.isPending}
+            <SubmitButton onClick={() => void submit()} loading={logPayment.isPending}
               disabled={scanning || !!recordedId || logPayment.isPending}>
               Log pending payment
             </SubmitButton>
@@ -1012,7 +1029,7 @@ export function PaymentsPanel() {
   const checkingLatest = activeViewer !== null && recoveryViewer === activeViewer;
   const tabKey = activeViewer ? `palmstead:finance:unconfirmed:${activeViewer}` : null;
   const pendingInMemory = useRef(new Set<string>());
-  const [tabRecovery, setTabRecovery] = useState<{ key: string; pending: boolean } | null>(null);
+  const [tabRecovery, setTabRecovery] = useState<{ key: string; pending: boolean; requestId: string | null } | null>(null);
   const [ledgerVerification, setLedgerVerification] = useState<{
     key: string; phase: "requested" | "ready" | "failed";
   } | null>(null);
@@ -1021,17 +1038,29 @@ export function PaymentsPanel() {
   useEffect(() => {
     if (!tabKey) return;
     let pending = pendingInMemory.current.has(tabKey);
-    try { pending ||= window.sessionStorage.getItem(tabKey) === "pending"; } catch { /* In-memory fallback. */ }
+    let requestId: string | null = null;
+    try {
+      const saved = window.sessionStorage.getItem(tabKey);
+      if (saved === "pending") pending = true; // Older in-flight entries had no retry identity.
+      else if (saved) {
+        const attempt = JSON.parse(saved) as { pending?: unknown; requestId?: unknown };
+        pending ||= attempt.pending === true;
+        if (typeof attempt.requestId === "string" && /^[0-9a-f-]{36}$/i.test(attempt.requestId)) {
+          requestId = attempt.requestId;
+        }
+      }
+    } catch { /* In-memory fallback. */ }
     if (pending) pendingInMemory.current.add(tabKey);
-    setTabRecovery({ key: tabKey, pending });
+    setTabRecovery({ key: tabKey, pending, requestId });
     setLedgerVerification(null);
   }, [tabKey]);
 
-  function startLogAttempt() {
+  function startLogAttempt(requestId: string) {
     if (!tabKey || recoveryBlocked || pendingInMemory.current.has(tabKey)) return false;
+    if (tabRecovery?.requestId && tabRecovery.requestId !== requestId) return false;
     pendingInMemory.current.add(tabKey);
-    try { window.sessionStorage.setItem(tabKey, "pending"); } catch { /* In-memory fallback. */ }
-    setTabRecovery({ key: tabKey, pending: true });
+    try { window.sessionStorage.setItem(tabKey, JSON.stringify({ pending: true, requestId })); } catch { /* In-memory fallback. */ }
+    setTabRecovery({ key: tabKey, pending: true, requestId });
     setLedgerVerification(null);
     return true;
   }
@@ -1040,7 +1069,20 @@ export function PaymentsPanel() {
     if (!tabKey) return;
     pendingInMemory.current.delete(tabKey);
     try { window.sessionStorage.removeItem(tabKey); } catch { /* In-memory fallback. */ }
-    setTabRecovery((current) => current?.key === tabKey ? { key: tabKey, pending: false } : current);
+    setTabRecovery((current) => current?.key === tabKey ? { key: tabKey, pending: false, requestId: null } : current);
+  }
+
+  function acknowledgeLogAttempt() {
+    if (!tabKey || !canConfirmPreviousPayment) return;
+    const requestId = tabRecovery?.requestId ?? null;
+    pendingInMemory.current.delete(tabKey);
+    try {
+      if (requestId) window.sessionStorage.setItem(tabKey, JSON.stringify({ pending: false, requestId }));
+      else window.sessionStorage.removeItem(tabKey);
+    } catch { /* In-memory fallback. */ }
+    setTabRecovery({ key: tabKey, pending: false, requestId });
+    setRecoveryViewer(null);
+    setLedgerVerification(null);
   }
 
   const verifyFirstPage = ledger.refetch;
@@ -1298,7 +1340,8 @@ export function PaymentsPanel() {
         </div>
         <LogPaymentDialog key={tabKey} canLog={logPermission.data === true || !!canManage} canManage={!!canManage}
           callerRole={profile?.role} onRecoverSavedPayment={setRecoveringPayment} onCheckLatestPayments={checkLatestPayments}
-          recoveryBlocked={recoveryBlocked} onLogStarted={startLogAttempt} onLogResolved={resolveLogAttempt} />
+          recoveryBlocked={recoveryBlocked} recoveryRequestId={tabRecovery?.requestId ?? null}
+          onLogStarted={startLogAttempt} onLogResolved={resolveLogAttempt} />
       </div>
 
       {viewerKey && (approvalNotice?.viewer === viewerKey || Object.values(approvalChecks).some((entry) => entry.viewer === viewerKey && !entry.resolved)) && (
@@ -1482,13 +1525,8 @@ export function PaymentsPanel() {
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" type="button" disabled={activeVerification?.phase === "requested"}
                 onClick={checkLatestPayments}>Check latest payments</Button>
-              <Button size="sm" type="button" disabled={!canConfirmPreviousPayment} onClick={() => {
-                if (canConfirmPreviousPayment) {
-                  resolveLogAttempt();
-                  setRecoveryViewer(null);
-                  setLedgerVerification(null);
-                }
-              }}>I’ve confirmed the previous payment status</Button>
+              <Button size="sm" type="button" disabled={!canConfirmPreviousPayment}
+                onClick={acknowledgeLogAttempt}>I’ve confirmed the previous payment status</Button>
             </div>
           ) : <Button size="sm" variant="ghost" type="button" onClick={() => setRecoveryViewer(null)}>Dismiss reminder</Button>}
         </div>

@@ -39,7 +39,7 @@ export class PaymentProofAttachmentError extends Error {
 }
 
 export class UnconfirmedPaymentSaveError extends Error {
-  constructor() {
+  constructor(public requestId: string) {
     super("Palmstead did not receive an entry ID. The payment may already be in the ledger.");
     this.name = "UnconfirmedPaymentSaveError";
   }
@@ -327,6 +327,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
     retry: false,
     mutationFn: async (input: {
       lead: LeadOption;
+      requestId: string;
       amount: number;
       paymentMethod: string;
       paymentDate: string;
@@ -337,17 +338,27 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       await validatePaymentProofContent(input.proofFile);
       const sb = requireSupabase();
       let paymentId: string;
+      let existing = false;
       try {
-        const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
-          p_lead_id: input.lead.id, p_amount: input.amount,
+        const { data: inserted, error } = await sb.rpc("finance_log_client_payment_v2", {
+          p_request_id: input.requestId, p_lead_id: input.lead.id, p_amount: input.amount,
           p_payment_date: input.paymentDate, p_method: input.paymentMethod,
           p_reference: input.referenceNumber || null, p_note: input.note || null,
         });
-        if (error || typeof inserted !== "string" || !inserted.trim()) throw new UnconfirmedPaymentSaveError();
-        paymentId = inserted;
+        const result = inserted as {
+          payment_id?: unknown; created?: unknown; status?: unknown; has_proof?: unknown;
+        } | null;
+        if (error || typeof result?.payment_id !== "string" || !result.payment_id.trim() ||
+          typeof result.created !== "boolean" || typeof result.has_proof !== "boolean" ||
+          typeof result.status !== "string") throw new UnconfirmedPaymentSaveError(input.requestId);
+        paymentId = result.payment_id;
+        existing = !result.created;
+        if (existing && (result.has_proof || !["pending", "needs_correction"].includes(result.status))) {
+          return { id: paymentId, status: result.status, existing };
+        }
       } catch {
         // The call has started. A lost or invalid response does not prove the insert rolled back.
-        throw new UnconfirmedPaymentSaveError();
+        throw new UnconfirmedPaymentSaveError(input.requestId);
       }
       try {
         await attachClientPaymentProof(paymentId, input.proofFile);
@@ -356,7 +367,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       }
       // Both writes have succeeded. Return the confirmed ID without another
       // account request; the ledger provides the actual recorder and proof.
-      return { id: paymentId, status: "pending" as const };
+      return { id: paymentId, status: "pending" as const, existing };
     },
     onSettled: (result, error, input) => {
       if (!result && !(error instanceof PaymentProofAttachmentError || error instanceof UnconfirmedPaymentSaveError)) return;

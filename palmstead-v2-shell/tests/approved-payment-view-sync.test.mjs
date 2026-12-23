@@ -257,9 +257,10 @@ function proofFixture(sb, commands, failStage) {
   sb.auth = { getUser: async () => ({ data: { user: { id: 'fixture-account' } } }) };
   sb.rpc = async (name, params = {}) => {
     commands.push(name);
-    if (name === 'finance_log_client_payment') {
+    if (name === 'finance_log_client_payment_v2') {
       assert.equal(params.p_lead_id, 'fictional');
-      return { data: 'fictional-saved-payment', error: null };
+      assert.equal(params.p_request_id, 'fictional-request');
+      return { data: {payment_id:'fictional-saved-payment',created:true,status:'pending',has_proof:false}, error: null };
     }
     if (name === 'my_key') return { data: 'fixture-agent', error: null };
     assert.equal(name, 'finance_attach_client_payment_proof');
@@ -278,7 +279,7 @@ function proofFixture(sb, commands, failStage) {
       return { error: failStage === 'upload' ? Error('Fictional upload refused') : null };
     } };
   } };
-  return {lead:{id:'fictional',name:'Fixture',agentKey:'fixture-agent'},amount:100,
+  return {lead:{id:'fictional',name:'Fixture',agentKey:'fixture-agent'},requestId:'fictional-request',amount:100,
     paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:'',
     proofFile:new File(['%PDF-1.7\nfictional proof'],'proof.pdf',{type:'application/pdf'})};
 }
@@ -294,7 +295,7 @@ for (const role of ['agent', 'manager']) test(`a new ${role} payment saves pendi
   const saved = await useLogPayment(role).mutate(input);
   assert.equal(saved.id, 'fictional-saved-payment');
   assert.equal(saved.status, 'pending');
-  assert.deepEqual(commands, ['finance_log_client_payment','my_key','upload-original-proof','finance_attach_client_payment_proof']);
+  assert.deepEqual(commands, ['finance_log_client_payment_v2','my_key','upload-original-proof','finance_attach_client_payment_proof']);
   assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
 });
 
@@ -306,12 +307,12 @@ for (const failure of ['missing ID', 'response error', 'transport throw']) test(
   const rpc = sb.rpc;
   sb.rpc = async (name, params) => {
     const response = await rpc(name, params);
-    if (name !== 'finance_log_client_payment') return response;
+    if (name !== 'finance_log_client_payment_v2') return response;
     if (failure === 'transport throw') throw Error('Fictional response lost');
     return {data: null, error: failure === 'response error' ? Error('Fictional response lost') : null};
   };
   await assert.rejects(useLogPayment('agent').mutate(input), UnconfirmedPaymentSaveError);
-  assert.deepEqual(commands, ['finance_log_client_payment']);
+  assert.deepEqual(commands, ['finance_log_client_payment_v2']);
   assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
 });
 
@@ -331,7 +332,7 @@ for (const failure of ['upload', 'attach']) test(`a saved entry with failed proo
   const input = proofFixture(globalThis[namespace].client, commands, failure);
   await assert.rejects(useLogPayment('manager').mutate(input), error =>
     error instanceof PaymentProofAttachmentError && error.paymentId === 'fictional-saved-payment');
-  assert.deepEqual(commands, ['finance_log_client_payment','my_key','upload-original-proof',
+  assert.deepEqual(commands, ['finance_log_client_payment_v2','my_key','upload-original-proof',
     ...(failure === 'attach' ? ['finance_attach_client_payment_proof'] : [])]);
   assert.deepEqual(env.needed.sort(), ['client360','finance','financeReport','history','queue']);
 });
