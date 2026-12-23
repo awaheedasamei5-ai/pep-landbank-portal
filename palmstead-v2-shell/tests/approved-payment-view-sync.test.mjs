@@ -33,7 +33,7 @@ const resolution = registerHooks({
     }
   },
 });
-const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useVoidClientPayment, useEditClientPayment, useLogPayment, PaymentProofAttachmentError, UnconfirmedPaymentSaveError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
+const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useVoidClientPayment, useEditClientPayment, useLogPayment, findSavedPaymentAttempt, PaymentProofAttachmentError, UnconfirmedPaymentSaveError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
 const reviewedPayment = {
@@ -237,6 +237,24 @@ test('reconnect catches a missed event; existing staff subscription scope is unc
 });
 
 test.after(() => resolution.deregister());
+
+test('an uncertain request is resolved only through its exact server identity', async t => {
+  environment(t);
+  const sb = globalThis[namespace].client;
+  const requestId = 'ba4690e8-91da-4b5b-bd74-b32350d2aa06';
+  const savedId = '62367471-b4d8-453a-889b-c639f141d34e';
+  sb.rpc = async (name, args) => {
+    assert.equal(name, 'finance_find_client_payment_attempt');
+    assert.equal(args.p_request_id, requestId);
+    return {data:savedId,error:null};
+  };
+  assert.equal(await findSavedPaymentAttempt(requestId), savedId);
+  sb.rpc = async () => ({data:null,error:null});
+  assert.equal(await findSavedPaymentAttempt(requestId), null);
+  sb.rpc = async () => ({data:null,error:Error('Offline')});
+  await assert.rejects(findSavedPaymentAttempt(requestId), /could not be checked/);
+  await assert.rejects(findSavedPaymentAttempt('invalid'), /cannot be checked/);
+});
 
 for (const [rpc, make, input] of [
   ['decline_payment', useDeclinePayment, {reason: 'Fixture'}],
