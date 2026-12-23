@@ -176,12 +176,18 @@ function LogPaymentDialog({
   callerRole,
   onRecoverSavedPayment,
   onCheckLatestPayments,
+  recoveryBlocked,
+  onLogStarted,
+  onLogResolved,
 }: {
   canLog: boolean;
   canManage: boolean;
   callerRole: "agent" | "manager" | undefined;
   onRecoverSavedPayment: (payment: Payment) => void;
   onCheckLatestPayments: () => void;
+  recoveryBlocked: boolean;
+  onLogStarted: () => boolean;
+  onLogResolved: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -245,9 +251,14 @@ function LogPaymentDialog({
   // act on "has this already been paid?" in one tap instead of hunting for
   // the button themselves.
   const actionParam = useSearchParams().get("action");
+  const openedFromLink = useRef(false);
   useEffect(() => {
-    if (actionParam === "log-payment") setOpen(true);
-  }, [actionParam]);
+    if (actionParam !== "log-payment") openedFromLink.current = false;
+    else if (!recoveryBlocked && !openedFromLink.current) {
+      openedFromLink.current = true;
+      setOpen(true);
+    }
+  }, [actionParam, recoveryBlocked]);
 
   function reset() {
     scanRequest.current += 1;
@@ -278,16 +289,20 @@ function LogPaymentDialog({
     setManualReviewReason("");
     setError("");
     if (!file) { setScanning(false); return; }
+    // Validation now reads the file asynchronously. Treat validation and
+    // OCR as one request so an earlier file cannot clear a newer selection.
+    setScanning(true);
     try {
       await validatePaymentProofContent(file);
     } catch (invalidProof) {
+      if (request !== scanRequest.current) return;
       setScanning(false);
       setProofFile(null);
       if (proofInput.current) proofInput.current.value = "";
       setScanError(invalidProof instanceof Error ? invalidProof.message : "Choose a valid payment proof.");
       return;
     }
-    setScanning(true);
+    if (request !== scanRequest.current) return;
     try {
       const text = await readReceiptText(file);
       if (request === scanRequest.current) setProofText(text);
@@ -315,6 +330,7 @@ function LogPaymentDialog({
         : "Explain the unreadable or unmatched details so Management can review this payment, or upload a clearer receipt.");
       return;
     }
+    if (!onLogStarted()) return;
     setError("");
     loggingInFlight.current = true;
     try {
@@ -325,6 +341,7 @@ function LogPaymentDialog({
           manualReviewReady ? `Receipt review note: ${manualReviewReason.trim()}` : ""].filter(Boolean).join("\n"),
         referenceNumber: reference, proofFile,
       });
+      onLogResolved();
       reset();
       setOpen(false);
     } catch (saveError) {
@@ -334,6 +351,8 @@ function LogPaymentDialog({
         setLogIssue({ paymentId: saveError.paymentId });
       } else if (saveError instanceof UnconfirmedPaymentSaveError) {
         setLogIssue({});
+      } else {
+        onLogResolved();
       }
     } finally {
       loggingInFlight.current = false;
@@ -347,6 +366,7 @@ function LogPaymentDialog({
     setError("");
     try {
       const payment = await readSavedPaymentProofRecovery(id);
+      onLogResolved();
       reset();
       setOpen(false);
       onRecoverSavedPayment(payment);
@@ -371,7 +391,7 @@ function LogPaymentDialog({
       }}
     >
       <DialogTrigger asChild>
-        <Button size="sm">
+        <Button size="sm" disabled={recoveryBlocked}>
           <Plus data-icon="inline-start" />
           Log payment
         </Button>
@@ -945,6 +965,61 @@ export function PaymentsPanel() {
   const [recoveryViewer, setRecoveryViewer] = useState<string | null>(null);
   const activeViewer = profile?.active ? JSON.stringify([profile.key, profile.role]) : null;
   const checkingLatest = activeViewer !== null && recoveryViewer === activeViewer;
+  const tabKey = activeViewer ? `palmstead:finance:unconfirmed:${activeViewer}` : null;
+  const pendingInMemory = useRef(new Set<string>());
+  const [tabRecovery, setTabRecovery] = useState<{ key: string; pending: boolean } | null>(null);
+  const [ledgerVerification, setLedgerVerification] = useState<{
+    key: string; phase: "requested" | "ready" | "failed";
+  } | null>(null);
+  const needsTabRecovery = tabKey !== null && tabRecovery?.key === tabKey && tabRecovery.pending;
+  const recoveryBlocked = !tabKey || tabRecovery?.key !== tabKey || needsTabRecovery;
+  useEffect(() => {
+    if (!tabKey) return;
+    let pending = pendingInMemory.current.has(tabKey);
+    try { pending ||= window.sessionStorage.getItem(tabKey) === "pending"; } catch { /* In-memory fallback. */ }
+    if (pending) pendingInMemory.current.add(tabKey);
+    setTabRecovery({ key: tabKey, pending });
+    setLedgerVerification(null);
+  }, [tabKey]);
+
+  function startLogAttempt() {
+    if (!tabKey || recoveryBlocked || pendingInMemory.current.has(tabKey)) return false;
+    pendingInMemory.current.add(tabKey);
+    try { window.sessionStorage.setItem(tabKey, "pending"); } catch { /* In-memory fallback. */ }
+    setTabRecovery({ key: tabKey, pending: true });
+    setLedgerVerification(null);
+    return true;
+  }
+
+  function resolveLogAttempt() {
+    if (!tabKey) return;
+    pendingInMemory.current.delete(tabKey);
+    try { window.sessionStorage.removeItem(tabKey); } catch { /* In-memory fallback. */ }
+    setTabRecovery((current) => current?.key === tabKey ? { key: tabKey, pending: false } : current);
+  }
+
+  const verifyFirstPage = ledger.refetch;
+  const activeVerification = ledgerVerification?.key === tabKey ? ledgerVerification : null;
+  // Refetch the mounted first page. An older page or cached data cannot unlock logging.
+  useEffect(() => {
+    if (!activeVerification || activeVerification.phase !== "requested" || ledgerPage !== 0 || ledger.isPaused) return;
+    let active = true;
+    // A request begun before checking must not satisfy this verification.
+    void queryClient.cancelQueries({ queryKey: financePaymentLedgerKey(profile, 0), exact: true })
+      .then(() => active ? verifyFirstPage({ cancelRefetch: true }) : null)
+      .then((result) => {
+      if (active) setLedgerVerification((current) => current === activeVerification
+        ? { key: activeVerification.key, phase: result?.isSuccess && !result.isPaused ? "ready" : "failed" }
+        : current);
+    }, () => {
+      if (active) setLedgerVerification((current) => current === activeVerification
+        ? { key: activeVerification.key, phase: "failed" } : current);
+    });
+    return () => { active = false; };
+  }, [activeVerification, ledger.isPaused, ledgerPage, profile, queryClient, verifyFirstPage]);
+
+  const canConfirmPreviousPayment = activeVerification?.phase === "ready" && ledgerPage === 0 &&
+    ledger.isSuccess && !ledger.isFetching && !ledger.isPaused;
   const [retrying, setRetrying] = useState(false);
   const [queueRestarting, setQueueRestarting] = useState(false);
   const queueHeading = useRef<HTMLDivElement>(null);
@@ -988,6 +1063,10 @@ export function PaymentsPanel() {
     if (!activeViewer) return;
     setRecoveryViewer(activeViewer);
     changeLedgerPage(0);
+    if (tabKey && pendingInMemory.current.has(tabKey)) {
+      setLedgerVerification({ key: tabKey, phase: "requested" });
+      return;
+    }
     // Refetch even if page 1 is cached/inactive. Only the existing scoped
     // ledger query can supply rows, and an empty page is not proof of rollback.
     void queryClient.invalidateQueries({ queryKey: financePaymentLedgerKey(profile, 0), exact: true, refetchType: "all" });
@@ -1172,7 +1251,9 @@ export function PaymentsPanel() {
             {canManage ? "Every payment across all agents." : "Your own leads' payment history."}
           </p>
         </div>
-        <LogPaymentDialog canLog={logPermission.data === true || !!canManage} canManage={!!canManage} callerRole={profile?.role} onRecoverSavedPayment={setRecoveringPayment} onCheckLatestPayments={checkLatestPayments} />
+        <LogPaymentDialog key={tabKey} canLog={logPermission.data === true || !!canManage} canManage={!!canManage}
+          callerRole={profile?.role} onRecoverSavedPayment={setRecoveringPayment} onCheckLatestPayments={checkLatestPayments}
+          recoveryBlocked={recoveryBlocked} onLogStarted={startLogAttempt} onLogResolved={resolveLogAttempt} />
       </div>
 
       {viewerKey && (approvalNotice?.viewer === viewerKey || Object.values(approvalChecks).some((entry) => entry.viewer === viewerKey && !entry.resolved)) && (
@@ -1344,11 +1425,23 @@ export function PaymentsPanel() {
         </Card>
       )}
 
-      {checkingLatest && (
+      {(checkingLatest || needsTabRecovery) && (
         <div role="status" className="space-y-1 rounded-lg border border-amber-600/40 bg-amber-500/10 p-3 text-sm">
           <p className="font-medium">Check the ledger before logging again</p>
           <p>Entries are ordered by when they were logged, not the payment date. Compare the client, amount, date and reference with the original proof. If you can’t confirm an exact entry, ask Management. Don’t log it again based on a missing or similar entry.</p>
-          <Button size="sm" variant="ghost" type="button" onClick={() => setRecoveryViewer(null)}>Dismiss reminder</Button>
+          {needsTabRecovery ? (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" type="button" disabled={activeVerification?.phase === "requested"}
+                onClick={checkLatestPayments}>Check latest payments</Button>
+              <Button size="sm" type="button" disabled={!canConfirmPreviousPayment} onClick={() => {
+                if (canConfirmPreviousPayment) {
+                  resolveLogAttempt();
+                  setRecoveryViewer(null);
+                  setLedgerVerification(null);
+                }
+              }}>I’ve confirmed the previous payment status</Button>
+            </div>
+          ) : <Button size="sm" variant="ghost" type="button" onClick={() => setRecoveryViewer(null)}>Dismiss reminder</Button>}
         </div>
       )}
 
