@@ -179,13 +179,14 @@ test('logs no pending payment for invalid files and retains the ID for a real up
     if (name === './receipt-file') return fileRules;
     if (name === '@tanstack/react-query') return {useQueryClient: () => ({}),useMutation: (options) => options};
     if (name === '@/lib/supabase.client') return {requireSupabase: () => ({
-      rpc:async (name) => { calls.push(name); return {data:name === 'my_key' ? 'fixture' : 'payment-fixture'}; },
+      rpc:async (name) => { calls.push(name); return {data:name === 'my_key' ? 'fixture' :
+        {payment_id:'payment-fixture',created:true,status:'pending',has_proof:false}}; },
       storage:{from: () => ({upload:async () => {calls.push('upload');return {error:Error('Offline fixture')};}})},
     })};
     return {};
   });
   const submit = active.useLogPayment('agent').mutationFn;
-  const fields = {lead:{id:'lead-fixture'},amount:1250,paymentDate:'2026-12-22'};
+  const fields = {lead:{id:'lead-fixture'},requestId:'request-fixture',amount:1250,paymentDate:'2026-12-22'};
   assert.equal(fileRules.validatePaymentProofFile(new File(['%PDF-fixture'],'proof.pdf')), 'application/pdf');
   for (const proofFile of [
     new File([Buffer.alloc(5*1024*1024+1)],'oversize.pdf'),
@@ -195,7 +196,29 @@ test('logs no pending payment for invalid files and retains the ID for a real up
   ]) await assert.rejects(submit({...fields,proofFile}), /PDF, JPEG or PNG|not a valid PDF/);
   assert.deepEqual(calls, []);
   await assert.rejects(submit({...fields,proofFile:new File(['%PDF-fixture'],'proof.pdf')}), e => e.paymentId === 'payment-fixture');
-  assert.deepEqual(calls, ['finance_log_client_payment','my_key','upload']);
+  assert.deepEqual(calls, ['finance_log_client_payment_v2','my_key','upload']);
+});
+
+test('a retry reuses the server payment and does not attach another proof', async () => {
+  const dir = path.join(__dirname, '../src/app/(main)/dashboard/finance/_components');
+  const output = ts.transpileModule(fs.readFileSync(path.join(dir, 'use-finance-payments.ts'), 'utf8'), {
+    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  }).outputText;
+  const exports = {};
+  const calls = [];
+  vm.runInNewContext(output,{exports,require:(name) => name === './receipt-file' ? {
+    validatePaymentProofContent:async () => 'application/pdf',
+  } : name === '@tanstack/react-query' ? {useQueryClient:() => ({}),useMutation:(options) => options} :
+    name === '@/lib/supabase.client' ? {requireSupabase:() => ({
+      rpc:async (name,args) => {calls.push([name,args.p_request_id]);return {data:{payment_id:'same-id',created:false,status:'pending',has_proof:true}};},
+      storage:{from(){assert.fail('Already attached proof must not upload again');}},
+    })} : {}});
+  const input = {lead:{id:'lead-fixture'},requestId:'same-request',amount:1250,paymentDate:'2026-12-22',
+    paymentMethod:'Cash',referenceNumber:'',note:'',proofFile:new File(['%PDF-fixture'],'proof.pdf')};
+  const result = await exports.useLogPayment('agent').mutationFn(input);
+  assert.equal(result.id,'same-id');
+  assert.equal(result.existing,true);
+  assert.deepEqual(calls,[['finance_log_client_payment_v2','same-request']]);
 });
 
 test('saved-payment recovery only reads the exact entry for its authenticated recorder', async () => {
