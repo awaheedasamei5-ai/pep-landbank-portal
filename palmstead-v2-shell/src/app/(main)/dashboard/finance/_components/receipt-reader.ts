@@ -1,8 +1,8 @@
-import { validatePaymentProofFile } from "./receipt-file";
+import { validatePaymentProofContent } from "./receipt-file";
 
 // Runs on the user's device. No receipt bytes are sent to a document-reading service.
 export async function readReceiptText(file: Blob): Promise<string> {
-  const type = validatePaymentProofFile(file);
+  const type = await validatePaymentProofContent(file);
   if (type === "image/png" || type === "image/jpeg") return recognize(file);
 
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");

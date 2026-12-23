@@ -267,7 +267,7 @@ function proofFixture(sb, commands, failStage) {
   } };
   return {lead:{id:'fictional',name:'Fixture',agentKey:'fixture-agent'},amount:100,
     paymentMethod:'cash',paymentDate:'2026-12-06',note:'',referenceNumber:'',
-    proofFile:new File(['fictional proof'],'proof.pdf',{type:'application/pdf'})};
+    proofFile:new File(['%PDF-1.7\nfictional proof'],'proof.pdf',{type:'application/pdf'})};
 }
 
 for (const role of ['agent', 'manager']) test(`a new ${role} payment saves pending with proof and refreshes only unposted views`, async t => {
