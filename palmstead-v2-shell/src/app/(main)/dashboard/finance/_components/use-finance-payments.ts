@@ -201,6 +201,21 @@ export async function readSavedPaymentProofRecovery(paymentId: string): Promise<
   return mapPayment(row);
 }
 
+// The server searches only the signed-in recorder's attempts. A null result
+// proves this request never created a payment, even if a lead changed owners.
+export async function findSavedPaymentAttempt(requestId: string): Promise<string | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+    throw new Error("This payment attempt cannot be checked. Ask Management for help.");
+  }
+  const { data, error } = await requireSupabase().rpc("finance_find_client_payment_attempt", {
+    p_request_id: requestId,
+  });
+  if (error || (data !== null && (typeof data !== "string" || !/^[0-9a-f-]{36}$/i.test(data)))) {
+    throw new Error("The payment attempt could not be checked. Try again before logging a new entry.");
+  }
+  return data;
+}
+
 export function financePaymentLedgerKey(viewer: { key: string; role: string } | null, page: number) {
   return ["finance-payments", "ledger", viewer?.key, viewer?.role, page] as const;
 }
