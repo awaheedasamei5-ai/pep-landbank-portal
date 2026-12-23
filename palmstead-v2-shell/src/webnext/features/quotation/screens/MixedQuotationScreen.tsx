@@ -42,6 +42,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   const [attachStatus,setAttachStatus]=useState<'idle'|'saving'|'failed'|'saved'>('idle');
   const saveGuard=useRef(false);
   const originalRef=useRef<{key:string;bytes:ArrayBuffer}|null>(null);
+  const currentDownloadKey=useRef<()=>string|null>(()=>null);
   const scope=JSON.stringify([profile?.key,profile?.role,profile?.active,leadId,workspace]);
   const attachScope=useRef<string|null>(scope);
   useLayoutEffect(()=>{
@@ -120,10 +121,23 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
     }
   }
   const clientRows=quoteClientRows(boundClient);
-  async function getReviewedBytes(review: MixedQuote, person: QuoteClientInput, template: EstateKey, snapshot: MixedQuoteSnapshot) {
+  function reviewedBytesKey(snapshot: MixedQuoteSnapshot) {
     if(!config)throw new Error('Quotation Template Settings are not ready.');
     const settingsKey=[config.quoteCompanyName,config.quoteSiteName,config.quoteDocTypeText,config.quoteFooterAddress,config.quoteNotesText,config.quoteLandNoteText,config.quoteAccentColor,config.quoteLogoImage,profile?.name,profile?.signatureData];
-    const key=scope+'|'+JSON.stringify([snapshot,settingsKey,depositBasis]);
+    return scope+'|'+JSON.stringify([snapshot,settingsKey,depositBasis]);
+  }
+  useLayoutEffect(()=>{
+    // Inputs are locked while downloading, but query refreshes can still
+    // replace the price, template settings, or linked client on screen.
+    currentDownloadKey.current=()=>{
+      if(!quote||!estate||(leadId&&!target))return null;
+      try{return reviewedBytesKey(makeMixedSnapshot(quote,boundClient,estate));}
+      catch{return null;}
+    };
+  });
+  async function getReviewedBytes(review: MixedQuote, person: QuoteClientInput, template: EstateKey, snapshot: MixedQuoteSnapshot) {
+    if(!config)throw new Error('Quotation Template Settings are not ready.');
+    const key=reviewedBytesKey(snapshot);
     if(originalRef.current?.key===key)return originalRef.current.bytes;
     const [{buildMixedQuotationPdf},logo]=await Promise.all([
       import('../lib/mixedQuotationPdf'),
@@ -197,8 +211,13 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
     setDownloading(true);setDownloadError('');
     try{
       const snapshot=makeMixedSnapshot(quote,boundClient,estate);
+      const key=reviewedBytesKey(snapshot);
       const bytes=await getReviewedBytes(quote,boundClient,estate,snapshot);
       if(attachScope.current!==scope)return;
+      if(currentDownloadKey.current()!==key){
+        setDownloadError('Quotation details changed while the PDF was preparing. Review the updated quotation and download again.');
+        return;
+      }
       const file=boundClient.name.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70)||'Client';
       const sizeSuffix=singlePlot ? '-'+singlePlot.size+'-ft' : '';
       saveOriginalQuoteDownload(bytes,'Quotation-'+estate+'-'+file+sizeSuffix+'.pdf');
