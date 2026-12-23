@@ -13,6 +13,7 @@ const moduleExports = {};
 vm.runInNewContext(compiled, { exports: moduleExports });
 const check = moduleExports.checkReceiptText;
 const classify = moduleExports.classifyReceipt;
+const canSubmit = moduleExports.canSubmitReceiptEvidence;
 
 test('direct client proof with matching amount and reference is relevant', () => {
   const result = check('Bank transfer successful. Receipt GHS 1,250.00. Payer John Doe. Ref ABCD1234', {
@@ -75,14 +76,34 @@ test('the claimed amount must still match even when the client name appears', ()
 });
 
 test('failed, pending and reversed payment documents cannot be accepted as completed proof', () => {
-  for (const status of ['failed', 'pending', 'reversed', 'not paid', 'not completed']) {
+  for (const status of ['failed', 'pending', 'reversed', 'not paid', 'not completed',
+    'processing', 'queued', 'ongoing', 'abandoned', 'rejected', 'timeout', 'not successful']) {
     const result = check(`Bank receipt. Transaction ${status}. GHS 1,250.00. John Doe`, {
       amount: 1250, merchant: 'John Doe', reference: '', clientPayment: true,
     });
     assert.equal(result.negativeStatus, true);
     assert.equal(result.paymentSignal, 'not_found');
     assert.equal(classify(result), 'unrelated');
+    assert.equal(canSubmit(result, classify(result), true, 100), false);
   }
+});
+
+test('a documented exception still permits Management review of unclear evidence', () => {
+  const unclear = check('Bank transfer completed. GHS 1,250.00. Payer Jane Smith.', {
+    amount: 1250, merchant: 'John Doe', reference: '', clientPayment: true,
+  });
+  assert.equal(classify(unclear), 'review');
+  assert.equal(canSubmit(unclear, classify(unclear), false, 19), false);
+  assert.equal(canSubmit(unclear, classify(unclear), false, 20), true);
+  const unrelated = check('Bank transfer completed. GHS 1,250.00. Unknown payer.', {
+    amount: 1250, merchant: 'John Doe', reference: '', clientPayment: true,
+  });
+  assert.equal(canSubmit(unrelated, classify(unrelated), false, 100), true);
+  const wrongAmount = check('Bank transfer completed. GHS 5.00. John Doe.', {
+    amount: 1250, merchant: 'John Doe', reference: '', clientPayment: true,
+  });
+  assert.equal(canSubmit(wrongAmount, classify(wrongAmount), false, 100), false);
+  assert.equal(canSubmit(wrongAmount, classify(wrongAmount), true, 100), true);
 });
 
 test('a generated failed-payment PDF is rejected after PDF text extraction', async () => {
