@@ -82,7 +82,8 @@ export function buildTechnicalQuotationPdf(
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const dateStr = new Date().toLocaleDateString();
+  const generatedAt = new Date();
+  const dateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Accra' }).format(generatedAt);
   const siteName = config.quoteSiteName || 'P.O Box CO3644, Tema, Accra-Ghana';
   const companyName = config.quoteCompanyName || 'Trulander JSF Limited';
   const docType = 'Technical Quotation — Custom Land Area Pricing';
@@ -294,7 +295,7 @@ export function buildTechnicalQuotationPdf(
   doc.setTextColor(120, 130, 124);
   doc.text(config.quoteFooterAddress || '', pageW / 2, footerY + 5, { align: 'center' });
 
-  pdfGeneratedStamp(doc, preparedByName);
+  pdfGeneratedStamp(doc, preparedByName, { generatedAt, timeZone: 'Africa/Accra' });
   return doc;
 }
 

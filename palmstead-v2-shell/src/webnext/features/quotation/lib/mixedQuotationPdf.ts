@@ -79,8 +79,9 @@ export function buildMixedQuotationPdf(quote:MixedQuote,client:QuoteClientInput,
   drawHeader(false);
   const leftRows=quoteClientRows(client).map(([key,value]):[string,string]=>[key==='Client'?'Customer Name':key==='Phone'?'Contact / Phone':key,safe(value)]);
   if(quote.months)leftRows.push(['Deposit basis',template.depositBasis||'Agreed amount']);
+  const generatedAt = new Date();
   const rightRows:[string,string][]=[
-    ['Date',new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Accra'}).format(new Date())],
+    ['Date',new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Accra'}).format(generatedAt)],
     ['Payment Plan',quote.months?quote.months+' Months':'Outright payment'],
     ['No. of plots',String(quote.lines.reduce((count,line)=>count+line.quantity,0))],
     ['Original total',amount(quote.gross)],
@@ -149,6 +150,6 @@ export function buildMixedQuotationPdf(quote:MixedQuote,client:QuoteClientInput,
   textStyle(8);doc.setTextColor(120,130,124);
   const footer=doc.splitTextToSize(safe(config.quoteFooterAddress||''),w-24) as string[];
   footer.slice(0,2).forEach((line,index)=>doc.text(line,w/2,y+4.5+index*3.3,{align:'center'}));
-  pdfGeneratedStamp(doc,template.preparedBy);
+  pdfGeneratedStamp(doc,template.preparedBy,{generatedAt,timeZone:'Africa/Accra'});
   return doc;
 }

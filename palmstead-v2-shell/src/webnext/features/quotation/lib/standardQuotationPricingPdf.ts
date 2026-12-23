@@ -13,7 +13,8 @@ export function buildStandardQuotationPricingPdf(q: QuotationTotals, qtyOfType: 
   const doc = new jsPDF({ unit: 'mm', format: 'a4', ...(options?.compress !== undefined ? { compress: options.compress } : {}) });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const dateStr = new Date().toLocaleDateString();
+  const generatedAt = new Date();
+  const dateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Accra' }).format(generatedAt);
   const siteName = config.quoteSiteName || 'P.O Box CO3644, Tema, Accra-Ghana';
   const companyName = config.quoteCompanyName || 'Trulander JSF Limited';
   // Real user ask (2026-09-11): "when we select full payment for a
@@ -237,7 +238,7 @@ export function buildStandardQuotationPricingPdf(q: QuotationTotals, qtyOfType: 
   doc.setTextColor(120, 130, 124);
   doc.text(config.quoteFooterAddress || '', pageW / 2, footerY + 5, { align: 'center' });
 
-  pdfGeneratedStamp(doc, preparedByName);
+  pdfGeneratedStamp(doc, preparedByName, { generatedAt, timeZone: 'Africa/Accra' });
   return doc;
 }
 
