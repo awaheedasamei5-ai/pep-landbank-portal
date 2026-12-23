@@ -830,6 +830,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
       if (downloadError || !data) throw downloadError ?? new Error("Original proof unavailable.");
       const text = await readReceiptText(data);
       setScan(checkReceiptText(text, {
+        clientPayment: true,
         amount: payment.amount, merchant: payment.leadName,
         reference: payment.referenceNumber ?? "",
       }));
@@ -910,9 +911,16 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
           </Button>
         </div> : <p role="alert">No client proof is attached. This payment cannot be approved.</p>}
         {scan && <div className="rounded-md border p-3">
-          <p className="font-medium">Automatic comparison</p>
-          <p>Amount: {scan.amount.replace("_", " ")} · Client name: {scan.merchant.replace("_", " ")} · Reference: {payment.referenceNumber ? scan.reference.replace("_", " ") : "not entered"}</p>
-          <p className="text-muted-foreground">Compare the original with the client and independently confirm settlement with the bank or mobile-money account.</p>
+          <p className="font-medium">Automatic document comparison</p>
+          <p>Amount text: {scan.amount.replace("_", " ")} · Client name: {scan.merchant.replace("_", " ")} · Reference: {payment.referenceNumber ? scan.reference === "found" ? "exact match" : scan.reference.replace("_", " ") : "not entered"}</p>
+          {scan.negativeStatus && <p className="text-destructive">The document indicates the transaction did not complete or is still in progress. Check the original and bank or mobile-money record.</p>}
+          {scan.needsAmountReview && <p className="text-amber-700">Multiple amounts or fees appear. Verify the transfer amount, excluding fees.</p>}
+          {scan.needsReferenceReview && <p className="text-amber-700">The entered reference was not found as an exact value. Compare it with the original.</p>}
+          {scan.paymentSignal === "unreadable" && <p className="text-amber-700">The document text is unreadable. Inspect the original and confirm the transaction independently.</p>}
+          {scan.paymentSignal === "not_found" && !scan.negativeStatus && <p className="text-amber-700">No completed-payment wording was detected. Check the original and the bank or mobile-money record.</p>}
+          {scan.amount === "not_found" && <p className="text-amber-700">The entered payment amount was not found in the document text.</p>}
+          {scan.visibleAmounts.length > 0 && <p className="text-muted-foreground">Amounts detected: {scan.visibleAmounts.map(money).join(", ")}</p>}
+          <p className="text-muted-foreground">This compares document text only; it does not confirm settlement. Inspect the original and confirm the transaction independently with the bank or mobile-money account.</p>
         </div>}
         {recovery && payment.receiptProofPath && <p role="status">Proof is already attached. Do not upload it again.</p>}
         {payment.status === "pending" && (!recovery || !payment.receiptProofPath) && <div className="space-y-2">
@@ -1568,7 +1576,7 @@ export function PaymentsPanel() {
                           )}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {new Date(p.paymentDate).toLocaleDateString("en-GB")}
+                          {new Date(p.paymentDate).toLocaleDateString("en-GB", { timeZone: "Africa/Accra" })}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex flex-wrap justify-end gap-1">
