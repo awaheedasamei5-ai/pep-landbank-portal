@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Link } from 'react-router';
 import { useSessionStore } from '../../../auth/useSessionStore';
@@ -34,7 +34,8 @@ function emptyLot(): TechLot {
 // (config.targets-style per-quote overrides aren't modeled in web-next's
 // Standard Quotation screen either -- same established scope-narrowing).
 export function TechnicalQuotationScreen() {
-  const isManager = useSessionStore((s) => s.profile?.role === 'manager');
+  const profile = useSessionStore((s) => s.profile);
+  const isManager = profile?.role === 'manager';
   const { data: config, isLoading } = useConfig();
   const [activeTab, setActiveTab] = useState<QuotationAppTab>('calculator');
   const [clientName, setClientName] = useState('');
@@ -92,6 +93,18 @@ export function TechnicalQuotationScreen() {
 
   const standardPct = config ? Math.round(defaultDepositPctFraction(config) * 1000) / 10 : 30;
   const hasAnyPlot = fullCount > 0 || halfCount > 0 || lots.length > 0;
+  const latestReview = useRef<string | null>(null);
+  const reviewKey = activeTab === 'calculator' && totals && config && hasAnyPlot ? JSON.stringify([
+    totals, clientName.trim(), clientContact.trim(), clientAddress.trim(), clientEmail.trim(),
+    config.techFullPlotLengthFt, config.techFullPlotWidthFt, config.techHalfPlotLengthFt, config.techHalfPlotWidthFt,
+    config.quoteCompanyName, config.quoteSiteName, config.quoteFooterAddress, config.quoteNotesText,
+    config.quoteLandNoteText, config.quoteAccentColor, config.quoteLogoImage,
+    profile?.key, profile?.name, profile?.signatureData,
+  ]) : null;
+  useLayoutEffect(() => {
+    latestReview.current = reviewKey;
+    return () => { latestReview.current = null; };
+  }, [reviewKey]);
 
   function updateLot(i: number, patch: Partial<TechLot>) {
     setLots((prev) => prev.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
@@ -289,9 +302,10 @@ export function TechnicalQuotationScreen() {
             className={styles.btn}
             disabled={!clientName.trim() || !hasAnyPlot || downloadPdf.isPending || !config}
             onClick={() =>
-              config &&
+              config && reviewKey &&
               downloadPdf.mutate({
                 totals,
+                isReviewedQuoteCurrent: () => latestReview.current === reviewKey,
                 client: { name: clientName.trim(), contact: clientContact.trim(), address: clientAddress.trim(), email: clientEmail.trim() },
                 config,
               })

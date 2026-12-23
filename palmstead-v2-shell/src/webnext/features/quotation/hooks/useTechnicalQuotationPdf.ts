@@ -14,7 +14,10 @@ export function useDownloadTechnicalQuotationPdf() {
   const profile = useSessionStore((s) => s.profile);
   const logDownload = useLogDownload();
   return useMutation({
-    mutationFn: async ({ totals, client, config }: { totals: TechnicalQuotationTotals; client: QuotationClientInfo; config: Config }) => {
+    mutationFn: async ({ totals, client, config, isReviewedQuoteCurrent }: {
+      totals: TechnicalQuotationTotals; client: QuotationClientInfo; config: Config;
+      isReviewedQuoteCurrent: () => boolean;
+    }) => {
       assertNewQuotationReconciles(totals);
       // Real user ask: a Template Settings logo upload override -- see
       // useQuotationPdf.ts's own comment.
@@ -25,6 +28,9 @@ export function useDownloadTechnicalQuotationPdf() {
         } catch {
           // Missing/blocked logo shouldn't stop the quotation from generating.
         }
+      }
+      if (!isReviewedQuoteCurrent()) {
+        throw new Error('Quotation details changed while the PDF was preparing. Review the updated quotation and download again.');
       }
       const doc = buildTechnicalQuotationPdf(totals, client, config, logo, profile?.name ?? '', profile?.signatureData ?? null);
       const filename = technicalQuotationFilename(client.name);

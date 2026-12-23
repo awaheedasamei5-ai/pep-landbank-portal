@@ -92,7 +92,10 @@ export function useDownloadQuotationPdf() {
   const profile = useSessionStore((s) => s.profile);
   const logDownload = useLogDownload();
   return useMutation({
-    mutationFn: async ({ totals, noPlots, plotType, plan, client, config }: { totals: QuotationTotals; noPlots: number; plotType: PlotType; plan: string; client: QuotationClientInfo; config: Config }) => {
+    mutationFn: async ({ totals, noPlots, plotType, plan, client, config, isReviewedQuoteCurrent }: {
+      totals: QuotationTotals; noPlots: number; plotType: PlotType; plan: string;
+      client: QuotationClientInfo; config: Config; isReviewedQuoteCurrent: () => boolean;
+    }) => {
       assertNewQuotationReconciles(totals);
       // Real user ask: a Template Settings logo upload that "would
       // replace the current logo" -- config.quoteLogoImage is already a
@@ -103,6 +106,9 @@ export function useDownloadQuotationPdf() {
         import('../lib/quotationPdf'),
         config.quoteLogoImage || loadImageAsDataUri('/trulander-logo.png').catch(() => null),
       ]);
+      if (!isReviewedQuoteCurrent()) {
+        throw new Error('Quotation details changed while the PDF was preparing. Review the updated quotation and download again. No text was sent.');
+      }
       // noPlots is a full-plot-equivalent count -- buildQuotationPdf needs
       // qty of the SELECTED type instead (see its own comment).
       const qtyOfType = (noPlots || 1) / pricingFor(config, plotType).eq;

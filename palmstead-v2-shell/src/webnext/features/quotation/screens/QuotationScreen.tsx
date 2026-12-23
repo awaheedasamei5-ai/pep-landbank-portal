@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Download, UserPlus } from 'lucide-react';
 import { CASH_PLOT_SIZES, isCashPlotSize, type CashPlotSize } from '../../../shared/lib/plotSizeCatalog';
 import { Link, useNavigate } from 'react-router';
@@ -108,6 +108,17 @@ export function QuotationScreen() {
     }
   }
   const reviewedTotals = totals;
+  const latestReview = useRef<string | null>(null);
+  const reviewKey = activeTab === 'calculator' && !catalogSize && reviewedTotals && config ? JSON.stringify([
+    plotType, noPlots, plan, reviewedTotals, client,
+    config.techFullPlotLengthFt, config.techFullPlotWidthFt, config.techHalfPlotLengthFt, config.techHalfPlotWidthFt,
+    config.quoteCompanyName, config.quoteSiteName, config.quoteDocTypeText, config.quoteFooterAddress,
+    config.quoteNotesText, config.quoteLandNoteText, config.quoteAccentColor, config.quoteLogoImage,
+  ]) : null;
+  useLayoutEffect(() => {
+    latestReview.current = reviewKey;
+    return () => { latestReview.current = null; };
+  }, [reviewKey]);
   const standardPct = config ? Math.round(defaultDepositPctFraction(config) * 1000) / 10 : 30;
 
   return (
@@ -360,9 +371,10 @@ export function QuotationScreen() {
               className={styles.btn}
               disabled={!clientName.trim() || downloadPdf.isPending}
               onClick={() =>
-                config && reviewedTotals &&
+                config && reviewedTotals && reviewKey &&
                 downloadPdf.mutate({
                   totals: reviewedTotals,
+                  isReviewedQuoteCurrent: () => latestReview.current === reviewKey,
                   noPlots,
                   plotType,
                   plan: reviewedTotals.depositMode === 'none' ? `${reviewedTotals.planMonths} Months` : plan,
