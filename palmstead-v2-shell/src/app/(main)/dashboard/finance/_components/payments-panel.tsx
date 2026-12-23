@@ -93,25 +93,39 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
   const [reason, setReason] = useState("");
   const [allocationCorrection, setAllocationCorrection] = useState(false);
   const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
+  const submitting = useRef(false);
+  const queryClient = useQueryClient();
   const edit = useEditClientPayment();
   const voidPayment = useVoidClientPayment();
   const pending = edit.isPending || voidPayment.isPending;
   const submit = async () => {
+    if (stale || submitting.current || pending) return;
+    submitting.current = true;
     setError("");
     try {
       if (mode === "edit") {
-        await edit.mutateAsync({ id: payment.id, amount: Number(amount), paymentDate,
+        await edit.mutateAsync({ payment, amount: Number(amount), paymentDate,
           method, reference, note, reason });
       } else {
-        await voidPayment.mutateAsync({ id: payment.id, reason, allocationCorrection });
+        await voidPayment.mutateAsync({ payment, reason, allocationCorrection });
       }
       onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The correction could not be saved.");
+      const issue = failure as { code?: string; message?: string } | null;
+      if (issue?.code === "40001" && issue.message === "Payment changed. Close this correction and reopen the current entry.") {
+        setStale(true);
+        setError(issue.message);
+        void queryClient.invalidateQueries({ queryKey: ["finance-payments"] });
+      } else {
+        setError(failure instanceof Error ? failure.message : "The correction could not be saved.");
+      }
+    } finally {
+      submitting.current = false;
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !pending && !submitting.current) onClose(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{mode === "edit" ? "Edit unapproved payment" : "Void payment entry"}</DialogTitle>
@@ -121,7 +135,7 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
               : "This removes the entry from collected totals but keeps the original record and reason. An approved payment may require allocation review first."}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        <fieldset className="space-y-3 min-w-0 border-0 p-0" disabled={pending || stale}>
           <p className="text-sm font-medium">{payment.leadName} · {money(payment.amount)} · {payment.paymentDate}</p>
           {mode === "edit" && <>
             <div><Label htmlFor="edit-payment-date">Date payment was made</Label>
@@ -155,11 +169,11 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
             </label>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        </div>
+        </fieldset>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={pending}>Cancel</Button>
+          <Button variant="outline" onClick={() => { if (!submitting.current) onClose(); }} disabled={pending}>Cancel</Button>
           <Button variant={mode === "void" ? "destructive" : "default"}
-            disabled={pending || reason.trim().length < 8 ||
+            disabled={pending || stale || reason.trim().length < 8 ||
               (mode === "edit" && (!paymentDate || !amount || Number(amount) <= 0))}
             onClick={() => void submit()}>
             {pending ? "Saving…" : mode === "edit" ? "Save correction" : "Void entry"}
@@ -832,11 +846,14 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
   const [openedOriginal, setOpenedOriginal] = useState(false);
   const [bankConfirmed, setBankConfirmed] = useState(false);
   const attaching = useRef(false);
+  const reviewing = useRef(false);
   const [checkingBeforeAttach, setCheckingBeforeAttach] = useState(false);
+  const [savingReview, setSavingReview] = useState(false);
+  const [staleReview, setStaleReview] = useState(false);
   const attach = useAttachClientPaymentProof();
   const review = useReviewClientPaymentProof();
   async function readOriginal() {
-    if (!payment.receiptProofPath) return;
+    if (!payment.receiptProofPath || staleReview) return;
     setBusyScan(true); setError("");
     try {
       const { data, error: downloadError } = await requireSupabase().storage
@@ -844,6 +861,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
       if (downloadError || !data) throw downloadError ?? new Error("Original proof unavailable.");
       const text = await readReceiptText(data);
       setScan(checkReceiptText(text, {
+        clientPayment: true,
         amount: payment.amount, merchant: payment.leadName,
         reference: payment.referenceNumber ?? "",
       }));
@@ -852,7 +870,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
     } finally { setBusyScan(false); }
   }
   async function submitProof() {
-    if (!file || attaching.current) return;
+    if (!file || staleReview || attaching.current || reviewing.current) return;
     attaching.current = true;
     setCheckingBeforeAttach(true);
     setError("");
@@ -871,15 +889,33 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
     finally { attaching.current = false; setCheckingBeforeAttach(false); }
   }
   async function decide(matched: boolean) {
+    if (staleReview || attaching.current || reviewing.current || !manager || !openedOriginal ||
+      (matched && !bankConfirmed) || note.trim().length < 12) return;
+    reviewing.current = true;
+    setSavingReview(true);
     setError("");
     try {
-      await review.mutateAsync({ paymentId: payment.id, matched, note });
+      await review.mutateAsync({ payment, matched, note });
       onClose();
     } catch (reviewError) {
-      setError(reviewError instanceof Error ? reviewError.message : "Review could not be saved.");
+      const message = reviewError instanceof Error ? reviewError.message :
+        typeof reviewError === "object" && reviewError !== null && "message" in reviewError
+          ? String(reviewError.message) : "Review could not be saved.";
+      setError(message);
+      if (message.includes("Payment or proof changed")) {
+        setStaleReview(true);
+        setOpenedOriginal(false);
+        setBankConfirmed(false);
+        setScan(null);
+      }
+    } finally {
+      reviewing.current = false;
+      setSavingReview(false);
     }
   }
-  return <Dialog open onOpenChange={(open) => { if (!open && !attaching.current) onClose(); }}>
+  const evidenceBusy = checkingBeforeAttach || attach.isPending || savingReview || review.isPending;
+  const evidenceLocked = evidenceBusy || staleReview;
+  return <Dialog open onOpenChange={(open) => { if (!open && !attaching.current && !reviewing.current) onClose(); }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>Client payment evidence</DialogTitle>
@@ -891,7 +927,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
         <p>Review: {payment.proofReviewStatus.replace("_", " ")}</p>
         {payment.proofReviewNote && <p className="rounded-md bg-muted p-3">Last review: {payment.proofReviewNote}</p>}
         {payment.receiptProofPath ? <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={async () => {
+          <Button size="sm" variant="outline" disabled={evidenceLocked} onClick={async () => {
             try {
               await downloadClientPaymentProof(payment.receiptProofPath!);
               setOpenedOriginal(true);
@@ -901,21 +937,29 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
           }}>
             Open original proof
           </Button>
-          <Button size="sm" variant="outline" disabled={busyScan} onClick={() => void readOriginal()}>
+          <Button size="sm" variant="outline" disabled={busyScan || evidenceLocked} onClick={() => void readOriginal()}>
             {busyScan ? "Reading…" : "Compare proof"}
           </Button>
         </div> : <p role="alert">No client proof is attached. This payment cannot be approved.</p>}
         {scan && <div className="rounded-md border p-3">
-          <p className="font-medium">Automatic comparison</p>
-          <p>Amount: {scan.amount.replace("_", " ")} · Client name: {scan.merchant.replace("_", " ")} · Reference: {payment.referenceNumber ? scan.reference.replace("_", " ") : "not entered"}</p>
-          <p className="text-muted-foreground">Compare the original with the client and independently confirm settlement with the bank or mobile-money account.</p>
+          <p className="font-medium">Automatic document comparison</p>
+          <p>Amount text: {scan.amount.replace("_", " ")} · Client name: {scan.merchant.replace("_", " ")} · Reference: {payment.referenceNumber ? scan.reference === "found" ? "exact match" : scan.reference.replace("_", " ") : "not entered"}</p>
+          {scan.negativeStatus && <p className="text-destructive">The document indicates the transaction did not complete or is still in progress. Check the original and bank or mobile-money record.</p>}
+          {scan.needsAmountReview && <p className="text-amber-700">Multiple amounts or fees appear. Verify the transfer amount, excluding fees.</p>}
+          {scan.needsReferenceReview && <p className="text-amber-700">The entered reference was not found as an exact value. Compare it with the original.</p>}
+          {scan.paymentSignal === "unreadable" && <p className="text-amber-700">The document text is unreadable. Inspect the original and confirm the transaction independently.</p>}
+          {scan.paymentSignal === "not_found" && !scan.negativeStatus && <p className="text-amber-700">No completed-payment wording was detected. Check the original and the bank or mobile-money record.</p>}
+          {scan.amount === "not_found" && <p className="text-amber-700">The entered payment amount was not found in the document text.</p>}
+          {scan.visibleAmounts.length > 0 && <p className="text-muted-foreground">Amounts detected: {scan.visibleAmounts.map(money).join(", ")}</p>}
+          <p className="text-muted-foreground">This compares document text only; it does not confirm settlement. Inspect the original and confirm the transaction independently with the bank or mobile-money account.</p>
         </div>}
         {recovery && payment.receiptProofPath && <p role="status">Proof is already attached. Do not upload it again.</p>}
         {payment.status === "pending" && (!recovery || !payment.receiptProofPath) && <div className="space-y-2">
           <Label htmlFor="payment-replacement-proof">{payment.receiptProofPath ? "Attach a corrected proof" : "Attach client proof"}</Label>
           <Input id="payment-replacement-proof" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-          <Button size="sm" variant="outline" disabled={!file || checkingBeforeAttach || attach.isPending} onClick={() => void submitProof()}>
+            disabled={evidenceLocked}
+            onChange={(event) => { if (!attaching.current && !reviewing.current) setFile(event.target.files?.[0] ?? null); }} />
+          <Button size="sm" variant="outline" disabled={!file || evidenceLocked} onClick={() => void submitProof()}>
             {attach.isPending ? "Attaching…" : checkingBeforeAttach ? "Checking entry…" : "Attach proof"}
           </Button>
         </div>}
@@ -924,23 +968,23 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
             ? "Original proof opened for inspection."
             : "Open the original proof before recording a decision."}</p>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={bankConfirmed}
+            <input type="checkbox" checked={bankConfirmed} disabled={evidenceLocked}
               onChange={(event) => setBankConfirmed(event.target.checked)} className="mt-1" />
             I independently confirmed the payment, amount and payer against our bank or mobile-money account.
           </label>
           <Label htmlFor="payment-proof-review-note">How was the payment verified?</Label>
-          <Textarea id="payment-proof-review-note" value={note} onChange={(event) => setNote(event.target.value)}
+          <Textarea id="payment-proof-review-note" value={note} disabled={evidenceLocked} onChange={(event) => setNote(event.target.value)}
             placeholder="Record the bank or mobile-money confirmation, payer and amount checked." rows={3} />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={note.trim().length < 12 || !openedOriginal || !bankConfirmed || review.isPending}
+            <Button size="sm" disabled={note.trim().length < 12 || !openedOriginal || !bankConfirmed || evidenceLocked}
               onClick={() => void decide(true)}>Confirm matched</Button>
-            <Button size="sm" variant="outline" disabled={note.trim().length < 12 || !openedOriginal || review.isPending}
+            <Button size="sm" variant="outline" disabled={note.trim().length < 12 || !openedOriginal || evidenceLocked}
               onClick={() => void decide(false)}>Mark mismatch</Button>
           </div>
         </div>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
       </div>
-      <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" disabled={evidenceBusy} onClick={() => { if (!attaching.current && !reviewing.current) onClose(); }}>Close</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }
@@ -1412,8 +1456,9 @@ export function PaymentsPanel() {
                         setApprovalError(null);
                         setApprovalNotice(null);
                         try {
-                          const snapshot = await approve.mutateAsync(replacementId
-                            ? { paymentId: p.id, voidedPaymentId: replacementId } : p.id);
+                          const snapshot = await approve.mutateAsync({
+                            payment: p, voidedPaymentId: replacementId || undefined,
+                          });
                           receiptTrigger.current = trigger;
                           setReceiptPayment({ ...p, status: "approved", ...snapshot });
                         } catch (failure) {
@@ -1422,6 +1467,9 @@ export function PaymentsPanel() {
                             && issue.message === "Management must review the attached original proof and confirm settlement before approval.") {
                             setApprovalError({ paymentId: p.id, message: "Approval blocked until proof is verified. Open Inspect proof. Attach the original if needed, open it and confirm settlement with the bank or mobile-money account. Select Confirm matched before retrying." });
                           } else if (viewerKey) {
+                            if (issue?.code === "40001" && issue.message === "Payment changed. Check its current status before approving.") {
+                              setApprovalError({ paymentId: p.id, message: "Payment changed since this queue was displayed. Check its current status, then review the refreshed entry before approving." });
+                            }
                             setApprovalChecks((previous) => ({ ...previous, [p.id]: { viewer: viewerKey, payment: { id: p.id, leadId: p.leadId } } }));
                           }
                         }
@@ -1584,7 +1632,7 @@ export function PaymentsPanel() {
                           )}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {new Date(p.paymentDate).toLocaleDateString("en-GB")}
+                          {new Date(p.paymentDate).toLocaleDateString("en-GB", { timeZone: "Africa/Accra" })}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex flex-wrap justify-end gap-1">
