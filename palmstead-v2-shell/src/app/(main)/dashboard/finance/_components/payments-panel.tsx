@@ -1399,8 +1399,9 @@ export function PaymentsPanel() {
                         setApprovalError(null);
                         setApprovalNotice(null);
                         try {
-                          const snapshot = await approve.mutateAsync(replacementId
-                            ? { paymentId: p.id, voidedPaymentId: replacementId } : p.id);
+                          const snapshot = await approve.mutateAsync({
+                            payment: p, voidedPaymentId: replacementId || undefined,
+                          });
                           receiptTrigger.current = trigger;
                           setReceiptPayment({ ...p, status: "approved", ...snapshot });
                         } catch (failure) {
@@ -1409,6 +1410,9 @@ export function PaymentsPanel() {
                             && issue.message === "Management must review the attached original proof and confirm settlement before approval.") {
                             setApprovalError({ paymentId: p.id, message: "Approval blocked until proof is verified. Open Inspect proof. Attach the original if needed, open it and confirm settlement with the bank or mobile-money account. Select Confirm matched before retrying." });
                           } else if (viewerKey) {
+                            if (issue?.code === "40001" && issue.message === "Payment changed. Check its current status before approving.") {
+                              setApprovalError({ paymentId: p.id, message: "Payment changed since this queue was displayed. Check its current status, then review the refreshed entry before approving." });
+                            }
                             setApprovalChecks((previous) => ({ ...previous, [p.id]: { viewer: viewerKey, payment: { id: p.id, leadId: p.leadId } } }));
                           }
                         }

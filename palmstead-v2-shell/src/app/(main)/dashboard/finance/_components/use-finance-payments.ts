@@ -515,14 +515,19 @@ export function useAllocationCorrectionOptions(viewerKey: string | undefined, le
 export function useApprovePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: string | { paymentId: string; voidedPaymentId: string }) => {
+    mutationFn: async (input: { payment: Payment; voidedPaymentId?: string }) => {
       const sb = requireSupabase();
-      const paymentId = typeof input === "string" ? input : input.paymentId;
-      const { data, error } = typeof input === "string"
-        ? await sb.rpc("approve_payment", { p_payment_id: paymentId })
-        : await sb.rpc("finance_approve_corrected_client_payment", {
-            p_payment_id: paymentId, p_voided_payment_id: input.voidedPaymentId,
-          });
+      const { payment } = input;
+      const paymentId = payment.id;
+      const { data, error } = await sb.rpc("finance_approve_client_payment_checked", {
+        p_payment_id: paymentId, p_voided_payment_id: input.voidedPaymentId ?? null,
+        p_expected: {
+          leadId: payment.leadId, agentKey: payment.agentKey, clientName: payment.clientName,
+          amount: payment.amount, paymentMethod: payment.paymentMethod, paymentDate: payment.paymentDate,
+          referenceNumber: payment.referenceNumber, note: payment.note, receiptProofPath: payment.receiptProofPath,
+          proofReviewStatus: payment.proofReviewStatus, proofReviewNote: payment.proofReviewNote,
+        },
+      });
       if (error) throw error;
       const result = data as { new_amt_paid?: number; new_balance?: number; contract_total?: number } | null;
       const { data: storedSnapshot } = await sb
@@ -554,7 +559,7 @@ export function useApprovePayment() {
       // Preserve the approval queue's existing await; slower report reads must
       // not hold up the confirmed receipt UI.
       void invalidatePostedPaymentViews(qc);
-      if (typeof input !== "string") {
+      if (input.voidedPaymentId) {
         void qc.invalidateQueries({ queryKey: ["allocationRequests"] });
         void qc.invalidateQueries({ queryKey: ["finance-allocation-corrections"] });
       }

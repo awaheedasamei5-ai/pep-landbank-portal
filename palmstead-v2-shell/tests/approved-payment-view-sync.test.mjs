@@ -36,6 +36,15 @@ const resolution = registerHooks({
 const { useApprovePayment, useDeclinePayment, useFlagPaymentCorrection, useResubmitPayment, useVoidClientPayment, useLogPayment, PaymentProofAttachmentError, UnconfirmedPaymentSaveError } = await import('../src/app/(main)/dashboard/finance/_components/use-finance-payments.ts');
 const { useDashboardRealtime } = await import('../src/webnext/features/dashboard/hooks/useDashboardRealtime.ts');
 
+const reviewedPayment = {
+  id: 'fictional-payment', leadId: 'fictional-lead', agentKey: 'fixture-agent',
+  clientName: 'Fictional Buyer', amount: 700, paymentMethod: 'Cash',
+  paymentDate: '2026-12-22', referenceNumber: 'FIXTURE-REF', note: null,
+  receiptProofPath: 'fixture/fictional-payment/fictional.pdf',
+  proofReviewStatus: 'matched', proofReviewNote: 'Fictional verification',
+};
+const { id: reviewedPaymentId, ...expectedPaymentSnapshot } = reviewedPayment;
+
 const keys = {
   queue: ['finance-payments', 'pending-approval', 'fixture-manager', true],
   finance: ['finance-overview', true, 'fixture-manager'],
@@ -109,10 +118,11 @@ function environment(t, { fail = false, role = 'manager', unpostedRpc, voidedPay
         afterPaid = 0;
         return { error: null };
       }
-      assert.equal(name, voidedPaymentId ? 'finance_approve_corrected_client_payment' : 'approve_payment');
+      assert.equal(name, 'finance_approve_client_payment_checked');
       assert.deepEqual(body, {
-        p_payment_id: 'fictional-payment',
-        ...(voidedPaymentId ? { p_voided_payment_id: voidedPaymentId } : {}),
+        p_payment_id: reviewedPaymentId,
+        p_voided_payment_id: voidedPaymentId ?? null,
+        p_expected: expectedPaymentSnapshot,
       });
       mutations.push(name);
       if (fail) return { error: new Error('not posted in fixture'), data: null };
@@ -156,16 +166,16 @@ async function assertFresh(env, { reconnected = false } = {}) {
 
 test('confirmed Finance approval refreshes scoped views without realtime or waiting for Sales', async t => {
   const e = environment(t);
-  const receipt = await useApprovePayment().mutate('fictional-payment');
+  const receipt = await useApprovePayment().mutate({ payment: reviewedPayment });
   assert.deepEqual(receipt, { paidAfterApproval: 700, balanceAfterApproval: 900, contractTotalAtApproval: 1600, approvalSnapshotIsLegacy: false });
-  assert.deepEqual(e.mutations, ['approve_payment']);
+  assert.deepEqual(e.mutations, ['finance_approve_client_payment_checked']);
   assert.equal(e.cache.getQueryData(keys.sales), 0, 'slow report read has not blocked the confirmed approval');
   await assertFresh(e);
 });
 
 test('failed approval does not invalidate or update any view', async t => {
   const e = environment(t, { fail: true });
-  await assert.rejects(useApprovePayment().mutate('fictional-payment'), /not posted/);
+  await assert.rejects(useApprovePayment().mutate({ payment: reviewedPayment }), /not posted/);
   assert.deepEqual(e.needed, []);
   assert.equal(e.cache.getQueryData(keys.master), 0);
 });
@@ -178,8 +188,8 @@ test('corrected approval sends the original payment and refreshes the allocation
   e.cache.setQueryData(allocationKey, null);
   e.cache.setQueryData(correctionsKey, []);
 
-  await useApprovePayment().mutate({ paymentId: 'fictional-payment', voidedPaymentId });
-  assert.deepEqual(e.mutations, ['finance_approve_corrected_client_payment']);
+  await useApprovePayment().mutate({ payment: reviewedPayment, voidedPaymentId });
+  assert.deepEqual(e.mutations, ['finance_approve_client_payment_checked']);
   assert.equal(e.cache.getQueryState(allocationKey).isInvalidated, true);
   assert.equal(e.cache.getQueryState(correctionsKey).isInvalidated, true);
   await assertFresh(e);
