@@ -202,6 +202,7 @@ function LogPaymentDialog({
   const [recordedId, setRecordedId] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
+  const proofInput = useRef<HTMLInputElement>(null);
   const restoreSearchFocus = useRef(false);
   const loggingInFlight = useRef(false);
   const scanRequest = useRef(0);
@@ -260,6 +261,7 @@ function LogPaymentDialog({
     setNote("");
     setLogIssue(null);
     setProofFile(null);
+    if (proofInput.current) proofInput.current.value = "";
     setProofText(null);
     setScanError("");
     setPayerName("");
@@ -281,6 +283,7 @@ function LogPaymentDialog({
     } catch (invalidProof) {
       setScanning(false);
       setProofFile(null);
+      if (proofInput.current) proofInput.current.value = "";
       setScanError(invalidProof instanceof Error ? invalidProof.message : "Choose a valid payment proof.");
       return;
     }
@@ -528,6 +531,7 @@ function LogPaymentDialog({
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="payment-client-proof">Client's bank or mobile-money receipt</Label>
             <Input id="payment-client-proof" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+              ref={proofInput}
               onChange={(event) => void selectProof(event.target.files?.[0] ?? null)} required />
             <p className="text-xs text-muted-foreground">PDF, JPEG or PNG, up to 5 MB. The original stays with this client payment.</p>
           </div>
