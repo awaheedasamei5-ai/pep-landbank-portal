@@ -29,10 +29,12 @@ export function useSendContractToClient() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    retry: false,
     mutationFn: async ({ lead, contractSite, contractRequestId }: { lead: Lead; contractSite: ContractSite; contractRequestId: string | null }) => {
       if (contractSite !== 'royal-palm' && contractSite !== 'nova-royal') throw new Error('Choose the contract estate before sending.');
       if (!config) throw new Error('Config not loaded yet');
       if (!profile) throw new Error('Not signed in');
+      if (!demoMode && (!Number.isInteger(lead.version) || (lead.version ?? 0) < 1)) throw new Error('Refresh the saved Pipeline client before issuing.');
 
       const ds = getDataSource(demoMode);
       const requests = await ds.contractRequests.list(profile.key, profile.role, true);
@@ -56,7 +58,7 @@ export function useSendContractToClient() {
       const pdfBlob = doc.output('blob') as Blob;
       if (!demoMode) {
         // Rendering can take time. Check the exact client again before the
-        // first write; this is not a cross-device atomic issuance reservation.
+        // first write; the database RPC below serializes current Pipeline sends.
         const client = getSupabaseClient();
         if (!client || await hasActiveContractForLead(client, lead.id)) {
           throw new Error('This client already has an issued contract or the Vault is unavailable. Check the Contract Vault.');
@@ -65,26 +67,39 @@ export function useSendContractToClient() {
 
       const storagePath = `${lead.id}/${contractFilename(lead.name, contractSite).replace(/\.pdf$/i, '')}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdfBlob);
-      const generation = await ds.contractGenerations.create({
-        contractRequestId,
-        leadId: lead.id,
-        clientName: lead.name,
-        templateId: null,
-        templateVersionId: null,
-        versionNumberSnapshot: null,
-        contentSnapshot: [],
-        fieldValuesSnapshot: { ...resolveContractFields(lead, config), contractSite },
-        pdfStoragePath: uploadedPath,
-        generatedBy: profile.key,
-        generatedByName: profile.name,
-      });
-      const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
-      if (contractRequestId) {
-        await ds.contractRequests.markGenerated(contractRequestId, generation.id);
+      let generationId: string;
+      let contractId: string;
+      if (demoMode) {
+        const generation = await ds.contractGenerations.create({
+          contractRequestId, leadId: lead.id, clientName: lead.name,
+          templateId: null, templateVersionId: null, versionNumberSnapshot: null,
+          contentSnapshot: [], fieldValuesSnapshot: { ...resolveContractFields(lead, config), contractSite },
+          pdfStoragePath: uploadedPath, generatedBy: profile.key, generatedByName: profile.name,
+        });
+        const contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
+        if (contractRequestId) await ds.contractRequests.markGenerated(contractRequestId, generation.id);
+        generationId = generation.id;
+        contractId = contract.id;
+      } else {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('The Contract Vault could not be verified. Check it before trying again.');
+        try {
+          const { data, error } = await client.rpc('issue_pipeline_contract_checked', {
+            p_lead_id: lead.id, p_expected_version: lead.version,
+            p_request_id: contractRequestId, p_estate: contractSite,
+            p_pdf_path: uploadedPath,
+            p_field_values: { ...resolveContractFields(lead, config), contractSite },
+          });
+          if (error || typeof data?.generation_id !== 'string' || typeof data?.contract_id !== 'string') throw error ?? new Error('Missing issuance confirmation.');
+          generationId = data.generation_id;
+          contractId = data.contract_id;
+        } catch (cause) {
+          throw Object.assign(friendlyErrorObj('Contract issuance was not confirmed. Refresh Pipeline and check the Contract Vault before trying again.'), { cause });
+        }
       }
       let token: string;
       try {
-        token = await ds.contractShareLinks.ensureForGeneration(generation.id);
+        token = await ds.contractShareLinks.ensureForGeneration(generationId);
       } catch (cause) {
         throw Object.assign(friendlyErrorObj('The contract was saved. Open the Contract Vault and choose Get download link to try again.'), { cause });
       }
@@ -111,7 +126,7 @@ export function useSendContractToClient() {
         : `${profile.name} issued ${lead.name}'s Contract of Sale. Client SMS could not be confirmed.`;
       if (toManagers.length > 0) {
         ds.notifications
-          .notify(profile.key, profile.name, toManagers.map((m) => m.key), notice, 'contract_sent', 'contract', contract.id)
+          .notify(profile.key, profile.name, toManagers.map((m) => m.key), notice, 'contract_sent', 'contract', contractId)
           .catch(() => {});
       }
       if (smsOk) {

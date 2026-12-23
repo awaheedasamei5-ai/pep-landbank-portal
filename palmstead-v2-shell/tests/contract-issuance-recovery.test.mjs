@@ -14,11 +14,11 @@ function loadMutation(name, dependencies) {
   return new Function(...Object.keys(mocks), `${stripTypeScriptTypes(source)}; return ${name}();`)(...Object.values(mocks));
 }
 
-const lead = { id: "buyer-1", agent: "fixture-agent", name: "Synthetic Buyer", contact: "fixture-client" };
+const lead = { id: "buyer-1", agent: "fixture-agent", name: "Synthetic Buyer", contact: "fixture-client", version: 7 };
 const profile = { key: "fixture-staff", name: "Fixture Staff" };
 const template = { content: [], templateName: "Fixture Template", templateVersionId: "fixture-version" };
 
-function setup(name, { failsAt, clientSms = true, existingContract = false, vaultError = false, contractAppearsDuringPreparation = false } = {}) {
+function setup(name, { failsAt, clientSms = true, existingContract = false, vaultError = false, contractAppearsDuringPreparation = false, demoMode = false } = {}) {
   const actions = [];
   let vaultChecks = 0;
   const step = (event, result) => async () => {
@@ -49,7 +49,7 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     output(kind) { return kind === "blob" ? new Blob(["synthetic PDF"]) : "fixture PDF"; },
   };
   const mutation = loadMutation(name, {
-    useSessionStore: (select) => select({ profile }),
+    useSessionStore: (select) => select({ profile, demoMode }),
     useCanFulfilContracts: () => true,
     useCanAdministerContracts: () => true,
     downloadBlob: () => actions.push("download PDF"),
@@ -58,7 +58,17 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     useQueryClient: () => ({ invalidateQueries() {} }),
     useLogDownload: () => () => actions.push("log download"),
     getDataSource: () => ds,
-    getSupabaseClient: () => ({}),
+    getSupabaseClient: () => ({
+      async rpc(name, args) {
+        assert.equal(name, "issue_pipeline_contract_checked");
+        assert.equal(args.p_expected_version, 7);
+        assert.equal(args.p_lead_id, lead.id);
+        assert.equal(args.p_pdf_path, "fixture/file.pdf");
+        actions.push("atomic issuance");
+        if (failsAt === "atomic issuance") return {error: new Error("Synthetic uncertain transaction")};
+        return {data: {generation_id: "fixture-generation", contract_id: "fixture-contract"}, error: null};
+      },
+    }),
     hasActiveContractForLead: async (_client, leadId) => {
       assert.equal(leadId, lead.id);
       if (vaultError) throw new Error("The client's Contract Vault could not be verified.");
@@ -109,7 +119,7 @@ test("an unconfirmed client SMS keeps the issued link and informs Management wit
     const result = await flow.generate();
     assert.equal(result.smsOk, false);
     assert.equal(result.link, "https://fixture.example/contract/fixture-token");
-    assert.deepEqual(flow.actions, ["upload PDF", "record PDF", "log issuance", "create share link", "send SMS to fixture-client"]);
+    assert.deepEqual(flow.actions, ["upload PDF", "atomic issuance", "create share link", "send SMS to fixture-client"]);
     assert.match(flow.notices[0], /Client SMS could not be confirmed/);
   }
 });
@@ -124,7 +134,7 @@ test("accepted client SMS gives Management an acceptance notice after recording 
 test("a failed share-link creation never starts a client or Management SMS", async () => {
   const flow = setup("useSendContractToClient", { failsAt: "create share link" });
   await assert.rejects(flow.generate(), /The contract was saved.*Get download link/);
-  assert.deepEqual(flow.actions, ["upload PDF", "record PDF", "log issuance", "create share link"]);
+  assert.deepEqual(flow.actions, ["upload PDF", "atomic issuance", "create share link"]);
   assert.deepEqual(flow.notices, []);
 });
 
@@ -167,4 +177,15 @@ test("an active older Vault record or an unverifiable lead lookup blocks Pipelin
     await assert.rejects(flow.generate(), /already has an issued contract|could not be verified/);
     assert.deepEqual(flow.actions,[]);
   }
+});
+
+test("an unconfirmed atomic Pipeline issuance never shares or texts a contract", async () => {
+  const flow=setup("useSendContractToClient",{failsAt:"atomic issuance"});
+  await assert.rejects(flow.generate(), /Contract issuance was not confirmed.*Contract Vault/);
+  assert.deepEqual(flow.actions,["upload PDF","atomic issuance"]);
+});
+test("demo Pipeline uses its existing local issuance workflow", async () => {
+  const flow=setup("useSendContractToClient",{demoMode:true});
+  await flow.generate();
+  assert.deepEqual(flow.actions.slice(0,4),["upload PDF","record PDF","log issuance","create share link"]);
 });

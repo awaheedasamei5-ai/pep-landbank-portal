@@ -108,9 +108,10 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
           <FileText className="size-4" aria-hidden="true" />
           Contract of Sale
         </CardTitle>
-        {contractsQuery.isSuccess && <CardDescription>No active contract on file for this client.</CardDescription>}
+        {contractsQuery.isSuccess && <CardDescription>No active contract is linked to this Pipeline record.</CardDescription>}
       </CardHeader>
       <CardContent className="space-y-3">
+        {contractsQuery.isSuccess && <p className="text-xs text-muted-foreground">If the client previously signed as a walk-in, <Link className="underline" href="/dashboard/contract-of-sale/vault">check the Contract Vault</Link> by name or saved Plot ID before issuing again.</p>}
         <div className="flex items-center justify-between rounded-md border p-3 text-sm">
           <span className="flex items-center gap-2">
             {kycComplete ? <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" /> : <CircleDashed className="size-4 text-muted-foreground" aria-hidden="true" />}
