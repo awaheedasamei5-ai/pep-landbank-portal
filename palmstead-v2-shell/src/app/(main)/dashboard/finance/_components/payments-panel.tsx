@@ -93,25 +93,39 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
   const [reason, setReason] = useState("");
   const [allocationCorrection, setAllocationCorrection] = useState(false);
   const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
+  const submitting = useRef(false);
+  const queryClient = useQueryClient();
   const edit = useEditClientPayment();
   const voidPayment = useVoidClientPayment();
   const pending = edit.isPending || voidPayment.isPending;
   const submit = async () => {
+    if (stale || submitting.current || pending) return;
+    submitting.current = true;
     setError("");
     try {
       if (mode === "edit") {
-        await edit.mutateAsync({ id: payment.id, amount: Number(amount), paymentDate,
+        await edit.mutateAsync({ payment, amount: Number(amount), paymentDate,
           method, reference, note, reason });
       } else {
-        await voidPayment.mutateAsync({ id: payment.id, reason, allocationCorrection });
+        await voidPayment.mutateAsync({ payment, reason, allocationCorrection });
       }
       onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The correction could not be saved.");
+      const issue = failure as { code?: string; message?: string } | null;
+      if (issue?.code === "40001" && issue.message === "Payment changed. Close this correction and reopen the current entry.") {
+        setStale(true);
+        setError(issue.message);
+        void queryClient.invalidateQueries({ queryKey: ["finance-payments"] });
+      } else {
+        setError(failure instanceof Error ? failure.message : "The correction could not be saved.");
+      }
+    } finally {
+      submitting.current = false;
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !pending && !submitting.current) onClose(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{mode === "edit" ? "Edit unapproved payment" : "Void payment entry"}</DialogTitle>
@@ -121,7 +135,7 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
               : "This removes the entry from collected totals but keeps the original record and reason. An approved payment may require allocation review first."}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        <fieldset className="space-y-3 min-w-0 border-0 p-0" disabled={pending || stale}>
           <p className="text-sm font-medium">{payment.leadName} · {money(payment.amount)} · {payment.paymentDate}</p>
           {mode === "edit" && <>
             <div><Label htmlFor="edit-payment-date">Date payment was made</Label>
@@ -155,11 +169,11 @@ function PaymentCorrectionDialog({ payment, mode, onClose }: {
             </label>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        </div>
+        </fieldset>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={pending}>Cancel</Button>
+          <Button variant="outline" onClick={() => { if (!submitting.current) onClose(); }} disabled={pending}>Cancel</Button>
           <Button variant={mode === "void" ? "destructive" : "default"}
-            disabled={pending || reason.trim().length < 8 ||
+            disabled={pending || stale || reason.trim().length < 8 ||
               (mode === "edit" && (!paymentDate || !amount || Number(amount) <= 0))}
             onClick={() => void submit()}>
             {pending ? "Saving…" : mode === "edit" ? "Save correction" : "Void entry"}

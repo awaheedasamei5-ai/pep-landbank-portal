@@ -442,15 +442,27 @@ function invalidateClientPaymentEffects(qc: ReturnType<typeof useQueryClient>) {
   ]);
 }
 
+function correctionSnapshot(payment: Payment) {
+  return {
+    leadId: payment.leadId, agentKey: payment.agentKey, clientName: payment.clientName,
+    loggedBy: payment.loggedBy, status: payment.status, amount: payment.amount,
+    paymentMethod: payment.paymentMethod, paymentDate: payment.paymentDate, referenceNumber: payment.referenceNumber,
+    note: payment.note, receiptNumber: payment.receiptNumber, receiptProofPath: payment.receiptProofPath,
+    proofReviewStatus: payment.proofReviewStatus, proofReviewNote: payment.proofReviewNote,
+    correctionReason: payment.correctionReason,
+  };
+}
+
 export function useEditClientPayment() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
-      id: string; amount: number; paymentDate: string; method: string;
+      payment: Payment; amount: number; paymentDate: string; method: string;
       reference: string; note: string; reason: string;
     }) => {
-      const { error } = await requireSupabase().rpc("finance_edit_client_payment", {
-        p_payment_id: input.id, p_amount: input.amount, p_payment_date: input.paymentDate,
+      const { error } = await requireSupabase().rpc("finance_correct_client_payment_checked", {
+        p_payment_id: input.payment.id, p_operation: "edit", p_expected: correctionSnapshot(input.payment),
+        p_amount: input.amount, p_payment_date: input.paymentDate,
         p_method: input.method, p_reference: input.reference, p_note: input.note,
         p_reason: input.reason,
       });
@@ -463,11 +475,11 @@ export function useEditClientPayment() {
 export function useVoidClientPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { id: string; reason: string; allocationCorrection?: boolean }) => {
-      const procedure = input.allocationCorrection
-        ? "finance_void_payment_for_allocation_correction" : "finance_void_client_payment";
-      const { error } = await requireSupabase().rpc(procedure, {
-        p_payment_id: input.id, p_reason: input.reason,
+    mutationFn: async (input: { payment: Payment; reason: string; allocationCorrection?: boolean }) => {
+      const { error } = await requireSupabase().rpc("finance_correct_client_payment_checked", {
+        p_payment_id: input.payment.id, p_operation: input.allocationCorrection ? "void-allocation" : "void",
+        p_expected: correctionSnapshot(input.payment), p_amount: null, p_payment_date: null,
+        p_method: null, p_reference: null, p_note: null, p_reason: input.reason,
       });
       if (error) {
         // PostgREST returns a plain object. Surface only the known allocation
