@@ -815,11 +815,14 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
   const [openedOriginal, setOpenedOriginal] = useState(false);
   const [bankConfirmed, setBankConfirmed] = useState(false);
   const attaching = useRef(false);
+  const reviewing = useRef(false);
   const [checkingBeforeAttach, setCheckingBeforeAttach] = useState(false);
+  const [savingReview, setSavingReview] = useState(false);
+  const [staleReview, setStaleReview] = useState(false);
   const attach = useAttachClientPaymentProof();
   const review = useReviewClientPaymentProof();
   async function readOriginal() {
-    if (!payment.receiptProofPath) return;
+    if (!payment.receiptProofPath || staleReview) return;
     setBusyScan(true); setError("");
     try {
       const { data, error: downloadError } = await requireSupabase().storage
@@ -835,7 +838,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
     } finally { setBusyScan(false); }
   }
   async function submitProof() {
-    if (!file || attaching.current) return;
+    if (!file || staleReview || attaching.current || reviewing.current) return;
     attaching.current = true;
     setCheckingBeforeAttach(true);
     setError("");
@@ -854,15 +857,33 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
     finally { attaching.current = false; setCheckingBeforeAttach(false); }
   }
   async function decide(matched: boolean) {
+    if (staleReview || attaching.current || reviewing.current || !manager || !openedOriginal ||
+      (matched && !bankConfirmed) || note.trim().length < 12) return;
+    reviewing.current = true;
+    setSavingReview(true);
     setError("");
     try {
-      await review.mutateAsync({ paymentId: payment.id, matched, note });
+      await review.mutateAsync({ payment, matched, note });
       onClose();
     } catch (reviewError) {
-      setError(reviewError instanceof Error ? reviewError.message : "Review could not be saved.");
+      const message = reviewError instanceof Error ? reviewError.message :
+        typeof reviewError === "object" && reviewError !== null && "message" in reviewError
+          ? String(reviewError.message) : "Review could not be saved.";
+      setError(message);
+      if (message.includes("Payment or proof changed")) {
+        setStaleReview(true);
+        setOpenedOriginal(false);
+        setBankConfirmed(false);
+        setScan(null);
+      }
+    } finally {
+      reviewing.current = false;
+      setSavingReview(false);
     }
   }
-  return <Dialog open onOpenChange={(open) => { if (!open && !attaching.current) onClose(); }}>
+  const evidenceBusy = checkingBeforeAttach || attach.isPending || savingReview || review.isPending;
+  const evidenceLocked = evidenceBusy || staleReview;
+  return <Dialog open onOpenChange={(open) => { if (!open && !attaching.current && !reviewing.current) onClose(); }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>Client payment evidence</DialogTitle>
@@ -874,7 +895,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
         <p>Review: {payment.proofReviewStatus.replace("_", " ")}</p>
         {payment.proofReviewNote && <p className="rounded-md bg-muted p-3">Last review: {payment.proofReviewNote}</p>}
         {payment.receiptProofPath ? <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={async () => {
+          <Button size="sm" variant="outline" disabled={evidenceLocked} onClick={async () => {
             try {
               await downloadClientPaymentProof(payment.receiptProofPath!);
               setOpenedOriginal(true);
@@ -884,7 +905,7 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
           }}>
             Open original proof
           </Button>
-          <Button size="sm" variant="outline" disabled={busyScan} onClick={() => void readOriginal()}>
+          <Button size="sm" variant="outline" disabled={busyScan || evidenceLocked} onClick={() => void readOriginal()}>
             {busyScan ? "Reading…" : "Compare proof"}
           </Button>
         </div> : <p role="alert">No client proof is attached. This payment cannot be approved.</p>}
@@ -897,8 +918,9 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
         {payment.status === "pending" && (!recovery || !payment.receiptProofPath) && <div className="space-y-2">
           <Label htmlFor="payment-replacement-proof">{payment.receiptProofPath ? "Attach a corrected proof" : "Attach client proof"}</Label>
           <Input id="payment-replacement-proof" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-          <Button size="sm" variant="outline" disabled={!file || checkingBeforeAttach || attach.isPending} onClick={() => void submitProof()}>
+            disabled={evidenceLocked}
+            onChange={(event) => { if (!attaching.current && !reviewing.current) setFile(event.target.files?.[0] ?? null); }} />
+          <Button size="sm" variant="outline" disabled={!file || evidenceLocked} onClick={() => void submitProof()}>
             {attach.isPending ? "Attaching…" : checkingBeforeAttach ? "Checking entry…" : "Attach proof"}
           </Button>
         </div>}
@@ -907,23 +929,23 @@ function PaymentProofDialog({ payment, onClose, manager, recovery = false }: {
             ? "Original proof opened for inspection."
             : "Open the original proof before recording a decision."}</p>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={bankConfirmed}
+            <input type="checkbox" checked={bankConfirmed} disabled={evidenceLocked}
               onChange={(event) => setBankConfirmed(event.target.checked)} className="mt-1" />
             I independently confirmed the payment, amount and payer against our bank or mobile-money account.
           </label>
           <Label htmlFor="payment-proof-review-note">How was the payment verified?</Label>
-          <Textarea id="payment-proof-review-note" value={note} onChange={(event) => setNote(event.target.value)}
+          <Textarea id="payment-proof-review-note" value={note} disabled={evidenceLocked} onChange={(event) => setNote(event.target.value)}
             placeholder="Record the bank or mobile-money confirmation, payer and amount checked." rows={3} />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={note.trim().length < 12 || !openedOriginal || !bankConfirmed || review.isPending}
+            <Button size="sm" disabled={note.trim().length < 12 || !openedOriginal || !bankConfirmed || evidenceLocked}
               onClick={() => void decide(true)}>Confirm matched</Button>
-            <Button size="sm" variant="outline" disabled={note.trim().length < 12 || !openedOriginal || review.isPending}
+            <Button size="sm" variant="outline" disabled={note.trim().length < 12 || !openedOriginal || evidenceLocked}
               onClick={() => void decide(false)}>Mark mismatch</Button>
           </div>
         </div>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
       </div>
-      <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" disabled={evidenceBusy} onClick={() => { if (!attaching.current && !reviewing.current) onClose(); }}>Close</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

@@ -399,13 +399,25 @@ export function useAttachClientPaymentProof() {
 export function useReviewClientPaymentProof() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ paymentId, matched, note }: { paymentId: string; matched: boolean; note: string }) => {
-      const { error } = await requireSupabase().rpc("finance_review_client_payment_proof", {
-        p_payment_id: paymentId, p_match: matched, p_note: note,
+    mutationFn: async ({ payment, matched, note }: { payment: Payment; matched: boolean; note: string }) => {
+      // The server compares this reviewed snapshot under the payment's row lock.
+      const { error } = await requireSupabase().rpc("finance_review_client_payment_proof_checked", {
+        p_payment_id: payment.id, p_match: matched, p_note: note,
+        p_expected: {
+          leadId: payment.leadId, agentKey: payment.agentKey, clientName: payment.clientName,
+          amount: payment.amount, paymentMethod: payment.paymentMethod, paymentDate: payment.paymentDate,
+          referenceNumber: payment.referenceNumber, note: payment.note, receiptProofPath: payment.receiptProofPath,
+          proofReviewStatus: payment.proofReviewStatus, proofReviewNote: payment.proofReviewNote,
+        },
       });
       if (error) throw error;
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["finance-payments"] }),
+    onError: (error) => {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "40001") {
+        void qc.invalidateQueries({ queryKey: ["finance-payments"] });
+      }
+    },
   });
 }
 
