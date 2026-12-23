@@ -39,7 +39,7 @@ export class PaymentProofAttachmentError extends Error {
 }
 
 export class UnconfirmedPaymentSaveError extends Error {
-  constructor() {
+  constructor(public requestId: string) {
     super("Palmstead did not receive an entry ID. The payment may already be in the ledger.");
     this.name = "UnconfirmedPaymentSaveError";
   }
@@ -327,6 +327,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
     retry: false,
     mutationFn: async (input: {
       lead: LeadOption;
+      requestId: string;
       amount: number;
       paymentMethod: string;
       paymentDate: string;
@@ -337,17 +338,27 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       await validatePaymentProofContent(input.proofFile);
       const sb = requireSupabase();
       let paymentId: string;
+      let existing = false;
       try {
-        const { data: inserted, error } = await sb.rpc("finance_log_client_payment", {
-          p_lead_id: input.lead.id, p_amount: input.amount,
+        const { data: inserted, error } = await sb.rpc("finance_log_client_payment_v2", {
+          p_request_id: input.requestId, p_lead_id: input.lead.id, p_amount: input.amount,
           p_payment_date: input.paymentDate, p_method: input.paymentMethod,
           p_reference: input.referenceNumber || null, p_note: input.note || null,
         });
-        if (error || typeof inserted !== "string" || !inserted.trim()) throw new UnconfirmedPaymentSaveError();
-        paymentId = inserted;
+        const result = inserted as {
+          payment_id?: unknown; created?: unknown; status?: unknown; has_proof?: unknown;
+        } | null;
+        if (error || typeof result?.payment_id !== "string" || !result.payment_id.trim() ||
+          typeof result.created !== "boolean" || typeof result.has_proof !== "boolean" ||
+          typeof result.status !== "string") throw new UnconfirmedPaymentSaveError(input.requestId);
+        paymentId = result.payment_id;
+        existing = !result.created;
+        if (existing && (result.has_proof || !["pending", "needs_correction"].includes(result.status))) {
+          return { id: paymentId, status: result.status, existing };
+        }
       } catch {
         // The call has started. A lost or invalid response does not prove the insert rolled back.
-        throw new UnconfirmedPaymentSaveError();
+        throw new UnconfirmedPaymentSaveError(input.requestId);
       }
       try {
         await attachClientPaymentProof(paymentId, input.proofFile);
@@ -356,7 +367,7 @@ export function useLogPayment(_callerRole: "agent" | "manager" | undefined) {
       }
       // Both writes have succeeded. Return the confirmed ID without another
       // account request; the ledger provides the actual recorder and proof.
-      return { id: paymentId, status: "pending" as const };
+      return { id: paymentId, status: "pending" as const, existing };
     },
     onSettled: (result, error, input) => {
       if (!result && !(error instanceof PaymentProofAttachmentError || error instanceof UnconfirmedPaymentSaveError)) return;
@@ -399,25 +410,13 @@ export function useAttachClientPaymentProof() {
 export function useReviewClientPaymentProof() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ payment, matched, note }: { payment: Payment; matched: boolean; note: string }) => {
-      // The server compares this reviewed snapshot under the payment's row lock.
-      const { error } = await requireSupabase().rpc("finance_review_client_payment_proof_checked", {
-        p_payment_id: payment.id, p_match: matched, p_note: note,
-        p_expected: {
-          leadId: payment.leadId, agentKey: payment.agentKey, clientName: payment.clientName,
-          amount: payment.amount, paymentMethod: payment.paymentMethod, paymentDate: payment.paymentDate,
-          referenceNumber: payment.referenceNumber, note: payment.note, receiptProofPath: payment.receiptProofPath,
-          proofReviewStatus: payment.proofReviewStatus, proofReviewNote: payment.proofReviewNote,
-        },
+    mutationFn: async ({ paymentId, matched, note }: { paymentId: string; matched: boolean; note: string }) => {
+      const { error } = await requireSupabase().rpc("finance_review_client_payment_proof", {
+        p_payment_id: paymentId, p_match: matched, p_note: note,
       });
       if (error) throw error;
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["finance-payments"] }),
-    onError: (error) => {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "40001") {
-        void qc.invalidateQueries({ queryKey: ["finance-payments"] });
-      }
-    },
   });
 }
 
@@ -442,27 +441,15 @@ function invalidateClientPaymentEffects(qc: ReturnType<typeof useQueryClient>) {
   ]);
 }
 
-function correctionSnapshot(payment: Payment) {
-  return {
-    leadId: payment.leadId, agentKey: payment.agentKey, clientName: payment.clientName,
-    loggedBy: payment.loggedBy, status: payment.status, amount: payment.amount,
-    paymentMethod: payment.paymentMethod, paymentDate: payment.paymentDate, referenceNumber: payment.referenceNumber,
-    note: payment.note, receiptNumber: payment.receiptNumber, receiptProofPath: payment.receiptProofPath,
-    proofReviewStatus: payment.proofReviewStatus, proofReviewNote: payment.proofReviewNote,
-    correctionReason: payment.correctionReason,
-  };
-}
-
 export function useEditClientPayment() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
-      payment: Payment; amount: number; paymentDate: string; method: string;
+      id: string; amount: number; paymentDate: string; method: string;
       reference: string; note: string; reason: string;
     }) => {
-      const { error } = await requireSupabase().rpc("finance_correct_client_payment_checked", {
-        p_payment_id: input.payment.id, p_operation: "edit", p_expected: correctionSnapshot(input.payment),
-        p_amount: input.amount, p_payment_date: input.paymentDate,
+      const { error } = await requireSupabase().rpc("finance_edit_client_payment", {
+        p_payment_id: input.id, p_amount: input.amount, p_payment_date: input.paymentDate,
         p_method: input.method, p_reference: input.reference, p_note: input.note,
         p_reason: input.reason,
       });
@@ -475,11 +462,11 @@ export function useEditClientPayment() {
 export function useVoidClientPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { payment: Payment; reason: string; allocationCorrection?: boolean }) => {
-      const { error } = await requireSupabase().rpc("finance_correct_client_payment_checked", {
-        p_payment_id: input.payment.id, p_operation: input.allocationCorrection ? "void-allocation" : "void",
-        p_expected: correctionSnapshot(input.payment), p_amount: null, p_payment_date: null,
-        p_method: null, p_reference: null, p_note: null, p_reason: input.reason,
+    mutationFn: async (input: { id: string; reason: string; allocationCorrection?: boolean }) => {
+      const procedure = input.allocationCorrection
+        ? "finance_void_payment_for_allocation_correction" : "finance_void_client_payment";
+      const { error } = await requireSupabase().rpc(procedure, {
+        p_payment_id: input.id, p_reason: input.reason,
       });
       if (error) {
         // PostgREST returns a plain object. Surface only the known allocation
@@ -527,19 +514,14 @@ export function useAllocationCorrectionOptions(viewerKey: string | undefined, le
 export function useApprovePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { payment: Payment; voidedPaymentId?: string }) => {
+    mutationFn: async (input: string | { paymentId: string; voidedPaymentId: string }) => {
       const sb = requireSupabase();
-      const { payment } = input;
-      const paymentId = payment.id;
-      const { data, error } = await sb.rpc("finance_approve_client_payment_checked", {
-        p_payment_id: paymentId, p_voided_payment_id: input.voidedPaymentId ?? null,
-        p_expected: {
-          leadId: payment.leadId, agentKey: payment.agentKey, clientName: payment.clientName,
-          amount: payment.amount, paymentMethod: payment.paymentMethod, paymentDate: payment.paymentDate,
-          referenceNumber: payment.referenceNumber, note: payment.note, receiptProofPath: payment.receiptProofPath,
-          proofReviewStatus: payment.proofReviewStatus, proofReviewNote: payment.proofReviewNote,
-        },
-      });
+      const paymentId = typeof input === "string" ? input : input.paymentId;
+      const { data, error } = typeof input === "string"
+        ? await sb.rpc("approve_payment", { p_payment_id: paymentId })
+        : await sb.rpc("finance_approve_corrected_client_payment", {
+            p_payment_id: paymentId, p_voided_payment_id: input.voidedPaymentId,
+          });
       if (error) throw error;
       const result = data as { new_amt_paid?: number; new_balance?: number; contract_total?: number } | null;
       const { data: storedSnapshot } = await sb
@@ -571,7 +553,7 @@ export function useApprovePayment() {
       // Preserve the approval queue's existing await; slower report reads must
       // not hold up the confirmed receipt UI.
       void invalidatePostedPaymentViews(qc);
-      if (input.voidedPaymentId) {
+      if (typeof input !== "string") {
         void qc.invalidateQueries({ queryKey: ["allocationRequests"] });
         void qc.invalidateQueries({ queryKey: ["finance-allocation-corrections"] });
       }
