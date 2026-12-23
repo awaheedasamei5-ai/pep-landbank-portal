@@ -37,7 +37,7 @@ import { invalidatePostedPaymentViews } from "@/webnext/features/payments/lib/in
 import { checkPaymentApproval } from "./payment-approval-recovery";
 import { PAYMENT_LEDGER_PAGE_SIZE, paymentLedgerRange } from "./payment-ledger-page";
 import { uniquePendingApprovalRows } from "./pending-approval-pagination";
-import { checkReceiptText, classifyReceipt, type ReceiptCheck } from "./receipt-check";
+import { canSubmitReceiptEvidence, checkReceiptText, classifyReceipt, type ReceiptCheck } from "./receipt-check";
 import { validatePaymentProofContent } from "./receipt-file";
 import { readReceiptText } from "./receipt-reader";
 import { ReceiptModal } from "./receipt-modal";
@@ -222,10 +222,9 @@ function LogPaymentDialog({
   }), [proofText, amount, selectedLead?.name, reference, payerName]);
   const proofDecision = classifyReceipt(proofCheck);
   const manualReviewReady = manualReviewReason.trim().length >= 20;
-  const canSubmitEvidence = proofDecision === "matched" ||
-    (proofDecision === "review" && manualReviewReady) ||
-    (proofDecision === "unreadable" && manualReviewReady) ||
-    (proofDecision === "unrelated" && canManage && manualReviewReady);
+  const canSubmitEvidence = canSubmitReceiptEvidence(
+    proofCheck, proofDecision, canManage, manualReviewReason.trim().length,
+  );
 
   useEffect(() => {
     setError("");
@@ -310,7 +309,9 @@ function LogPaymentDialog({
       setError("Enter the actual payment date. It cannot be in the future."); return;
     }
     if (!canSubmitEvidence) {
-      setError(proofDecision === "unrelated"
+      setError(proofCheck?.negativeStatus
+        ? "This receipt says the transaction did not complete. Ask for a completed-payment receipt before logging it."
+        : proofDecision === "unrelated"
         ? "This file does not show a matching completed payment and amount. Upload the correct receipt. Management can document an exception after checking the original."
         : "Explain the unreadable or unmatched details so Management can review this payment, or upload a clearer receipt.");
       return;
@@ -542,7 +543,7 @@ function LogPaymentDialog({
               proofDecision === "review" ? "Receipt details need Management review" :
                 proofDecision === "unrelated" ? "Receipt details conflict" : "Receipt needs manual review"}</p>
             {proofCheck && <>
-              {proofCheck.negativeStatus && <p className="text-xs text-destructive">The document says the transaction failed, was reversed, or is still pending. Ask for completed-payment evidence.</p>}
+              {proofCheck.negativeStatus && <p className="text-xs text-destructive">The document says the transaction did not complete or is still in progress. Ask for completed-payment evidence.</p>}
               <p className="text-xs">Completed payment: {proofCheck.paymentSignal.replace("_", " ")} · Amount: {proofCheck.amount.replace("_", " ")} · Client: {proofCheck.merchant.replace("_", " ")} · Declared payer: {proofCheck.payer.replace("_", " ")} · Reference: {reference ? proofCheck.reference.replace("_", " ") : "not entered"}</p>
               {proofCheck.needsAmountReview && <p className="text-xs">Check which figure is the payment amount, excluding any fees.</p>}
               {proofCheck.needsReferenceReview && <p className="text-xs">The entered reference was not found as an exact value.</p>}
@@ -550,10 +551,10 @@ function LogPaymentDialog({
               {proofCheck.text && <details className="text-xs"><summary className="cursor-pointer">View text read from receipt</summary><p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{proofCheck.text}</p></details>}
             </>}
             {scanError && <p className="text-xs text-amber-700">The reader could not extract text: {scanError}</p>}
-            {proofDecision === "unrelated" && <p className="text-xs text-destructive">Upload the correct payment receipt. Only Management can record a documented exception.</p>}
+            {proofDecision === "unrelated" && !proofCheck?.negativeStatus && <p className="text-xs text-destructive">Upload the correct payment receipt. Only Management can record a documented exception.</p>}
             <p className="text-xs text-muted-foreground">This checks document relevance only. Management must confirm the transfer in the bank or mobile-money statement before approving it.</p>
           </div>}
-          {proofFile && !scanning && proofDecision !== "matched" && (canManage || proofDecision !== "unrelated") && <div className="space-y-1.5">
+          {proofFile && !scanning && !proofCheck?.negativeStatus && proofDecision !== "matched" && (canManage || proofDecision !== "unrelated") && <div className="space-y-1.5">
             <Label htmlFor="payment-scan-exception">{canManage && proofDecision === "unrelated" ? "Management exception reason" : "Explain what is unclear on the receipt"}</Label>
             <Textarea id="payment-scan-exception" value={manualReviewReason} maxLength={300}
               onChange={(event) => setManualReviewReason(event.target.value)} rows={2}
