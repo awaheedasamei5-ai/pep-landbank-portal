@@ -109,6 +109,8 @@ export function TechnicalQuotationScreen() {
       <h1 className={styles.title}>Custom land area pricing</h1>
       <p className={styles.sub}>Standard plots plus any custom/irregular lots, all priced at one dynamic GHS/sq.ft rate &mdash; never a hardcoded figure.</p>
 
+      {downloadPdf.isPending && <p role="status" className={styles.fieldHint}>Preparing this quotation. You can edit it when the download finishes.</p>}
+      <fieldset disabled={downloadPdf.isPending} aria-label="Technical quotation details" className="m-0 min-w-0 border-0 p-0">
       <QuotationAppTabs activeTab={activeTab} onTabChange={setActiveTab} calculatorLabel="Calculator" isManager={isManager} />
 
       {activeTab === 'template' && config && <TemplateSettingsTab config={config} />}
@@ -302,6 +304,7 @@ export function TechnicalQuotationScreen() {
       )}
         </>
       )}
+      </fieldset>
     </div>
   );
 }
