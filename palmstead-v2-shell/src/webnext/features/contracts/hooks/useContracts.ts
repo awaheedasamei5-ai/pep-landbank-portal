@@ -2,6 +2,7 @@ import { CASH_PLOT_SIZES, isCatalogSalesPlotType, type CashPlotSize } from '../.
 import { assertStandaloneCatalogContract } from '../lib/standaloneCatalogContract';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
+import { mapContractRow } from '../../../data/mappers';
 import { getSupabaseClient } from '../../../data/client';
 import { fingerprintApprovedContractLedger } from '../lib/contractLedgerFingerprint';
 import { readContractLedgerForReview } from '../lib/readContractLedgerForReview';
@@ -262,25 +263,45 @@ export function useGenerateContract() {
         : `${lead.id}/${template?.templateVersionId ?? 'standard'}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdf);
       try {
-        const generation = await ds.contractGenerations.create({
-          contractRequestId: contractRequestId ?? null,
-          leadId: isWalkIn ? null : lead.id,
-          clientName: lead.name,
-          templateId: template?.templateId ?? null,
-          templateVersionId: template?.templateVersionId ?? null,
-          versionNumberSnapshot: template?.versionNumber ?? null,
-          contentSnapshot,
-          fieldValuesSnapshot: {
-            ...fieldValues,
-            ...paymentApprovalEvidence,
-            ...workspaceEvidence,
-            ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
-          },
-          pdfStoragePath: uploadedPath,
-          generatedBy: profile.key,
-          generatedByName: profile.name,
-        });
-        const contract = isWalkIn ? null : await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
+        const issuanceFields = {
+          ...fieldValues,
+          ...paymentApprovalEvidence,
+          ...workspaceEvidence,
+          ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
+        };
+        let contract = null;
+        if (!demoMode && !isWalkIn) {
+          const client = getSupabaseClient();
+          if (!client) throw new Error('The Contract Vault could not be verified.');
+          const { data, error } = await client.rpc('issue_reviewed_linked_contract', {
+            p_lead_id: lead.id, p_agent_key: lead.agent, p_client_name: lead.name,
+            p_contract_request_id: contractRequestId ?? null,
+            p_template_id: template?.templateId ?? null, p_template_version_id: template?.templateVersionId ?? null,
+            p_version_number: template?.versionNumber ?? null,
+            p_content_snapshot: contentSnapshot, p_field_values: issuanceFields,
+            p_pdf_path: uploadedPath,
+          });
+          if (error || !data || typeof data.id !== 'string' || !data.id || data.lead_id !== lead.id
+            || typeof data.issued_generation_id !== 'string' || !data.issued_generation_id) {
+            throw error ?? new Error('Missing linked issuance confirmation.');
+          }
+          contract = mapContractRow(data);
+        } else {
+          const generation = await ds.contractGenerations.create({
+            contractRequestId: contractRequestId ?? null,
+            leadId: isWalkIn ? null : lead.id,
+            clientName: lead.name,
+            templateId: template?.templateId ?? null,
+            templateVersionId: template?.templateVersionId ?? null,
+            versionNumberSnapshot: template?.versionNumber ?? null,
+            contentSnapshot,
+            fieldValuesSnapshot: issuanceFields,
+            pdfStoragePath: uploadedPath,
+            generatedBy: profile.key,
+            generatedByName: profile.name,
+          });
+          if (!isWalkIn) contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
+        }
         downloadBlob(pdf, filename);
         logDownload(filename, 'pdf', arrayBufferToDataUri(await pdf.arrayBuffer(), 'application/pdf'));
         return contract;

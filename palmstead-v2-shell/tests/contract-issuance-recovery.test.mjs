@@ -60,6 +60,17 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     getDataSource: () => ds,
     getSupabaseClient: () => ({
       async rpc(name, args) {
+        if (name === "issue_reviewed_linked_contract") {
+          assert.equal(args.p_lead_id, lead.id);
+          assert.equal(args.p_agent_key, lead.agent);
+          assert.equal(args.p_client_name, lead.name);
+          assert.equal(args.p_pdf_path, "fixture/file.pdf");
+          assert.ok(Array.isArray(args.p_content_snapshot));
+          actions.push("atomic reviewed issuance");
+          if (failsAt === "atomic reviewed issuance") return { error: new Error("Synthetic linked transaction failure") };
+          if (failsAt === "missing generation") return { data: { id:"fixture-contract",lead_id:lead.id } };
+          return { data: { id:"fixture-contract",lead_id:lead.id,issued_generation_id:"fixture-generation" },error:null };
+        }
         assert.equal(name, "issue_pipeline_contract_checked");
         assert.equal(args.p_expected_version, 7);
         assert.equal(args.p_lead_id, lead.id);
@@ -69,6 +80,7 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
         return {data: {generation_id: "fixture-generation", contract_id: "fixture-contract"}, error: null};
       },
     }),
+    mapContractRow: (row) => ({ id: row.id }),
     hasActiveContractForLead: async (_client, leadId) => {
       assert.equal(leadId, lead.id);
       if (vaultError) throw new Error("The client's Contract Vault could not be verified.");
@@ -91,17 +103,17 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
 }
 
 test("a rejected Vault record prevents a template PDF and its download entry from escaping", async () => {
-  const flow = setup("useGenerateContract", { failsAt: "record PDF" });
+  const flow = setup("useGenerateContract", { failsAt: "record PDF", demoMode: true });
   await assert.rejects(flow.generate({ template }), (error) => error.name === "ContractIssuanceUnconfirmed" && error.cause?.message === "Synthetic failure at record PDF");
   assert.deepEqual(flow.actions, ["upload PDF", "record PDF"]);
 });
 
 test("template and standard downloads wait for the issuance log", async () => {
   for (const input of [{ template }, {}]) {
-    const failed = setup("useGenerateContract", { failsAt: "log issuance" });
+    const failed = setup("useGenerateContract", { failsAt: "log issuance", demoMode: true });
     await assert.rejects(failed.generate(input), (error) => error.name === "ContractIssuanceUnconfirmed" && error.cause?.message === "Synthetic failure at log issuance");
     assert.deepEqual(failed.actions, ["upload PDF", "record PDF", "log issuance"]);
-    const success = setup("useGenerateContract");
+    const success = setup("useGenerateContract", { demoMode: true });
     assert.equal((await success.generate(input)).id, "fixture-contract");
     assert.deepEqual(success.actions, ["upload PDF", "record PDF", "log issuance", "download PDF", "log download"]);
   }
@@ -188,4 +200,52 @@ test("demo Pipeline uses its existing local issuance workflow", async () => {
   const flow=setup("useSendContractToClient",{demoMode:true});
   await flow.generate();
   assert.deepEqual(flow.actions.slice(0,4),["upload PDF","record PDF","log issuance","create share link"]);
+});
+
+test("reviewed linked template and standard issuance use one confirmed transaction before the download", async () => {
+  for (const input of [{template},{}]) {
+    const flow=setup("useGenerateContract");
+    assert.equal((await flow.generate(input)).id,"fixture-contract");
+    assert.deepEqual(flow.actions,["upload PDF","atomic reviewed issuance","download PDF","log download"]);
+  }
+});
+test("failed or incomplete linked transaction never downloads or logs a contract", async () => {
+  for (const failsAt of ["atomic reviewed issuance","missing generation"]) {
+    const flow=setup("useGenerateContract",{failsAt});
+    await assert.rejects(flow.generate({template}),{name:"ContractIssuanceUnconfirmed"});
+    assert.deepEqual(flow.actions,["upload PDF","atomic reviewed issuance"]);
+  }
+});
+
+test("linked reviewed bytes and Finance/draft evidence pass together without non-atomic record writes", async () => {
+  const actions=[];
+  const pdf=new Blob(["exact fictional reviewed PDF"]);
+  const workspaceIssueDraft={id:"fixture-draft",updatedAt:"2026-12-23T12:18:00.123456Z"};
+  const payment={kind:"ready",source:"approved-ledger",state:"partial",totalPesewas:4000000,paidPesewas:1234567};
+  const input={lead,contractSite:"royal-palm",payment,workspaceIssueDraft};
+  const fieldValues={paymentSource:"approved-ledger",registrationPlotId:"fictional plot"};
+  const reviewedDocument={pdf,filename:"fixture.pdf",fieldValues,contentSnapshot:[],inputKey:JSON.stringify(input)};
+  const query=(table)=>({
+    select(){return this},contains(){return this},eq(){return this},
+    async maybeSingle(){return {data:table==="contract_generations"?null:{id:workspaceIssueDraft.id,updated_at:workspaceIssueDraft.updatedAt,lead_id:lead.id}}}
+  });
+  const mutation=loadMutation("useGenerateContract",{
+    useCanFulfilContracts:()=>true,useCanAdministerContracts:()=>true,
+    useSessionStore:select=>select({profile}),useConfig:()=>({data:{}}),
+    useQueryClient:()=>({invalidateQueries(){}}),useLogDownload:()=>()=>actions.push("log download"),
+    arrayBufferToDataUri:()=>"fixture PDF",downloadBlob:file=>{assert.equal(file,pdf);actions.push("download");},
+    prepareStandardContractPdf:()=>assert.fail("Do not render over reviewed bytes."),
+    getDataSource:()=>({contractGenerations:{uploadPdf:async(_,file)=>{assert.equal(file,pdf);actions.push("upload");return "fixture-path";}}}),
+    readContractLedgerForReview:async()=>({fictional:true}),resolveContractPayment:()=>payment,sameContractPayment:()=>true,
+    fingerprintApprovedContractLedger:async()=>"fictional-fingerprint",
+    getSupabaseClient:()=>({from:query,rpc:async(name,args)=>{
+      assert.equal(name,"issue_reviewed_linked_contract");
+      assert.deepEqual(args.p_field_values,{...fieldValues,paymentApprovedFingerprint:"fictional-fingerprint",paymentApprovedPesewas:"1234567",issuanceWorkspaceDraftId:workspaceIssueDraft.id,issuanceWorkspaceDraftUpdatedAt:workspaceIssueDraft.updatedAt});
+      assert.equal(args.p_pdf_path,"fixture-path");actions.push("atomic issuance");
+      return {data:{id:"fixture-log",lead_id:lead.id,issued_generation_id:"fixture-generation"}};
+    }}),
+    mapContractRow:row=>({id:row.id}),
+  });
+  await mutation.mutationFn({...input,reviewedDocument});
+  assert.deepEqual(actions,["upload","atomic issuance","download","log download"]);
 });
