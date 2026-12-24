@@ -520,6 +520,7 @@ function SelectedLeadPreview({
   }, [issueMarkerKey]);
   const [savedDraftKey, setSavedDraftKey] = useState<string | null>(null);
   const [draftCleanupFailed, setDraftCleanupFailed] = useState(false);
+  const [downloadRecoveryHref, setDownloadRecoveryHref] = useState<string | null>(null);
   const { data: templates } = useContractTemplates();
   const { data: publishedVersions, isLoading: publishedVersionsLoading } = usePublishedContractTemplateVersions();
   const savedPlots = restoreContractPlots(!isWalkIn && isCatalogSalesPlotType(lead.plotType) ? undefined : copyFields, lead);
@@ -746,11 +747,14 @@ function SelectedLeadPreview({
         if (error instanceof ContractIssuanceUnconfirmed) setIssueMarker(issueMarkerKey ? "check-vault" : null);
         else writeDraftIssueMarker(issueMarkerKey, null);
       },
-      onSuccess: () => {
+      onSuccess: ({ generationId, downloadRequested }) => {
+        const recoveryHref = downloadRequested ? null : `/dashboard/contract-of-sale/vault?generation=${encodeURIComponent(generationId)}`;
+        setDownloadRecoveryHref(recoveryHref);
+        setIssueMarker("issued");
         setReviewed(null);
         setApprovedReview(null);
         writeDraftIssueMarker(issueMarkerKey, "issued");
-        const openVault = () => router.replace("/dashboard/contract-of-sale/vault");
+        const openVault = () => router.replace(recoveryHref ?? "/dashboard/contract-of-sale/vault");
         const cleanupFailed = () => {
           setDraftCleanupFailed(true);
           if (issueMarkerKey) setIssueMarker("issued");
@@ -1009,9 +1013,9 @@ function SelectedLeadPreview({
           {previewError && <p className="text-sm text-destructive" role="alert">{previewError}</p>}
           {(issuanceUnconfirmed || issueMarker) && <div role="alert" className="space-y-2 rounded-md border border-amber-500/50 p-3 text-sm">
             <p>{issueMarker === "issued"
-              ? "An issued copy was recorded. Open the Vault to get the PDF. Do not issue another copy from this draft."
+              ? downloadRecoveryHref ? "Contract issued. The automatic download could not be confirmed. Open the exact saved PDF in the Vault. Do not generate another copy." : "An issued copy was recorded. Open the Vault to get the PDF. Do not issue another copy from this draft."
               : "Issuance could not be confirmed. The PDF or issuance record may already be saved. Check the Vault before creating another copy."}</p>
-            <Button asChild variant="outline"><Link href="/dashboard/contract-of-sale/vault">Open Contract Vault</Link></Button>
+            <Button asChild variant="outline"><Link href={downloadRecoveryHref ?? "/dashboard/contract-of-sale/vault"}>{downloadRecoveryHref ? "Open saved contract" : "Open Contract Vault"}</Link></Button>
             {issueMarker === "check-vault" && !issuanceUnconfirmed && <Button className="min-h-12 whitespace-normal" type="button" variant="ghost" onClick={confirmNoIssuedCopy}>I checked the Vault and confirmed no copy was issued</Button>}
           </div>}
           {generate.isError && !issuanceUnconfirmed && <p className="text-sm text-destructive" role="alert">{friendlyError(generate.error, "The contract could not be generated.")}</p>}

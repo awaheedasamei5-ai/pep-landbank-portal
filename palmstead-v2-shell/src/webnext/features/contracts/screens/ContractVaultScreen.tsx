@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,6 +31,12 @@ import type { ContractGeneration } from "../../../types/domain";
 // blueprint): a template edit after generation can never retroactively
 // change what a past generation shows.
 export function ContractVaultScreen() {
+  return <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading contracts…</p>}><ContractVaultContent /></Suspense>;
+}
+
+function ContractVaultContent() {
+  const router = useRouter();
+  const generationId = useSearchParams().get("generation");
   const { data: generations, isLoading, isError, refetch } = useAllContractsForVault();
   const { data: templates } = useContractTemplates();
   const [query, setQuery] = useState("");
@@ -50,7 +57,12 @@ export function ContractVaultScreen() {
   const removeFromVault = useRemoveContractFromActiveVault();
   const removeLegacy = useRemoveLegacyContractFromActiveVault();
 
-  const filtered = filterContractVaultRows(generations ?? [], query, manager && showRemoved);
+  // An issuance recovery link is a view filter, never authority to access a
+  // PDF. Match only an exact active generation from the existing RLS-scoped
+  // Vault; a same-name contract or a legacy log must never be substituted.
+  const filtered = generationId
+    ? (generations ?? []).filter(record => record.id === generationId && !record.isLegacyRecord && !record.voidedAt && !!record.pdfStoragePath)
+    : filterContractVaultRows(generations ?? [], query, manager && showRemoved);
   const pageSize = 25;
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
@@ -67,20 +79,24 @@ export function ContractVaultScreen() {
     <div>
       <PageHeader title="Contract vault" description="Download issued PDFs and review issuance logs. To replace a contract, Management can remove the old copy from the active Vault without losing its audit record." />
 
-      <Card className="mb-4">
+      {generationId && <Card className="mb-4"><CardContent className="space-y-3 pt-6">
+        <p role="status" className="text-sm">{filtered.length === 1 && !isError ? "Contract issued. If the automatic download did not start, download this saved PDF below; do not generate another copy." : "Looking for the exact saved contract in your authorized Vault."}</p>
+        <Button type="button" variant="outline" onClick={() => { setPage(0); router.replace("/dashboard/contract-of-sale/vault"); }}>View all contracts</Button>
+      </CardContent></Card>}
+      {!generationId && <Card className="mb-4">
         <CardContent className="pt-6">
           <div className="flex flex-wrap items-center gap-3">
             <Input aria-label="Search contracts by client name or Nova Royale Plot ID" placeholder="Client name or Nova Royale Plot ID" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} className="max-w-sm" />
             {manager && <Button type="button" variant="outline" size="sm" onClick={() => { setShowRemoved((value) => !value); setPage(0); }}>{showRemoved ? "Hide removed" : "Show removed"}</Button>}
           </div>
         </CardContent>
-      </Card>
+      </Card>}
 
       {isLoading || isError || filtered.length === 0 ? <Card><CardContent className="flex flex-wrap items-center gap-3">
         <p role={isError ? "alert" : "status"} className="text-sm text-muted-foreground">
-          {isLoading ? "Loading contracts…" : isError ? "Could not load the complete Contract Vault." : query.trim() ? "No contracts match that search." : "No contracts in this view."}
+          {isLoading ? "Loading contracts…" : isError ? "Could not load the complete Contract Vault." : generationId ? "This saved contract is not available in your current Vault. Retry or ask Management to verify it. Do not generate another copy." : query.trim() ? "No contracts match that search." : "No contracts in this view."}
         </p>
-        {isError && <Button type="button" variant="outline" onClick={() => void refetch()}>Retry</Button>}
+        {(isError || (generationId && !isLoading)) && <Button type="button" variant="outline" onClick={() => void refetch()}>Retry</Button>}
       </CardContent></Card> : <>
       <ContractVaultRecords
         records={visible}

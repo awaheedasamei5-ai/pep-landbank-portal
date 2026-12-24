@@ -52,11 +52,11 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     useSessionStore: (select) => select({ profile, demoMode }),
     useCanFulfilContracts: () => true,
     useCanAdministerContracts: () => true,
-    downloadBlob: () => actions.push("download PDF"),
-    arrayBufferToDataUri: () => "fixture PDF",
+    downloadBlob: () => { actions.push("download PDF"); if (failsAt === "download PDF") throw new Error("Local download error"); },
+    arrayBufferToDataUri: () => { if (failsAt === "log conversion") throw new Error("Local log conversion error"); return "fixture PDF"; },
     useConfig: () => ({ data: { contractCoverImage: "fixture" } }),
     useQueryClient: () => ({ invalidateQueries() {} }),
-    useLogDownload: () => () => actions.push("log download"),
+    useLogDownload: () => () => { actions.push("log download"); if (failsAt === "log download") throw new Error("Local logging error"); },
     getDataSource: () => ds,
     getSupabaseClient: () => ({
       async rpc(name, args) {
@@ -114,14 +114,14 @@ test("template and standard downloads wait for the issuance log", async () => {
     await assert.rejects(failed.generate(input), (error) => error.name === "ContractIssuanceUnconfirmed" && error.cause?.message === "Synthetic failure at log issuance");
     assert.deepEqual(failed.actions, ["upload PDF", "record PDF", "log issuance"]);
     const success = setup("useGenerateContract", { demoMode: true });
-    assert.equal((await success.generate(input)).id, "fixture-contract");
+    assert.equal((await success.generate(input)).contract.id, "fixture-contract");
     assert.deepEqual(success.actions, ["upload PDF", "record PDF", "log issuance", "download PDF", "log download"]);
   }
 });
 
 test("a walk-in keeps the issued PDF and requires no Pipeline issuance log", async () => {
   const flow = setup("useGenerateContract");
-  assert.equal(await flow.generate({ template, isWalkIn: true }), null);
+  assert.equal((await flow.generate({ template, isWalkIn: true })).contract, null);
   assert.deepEqual(flow.actions, ["upload PDF", "record PDF", "download PDF", "log download"]);
 });
 
@@ -205,7 +205,7 @@ test("demo Pipeline uses its existing local issuance workflow", async () => {
 test("reviewed linked template and standard issuance use one confirmed transaction before the download", async () => {
   for (const input of [{template},{}]) {
     const flow=setup("useGenerateContract");
-    assert.equal((await flow.generate(input)).id,"fixture-contract");
+    assert.equal((await flow.generate(input)).contract.id,"fixture-contract");
     assert.deepEqual(flow.actions,["upload PDF","atomic reviewed issuance","download PDF","log download"]);
   }
 });
@@ -248,4 +248,53 @@ test("linked reviewed bytes and Finance/draft evidence pass together without non
   });
   await mutation.mutationFn({...input,reviewedDocument});
   assert.deepEqual(actions,["upload","atomic issuance","download","log download"]);
+});
+
+test("acknowledged linked and walk-in issuance stays confirmed when browser download cannot start", async () => {
+  for (const isWalkIn of [false,true]) {
+    const flow=setup("useGenerateContract",{failsAt:"download PDF"});
+    const result=await flow.generate({isWalkIn});
+    assert.equal(result.generationId,"fixture-generation");
+    assert.equal(result.downloadRequested,false);
+    assert.deepEqual(flow.actions,isWalkIn?["upload PDF","record PDF","download PDF"]:["upload PDF","atomic reviewed issuance","download PDF"]);
+  }
+});
+test("download-log conversion or logging failures do not request another issuance or mark download failed", async () => {
+  for (const failsAt of ["log conversion","log download"]) {
+    const flow=setup("useGenerateContract",{failsAt});
+    const result=await flow.generate();
+    assert.equal(result.generationId,"fixture-generation");
+    assert.equal(result.downloadRequested,true);
+    assert.deepEqual(flow.actions,failsAt==="log conversion"?["upload PDF","atomic reviewed issuance","download PDF"]:["upload PDF","atomic reviewed issuance","download PDF","log download"]);
+  }
+});
+
+test("confirmed issuance with a failed browser download keeps Generate closed and opens the exact Vault copy", () => {
+  const source=readFileSync(new URL("../src/webnext/features/contracts/screens/ContractGeneratorScreen.tsx",import.meta.url),"utf8");
+  const code=source.slice(source.indexOf("  function generateNow()"),source.indexOf("  function confirmNoIssuedCopy()"));
+  for (const cleanupFails of [false,true]) {
+    const actions=[];let mutationCallback;
+    const scope={
+      issueInFlight:{current:false},previewRequest:null,issuanceUnconfirmed:false,issueMarker:null,
+      readDraftIssueMarker:()=>null,issueMarkerKey:"fictional-marker",documentReady:true,confirmedReview:true,
+      reviewed:{document:{}},previewPending:false,generate:{isPending:false,mutate:(_,cb)=>{actions.push("generate");mutationCallback=cb;}},
+      writeDraftIssueMarker:(_,state)=>actions.push("marker:"+state),input:{},ContractIssuanceUnconfirmed:class extends Error{},
+      setIssueMarker:state=>actions.push("state:"+state),setReviewed:()=>{},setApprovedReview:()=>{},
+      setDownloadRecoveryHref:href=>actions.push("recovery:"+href),
+      router:{replace:href=>actions.push("open:"+href)},resumeDraftId:"fictional-draft",savedIdentity:{updatedAt:"fictional-version"},
+      deletePrivateDraft:{mutate:(_,cb)=>{actions.push("clear draft");cleanupFails?cb.onError():cb.onSuccess();}},
+      deleteDraft:{},setDraftCleanupFailed:()=>actions.push("cleanup failed"),
+    };
+    const run=new Function(...Object.keys(scope),stripTypeScriptTypes(code)+";return generateNow;")(...Object.values(scope));
+    run();run();
+    mutationCallback.onSuccess({generationId:"exact-fixture-generation",downloadRequested:false});
+    run();
+    const url="/dashboard/contract-of-sale/vault?generation=exact-fixture-generation";
+    assert.equal(actions.filter(x=>x==="generate").length,1);
+    assert.ok(actions.includes("state:issued"));
+    assert.ok(actions.includes("marker:issued"));
+    assert.ok(actions.includes("recovery:"+url));
+    assert.equal(actions.includes("open:"+url),!cleanupFails);
+    assert.equal(actions.includes("cleanup failed"),cleanupFails);
+  }
 });

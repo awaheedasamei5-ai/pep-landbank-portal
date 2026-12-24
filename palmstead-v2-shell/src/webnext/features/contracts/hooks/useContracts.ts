@@ -262,6 +262,8 @@ export function useGenerateContract() {
         ? `walk-in/${profile.key}/${crypto.randomUUID()}.pdf`
         : `${lead.id}/${template?.templateVersionId ?? 'standard'}-${crypto.randomUUID()}.pdf`;
       const uploadedPath = await ds.contractGenerations.uploadPdf(storagePath, pdf);
+      let generationId: string;
+      let contract = null;
       try {
         const issuanceFields = {
           ...fieldValues,
@@ -269,7 +271,6 @@ export function useGenerateContract() {
           ...workspaceEvidence,
           ...(revisionOfGenerationId ? { revisionOfGenerationId } : {}),
         };
-        let contract = null;
         if (!demoMode && !isWalkIn) {
           const client = getSupabaseClient();
           if (!client) throw new Error('The Contract Vault could not be verified.');
@@ -285,6 +286,7 @@ export function useGenerateContract() {
             || typeof data.issued_generation_id !== 'string' || !data.issued_generation_id) {
             throw error ?? new Error('Missing linked issuance confirmation.');
           }
+          generationId = data.issued_generation_id;
           contract = mapContractRow(data);
         } else {
           const generation = await ds.contractGenerations.create({
@@ -300,16 +302,30 @@ export function useGenerateContract() {
             generatedBy: profile.key,
             generatedByName: profile.name,
           });
+          if (typeof generation.id !== 'string' || !generation.id) throw new Error('Missing issuance confirmation.');
+          generationId = generation.id;
           if (!isWalkIn) contract = await ds.contracts.create(lead.id, lead.name, lead.agent, profile.key, profile.name, generation.id);
         }
-        downloadBlob(pdf, filename);
-        logDownload(filename, 'pdf', arrayBufferToDataUri(await pdf.arrayBuffer(), 'application/pdf'));
-        return contract;
       } catch (cause) {
         // The Vault insert or issuance log might have committed even if its
         // response failed. A new attempt would generate a second storage path.
         throw new ContractIssuanceUnconfirmed(cause);
       }
+
+      // The database has acknowledged the exact issued PDF. A browser or
+      // secondary download-log problem must not turn that into an uncertain
+      // issuance or invite another Generate attempt.
+      let downloadRequested = false;
+      try {
+        downloadBlob(pdf, filename);
+        downloadRequested = true;
+      } catch { /* The saved copy remains available in the Contract Vault. */ }
+      if (downloadRequested) {
+        try {
+          logDownload(filename, 'pdf', arrayBufferToDataUri(await pdf.arrayBuffer(), 'application/pdf'));
+        } catch { /* Secondary export logging is not contract issuance. */ }
+      }
+      return { contract, generationId, downloadRequested };
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['contracts'] });
