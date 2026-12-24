@@ -105,7 +105,27 @@ export function useSendContractToClient() {
       }
       const link = `${APP_ORIGIN}/contract/${token}`;
 
-      const smsOk = await ds.sms.send(
+      // The link may take time to create after the issuance transaction.
+      // Compare the exact current contact and owner, rather than sending the
+      // already-issued PDF to a potentially obsolete number. Never substitute
+      // a changed number automatically: staff must verify the intended recipient.
+      let deliveryHeld = false;
+      if (!demoMode) {
+        try {
+          const client = getSupabaseClient();
+          if (!client) throw new Error('No current connection');
+          const { data: current, error } = await client.from('leads')
+            .select('id,agent_key,name,contact')
+            .eq('id', lead.id).is('deleted_at', null).maybeSingle();
+          deliveryHeld = !!error || !current || current.id !== lead.id
+            || current.agent_key !== lead.agent || current.name !== lead.name
+            || typeof current.contact !== 'string' || !current.contact.trim()
+            || current.contact !== lead.contact;
+        } catch {
+          deliveryHeld = true;
+        }
+      }
+      const smsOk = !deliveryHeld && await ds.sms.send(
         lead.contact,
         `Hi ${lead.name.split(' ')[0] || lead.name}, your Contract of Sale is ready. Download it here: ${link}`,
         'contract_ready',
@@ -123,7 +143,9 @@ export function useSendContractToClient() {
       const toManagers = managers.filter((m) => m.role === 'manager');
       const notice = smsOk
         ? `${profile.name} issued ${lead.name}'s Contract of Sale. The SMS provider accepted the client message.`
-        : `${profile.name} issued ${lead.name}'s Contract of Sale. Client SMS could not be confirmed.`;
+        : deliveryHeld
+          ? `${profile.name} issued ${lead.name}'s Contract of Sale. Client SMS held because the current contact could not be verified.`
+          : `${profile.name} issued ${lead.name}'s Contract of Sale. Client SMS could not be confirmed.`;
       if (toManagers.length > 0) {
         ds.notifications
           .notify(profile.key, profile.name, toManagers.map((m) => m.key), notice, 'contract_sent', 'contract', contractId)
@@ -137,7 +159,7 @@ export function useSendContractToClient() {
         }
       }
 
-      return { token, link, smsOk };
+      return { token, link, smsOk, deliveryHeld, generationId };
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['contracts'] });

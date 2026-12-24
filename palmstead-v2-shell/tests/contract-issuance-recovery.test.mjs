@@ -18,9 +18,11 @@ const lead = { id: "buyer-1", agent: "fixture-agent", name: "Synthetic Buyer", c
 const profile = { key: "fixture-staff", name: "Fixture Staff" };
 const template = { content: [], templateName: "Fixture Template", templateVersionId: "fixture-version" };
 
-function setup(name, { failsAt, clientSms = true, existingContract = false, vaultError = false, contractAppearsDuringPreparation = false, demoMode = false } = {}) {
+function setup(name, { failsAt, clientSms = true, existingContract = false, vaultError = false, contractAppearsDuringPreparation = false, demoMode = false, changedContact, contactLookupError = false, contactMissing = false, changedOwner = false, changedName = false } = {}) {
   const actions = [];
   let vaultChecks = 0;
+  let currentLead = {id:lead.id, agent_key:lead.agent, name:lead.name, contact:lead.contact};
+  const contactChecks = [];
   const step = (event, result) => async () => {
     actions.push(event);
     if (event === failsAt) throw new Error(`Synthetic failure at ${event}`);
@@ -32,7 +34,14 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     contractGenerations: { list: async () => [], uploadPdf: step("upload PDF", "fixture/file.pdf"), create: step("record PDF", { id: "fixture-generation" }) },
     contractStyleSettings: { get: async () => ({}) },
     contractRequests: { list: async () => [], markGenerated: step("complete request") },
-    contractShareLinks: { ensureForGeneration: step("create share link", "fixture-token") },
+    contractShareLinks: { async ensureForGeneration() {
+      const token = await step("create share link", "fixture-token")();
+      // Model a change committed while creation of the saved PDF link is pending.
+      if (changedContact !== undefined) currentLead.contact = changedContact;
+      if (changedOwner) currentLead.agent_key = "different-owner";
+      if (changedName) currentLead.name = "Different client";
+      return token;
+    } },
     notifications: { async notify(_key, _name, _managers, message) { notices.push(message); } },
     staff: { list: async () => [{ key: "manager", role: "manager", phone: "fixture-manager" }] },
     sms: {
@@ -59,6 +68,20 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     useLogDownload: () => () => { actions.push("log download"); if (failsAt === "log download") throw new Error("Local logging error"); },
     getDataSource: () => ds,
     getSupabaseClient: () => ({
+      from(table) {
+        assert.equal(table, "leads");
+        const query = {
+          select(columns) { assert.equal(columns,"id,agent_key,name,contact"); return query; },
+          eq(column,value) { assert.equal(column,"id"); assert.equal(value,lead.id); return query; },
+          is(column,value) { assert.equal(column,"deleted_at"); assert.equal(value,null); return query; },
+          async maybeSingle() {
+            contactChecks.push("fresh exact contact");
+            if (contactLookupError) throw new Error("Synthetic lookup failure");
+            return {data:contactMissing ? null : {...currentLead},error:null};
+          },
+        };
+        return query;
+      },
       async rpc(name, args) {
         if (name === "issue_reviewed_linked_contract") {
           assert.equal(args.p_lead_id, lead.id);
@@ -99,7 +122,7 @@ function setup(name, { failsAt, clientSms = true, existingContract = false, vaul
     friendlyErrorObj: (message) => new Error(message),
     APP_ORIGIN: "https://fixture.example",
   });
-  return { actions, notices, generate: (input = {}) => mutation.mutationFn({ lead, contractSite: "royal-palm", contractRequestId: null, ...input }) };
+  return { actions, notices, contactChecks, generate: (input = {}) => mutation.mutationFn({ lead, contractSite: "royal-palm", contractRequestId: null, ...input }) };
 }
 
 test("a rejected Vault record prevents a template PDF and its download entry from escaping", async () => {
@@ -297,4 +320,27 @@ test("confirmed issuance with a failed browser download keeps Generate closed an
     assert.equal(actions.includes("open:"+url),!cleanupFails);
     assert.equal(actions.includes("cleanup failed"),cleanupFails);
   }
+});
+
+
+test("Pipeline delivery holds after the saved client's contact or identity changes during link creation", async () => {
+  for (const options of [{changedContact:"new-fixture-client"},{changedContact:""},{contactLookupError:true},{contactMissing:true},{changedOwner:true},{changedName:true}]) {
+    const flow=setup("useSendContractToClient",options);
+    const result=await flow.generate();
+    assert.equal(result.deliveryHeld,true);
+    assert.equal(result.smsOk,false);
+    assert.equal(result.generationId,"fixture-generation");
+    assert.deepEqual(flow.actions,["upload PDF","atomic issuance","create share link"]);
+    assert.deepEqual(flow.contactChecks,["fresh exact contact"]);
+    assert.match(flow.notices[0],/Client SMS held because the current contact could not be verified/);
+  }
+});
+
+test("unchanged verified Pipeline contact keeps the existing SMS and Management notification flow", async () => {
+  const flow=setup("useSendContractToClient");
+  const result=await flow.generate();
+  assert.equal(result.deliveryHeld,false);
+  assert.equal(result.smsOk,true);
+  assert.deepEqual(flow.contactChecks,["fresh exact contact"]);
+  assert.deepEqual(flow.actions,["upload PDF","atomic issuance","create share link","send SMS to fixture-client","send SMS to fixture-manager"]);
 });

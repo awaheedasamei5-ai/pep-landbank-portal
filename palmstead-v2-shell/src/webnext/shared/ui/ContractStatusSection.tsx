@@ -28,9 +28,10 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const [estateChoice, setEstateChoice] = useState<{ leadId: string; site: EstateKey } | null>(null);
   const contractSite = estateChoice?.leadId === lead.id ? estateChoice.site : "";
   const [sendError, setSendError] = useState<string | null>(null);
-  const [delivery, setDelivery] = useState<{ leadId: string; smsOk: boolean; link: string } | null>(null);
+  const [delivery, setDelivery] = useState<{ leadId: string; smsOk: boolean; link: string; deliveryHeld: boolean; generationId: string } | null>(null);
   const contractsQuery = useAllContractsForVault(lead.id);
   const { data: contracts } = contractsQuery;
+  const issuedHere = delivery?.leadId === lead.id;
   const requestsQuery = useContractRequests();
   const { data: requests } = requestsQuery;
   const createRequest = useCreateContractRequest();
@@ -47,12 +48,12 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
   const kycComplete = !!(lead.kyc?.idType && lead.kyc?.idNumber && lead.kyc?.contactName);
 
   async function generateAndSend() {
-    if (!contractSite || !contractsQuery.isSuccess || !requestsQuery.isSuccess || issuanceIssue || existingContract) return;
+    if (!contractSite || !contractsQuery.isSuccess || !requestsQuery.isSuccess || issuanceIssue || existingContract || issuedHere) return;
     setSendError(null);
     setDelivery(null);
     try {
       const result = await sendContract.mutateAsync({ lead, contractSite, contractRequestId: existingRequest?.id ?? null });
-      setDelivery({ leadId: lead.id, smsOk: result.smsOk, link: result.link });
+      setDelivery({ leadId: lead.id, smsOk: result.smsOk, link: result.link, deliveryHeld: result.deliveryHeld, generationId: result.generationId });
     } catch (e) {
       setSendError(friendlyError(e, "Could not generate and send the contract"));
     }
@@ -63,9 +64,14 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
       <p role="status" className="text-muted-foreground">
         {delivery.smsOk
           ? "Contract issued. The SMS provider accepted the client message."
-          : "Contract issued. Client SMS could not be confirmed. You can copy the download link below."}
+          : delivery.deliveryHeld
+            ? "Contract issued. No client SMS was sent because the current contact could not be verified. Confirm the client's details before sharing the saved PDF."
+            : "Contract issued. Client SMS could not be confirmed. You can copy the download link below."}
       </p>
-      {!delivery.smsOk && (
+      {delivery.deliveryHeld && (
+        <Button asChild type="button" variant="outline"><Link href={`/dashboard/contract-of-sale/vault?generation=${encodeURIComponent(delivery.generationId)}`}>Open saved contract</Link></Button>
+      )}
+      {!delivery.smsOk && !delivery.deliveryHeld && (
         <label className="block space-y-1">
           <span className="font-medium">Contract download link</span>
           <input className="w-full rounded-md border bg-background px-3 py-2" readOnly
@@ -75,7 +81,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
     </div>
   );
 
-  if (existingContract) {
+  if (existingContract || issuedHere) {
     return (
       <Card>
         <CardHeader>
@@ -83,7 +89,7 @@ export function ContractStatusSection({ lead }: { lead: Lead }) {
             <FileText className="size-4" aria-hidden="true" />
             Contract of Sale
           </CardTitle>
-          <CardDescription>Generated {fmtLongDate(existingContract.generatedAt.slice(0, 10))} by {existingContract.generatedByName}</CardDescription>
+          <CardDescription>{existingContract ? `Generated ${fmtLongDate(existingContract.generatedAt.slice(0, 10))} by ${existingContract.generatedByName}` : "Contract saved in the Vault."}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <Badge variant="outline" className="gap-1">
