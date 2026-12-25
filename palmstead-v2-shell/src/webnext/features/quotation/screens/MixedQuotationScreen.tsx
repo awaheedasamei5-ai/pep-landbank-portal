@@ -40,10 +40,12 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   const canAttach=Boolean(mixedQuoteRelease.canAttach&&!demo&&target&&!target.deletedAt&&profile?.active&&(profile.role==='manager'||profile.key===target.agent));
   const [pendingAttach,setPendingAttach]=useState<{id:string;leadId:string;scope:string;snapshot:MixedQuoteSnapshot;original:MixedQuoteOriginal}|null>(null);
   const [attachStatus,setAttachStatus]=useState<'idle'|'saving'|'failed'|'saved'>('idle');
+  const [attachError,setAttachError]=useState('');
   const saveGuard=useRef(false);
   const originalRef=useRef<{key:string;bytes:ArrayBuffer}|null>(null);
   const currentDownloadKey=useRef<()=>string|null>(()=>null);
-  const scope=JSON.stringify([profile?.key,profile?.role,profile?.active,leadId,workspace]);
+  const currentAttachTarget=useRef<string|null>(null);
+  const scope=JSON.stringify([profile?.key,profile?.role,profile?.active,leadId,workspace,demo]);
   const attachScope=useRef<string|null>(scope);
   useLayoutEffect(()=>{
     attachScope.current=scope;
@@ -62,7 +64,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   const client=singlePlot?.client??localClient;
   const setClient=singlePlot?.onClientChange??setLocalClient;
   useEffect(()=>{
-    originalRef.current=null;setPendingAttach(null);setAttachStatus('idle');
+    originalRef.current=null;setPendingAttach(null);setAttachStatus('idle');setAttachError('');
     setLocalClient({name:'',contact:'',email:'',address:''});
   },[scope]);
   const boundClient=target?{...client,name:target.name}:client;
@@ -129,6 +131,7 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
   useLayoutEffect(()=>{
     // Inputs are locked while downloading, but query refreshes can still
     // replace the price, template settings, or linked client on screen.
+    currentAttachTarget.current=canAttach&&target&&target.id===leadId&&!leadQuery.isFetching?target.id:null;
     currentDownloadKey.current=()=>{
       if(!quote||!estate||(leadId&&!target))return null;
       try{return reviewedBytesKey(makeMixedSnapshot(quote,boundClient,estate));}
@@ -153,21 +156,42 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
     if(pendingAttach && (pendingAttach.scope!==scope||pendingAttach.leadId!==target.id))return;
     if(!pendingAttach&&!quote)return;
     saveGuard.current=true;
+    let attempted=false;
     try{
-      setAttachStatus('saving');
+      setAttachStatus('saving');setAttachError('');
       let active=pendingAttach;
       if(!active&&quote){
         const snapshot=makeMixedSnapshot(quote,boundClient,estate);
+        const key=reviewedBytesKey(snapshot);
         const original=await prepareMixedQuoteOriginal(await getReviewedBytes(quote,boundClient,estate,snapshot));
         if(attachScope.current!==scope)return;
+        // The price, template or client can refresh while the PDF and its
+        // checksum are prepared. Do not create an ID or write an obsolete
+        // first proposal. A retry after an uncertain write is different:
+        // preserve its original snapshot, checksum and ID exactly.
+        if(currentAttachTarget.current!==target.id||currentDownloadKey.current()!==key){
+          setAttachStatus('idle');
+          setAttachError('Quotation details or client access changed while the PDF was preparing. No proposal was saved. Review the updated quotation and try again.');
+          return;
+        }
         active={id:crypto.randomUUID(),leadId:target.id,scope,snapshot,original};
         setPendingAttach(active);
       }
       if(!active)return;
+      if(attachScope.current!==active.scope)return;
+      if(currentAttachTarget.current!==active.leadId){
+        setAttachStatus(pendingAttach?'failed':'idle');
+        setAttachError('Could not verify access to this client record. No new save was attempted.');
+        return;
+      }
+      attempted=true;
       await attachMixedQuoteProposal(active.id,active.leadId,active.snapshot,active.original);
       if(attachScope.current===active.scope){setAttachStatus('saved');setPendingAttach(null);}
     }catch{
-      if(attachScope.current===scope)setAttachStatus('failed');
+      if(attachScope.current===scope){
+        setAttachStatus(attempted||pendingAttach?'failed':'idle');
+        if(!attempted&&!pendingAttach)setAttachError('Could not prepare the quotation PDF. No proposal was saved. Try again.');
+      }
     }finally{saveGuard.current=false;}
   }
   function patch(id:number, changes:Partial<QuoteLineInput> & {preset?:string;useCatalogPrice?:boolean}){
@@ -336,8 +360,9 @@ export function MixedQuotationScreen({leadId,workspace='pipeline',initialSize,si
         </button>}
         {target&&<Link className={actionClass} href={'/dashboard/'+(workspace==='company'?'company-leads':'pipeline')+'/'+target.id+'?tab=contract'}>Back to client</Link>}
       </div>
-      {attachStatus==='failed'&&<p role="alert" className="mt-2 text-sm text-destructive">Couldn’t confirm the save. Retry uses the same proposal and won’t create a second copy.</p>}
+      {attachStatus==='failed'&&<p role="alert" className="mt-2 text-sm text-destructive">Couldn’t confirm the save. Retry uses the original prepared PDF and figures, not any updated figures on screen, and won’t create a second copy.</p>}
       {attachStatus==='saved'&&<p role="status" className="mt-2 text-sm">Saved to the client record. The deal balance is unchanged.</p>}
+      {attachError&&<p role="alert" className="mt-2 text-sm text-destructive">{attachError}</p>}
       {downloadError&&<p role="alert" className="mt-2 text-sm text-destructive">{downloadError}</p>}
     </section>
   </Container>;
