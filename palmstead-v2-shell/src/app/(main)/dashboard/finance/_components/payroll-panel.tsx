@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Download, Plus, Trash2, Users } from "lucide-react";
@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { today } from "@/lib/palmstead/format";
+import { ghanaPayrollMonth, isPayrollMonth } from "@/lib/finance/payroll-month";
 import { requireSupabase } from "@/lib/supabase.client";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useLogDownload } from "@/webnext/shared/hooks/useLogDownload";
@@ -534,7 +534,10 @@ export function PayrollPanel() {
   const setActive = useSetPayrollStaffActive();
   const generate = useGeneratePayrollRun();
   const signOff = useSignOffPayrollRun();
-  const [period, setPeriod] = useState(() => today().slice(0, 7));
+  const [periodChoice, setPeriodChoice] = useState(() => ({ value: ghanaPayrollMonth(), selected: false }));
+  const [periodReview, setPeriodReview] = useState<string | null>(null);
+  const generatingRef = useRef(false);
+  const period = periodChoice.value;
 
   const staffBankLookup = new Map<string, string | null>((staff ?? []).map((s) => [s.id, s.bankAccountNumber]));
   const linkedKeys = new Set((staff ?? []).map((s) => s.profileKey).filter((key): key is string => !!key));
@@ -560,6 +563,24 @@ export function PayrollPanel() {
 
   const existingRun = runs?.find((r) => r.period === period);
   const hasConfiguredPayee = (staff ?? []).some((payee) => payee.active && configuredStaffIds?.has(payee.id));
+  const generationBlocked = generate.isPending || !hasConfiguredPayee || !isPayrollMonth(period)
+    || Boolean(existingRun && existingRun.status !== "draft");
+  function choosePeriod(value: string) {
+    if (generatingRef.current || generate.isPending) return;
+    setPeriodChoice({ value, selected: true });
+    setPeriodReview(null);
+  }
+
+  function generateSelectedPeriod() {
+    if (!isManager || generationBlocked || generatingRef.current || periodReview !== null) return;
+    const current = ghanaPayrollMonth();
+    if (!periodChoice.selected && period !== current) {
+      setPeriodReview(current);
+      return;
+    }
+    generatingRef.current = true;
+    generate.mutate(period, { onSettled: () => { generatingRef.current = false; } });
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -620,13 +641,27 @@ export function PayrollPanel() {
           <CardTitle className="text-base">Generate payroll</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
-          <Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} className="max-w-full w-44" />
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="payroll-period">Payroll month (Ghana)</Label>
+            <Input id="payroll-period" type="month" value={period} onChange={(e) => choosePeriod(e.target.value)}
+              disabled={generate.isPending} className="max-w-full w-44" />
+          </div>
           <Button
-            onClick={() => generate.mutate(period)}
-            disabled={generate.isPending || !hasConfiguredPayee || (existingRun && existingRun.status !== "draft")}
+            onClick={generateSelectedPeriod}
+            disabled={generationBlocked || periodReview !== null}
           >
             {existingRun ? "Regenerate (draft)" : "Generate"}
           </Button>
+          {periodReview !== null && (
+            <div role="alert" className="flex w-full flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+              <p>Ghana’s month changed since this payroll screen opened. Choose the intended month before generating a draft.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => choosePeriod(period)}>Keep {monthLabel(period)}</Button>
+                <Button variant="outline" onClick={() => choosePeriod(periodReview)}>Use {monthLabel(periodReview)}</Button>
+                <Button variant="ghost" onClick={() => setPeriodReview(null)}>Cancel</Button>
+              </div>
+            </div>
+          )}
           {existingRun && existingRun.status !== "draft" && (
             <Badge variant={STATUS_VARIANT[existingRun.status]}>Already {existingRun.status.replace("_", " ")}</Badge>
           )}
