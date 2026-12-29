@@ -4,9 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { requireSupabase } from '@/lib/supabase.client';
 import { readPaymentsForVisibleLeads } from '../../payments/lib/readPaymentEvidence';
+import { readClientActivity, readClientContracts, readClientContractGenerations, readClientContractRequests, type ClientContractGeneration } from '../lib/readClientHistory';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import type { ActivityLogEntry, AllocationRequest, Complaint, Contract, ContractGeneration, ContractRequest, Payment, SiteVisit } from '../../../types/domain';
+import type { ActivityLogEntry, AllocationRequest, Complaint, Contract, ContractRequest, Payment, SiteVisit } from '../../../types/domain';
 
 export interface ClientRelatedData {
   payments: Payment[];
@@ -15,7 +16,7 @@ export interface ClientRelatedData {
   contractRequests: ContractRequest[];
   complaints: Complaint[];
   contracts: Contract[];
-  contractGenerations: ContractGeneration[];
+  contractGenerations: ClientContractGeneration[];
   activity: ActivityLogEntry[];
 }
 
@@ -24,8 +25,8 @@ export interface ClientRelatedData {
 // customer's lead IDs. The database's payments RLS policy still controls which
 // rows the current role can read, while the lead filter avoids an extra,
 // viewer-agent filter that can hide a staff member's own client's payments.
-// Contracts have no agent-scoped variant, so the caller applies the same
-// client filter to them before rendering.
+// Client activity and contract metadata are also read by exact lead IDs.
+// Existing RLS remains authoritative; legacy unlinked visits/cases retain their readers.
 export function useClientRelatedData(leadIds: string[] = []) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
@@ -48,18 +49,20 @@ export function useClientRelatedData(leadIds: string[] = []) {
   const related = useQuery({
     queryKey: ['clientRelatedData', agentKey, role, clientLeadIds, demoMode],
     enabled: canReadClient,
-    queryFn: async (): Promise<Omit<ClientRelatedData, 'payments'>> => {
+    retry: false, // Do not repeat every related read when just one page fails.
+    queryFn: async ({ signal }): Promise<Omit<ClientRelatedData, 'payments'>> => {
       const ds = getDataSource(demoMode);
-      const [siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activityByLead] = await Promise.all([
+      const db = demoMode ? null : requireSupabase();
+      const [siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activity] = await Promise.all([
         role === 'manager' ? ds.siteVisits.listAll() : ds.siteVisits.listForAgent(agentKey),
         ds.allocationRequests.list(agentKey, role),
-        ds.contractRequests.list(agentKey, role),
+        db ? readClientContractRequests(db, clientLeadIds, signal) : ds.contractRequests.list(agentKey, role),
         role === 'manager' ? ds.complaints.listAll() : ds.complaints.listForAgent(agentKey),
-        ds.contracts.list(),
-        ds.contractGenerations.list(),
-        Promise.all(clientLeadIds.map((leadId) => ds.activityLog.listForLead(leadId))),
+        db ? readClientContracts(db, clientLeadIds, signal) : ds.contracts.list(),
+        db ? readClientContractGenerations(db, clientLeadIds, signal) : ds.contractGenerations.list(),
+        db ? readClientActivity(db, clientLeadIds, signal) : Promise.all(clientLeadIds.map((leadId) => ds.activityLog.listForLead(leadId, signal))).then(rows => rows.flat()),
       ]);
-      return { siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activity: activityByLead.flat() };
+      return { siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activity };
     },
   });
   const data = useMemo(() => related.data && payments.data
@@ -67,5 +70,13 @@ export function useClientRelatedData(leadIds: string[] = []) {
     : undefined, [related.data, payments.data]);
   // Disabled observers can still expose warm cached data. Suppress it until
   // the viewer and selected lead IDs are valid.
-  return { data: canReadClient ? data : undefined, isLoading: canReadClient && (related.isLoading || payments.isLoading), error: canReadClient ? related.error ?? payments.error : null };
+  const error = canReadClient ? related.error ?? payments.error ??
+    (related.isPaused || payments.isPaused ? new Error('Client records could not be verified while offline.') : null) : null;
+  const isFetching = canReadClient && (related.isFetching || payments.isFetching);
+  return {
+    data: canReadClient && !error ? data : undefined,
+    isLoading: canReadClient && (related.isLoading || payments.isLoading || (isFetching && !data)),
+    isFetching, error,
+    refetch: () => canReadClient ? Promise.all([related.refetch(), payments.refetch()]) : Promise.resolve([]),
+  };
 }

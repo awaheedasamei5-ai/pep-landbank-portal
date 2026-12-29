@@ -34,7 +34,7 @@ export type ClientDossierInput = {
   unlinkedCaseCount: number;
   allocations: AllocationRequest[];
   contractRequests: ContractRequest[];
-  contractGenerations: ContractGeneration[];
+  contractGenerations: Array<Pick<ContractGeneration, 'id' | 'generatedAt' | 'versionNumberSnapshot' | 'generatedByName' | 'pdfStoragePath'>>;
   complaints: Complaint[];
   activity: ActivityLogEntry[];
   conversations: DossierConversation[];

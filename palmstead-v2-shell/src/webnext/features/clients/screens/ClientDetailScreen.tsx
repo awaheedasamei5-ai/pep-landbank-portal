@@ -102,7 +102,7 @@ function ClientJourney({ events, loading }: { events: JourneyEvent[]; loading: b
   );
 }
 
-function ContractPdfAction({ generation }: { generation: ContractGeneration }) {
+function ContractPdfAction({ generation }: { generation: Pick<ContractGeneration, 'pdfStoragePath'> }) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,7 +153,7 @@ export function ClientDetailScreen() {
   const register = useClients();
   const { data: clients, leads } = register;
   const client = (clients ?? []).find((c) => clientKey(c.name, c.contact) === key);
-  const { data: related, isLoading: relatedLoading, error: relatedError } = useClientRelatedData(client?.leadIds ?? []);
+  const { data: related, isLoading: relatedLoading, error: relatedError, isFetching: relatedFetching, refetch: retryRelated } = useClientRelatedData(client?.leadIds ?? []);
   const { data: config } = useConfig();
   const downloadReceipt = useDownloadReceipt();
   const issueReceiptLink = useIssueReceiptLink();
@@ -181,10 +181,7 @@ export function ClientDetailScreen() {
   );
   const allocations = useMemo(() => (related?.allocations ?? []).filter((a) => leadIdSet.has(a.leadId)), [related, leadIdSet]);
   const contractRequests = useMemo(() => (related?.contractRequests ?? []).filter((r) => leadIdSet.has(r.leadId)), [related, leadIdSet]);
-  // contracts.list() is unscoped (no agent-scoped variant exists -- see
-  // useClientRelatedData's own comment) -- filtering by this client's own
-  // leadIds here is the only thing standing between this render and
-  // showing a colleague's contract. Never remove this filter.
+  // Keep the exact-client check at render as well as in the scoped reader.
   const contracts = useMemo(() => (related?.contracts ?? []).filter((c) => leadIdSet.has(c.leadId)), [related, leadIdSet]);
   const contractGenerations = useMemo(
     () => (related?.contractGenerations ?? []).filter((generation) => generation.leadId != null && leadIdSet.has(generation.leadId)),
@@ -354,8 +351,8 @@ export function ClientDetailScreen() {
                 {profile?.role === 'manager' && <button type="button" className={styles.ledgerCheckLink} onClick={() => navigate('/dashboard/data-check')}>Open Data Check</button>}
               </div>
             )}
-            {relatedError && <div className={styles.receiptError} role="alert">Some client records could not be loaded. Refresh the page to try again.</div>}
-            <ClientJourney events={journey} loading={relatedLoading} />
+            {relatedError && <div className={styles.receiptError} role="alert">The complete client history could not be verified. <button type="button" className="underline" disabled={relatedFetching} onClick={() => void retryRelated()}>Retry client records</button></div>}
+            {!relatedError && <ClientJourney events={related ? journey : []} loading={relatedLoading} />}
 
             <Section title="Leads" count={clientLeads.length} icon="briefcase2">
               {clientLeads.length === 0 && <EmptyRow text="No leads on file." />}
@@ -392,6 +389,7 @@ export function ClientDetailScreen() {
 
             <LeadConversationTimeline leads={clientLeads.map((lead) => ({ id: lead.id, label: lead.plotType || lead.name }))} />
 
+            {related && <>
             <Section title="Payments" count={payments.length} icon="wallet">
               {payments.length === 0 && <EmptyRow text="No payments logged yet." />}
               {payments.map((p) => {
@@ -550,6 +548,8 @@ export function ClientDetailScreen() {
                 </div>
               ))}
             </Section>
+
+            </>}
 
             {/* Mobile has no visible closeDrawerBtn (desktop-only) -- same
                 real back affordance Pipeline's own detail screen gives

@@ -21,6 +21,7 @@ function run(profile,ids,demoMode=false){
     react:{useMemo:callback=>callback()},
     '@/lib/supabase.client':{requireSupabase:()=>({fixture:true})},
     '../../payments/lib/readPaymentEvidence':{readPaymentsForVisibleLeads:record('payments')},
+    '../lib/readClientHistory':{readClientActivity:record('scopedActivity'),readClientContracts:record('scopedContracts'),readClientContractGenerations:record('scopedGenerations'),readClientContractRequests:record('scopedRequests')},
     '../../../data/source':{getDataSource:()=>ds},
     '../../../auth/useSessionStore':{useSessionStore:fn=>fn({profile,demoMode})}
   };
@@ -46,12 +47,24 @@ test('resolved two-lead client retains exact role-specific services, legacy visi
     assert.ok(r.observers.every(x=>x.enabled===true));
     await r.read();
     const names=r.calls.map(x=>x[0]).sort();
-    assert.deepEqual(names,['activity','activity','allocations','contracts','generations','payments','requests',role==='manager'?'visitsAll':'visitsAgent',role==='manager'?'complaintsAll':'complaintsAgent'].sort());
-    assert.deepEqual(r.calls.filter(x=>x[0]==='activity').map(x=>x[1]),['lead-a','lead-b']);
+    assert.deepEqual(names,['scopedActivity','allocations','scopedContracts','scopedGenerations','payments','scopedRequests',role==='manager'?'visitsAll':'visitsAgent',role==='manager'?'complaintsAll':'complaintsAgent'].sort());
+    for(const key of ['scopedActivity','scopedContracts','scopedGenerations','scopedRequests']) {
+      const call=r.calls.find(x=>x[0]===key);
+      assert.deepEqual(Array.from(call[2]),['lead-a','lead-b']);
+      assert.ok(call[3] instanceof AbortSignal);
+    }
     assert.deepEqual(Array.from(r.calls.find(x=>x[0]==='payments')[2]),['lead-a','lead-b']);
     assert.equal(r.observers[1].queryKey[1],'actor');assert.equal(r.observers[1].queryKey[2],role);
     const switched=run({key:'other',role,active:true},['lead-c']);
     assert.notEqual(switched.observers[1].queryKey[1],r.observers[1].queryKey[1]);
     assert.deepEqual(Array.from(switched.observers[1].queryKey[3]),['lead-c']);
   }
+});
+
+test('demo keeps the existing service and per-lead activity readers',async()=>{
+  const r=run({key:'actor',role:'manager',active:true},['lead-b','lead-a'],true);
+  await r.read();
+  assert.deepEqual(r.calls.filter(x=>x[0]==='activity').map(x=>x[1]),['lead-a','lead-b']);
+  assert.deepEqual(r.calls.filter(x=>x[0]==='demoPayments').map(x=>x[1]),['lead-a','lead-b']);
+  assert.ok(!r.calls.some(x=>x[0].startsWith('scoped')));
 });
