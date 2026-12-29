@@ -735,7 +735,7 @@ export interface DataSource {
   // fields. Call Log registers read through the scoped engagement hook;
   // this interface only handles lead-level reads and writes.
   activityLog: {
-    listForLead(leadId: string): Promise<ActivityLogEntry[]>;
+    listForLead(leadId: string, signal?: AbortSignal): Promise<ActivityLogEntry[]>;
     log(
       agentKey: string,
       agentName: string,
@@ -2958,8 +2958,8 @@ function createLiveDataSource(): DataSource {
       },
     },
     activityLog: {
-      async listForLead(leadId) {
-        return readLeadActivity(requireClient(), leadId);
+      async listForLead(leadId, signal) {
+        return readLeadActivity(requireClient(), leadId, signal);
       },
       async log(agentKey, agentName, client, action, detail, leadId) {
         const { error } = await requireClient()

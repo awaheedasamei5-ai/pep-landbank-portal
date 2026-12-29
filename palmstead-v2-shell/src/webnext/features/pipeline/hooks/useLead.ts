@@ -177,7 +177,15 @@ export function useSiteVisitsForLead(leadId: string) {
 export function useActivityForLead(leadId: string) {
   const viewer = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['activityForLead', leadId, viewer?.key, viewer?.role, demoMode], enabled: !!leadId && !!viewer?.key, queryFn: () => getDataSource(demoMode).activityLog.listForLead(leadId) });
+  return useQuery({
+    queryKey: ['activityForLead', leadId, viewer?.key, viewer?.role, demoMode],
+    enabled: !!leadId && !!viewer?.key,
+    // PostgREST already retries eligible individual GETs. Do not replay the
+    // entire history after a later page fails; the Activity section offers
+    // an explicit Retry that starts a new complete, verified read.
+    retry: false,
+    queryFn: ({ signal }) => getDataSource(demoMode).activityLog.listForLead(leadId, signal),
+  });
 }
 
 // docs/plans/41-complete-system-findings-and-phased-fix-plan.md Phase 4

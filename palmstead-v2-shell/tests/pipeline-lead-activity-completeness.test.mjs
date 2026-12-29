@@ -74,7 +74,38 @@ test('active data source delegates to tested reader; both existing consumers ret
   const source=readFileSync('src/webnext/data/source.ts','utf8');
   const pipeline=readFileSync('src/webnext/features/pipeline/hooks/useLead.ts','utf8');
   const clients=readFileSync('src/webnext/features/clients/hooks/useClientRelatedData.ts','utf8');
-  assert.match(source,/activityLog: \{\s*async listForLead\(leadId\) \{\s*return readLeadActivity\(requireClient\(\), leadId\)/);
+  assert.match(source,/activityLog: \{\s*async listForLead\(leadId, signal\) \{\s*return readLeadActivity\(requireClient\(\), leadId, signal\)/);
   assert.match(pipeline,/activityForLead', leadId, viewer\?\.key, viewer\?\.role, demoMode/);
   assert.match(clients,/clientRelatedData', agentKey, role, clientLeadIds, demoMode/);
+});
+
+test('abort before start, during an in-flight page, and in SDK retry wait never starts another page', async () => {
+  for (const mode of ['before', 'inflight', 'retry-wait']) {
+    const controller = new AbortController();
+    const requests = [];
+    const db = createClient('http://127.0.0.1:21796','fictional',{
+      auth:{persistSession:false,autoRefreshToken:false},
+      global:{fetch:async(url,init)=>{
+        init.signal?.throwIfAborted(); // Real fetch rejects before network when already aborted.
+        assert.equal(init.signal, controller.signal);
+        const offset=Number(new URL(url).searchParams.get('offset'));
+        requests.push(offset);
+        if(offset===250){
+          if(mode==='inflight'){
+            controller.abort();
+            init.signal.throwIfAborted();
+          }
+          if(mode==='retry-wait'){
+            setTimeout(()=>controller.abort(),30);
+            return Response.json({message:'fictional retry'}, {status:503,headers:{'Retry-After':'10'}});
+          }
+        }
+        const part=records.slice(offset,offset+250);
+        return Response.json(part,{headers:{'content-range':offset+'-'+(offset+part.length-1)+'/'+records.length}});
+      }}
+    });
+    if(mode==='before') controller.abort();
+    await assert.rejects(()=>readLeadActivity(db,lead,controller.signal), error=>error.name==='AbortError');
+    assert.deepEqual(requests, mode==='before'?[]:[0,250], mode);
+  }
 });
