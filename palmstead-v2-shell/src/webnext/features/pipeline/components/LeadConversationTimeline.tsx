@@ -6,10 +6,10 @@ import { requireSupabase } from '@/lib/supabase.client';
 import { useAuthStore } from '@/stores/auth/auth-store';
 import { sanitizePdfText } from '@/webnext/shared/lib/pdfText';
 
-import { readCompleteRows, readForLeadIds } from '@/webnext/shared/lib/scopedEngagementRead';
+import { CONVERSATION_COLUMNS, readConversationAuthorNames, readLeadConversations } from '../lib/readLeadConversations';
 import { ConversationSaveRejected, ConversationSaveUnconfirmed, isConversation, saveConversationOnce, type Conversation, type ConversationDraft } from '../lib/leadConversation';
 
-const selectConversation = 'id,lead_id,author_key,channel,body,next_action,next_action_date,created_at';
+const selectConversation = CONVERSATION_COLUMNS;
 type LeadOption = { id: string; label: string };
 const channels = [
   ['call', 'Call'], ['meeting', 'Meeting'], ['site_visit', 'Site visit'],
@@ -127,24 +127,13 @@ function ScopedConversationTimeline({ leads, legacyNotes, canRecord = true }: { 
     queryKey: historyKey, enabled: ids.length > 0 && activeViewer, retry: false,
     queryFn: async ({ signal }) => {
       const db = requireSupabase();
-      const entries = await readForLeadIds(ids, async (chunk) => {
-        const allowed = new Set(chunk);
-        return readCompleteRows<Conversation>(async (offset, limit) => {
-          const { data, error, count } = await db.from('lead_conversations')
-            .select(selectConversation, { count: 'exact' }).in('lead_id', chunk)
-            .order('created_at', { ascending: false }).order('id', { ascending: false })
-            .range(offset, offset + limit - 1).abortSignal(signal);
-          if (error || !data || !data.every(isConversation)) throw new Error('Conversation history could not be loaded.');
-          return { rows: data, total: count };
-        }, (row) => allowed.has(row.lead_id));
-      });
-      entries.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
+      const entries = await readLeadConversations(db, ids, signal);
       // A missing display name must not hide an otherwise valid history.
-      const people = await readForLeadIds(entries.map(({ author_key }) => author_key), async (keys) => {
-        const { data, error } = await db.from('profiles').select('agent_key,name').in('agent_key', keys).abortSignal(signal);
-        return error ? [] : (data ?? []).filter((person) => keys.includes(person.agent_key));
+      const names = await readConversationAuthorNames(db, entries, signal).catch(() => {
+        signal.throwIfAborted();
+        return new Map<string, string>();
       });
-      return { entries, names: new Map(people.map((person) => [person.agent_key as string, person.name as string])) };
+      return { entries, names };
     },
   });
   const visibleHistory = activeViewer && history.isSuccess && history.isFetchedAfterMount ? history.data : undefined;

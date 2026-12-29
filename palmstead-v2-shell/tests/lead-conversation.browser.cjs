@@ -82,18 +82,23 @@ const fakeTime = '2026-12-06T10:20:00Z';
      return visible([...stored.values()].filter(row=>linked?.includes(row.lead_id)&&(!exact||exact==='eq.'+row.id)));
     }
     if(req.method()!=='GET')return send({message:'Fixture blocks mutations'},405);
-    if(table==='profiles')return req.headers().accept?.includes('vnd.pgrst.object')?send(actor):visible(url.searchParams.has('id')?[actor]:names);
+    if(table==='profiles')return req.headers().accept?.includes('vnd.pgrst.object')?send(actor):visible(url.searchParams.has('id')?[actor]:owner?.startsWith('in.(')?names.filter(row=>owner.slice(4,-1).split(',').includes(row.agent_key)):names);
     if(table==='leads')return visible(leads.filter(row=>(!owner||owner==='eq.'+row.agent_key)&&(!exact||exact==='eq.'+row.id)));
     if(table==='app_config'&&req.headers().accept?.includes('vnd.pgrst.object'))return send({});
     return visible([]);
    });
    const page=await context.newPage();
    const register=origin+'/dashboard/'+pool;
-   await page.goto(register,{timeout:100000,waitUntil:'domcontentloaded'});
-   const link = actor===m ? page.getByRole('row').filter({hasText:lead.contact}).getByText(lead.name,{exact:true}) : page.getByText(lead.name,{exact:true}).filter({visible:true}).first();
-   await link.click({timeout:25000});
+   const registerView=register+'?view=register';
+   if(process.env.PALMSTEAD_CONVERSATION_DIRECT==='1'){
+    await page.goto(register+'/'+lead.id,{timeout:100000,waitUntil:'domcontentloaded'});
+   }else{
+    await page.goto(registerView,{timeout:100000,waitUntil:'domcontentloaded'});
+    const link = actor===m ? page.getByRole('row').filter({hasText:lead.contact}).getByText(lead.name,{exact:true}) : page.getByText(lead.name,{exact:true}).filter({visible:true}).first();
+    await link.click({timeout:25000});
+   }
    await expect(page.getByRole('heading',{name:lead.name,exact:true})).toBeVisible({timeout:25000});
-   assert.match(page.url(),new RegExp(lead.id+'/?$'));
+   assert.match(new URL(page.url()).pathname,new RegExp(lead.id+'/?$'));
    const identity = page.locator('header').filter({has:page.getByRole('heading',{name:lead.name,exact:true})});
    await expect(identity.getByText(lead.contact,{exact:true})).toBeVisible();
    await page.getByRole('tab',{name:'Conversations'}).click();
@@ -131,7 +136,7 @@ const fakeTime = '2026-12-06T10:20:00Z';
    }
    assert.ok(selectors.length>=1 && selectors.every(row=>row.linked?.includes(lead.id)&&leads.filter(value=>value.id!==lead.id).every(value=>!row.linked?.includes(value.id))));
    await page.getByRole('button',{name:'Back to leads',exact:true}).click();
-   await expect(page).toHaveURL(register);
+   await expect(page).toHaveURL(registerView);
    console.log('PASS',actor.name,pool,'exact client, conversation load/save, and register return');
    await context.close();
   }

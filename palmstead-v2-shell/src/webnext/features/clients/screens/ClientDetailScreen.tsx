@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { ArrowLeft, Check, Download, Link2, X } from 'lucide-react';
 import { requireSupabase } from '@/lib/supabase.client';
 // biome-ignore lint/correctness/noUndeclaredDependencies: this resolves through the local webnext router shim.
@@ -19,7 +20,8 @@ import { useClients } from '../hooks/useClients';
 import { useClientRelatedData } from '../hooks/useClientRelatedData';
 import { clientKey } from '../lib/groupClients';
 import { readReceiptApprovalHistory } from '../../payments/lib/receiptApprovalSnapshot';
-import { buildClientDossierPdf, type DossierConversation } from '../lib/clientDossierPdf';
+import { buildClientDossierPdf } from '../lib/clientDossierPdf';
+import { readConversationAuthorNames, readLeadConversations } from '../../pipeline/lib/readLeadConversations';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { downloadBlob } from '../../../shared/lib/download';
 import type { ActivityLogEntry, ContractGeneration, SiteVisit } from '../../../types/domain';
@@ -164,6 +166,15 @@ export function ClientDetailScreen() {
   const [dossierError, setDossierError] = useState<string | null>(null);
   const clientLeads = useMemo(() => (leads ?? []).filter((l) => client?.leadIds.includes(l.id)), [leads, client]);
   const leadIdSet = useMemo(() => new Set(client?.leadIds ?? []), [client]);
+  const dossierRequest = useRef<AbortController | null>(null);
+  const dossierScope = JSON.stringify([key, profile?.key, profile?.role, profile?.active, [...leadIdSet].sort()]);
+  const dossierLatest = useRef({ scope: dossierScope, related, clientLeads, config, relatedError });
+  dossierLatest.current = { scope: dossierScope, related, clientLeads, config, relatedError };
+  useEffect(() => {
+    setDossierBusy(false);
+    setDossierError(null);
+    return () => { dossierRequest.current?.abort(); dossierRequest.current = null; };
+  }, [dossierScope]);
 
   const payments = useMemo(() => (related?.payments ?? []).filter((p) => leadIdSet.has(p.leadId)), [related, leadIdSet]);
   const ledgerGaps = useMemo(() => {
@@ -236,25 +247,34 @@ export function ClientDetailScreen() {
   }
 
   async function downloadDossier() {
-    if (!client || !related || !config || !profile || clientLeads.length !== client.leadIds.length) return;
+    if (dossierRequest.current || !client || !related || !config || !profile?.active || relatedError || clientLeads.length !== client.leadIds.length) return;
+    const controller = new AbortController();
+    dossierRequest.current = controller;
+    const { signal } = controller;
+    const ensureCurrent = () => {
+      signal.throwIfAborted();
+      const current = useAuthStore.getState().profile;
+      const latest = dossierLatest.current;
+      if (current?.key !== profile.key || current?.role !== profile.role || current.active !== true ||
+          latest.scope !== dossierScope || latest.related !== related || latest.clientLeads !== clientLeads ||
+          latest.config !== config || latest.relatedError) {
+        throw new Error('The client record changed while preparing the PDF. No PDF was saved. Please retry.');
+      }
+    };
     setDossierBusy(true);
     setDossierError(null);
     try {
       const db = requireSupabase();
-      const conversations: DossierConversation[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const { data, error } = await db.from('lead_conversations')
-          .select('id,lead_id,author_key,channel,body,next_action,next_action_date,created_at')
-          .in('lead_id', client.leadIds).order('created_at').order('id').range(offset, offset + 499);
-        if (error) throw error;
-        conversations.push(...((data ?? []) as DossierConversation[]));
-        if (!data || data.length < 500) break;
-      }
-      const { data: people, error: peopleError } = await db.from('profiles').select('agent_key,name');
-      if (peopleError) throw peopleError;
+      // Read all selected conversation records using the same counted reader
+      // as the timeline. The old short-page check silently omitted rows
+      // when the API applied a smaller cap than the requested page size.
+      const conversations = await readLeadConversations(db, client.leadIds, signal, { ascending: true, exportLimit: 2_500 });
+      const authorNames = await readConversationAuthorNames(db, conversations, signal);
+      ensureCurrent();
       const contractPdfs: Array<{ label: string; bytes: ArrayBuffer }> = [];
       const missingContractPdfs: string[] = metadataOnlyContracts.map((contract) => `Contract ${contract.id}: record exists, stored PDF unavailable`);
       for (const generation of contractGenerations) {
+        ensureCurrent();
         if (!generation.pdfStoragePath) {
           missingContractPdfs.push(`Contract ${generation.id}: stored PDF unavailable`);
           continue;
@@ -262,10 +282,11 @@ export function ClientDetailScreen() {
         try {
           const { data, error } = await db.storage.from('contract-pdfs').createSignedUrl(generation.pdfStoragePath, 300);
           if (error || !data?.signedUrl) throw error ?? new Error('Secure link unavailable');
-          const response = await fetch(data.signedUrl);
+          const response = await fetch(data.signedUrl, { signal });
           if (!response.ok) throw new Error('Stored PDF unavailable');
           contractPdfs.push({ label: `Contract ${generation.versionNumberSnapshot ?? generation.id}`, bytes: await response.arrayBuffer() });
         } catch {
+          signal.throwIfAborted();
           missingContractPdfs.push(`Contract ${generation.id}: stored PDF could not be retrieved`);
         }
       }
@@ -279,16 +300,30 @@ export function ClientDetailScreen() {
         allocations, contractRequests, contractGenerations, complaints: exactComplaints,
         activity: related.activity.filter((item) => item.leadId && leadIdSet.has(item.leadId)),
         conversations,
-        authorNames: new Map((people ?? []).map((person) => [person.agent_key as string, person.name as string])),
+        authorNames,
         contractPdfs, missingContractPdfs, config,
         generatedBy: profile.name,
       });
+      ensureCurrent();
+      const { data: auth, error: authError } = await db.auth.getUser();
+      signal.throwIfAborted();
+      if (authError || !auth.user) throw new Error('Sign in again before exporting this client record. No PDF was saved.');
+      const { data: viewer, error: viewerError } = await db.from('profiles')
+        .select('id,agent_key,role,active').eq('id', auth.user.id).abortSignal(signal).maybeSingle();
+      if (viewerError || viewer?.id !== auth.user.id || viewer.agent_key !== profile.key ||
+          viewer.role !== profile.role || viewer.active !== true) {
+        throw new Error('Your access could not be verified. No PDF was saved.');
+      }
+      ensureCurrent();
       downloadBlob(new Blob([Uint8Array.from(bytes).buffer as ArrayBuffer], { type: 'application/pdf' }),
         `Client_Record_${client.name.replace(/[^a-z0-9]+/gi, '_').slice(0, 60)}.pdf`);
     } catch (cause) {
-      setDossierError(cause instanceof Error ? cause.message : 'The client PDF could not be prepared.');
+      if (!signal.aborted) setDossierError(cause instanceof Error ? cause.message : 'The client PDF could not be prepared.');
     } finally {
-      setDossierBusy(false);
+      if (dossierRequest.current === controller) {
+        dossierRequest.current = null;
+        setDossierBusy(false);
+      }
     }
   }
 
