@@ -32,10 +32,13 @@ export function useClientRelatedData(leadIds: string[] = []) {
   const agentKey = profile?.key ?? '';
   const role = profile?.role ?? 'agent';
   const clientLeadIds = [...new Set(leadIds)].sort();
+  // The selected client is resolved from the permitted lead register.
+  // Do not start broad related reads during an unresolved or unmatched route.
+  const canReadClient = profile?.active === true && !!agentKey && clientLeadIds.length > 0;
 
   const payments = useQuery({
     queryKey: ['payments', 'client360', agentKey, role, demoMode, clientLeadIds],
-    enabled: profile?.active === true && !!agentKey && clientLeadIds.length > 0,
+    enabled: canReadClient,
     queryFn: async ({ signal }) => {
       if (!demoMode) return readPaymentsForVisibleLeads(requireSupabase(), clientLeadIds, signal);
       const ds = getDataSource(demoMode);
@@ -44,7 +47,7 @@ export function useClientRelatedData(leadIds: string[] = []) {
   });
   const related = useQuery({
     queryKey: ['clientRelatedData', agentKey, role, clientLeadIds, demoMode],
-    enabled: !!agentKey,
+    enabled: canReadClient,
     queryFn: async (): Promise<Omit<ClientRelatedData, 'payments'>> => {
       const ds = getDataSource(demoMode);
       const [siteVisits, allocations, contractRequests, complaints, contracts, contractGenerations, activityByLead] = await Promise.all([
@@ -62,5 +65,7 @@ export function useClientRelatedData(leadIds: string[] = []) {
   const data = useMemo(() => related.data && payments.data
     ? { ...related.data, payments: payments.data }
     : undefined, [related.data, payments.data]);
-  return { data, isLoading: related.isLoading || payments.isLoading, error: related.error ?? payments.error };
+  // Disabled observers can still expose warm cached data. Suppress it until
+  // the viewer and selected lead IDs are valid.
+  return { data: canReadClient ? data : undefined, isLoading: canReadClient && (related.isLoading || payments.isLoading), error: canReadClient ? related.error ?? payments.error : null };
 }

@@ -8,14 +8,12 @@ import { useNavigate, useParams } from 'react-router';
 import { ghs, fmtLongDate } from '../../../shared/lib/format';
 import { CallTimingSummary } from '../../../shared/ui/CallTimingSummary';
 import { Icon, type IconName } from '../../../shared/ui/Icon';
-import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { approvedEntriesByLead, comparePaidBalance } from "../../payments/lib/paymentBalanceEvidence";
 import { useDownloadReceipt, useIssueReceiptLink } from '../../payments/hooks/useReceipt';
 import { describePaymentStatus } from '../../payments/lib/paymentStatus';
 import { StageBadge } from '../../pipeline/components/StageBadge';
 import { LeadConversationTimeline } from '../../pipeline/components/LeadConversationTimeline';
 import { qtyOfType } from '../../pipeline/lib/pipelineLogic';
-import { useLeads } from '../../pipeline/hooks/useLeads';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useClients } from '../hooks/useClients';
 import { useClientRelatedData } from '../hooks/useClientRelatedData';
@@ -152,11 +150,9 @@ export function ClientDetailScreen() {
   const { key: rawKey } = useParams<{ key: string }>();
   const key = rawKey ? decodeURIComponent(rawKey) : '';
   const profile = useSessionStore((s) => s.profile);
-  const { data: clients } = useClients();
+  const register = useClients();
+  const { data: clients, leads } = register;
   const client = (clients ?? []).find((c) => clientKey(c.name, c.contact) === key);
-  const ownLeads = useLeads(!!profile && !(profile?.role === 'manager'));
-  const allLeads = useAllLeads(profile?.role === 'manager');
-  const { data: leads } = profile?.role === 'manager' ? allLeads : ownLeads;
   const { data: related, isLoading: relatedLoading, error: relatedError } = useClientRelatedData(client?.leadIds ?? []);
   const { data: config } = useConfig();
   const downloadReceipt = useDownloadReceipt();
@@ -308,7 +304,9 @@ export function ClientDetailScreen() {
 
         {!client ? (
           <div className={styles.wrap}>
-            <p className={styles.emptyMsg}>Client not found.</p>
+            {register.isLoading ? <p className={styles.emptyMsg}>Loading client register…</p> : !clients ? (
+              <div role="alert" className={styles.emptyMsg}>The client register could not be verified. <button type="button" className="underline" disabled={register.isFetching} onClick={() => void register.refetch()}>Retry register</button></div>
+            ) : <p className={styles.emptyMsg}>Client not found.</p>}
           </div>
         ) : (
           <div className={styles.wrap}>

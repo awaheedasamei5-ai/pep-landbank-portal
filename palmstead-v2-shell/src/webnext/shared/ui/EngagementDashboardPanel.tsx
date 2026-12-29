@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { fmtLongDate, ghs } from "../lib/format";
+import { formatEngagementCash, sumEngagementCashPesewas } from "../lib/exactEngagementCash";
 import type { ActivityLogEntry, Lead, Payment, SiteVisit } from "../../types/domain";
 import { periodToRange } from "../lib/engagementPeriod";
 import { useEngagementDashboard, type EngagementDrillDownKey } from "../hooks/useEngagementDashboard";
@@ -30,6 +31,9 @@ export function EngagementDashboardPanel({
   payments,
   isLoading,
   cashVerified = true,
+  cashPending = false,
+  exactCash = false,
+  onRetryCash,
   heading = "Engagement dashboard",
 }: {
   leads: Lead[];
@@ -38,6 +42,9 @@ export function EngagementDashboardPanel({
   payments: Payment[];
   isLoading?: boolean;
   cashVerified?: boolean;
+  cashPending?: boolean;
+  exactCash?: boolean;
+  onRetryCash?: () => void;
   heading?: string;
 }) {
   const { filter, setFilter, metrics, drilldown, activityDates } = useEngagementDashboard(leads, activity, visits, payments);
@@ -60,8 +67,11 @@ export function EngagementDashboardPanel({
     { label: "Bought clients", value: String(metrics.boughtClients), key: "boughtClients" },
     { label: "Not yet bought", value: String(metrics.notYetBought), key: "notYetBought" },
   ];
+  const periodPayments = drilldown.cashInPeriod;
+  const periodPesewas = exactCash && periodPayments.kind === "payments" ? sumEngagementCashPesewas(periodPayments.rows) : null;
+  const showCash = cashVerified && (!exactCash || periodPesewas !== null);
   const row2: { label: string; value: string; warn?: boolean; key: EngagementDrillDownKey }[] = [
-    { label: "Cash in — period", value: cashVerified ? ghs(metrics.cashInPeriod) : "—", key: "cashInPeriod" },
+    { label: "Cash in — period", value: showCash ? (periodPesewas !== null ? formatEngagementCash(periodPesewas) : ghs(metrics.cashInPeriod)) : "—", key: "cashInPeriod" },
     { label: "Outstanding balance", value: ghs(metrics.outstandingBalance), key: "outstandingBalance" },
     { label: "Clients in register", value: String(metrics.clientsInRegister), key: "clientsInRegister" },
     { label: "Open follow-ups due", value: String(metrics.openFollowUpsDue), warn: metrics.openFollowUpsDue > 0, key: "openFollowUpsDue" },
@@ -79,10 +89,13 @@ export function EngagementDashboardPanel({
         <EngagementPeriodFilterBar filter={filter} onChange={setFilter} activityDates={activityDates} showGranularityTabs={false} />
       </div>
 
-      {!cashVerified && <p className="my-2 text-sm text-muted-foreground" role="status">Cash totals are unavailable because the visible payments do not reconcile with the register.</p>}
+      {!showCash && <div className="my-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <p role="status">{cashPending ? "Checking cash totals…" : "Cash totals are unavailable because the visible payments do not reconcile with the register."}</p>
+        {onRetryCash && !cashPending && <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={onRetryCash}>Retry cash totals</button>}
+      </div>}
       <div className={styles.tileGrid}>
         {[...row1, ...row2].map((t) => (
-          <button key={t.label} type="button" className={styles.tile} disabled={!cashVerified && t.key === "cashInPeriod"} onClick={() => setOpenKey(t.key)}>
+          <button key={t.label} type="button" className={styles.tile} disabled={!showCash && t.key === "cashInPeriod"} onClick={() => setOpenKey(t.key)}>
             <div className={`${styles.tileValue} ${"warn" in t && t.warn ? styles.tileValueWarn : ""}`}>{t.value}</div>
             <div className={styles.tileLabel}>{t.label}</div>
           </button>
@@ -127,7 +140,7 @@ export function EngagementDashboardPanel({
         </Card>
       </div>
 
-      <EngagementDrillDownSheet entry={openKey && (cashVerified || openKey !== "cashInPeriod") ? drilldown[openKey] : null} periodLabel={periodLabel} onOpenChange={(open) => !open && setOpenKey(null)} />
+      <EngagementDrillDownSheet entry={openKey && (showCash || openKey !== "cashInPeriod") ? drilldown[openKey] : null} periodLabel={periodLabel} exactCash={exactCash} onOpenChange={(open) => !open && setOpenKey(null)} />
     </section>
   );
 }

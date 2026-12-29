@@ -2,6 +2,7 @@
 
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { EngagementDrillDownEntry } from "../hooks/useEngagementDashboard";
+import { formatEngagementCash } from "../lib/exactEngagementCash";
 import { fmtLongDate, ghs } from "../lib/format";
 import styles from "./EngagementDrillDownSheet.module.css";
 
@@ -14,10 +15,12 @@ export function EngagementDrillDownSheet({
   entry,
   periodLabel,
   onOpenChange,
+  exactCash = false,
 }: {
   entry: EngagementDrillDownEntry | null;
   periodLabel: string;
   onOpenChange: (open: boolean) => void;
+  exactCash?: boolean;
 }) {
   return (
     <Sheet open={entry !== null} onOpenChange={onOpenChange}>
@@ -67,7 +70,7 @@ export function EngagementDrillDownSheet({
               <div key={r.id} className={styles.row}>
                 <div className={styles.rowTitle}>{r.clientName ?? "—"}</div>
                 <div className={styles.rowMeta}>
-                  {ghs(r.amount)}
+                  {exactCash ? formatEngagementCash(Math.round(r.amount * 100)) : ghs(r.amount)}
                   {r.paymentMethod ? ` · ${r.paymentMethod}` : ""}
                 </div>
                 <div className={styles.rowDate}>{fmtLongDate(r.date)}</div>

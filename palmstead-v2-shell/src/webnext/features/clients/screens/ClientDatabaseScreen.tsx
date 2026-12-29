@@ -5,16 +5,15 @@ import { createPortal } from 'react-dom';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { BarChart3, Phone } from 'lucide-react';
+import { sumEngagementCashPesewas } from '../../../shared/lib/exactEngagementCash';
 import { ghs, normContact } from '../../../shared/lib/format';
 import { PipePill, PipePillStrip } from '../../../shared/ui/PipePill';
 import { Icon } from '../../../shared/ui/Icon';
 import { EngagementDashboardPanel } from '../../../shared/ui/EngagementDashboardPanel';
-import { useScopedActivity } from '../../../shared/hooks/useScopedActivity';
+import { useScopedActivity, useScopedPayments } from '../../../shared/hooks/useScopedActivity';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getDataSource } from '../../../data/source';
 import { useClients } from '../hooks/useClients';
-import { useLeads } from '../../pipeline/hooks/useLeads';
-import { useAllLeads } from '../../payments/hooks/useLogPayment';
 import { clientKey } from '../lib/groupClients';
 import type { Client } from '../../../types/domain';
 import styles from './ClientDatabaseScreen.module.css';
@@ -38,16 +37,27 @@ export function ClientDatabaseScreen() {
   const profile = useSessionStore((s) => s.profile);
   const isMgr = profile?.role === 'manager';
   const demoMode = useSessionStore((s) => s.demoMode);
-  const { data: clients, isLoading } = useClients();
-  // Same real raw-lead pool useClients() itself groups from -- the
-  // Engagement dashboard needs the underlying Lead[], not the aggregated
-  // Client[] view.
-  const ownLeads = useLeads(!!profile && !(isMgr));
-  const allLeads = useAllLeads(isMgr);
-  const { data: rawLeads, isLoading: rawLeadsLoading } = isMgr ? allLeads : ownLeads;
-  const scopedActivity = useScopedActivity(rawLeads ?? []);
-  const siteVisitsQuery = useQuery({ queryKey: ['clientsSiteVisits'], queryFn: () => getDataSource(demoMode).siteVisits.listAll() });
-  const paymentsQuery = useQuery({ queryKey: ['clientsPayments'], queryFn: () => getDataSource(demoMode).payments.listAll() });
+  const register = useClients();
+  const { data: clients, leads: rawLeads, isLoading } = register;
+  const workspace = isMgr ? 'master' : 'staff';
+  const scopedActivity = useScopedActivity(rawLeads, workspace);
+  const siteVisitsQuery = useQuery({
+    queryKey: ['clientsSiteVisits', profile?.key, profile?.role, demoMode],
+    enabled: !!profile?.active && !!profile.key && rawLeads !== undefined,
+    queryFn: () => getDataSource(demoMode).siteVisits.listAll(),
+  });
+  const paymentsQuery = useScopedPayments(rawLeads, workspace);
+  // A successful cache entry is not confirmation while the ledger/register
+  // is refetching or paused. Never turn a failed read into a cash zero.
+  const cashPending = register.isFetching || paymentsQuery.isFetching;
+  const cashVerified = !!rawLeads && paymentsQuery.cashVerified && !cashPending &&
+    !register.isPaused && !paymentsQuery.isPaused &&
+    sumEngagementCashPesewas(paymentsQuery.data ?? []) !== null &&
+    sumEngagementCashPesewas(rawLeads.map((lead) => ({ amount: lead.amtPaid }))) !== null;
+  function retryCash() {
+    void register.refetch();
+    void paymentsQuery.refetch();
+  }
   const [query, setQuery] = useState('');
   const [menuOpenFor, setMenuOpenFor] = useState<string | null>(null);
 
@@ -110,18 +120,22 @@ export function ClientDatabaseScreen() {
         </div>
 
         <PipePillStrip>
-          <PipePill tone="blue" value={clients?.length ?? 0} label="Clients" />
-          <PipePill tone="green" value={ghs((clients ?? []).reduce((s, c) => s + c.totalValue, 0))} label="Total value" isMoney />
+          <PipePill tone="blue" value={clients ? clients.length : "—"} label="Clients" />
+          <PipePill tone="green" value={clients ? ghs(clients.reduce((s, c) => s + c.totalValue, 0)) : "—"} label="Total value" isMoney />
         </PipePillStrip>
 
-        <EngagementDashboardPanel
+        {!rawLeads && !isLoading ? <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">The client register could not be verified. <button type="button" className={styles.addBtn} disabled={register.isFetching} onClick={() => void register.refetch()}>Retry register</button></div> : <EngagementDashboardPanel
           leads={rawLeads ?? []}
           activity={scopedActivity.data}
           visits={siteVisitsQuery.data ?? []}
           payments={paymentsQuery.data ?? []}
-          isLoading={rawLeadsLoading || scopedActivity.isLoading || siteVisitsQuery.isLoading || paymentsQuery.isLoading}
+          isLoading={isLoading || scopedActivity.isLoading || siteVisitsQuery.isLoading}
+          cashVerified={cashVerified}
+          cashPending={cashPending}
+          exactCash
+          onRetryCash={retryCash}
           heading={isMgr ? 'Engagement dashboard — company-wide' : 'Engagement dashboard'}
-        />
+        />}
 
         {/* Premium UI spec 6.H: "Search/filter controls should remain
             pinned at the top of the content area." Sticky at desktop,
