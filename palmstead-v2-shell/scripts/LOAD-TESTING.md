@@ -181,3 +181,56 @@ journey p95 was 1,952.05 ms. Running the same stage while the unit suite was
 also running increased p95 to 3,143.20 ms. This sensitivity reinforces the
 need to keep load generator and system-under-test resources separate before
 grading production capacity.
+
+## Native PostgreSQL lead-history index calibration
+
+The hosted catalog (metadata only, December 29, 2026) showed no leading
+lead_id index for Activity or payments; both currently have small tables
+(estimated 164 and 22 live rows). This is future-volume preparation, not
+a diagnosis of a current slow query or a measured live speedup.
+
+Native PostgreSQL 17.12 ran locally with a fresh fictional database and a
+loopback-only listener (no hosted connection or actual data). Fixture:
+5,000 leads, 301,941 activities and 151,971 payments including NULL lead
+IDs, date ties, pending payments and a 1,001-row history. Existing relevant
+index shapes and simplified test identity functions reproduced the principal
+Manager/Staff/customer visibility predicates; these are not the complete
+hosted Supabase authorization functions or infrastructure. An eight-connection
+local pool ran exact lead filters, stable order, 250-row pages and separate
+exact count queries. All returned IDs and approved amounts were checked.
+The native calibration uses PostgreSQL queries, not a full PostgREST or UI
+request path.
+
+The migration `20261229065848_lead_history_read_indexes.sql` adds two
+non-unique partial indexes for linked lead history only. No data or RLS
+change. Results from the exact migration run:
+
+| Synthetic 10-client workload | Before | After |
+|---|---:|---:|
+| 60 completed journeys | 60 | 60 |
+| Journey p95 | 790.51 ms | 69.42 ms |
+| Total elapsed | 2,318.25 ms | 217.68 ms |
+| Manager exact Activity page execution | 38.194 ms | 0.842 ms |
+| Staff exact Activity page execution | 39.864 ms | 0.895 ms |
+| Staff payment page execution | 17.032 ms | 2.576 ms |
+
+Results were identical before and after (hash comparison of each ordered
+history and approved total). The indexed 50-slot/250-journey run completed
+with p95 231.41 ms; no equivalent 50-slot baseline was run. A test client
+saw 801 approved payments from its own lead, no activities, and no other
+client data; another Staff owner saw neither history. These fixture checks
+do not certify live RLS. A pending writer lock on the second table made
+the exact migration fail after its two-second lock timeout; neither index
+remained. Both indexes built successfully on the unlocked fixture. Removing
+the two new indexes restored the original plans/scope. At this synthetic
+scale the indexes occupied about 17 MB and 7.2 MiB; there is additional
+storage/write maintenance at scale. Current real tables are tiny, so no
+production speedup or 1,000-user production capacity is claimed.
+
+Release gate: recheck catalog/name conflicts and current table size, use a
+transaction with the specified two-second lock timeout and 30-second statement
+timeout, verify both index definitions and validity after commit, and avoid
+retry loops during normal staff activity if a writer blocks the migration.
+If a future rollback is separately authorized, drop only the two named indexes
+in a short lock-bounded transaction (no row or schema changes). Do not apply
+the migration to an arbitrary remote database or run production load.
