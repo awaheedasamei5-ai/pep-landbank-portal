@@ -29,8 +29,9 @@ export function LeavePlanExport({ year, team = false }: { year: number; team?: b
     setError(false);
     try {
       const source = getDataSource(false);
+      const scope = team ? { kind: 'team' as const } : { kind: 'personal' as const, key: profile.key, name: profile.name };
       const [freshRequests, freshClosures] = await Promise.all([
-        source.leaveRequests.list(AbortSignal.timeout(20000)),
+        source.leaveRequests.listForPlan(scope, AbortSignal.timeout(20000)),
         source.leaveHolidays.list(),
       ]);
       const [{ createLeavePlanPdf }, regular, bold] = await Promise.all([
@@ -40,7 +41,6 @@ export function LeavePlanExport({ year, team = false }: { year: number; team?: b
       ]);
       const current = useAuthStore.getState().profile;
       if (current?.key !== profile.key || (team && current.role !== 'manager')) throw new Error('Sign-in changed');
-      const scope = team ? { kind: 'team' as const } : { kind: 'personal' as const, key: profile.key, name: profile.name };
       const doc = createLeavePlanPdf(freshRequests, freshClosures, reportYear, scope, { regular, bold });
       doc.save(`palmstead-${team ? 'team' : 'my'}-leave-plan-${reportYear}.pdf`);
     } catch {

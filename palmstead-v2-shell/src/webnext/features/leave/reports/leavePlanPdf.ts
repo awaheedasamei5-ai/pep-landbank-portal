@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import type { LeaveHoliday, LeaveRequest } from '../../../types/domain';
+import type { LeaveHoliday } from '../../../types/domain';
+import type { LeavePlanRow } from "../lib/readLeavePlanRows";
 import { existingLeaveClosureDates } from '../lib/existingLeaveClosures';
 import { exactLeaveCalendarDays, leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
 
@@ -13,7 +14,7 @@ const muted: [number, number, number] = [73, 91, 108];
 const statusLabels = { planned: 'Planned', pending: 'Awaiting approval', approved: 'Approved' } as const;
 type PlanStatus = (typeof statusLabels)[keyof typeof statusLabels] | 'Dates need review' | 'Start date passed';
 
-export function monthlyLeavePlan(requests: readonly LeaveRequest[], closures: readonly LeaveHoliday[], year: number, scope: PlanScope, asOfDay = leavePlanningDay()) {
+export function monthlyLeavePlan(requests: readonly LeavePlanRow[], closures: readonly LeaveHoliday[], year: number, scope: PlanScope, asOfDay = leavePlanningDay()) {
   const months = monthNames.map((name) => ({ name, rows: [] as { name: string; dates: string[]; status: PlanStatus }[] }));
   for (const request of requests) {
     if (scope.kind === 'personal' && request.agentKey !== scope.key) continue;
@@ -35,7 +36,7 @@ export function monthlyLeavePlan(requests: readonly LeaveRequest[], closures: re
 }
 
 export function createLeavePlanPdf(
-  requests: readonly LeaveRequest[],
+  requests: readonly LeavePlanRow[],
   closures: readonly LeaveHoliday[],
   year: number,
   scope: PlanScope,

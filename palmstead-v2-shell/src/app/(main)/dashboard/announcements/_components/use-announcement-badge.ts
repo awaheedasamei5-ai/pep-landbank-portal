@@ -20,13 +20,23 @@ export async function fetchAnnouncementBadge(staffKey: string, signal: AbortSign
   const usable=rows.filter(r=>r.expires_at===null||Date.parse(r.expires_at)>now);
   if(!usable.length)return {rows:usable,reads:new Set<string>()};
 
+  // Usable includes future nonexpired notices wherever the viewer's RLS
+  // allows them. Retain their acknowledgments across publication boundaries.
+  // One small ID filter avoids growing with the viewer's old read history.
+  // For unusually large active sets keep the existing complete paged read:
+  // sharding into many requests could cost more than reading the history.
+  const scopedIds=usable.length<=75 ? usable.map(r=>r.id).sort() : null;
+  const allowedIds=scopedIds ? new Set(scopedIds) : null;
   const reads=await readCompleteRows<{id:string}>(async(offset,limit)=>{
-    const {data,count,error}=await sb.from("announcement_reads")
-      .select("announcement_id",{count:"exact"}).eq("staff_key",staffKey)
+    signal.throwIfAborted();
+    let query=sb.from("announcement_reads")
+      .select("announcement_id",{count:"exact"}).eq("staff_key",staffKey);
+    if(scopedIds)query=query.in("announcement_id",scopedIds);
+    const {data,count,error}=await query
       .order("announcement_id").range(offset,offset+limit-1).abortSignal(signal);
     if(error || !data) throw error ?? new Error("Read status unavailable");
     return {rows:data.map(r=>({id:r.announcement_id})),total:count};
-  },r=>typeof r.id==="string");
+  },r=>typeof r.id==="string"&&(!allowedIds||allowedIds.has(r.id)));
   return {rows:usable,reads:new Set(reads.map(r=>r.id))};
 }
 

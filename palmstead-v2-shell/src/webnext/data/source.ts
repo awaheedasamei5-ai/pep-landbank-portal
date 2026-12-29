@@ -1,6 +1,7 @@
 import { dayReportEstateHeading } from "../features/sve-management/lib/dayReportEstate";
 import { writeCancelledSiteVisit } from "../features/site-visits/lib/cancelVisit";
 import { writeRescheduledSiteVisit, type VisitScheduleSnapshot } from "../features/site-visits/lib/rescheduleVisit";
+import { readLeavePlanRows, type LeavePlanReadScope, type LeavePlanRow } from "../features/leave/lib/readLeavePlanRows";
 import { requireLeaveSelectionYear } from "../features/leave/lib/leaveDates";
 import { reconcileDayEntries } from "../features/sve-management/lib/reconcileDayEntries";
 import { joinSveFeedbackRecords, readAllSveRows, readSveConversionVisits } from "../features/sve-management/lib/sveVisitReadPlan";
@@ -1013,6 +1014,7 @@ export interface DataSource {
     reminderHealth(): Promise<LeaveReminderHealth>;
     retryFailedReminder(id: string): Promise<void>;
     list(signal?: AbortSignal): Promise<LeaveRequest[]>;
+    listForPlan(scope: LeavePlanReadScope, signal?: AbortSignal): Promise<LeavePlanRow[]>;
     get(id: string, signal?: AbortSignal): Promise<LeaveRequest | null>;
     conflictDates(startDate: string, endDate: string, excludeRequestId?: string): Promise<string[]>;
     // Single-agent, date-only yes/no check (Phase 6, C2.7) -- same real
@@ -3670,6 +3672,9 @@ function createLiveDataSource(): DataSource {
           return { rows: data, total: count };
         }, (row) => typeof row.id === "string");
         return rows.map(mapLeaveRequestRow);
+      },
+      async listForPlan(scope, signal) {
+        return readLeavePlanRows(requireClient(), scope, signal);
       },
       async get(id, signal) {
         const query = requireClient().from("leave_requests").select("*").eq("id", id);
