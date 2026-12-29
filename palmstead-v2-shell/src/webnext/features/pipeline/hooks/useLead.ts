@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
+import { readForLeadIds, sortedIds } from '../../../shared/lib/scopedEngagementRead';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, LeadUpdate } from '../../../types/domain';
 
@@ -238,16 +239,24 @@ export function useLogActivity() {
 export function useAuditForLead(leadId: string, paymentIds: string[]) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
+  const ids = sortedIds(paymentIds);
   return useQuery({
-    queryKey: ['auditForLead', leadId, profile?.key, profile?.role, demoMode, paymentIds.join(',')],
+    queryKey: ['auditForLead', leadId, profile?.key, profile?.role, demoMode, ids.join(',')],
     enabled: !!leadId && profile?.role === 'manager',
-    queryFn: async () => {
+    retry: false,
+    queryFn: async ({ signal }) => {
       const ds = getDataSource(demoMode);
       const [leadEvents, paymentEvents] = await Promise.all([
         ds.audit.list({ entityType: 'lead', entityIds: [leadId] }),
-        paymentIds.length > 0 ? ds.audit.list({ entityType: 'payment', entityIds: paymentIds }) : Promise.resolve([]),
+        readForLeadIds(ids, (chunk) => {
+          signal.throwIfAborted();
+          return ds.audit.list({ entityType: 'payment', entityIds: chunk });
+        }),
       ]);
-      return [...leadEvents, ...paymentEvents].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      signal.throwIfAborted();
+      // Preserve the existing latest-200 payment-event window without oversized URLs.
+      const latestPaymentEvents = paymentEvents.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id - b.id).slice(0, 200);
+      return [...leadEvents, ...latestPaymentEvents].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id - b.id);
     },
   });
 }

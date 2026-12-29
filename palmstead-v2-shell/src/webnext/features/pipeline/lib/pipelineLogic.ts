@@ -4,6 +4,7 @@ import { catalogSalesSize } from '../../../shared/lib/plotSizeCatalog';
 import type { Config, Lead, Payment, PlotType, Stage } from '../../../types/domain';
 import { computeLeadQuotationTotals } from '../../quotation/lib/quotationLogic';
 import type { PaymentPlanKey } from '../../quotation/lib/quotationLogic';
+import { isLedgerApproved } from '../../payments/lib/paymentBalanceEvidence';
 
 // Ports of index.html's stage constants/derivation (index.html:2541,
 // 2846-2854, 17138-17139).
@@ -142,16 +143,17 @@ export function computeDepositStatus(config: Config, lead: Lead, paymentsForLead
   const totals = computeLeadQuotationTotals(config, lead);
   const net = lead.netTotal != null ? lead.netTotal : totals.net;
   const target = lead.depositTarget != null ? lead.depositTarget : Math.round(net * (config.allocationThresholdPct / 100));
-  const sorted = [...paymentsForLead].sort((a, b) => a.date.localeCompare(b.date));
-  let cum = 0;
+  const targetMinor = Math.round(target * 100);
+  const sorted = paymentsForLead.filter(isLedgerApproved).sort((a, b) => a.date.localeCompare(b.date));
+  let cumMinor = 0;
   let clearedDate: string | null = null;
   for (const p of sorted) {
-    const before = cum;
-    cum += p.amount;
-    if (before < target && cum >= target) clearedDate = p.date;
+    const before = cumMinor;
+    cumMinor += Math.round(p.amount * 100);
+    if (before < targetMinor && cumMinor >= targetMinor) clearedDate = p.date;
   }
-  const complete = target > 0 && cum >= target;
-  return { target, paid: cum, complete, remaining: Math.max(0, target - cum), clearedDate };
+  const complete = targetMinor > 0 && cumMinor >= targetMinor;
+  return { target: targetMinor / 100, paid: cumMinor / 100, complete, remaining: Math.max(0, targetMinor - cumMinor) / 100, clearedDate };
 }
 
 export interface MonthlySchedule {
@@ -199,8 +201,9 @@ export function computeMonthlySchedule(config: Config, lead: Lead, paymentsForLe
     : Math.min(installmentTotal, monthlyInstallment * Math.max(0, n));
 
   const thisMonthStart = `${new Date().toISOString().slice(0, 7)}-01`;
-  const totalPaid = paymentsForLead.reduce((s, p) => s + p.amount, 0);
-  const paidBeforeThisMonth = paymentsForLead.filter((p) => p.date < thisMonthStart).reduce((s, p) => s + p.amount, 0);
+  const approved = paymentsForLead.filter(isLedgerApproved);
+  const totalPaid = approved.reduce((s, p) => s + Math.round(p.amount * 100), 0) / 100;
+  const paidBeforeThisMonth = approved.filter((p) => p.date < thisMonthStart).reduce((s, p) => s + Math.round(p.amount * 100), 0) / 100;
   const installmentPaidTotal = Math.max(0, totalPaid - dep.target);
   const installmentPaidBeforeThisMonth = Math.max(0, paidBeforeThisMonth - dep.target);
   const installmentPaidThisMonth = installmentPaidTotal - installmentPaidBeforeThisMonth;

@@ -92,7 +92,7 @@ export function PipelineDetailScreen() {
   // unchanged.
   const backTo = location.pathname.startsWith('/dashboard/company-leads') ? '/dashboard/company-leads' : '/dashboard/pipeline';
   const { data: lead, isLoading, isFetching, isError, isFetchedAfterMount, refetch } = useLead(id ?? '', backTo === '/dashboard/company-leads' ? 'company' : 'pipeline');
-  const { data: payments } = usePayments(isFetchedAfterMount && !isError ? lead?.id ?? '' : '');
+  const ledger = usePayments(isFetchedAfterMount && !isError ? lead?.id ?? '' : '');
   const { data: config } = useConfig();
 
   if (isLoading || (!isFetchedAfterMount && isFetching)) return <div className={styles.wrap}>Loading…</div>;
@@ -100,7 +100,8 @@ export function PipelineDetailScreen() {
   if (!lead) return <div className={styles.wrap}>Lead not found.</div>;
 
   const balance = Math.max(lead.grandTotal - lead.amtPaid, 0);
-  const leadPayments = (payments ?? []).filter((p) => p.leadId === lead.id).sort((a, b) => b.date.localeCompare(a.date));
+  const ledgerVerified = ledger.isSuccess && !ledger.isPaused;
+  const leadPayments = (ledger.data ?? []).filter((p) => p.leadId === lead.id).sort((a, b) => b.date.localeCompare(a.date));
   const initials = initialsOf(lead.name);
 
   const pctCollected = lead.grandTotal > 0 ? Math.min(100, Math.round((lead.amtPaid / lead.grandTotal) * 100)) : 0;
@@ -162,13 +163,16 @@ export function PipelineDetailScreen() {
       </div>
       <LeadDetailsSection lead={lead} />
       {config && <PlotPricingSection lead={lead} config={config} />}
-      {config && <DepositScheduleSection lead={lead} config={config} payments={leadPayments} />}
+      {config && ledgerVerified && <DepositScheduleSection lead={lead} config={config} payments={leadPayments} />}
       {config && <AllocationEligibilitySection lead={lead} config={config} />}
       <div id="lead-followup-section">
         <FollowUpSection lead={lead} />
       </div>
 
-      <PaymentHistorySection lead={lead} payments={leadPayments} />
+      {ledgerVerified ? <PaymentHistorySection lead={lead} payments={leadPayments} />
+        : ledger.isError || ledger.isPaused
+          ? <div className={styles.section} role="alert">Could not load payments. <button type="button" disabled={ledger.isFetching} onClick={() => void ledger.refetch()}>Retry payments</button></div>
+          : <p role="status">Loading payments…</p>}
 
       <SiteVisitsSection lead={lead} />
       <ActivitySection lead={lead} />
@@ -176,7 +180,7 @@ export function PipelineDetailScreen() {
       <EnquiriesSection lead={lead} />
       <LeadConversationTimeline leads={[{ id: lead.id, label: lead.name }]} legacyNotes={lead.notes} />
       <NotesSection lead={lead} />
-      <AuditTrailSection leadId={lead.id} paymentIds={leadPayments.map((p) => p.id)} />
+      {ledgerVerified && <AuditTrailSection leadId={lead.id} paymentIds={leadPayments.map((p) => p.id)} />}
 
       <DocumentationSection lead={lead} />
       <DangerZoneSection lead={lead} onDeleted={() => navigate(backTo)} />
@@ -408,7 +412,7 @@ export function PaymentHistorySection({ lead, payments }: { lead: Lead; payments
                       {copiedId === p.id ? <Check className="size-3.5" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
                     </button>
                   )}
-                  <span className={`${styles.historyAmt} ${!isApproved ? styles.historyAmtMuted : ''}`}>{isApproved ? '+' : ''}{ghs(p.amount)}</span>
+                  <span className={`${styles.historyAmt} ${!isApproved ? styles.historyAmtMuted : ''}`}>{isApproved ? '+' : ''}{'GHS ' + formatPipelineAmount(p.amount)}</span>
                 </div>
               </div>
             );
@@ -829,12 +833,12 @@ export function DepositScheduleSection({ lead, config, payments }: { lead: Lead;
             <div>
               <div className={styles.calcLabel}>Deposit paid</div>
               <div className={styles.calcValue}>
-                {ghs(dep.paid)} <span className={styles.readLabel}>of {ghs(dep.target)}</span>
+                {'GHS ' + formatPipelineAmount(dep.paid)} <span className={styles.readLabel}>of {'GHS ' + formatPipelineAmount(dep.target)}</span>
               </div>
             </div>
             <div>
               <div className={styles.calcLabel}>Remaining</div>
-              <div className={styles.calcValue}>{ghs(dep.remaining)}</div>
+              <div className={styles.calcValue}>{'GHS ' + formatPipelineAmount(dep.remaining)}</div>
             </div>
           </div>
           {!editingTarget ? (
@@ -860,7 +864,7 @@ export function DepositScheduleSection({ lead, config, payments }: { lead: Lead;
           <div className={styles.calcBox}>
             <div>
               <div className={styles.calcLabel}>This month&apos;s installment</div>
-              <div className={styles.calcValue}>{ghs(sched.expectedThisMonth)}</div>
+              <div className={styles.calcValue}>{'GHS ' + formatPipelineAmount(sched.expectedThisMonth)}</div>
             </div>
             <div>
               <div className={styles.calcLabel}>Month</div>
@@ -870,8 +874,8 @@ export function DepositScheduleSection({ lead, config, payments }: { lead: Lead;
             </div>
           </div>
           <p className={styles.helpText}>
-            {ghs(sched.monthlyInstallment)}/mo · due {sched.nextDueDate}
-            {sched.arrears > 0 && <span className={styles.warnText}> · {ghs(sched.arrears)} overdue from earlier months</span>}
+            {'GHS ' + formatPipelineAmount(sched.monthlyInstallment)}/mo · due {sched.nextDueDate}
+            {sched.arrears > 0 && <span className={styles.warnText}> · {'GHS ' + formatPipelineAmount(sched.arrears)} overdue from earlier months</span>}
           </p>
         </>
       ) : (
@@ -1398,14 +1402,17 @@ function ExistingNoteLinker({ lead, ownKey }: { lead: Lead; ownKey: string | und
 // payments (approve/decline/needs-correction/resubmit).
 export function AuditTrailSection({ leadId, paymentIds }: { leadId: string; paymentIds: string[] }) {
   const profile = useSessionStore((s) => s.profile);
-  const { data: events } = useAuditForLead(leadId, paymentIds);
+  const audit = useAuditForLead(leadId, paymentIds);
+  const events = audit.isSuccess && !audit.isPaused ? audit.data : undefined;
 
   if (profile?.role !== 'manager') return null;
 
   return (
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>Audit trail</h2>
-      {(!events || events.length === 0) && <p className={styles.emptyMsg}>No audit events for this lead yet.</p>}
+      {audit.isError || audit.isPaused ? <p role="alert" className={styles.emptyMsg}>Could not load audit events. <button type="button" disabled={audit.isFetching} onClick={() => void audit.refetch()}>Retry audit</button></p>
+        : !events ? <p role="status">Loading audit events…</p>
+        : events.length === 0 && <p className={styles.emptyMsg}>No audit events for this lead yet.</p>}
       {events?.map((e) => (
         <div className={styles.historyRow} key={e.id}>
           <div className={styles.historyMain}>

@@ -13,10 +13,12 @@ export async function readPaymentsForVisibleLeads(client: SupabaseClient, leadId
       const { data, error, count } = await client.from("payments")
         .select("id,lead_id,agent_key,amount,payment_date,client_name,payment_method,note,status,decided_by,decided_by_name,decided_at,paid_after_approval,balance_after_approval,contract_total_at_approval,approval_snapshot_is_legacy,receipt_number,void_reason,receipt_proof_path,reference_number,correction_reason", { count: "exact" })
         .in("lead_id", ids).order("id").range(offset, offset + limit - 1).abortSignal(signal);
+      signal.throwIfAborted();
       if (error || !Array.isArray(data)) throw new Error("The complete payment history could not be verified.");
       return { rows: data, total: count };
-    }, (row) => typeof row.lead_id === "string" && inScope.has(row.lead_id));
+    }, (row) => typeof row.id === "string" && typeof row.lead_id === "string" && inScope.has(row.lead_id));
   });
+  signal.throwIfAborted();
   return rows.map(mapPaymentRow);
 }
 

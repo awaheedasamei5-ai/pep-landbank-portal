@@ -51,7 +51,7 @@ test('Pipeline payment history keeps all labels but offers receipts and credits 
     useIssueReceiptLink: () => ({}), useState: () => [null, () => {}],
     styles: new Proxy({}, { get: (_, key) => key }),
     Download: 'download-icon', Link2: 'link-icon', Check: 'check-icon',
-    ghs: () => 'GHS 25',
+    ghs: () => 'GHS 25', formatPipelineAmount: value => value.toFixed(2),
   });
   function descendants(x) {
     return Array.isArray(x) ? x.flatMap(descendants) : x?.props ? [x, ...descendants(x.props.children)] : [];
@@ -66,7 +66,7 @@ test('Pipeline payment history keeps all labels but offers receipts and credits 
     assert.equal(elements.filter(el => el.type === 'button').map(el => el.props.title).length,
       status === 'approved' ? 2 : 0);
     const amount = elements.find(el => el.props.className?.startsWith('historyAmt'));
-    assert.equal(amount.props.children.join(''), status === 'approved' ? '+GHS 25' : 'GHS 25');
+    assert.equal(amount.props.children.join(''), status === 'approved' ? '+GHS 25.00' : 'GHS 25.00');
   }
 });
 

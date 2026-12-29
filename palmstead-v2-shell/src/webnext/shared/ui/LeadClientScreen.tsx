@@ -148,8 +148,9 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
   const balance = Math.max(verifiedLead.grandTotal - verifiedLead.amtPaid, 0);
   const coverage = collectionCoverage(verifiedLead.amtPaid, verifiedLead.grandTotal);
   const quantity = qtyOfType(verifiedLead.plotType, verifiedLead.noPlots);
-  const ledgerStatus = ledger.isError ? (
-    <div role="alert"><p>Could not load payments.</p><button type="button" className={styles.back} onClick={() => { void ledger.refetch(); }}>Retry payments</button></div>
+  const ledgerVerified = ledger.isSuccess && !ledger.isPaused;
+  const ledgerStatus = ledger.isError || ledger.isPaused ? (
+    <div role="alert"><p>Could not load payments.</p><button type="button" className={styles.back} disabled={ledger.isFetching} onClick={() => { void ledger.refetch(); }}>Retry payments</button></div>
   ) : <p role="status">Loading payments…</p>;
 
   return (
@@ -223,7 +224,7 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
         </TabsContent>
 
         <TabsContent value="payments" className={styles.tabPanel}>
-          {!sharedReadOnly && (ledger.isSuccess ? (
+          {!sharedReadOnly && (ledgerVerified ? (
             <>
               {config && <DepositScheduleSection lead={verifiedLead} config={config} payments={leadPayments} />}
               <PaymentHistorySection lead={verifiedLead} payments={leadPayments} />
@@ -260,7 +261,7 @@ export function LeadClientScreen({ backHref, workspace, eyebrow = "Client" }: { 
           {!sharedReadOnly && <ComplaintsSection lead={verifiedLead} />}
           {!sharedReadOnly && <EnquiriesSection lead={verifiedLead} />}
           {!sharedReadOnly && <NotesSection lead={verifiedLead} />}
-          {role === "manager" && (ledger.isSuccess
+          {role === "manager" && (ledgerVerified
             ? <AuditTrailSection leadId={verifiedLead.id} paymentIds={leadPayments.map((p) => p.id)} />
             : ledgerStatus)}
         </TabsContent>
