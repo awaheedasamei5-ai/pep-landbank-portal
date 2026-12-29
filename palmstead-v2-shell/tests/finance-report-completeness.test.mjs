@@ -13,7 +13,7 @@ const resolution = registerHooks({
       if (specifier === '@tanstack/react-query') return moduleFor('export const useQuery = (options) => options;');
       if (specifier === '@/lib/supabase.client') return moduleFor(`export const requireSupabase = () => ${binding};`);
     }
-    if (specifier.startsWith('@/webnext/')) {
+    if (specifier.startsWith('@/webnext/') || specifier === '@/lib/palmstead/home-reporting-period') {
       return next(new URL('../src/' + specifier.slice(2) + '.ts', import.meta.url).href, context);
     }
     try { return next(specifier, context); } catch (error) {

@@ -68,12 +68,16 @@ export function useFinanceRealtime() {
         queryClient.invalidateQueries({ queryKey: ["payroll-salary-components"] });
         queryClient.invalidateQueries({ queryKey: ["payroll-configured-staff-ids"] });
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "payroll_runs" }, () =>
-        queryClient.invalidateQueries({ queryKey: ["payroll-runs"] }),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "payroll_run_lines" }, () =>
-        queryClient.invalidateQueries({ queryKey: ["payroll-run-lines"] }),
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "payroll_runs" }, () => {
+        queryClient.invalidateQueries({ queryKey: ["payroll-runs"] });
+        // Report Builder's Payroll and Summary share a separate cache.
+        // Invalidate it immediately so an in-flight PDF cannot save old figures.
+        queryClient.invalidateQueries({ queryKey: ["report-payroll"] });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "payroll_run_lines" }, () => {
+        queryClient.invalidateQueries({ queryKey: ["payroll-run-lines"] });
+        queryClient.invalidateQueries({ queryKey: ["report-payroll"] });
+      })
       .subscribe();
 
     return () => {

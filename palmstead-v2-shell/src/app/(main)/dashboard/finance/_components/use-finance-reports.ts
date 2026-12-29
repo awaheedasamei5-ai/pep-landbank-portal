@@ -22,11 +22,18 @@ export interface DateRange {
   end: string; // YYYY-MM-DD
 }
 
+// Commission and payroll fetch complete touched months. Keep that shared
+// source identity separate from the exact dates the operator chose for a PDF.
+const reportMonths = (range: DateRange) => ({
+  startMonth: range.start.slice(0, 7),
+  endMonth: range.end.slice(0, 7),
+});
+
 export const financeReportKeys = {
   payments: (range: DateRange, owner?: string) => ["report-payments", range, owner ?? "company"] as const,
   expenses: (range: DateRange, owner?: string) => ["report-expenses", range, owner ?? "company"] as const,
-  commission: (range: DateRange) => ["report-commission", range] as const,
-  payroll: (range: DateRange) => ["report-payroll", range] as const,
+  commission: (range: DateRange) => ["report-commission", reportMonths(range)] as const,
+  payroll: (range: DateRange) => ["report-payroll", reportMonths(range)] as const,
 };
 
 function within(date: string, start: string, end: string) {
@@ -110,10 +117,9 @@ export interface CommissionReportRow {
   total: number;
 }
 
-function monthsBetween(start: string, end: string): string[] {
+function monthsBetween(startMonth: string, endMonth: string): string[] {
   const months: string[] = [];
-  let cursor = start.slice(0, 7);
-  const endMonth = end.slice(0, 7);
+  let cursor = startMonth;
   while (cursor <= endMonth) {
     if (months.length >= 120) throw new Error("Choose a Commission report range of no more than 120 months.");
     months.push(cursor);
@@ -130,7 +136,8 @@ export function useCommissionReport(range: DateRange, enabled: boolean) {
     enabled,
     queryFn: async ({ signal }): Promise<CommissionReportRow[]> => {
       const sb = requireSupabase();
-      const months = monthsBetween(range.start, range.end);
+      const { startMonth, endMonth } = reportMonths(range);
+      const months = monthsBetween(startMonth, endMonth);
       const rows: CommissionReportRow[] = [];
       for (const month of months) {
         type Raw = { agent_key: string; agent_name: string; personal: number; pool_share: number; total: number };
@@ -162,8 +169,7 @@ export function usePayrollReport(range: DateRange, enabled: boolean) {
     enabled,
     queryFn: async ({ signal }): Promise<PayrollReportRow[]> => {
       const sb = requireSupabase();
-      const startMonth = range.start.slice(0, 7);
-      const endMonth = range.end.slice(0, 7);
+      const { startMonth, endMonth } = reportMonths(range);
       type Run = { id: string; period: string; status: string };
       type Line = { id: string; payroll_run_id: string; payroll_staff_id: string; staff_name: string; component_type: string; amount: number };
       const runRows = await readFinanceReportPages<Run>((from, to) =>

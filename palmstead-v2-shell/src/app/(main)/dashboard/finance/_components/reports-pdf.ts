@@ -3,6 +3,7 @@ import { jsPDF } from "jspdf";
 import { loadImageAsDataUri } from "@/webnext/shared/lib/image";
 import { pdfBrandedHeader, pdfGeneratedStamp, pdfLedgerSection, pdfReportFooter, pdfSectionTitle, type PdfLedgerLine } from "@/webnext/shared/lib/pdfReport";
 
+import { reportPeriodScope } from "./report-period-scope";
 import { payeeLabels, summarizeReportPayees } from "./report-payee-identity";
 import type { CommissionReportRow, DateRange, ExpensesReportRow, PaymentsReportRow, PayrollReportRow } from "./use-finance-reports";
 
@@ -118,7 +119,7 @@ export async function buildCommissionReportRangePdf(range: DateRange, rows: Comm
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageW = doc.internal.pageSize.getWidth();
   const logo = await loadLogo(logoImage);
-  let y = header(doc, "Commission Report", range, companyName, generatedBy, logo);
+  let y = header(doc, "Commission Report", reportPeriodScope(range).monthRange, companyName, generatedBy, logo);
 
   const total = rows.reduce((s, r) => s + r.total, 0);
   const byMonth = new Map<string, CommissionReportRow[]>();
@@ -148,7 +149,7 @@ export async function buildPayrollReportPdf(range: DateRange, rows: PayrollRepor
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageW = doc.internal.pageSize.getWidth();
   const logo = await loadLogo(logoImage);
-  let y = header(doc, "Payroll Report", range, companyName, generatedBy, logo);
+  let y = header(doc, "Payroll Report", reportPeriodScope(range).monthRange, companyName, generatedBy, logo);
 
   const total = rows.reduce((s, r) => s + r.net, 0);
   const byPeriod = new Map<string, PayrollReportRow[]>();
@@ -192,6 +193,7 @@ export async function buildSummaryReportPdf(
   const pageW = doc.internal.pageSize.getWidth();
   const logo = await loadLogo(logoImage);
   let y = header(doc, "Financial Summary", range, companyName, generatedBy, logo);
+  const period = reportPeriodScope(range);
 
   const approvedPayments = payments.filter((r) => r.status === "approved");
   const approvedExpenses = expenses.filter((r) => r.status === "approved");
@@ -201,32 +203,44 @@ export async function buildSummaryReportPdf(
   const payrollTotal = payroll.reduce((s, r) => s + r.net, 0);
   const net = collected - expensesTotal - commissionTotal - payrollTotal;
 
-  y = pdfSectionTitle(doc, y, pageW, "Income statement");
+  y = pdfSectionTitle(doc, y, pageW, "Income statement", period.mixed ? "Mixed periods - see each section" : "Full calendar months");
 
   const revenueLines: PdfLedgerLine[] = approvedPayments.slice(0, 40).map((r) => ({ label: `${fmtDate(r.paymentDate)} — ${r.leadName}`, value: money(r.amount) }));
   if (approvedPayments.length > 40) revenueLines.push({ label: `…and ${approvedPayments.length - 40} more (see Payments report for full detail)`, value: "" });
-  y = pdfLedgerSection(doc, y, pageW, "Revenue — collected payments", revenueLines, "Total revenue", money(collected));
+  y = pdfLedgerSection(doc, y, pageW, `Revenue - collected payments: ${period.dayLabel}`, revenueLines, "Total revenue", money(collected));
 
   y = checkPageBreak(doc, y);
   const expenseByCategory = new Map<string, number>();
   for (const r of approvedExpenses) expenseByCategory.set(r.category, (expenseByCategory.get(r.category) ?? 0) + r.amount);
   const expenseLines: PdfLedgerLine[] = [...expenseByCategory.entries()].sort((a, b) => b[1] - a[1]).map(([c, a]) => ({ label: c, value: money(a) }));
-  y = pdfLedgerSection(doc, y, pageW, "Expenses", expenseLines, "Total expenses", money(expensesTotal));
+  y = pdfLedgerSection(doc, y, pageW, `Expenses: ${period.dayLabel}`, expenseLines, "Total expenses", money(expensesTotal));
 
   y = checkPageBreak(doc, y);
   const commissionLines: PdfLedgerLine[] = summarizeReportPayees(
     commission.map((r) => ({ key: r.agentKey, name: r.agentName, amount: r.total })),
   ).map(({ label, amount }) => ({ label, value: money(amount) }));
-  y = pdfLedgerSection(doc, y, pageW, "Commission calculated", commissionLines, "Total commission", money(commissionTotal));
+  y = pdfLedgerSection(doc, y, pageW, `Commission calculated - full months: ${period.monthLabel}`, commissionLines, "Total commission", money(commissionTotal));
 
   y = checkPageBreak(doc, y);
   const payrollLines: PdfLedgerLine[] = summarizeReportPayees(
     payroll.map((r) => ({ key: r.staffKey, name: r.staffName, amount: r.net })),
   ).map(({ label, amount }) => ({ label, value: money(amount) }));
-  y = pdfLedgerSection(doc, y, pageW, "Payroll net (all run statuses)", payrollLines, "Total payroll", money(payrollTotal));
+  y = pdfLedgerSection(doc, y, pageW, `Payroll net (all run statuses) - full months: ${period.monthLabel}`, payrollLines, "Total payroll", money(payrollTotal));
 
-  y = checkPageBreak(doc, y);
-  y = pdfLedgerSection(doc, y, pageW, "Net", [], "Net after reported amounts", money(net), { emphasize: true });
+  // Keep the scope disclosure and the net together, even when the
+  // preceding detail consumes the rest of the page.
+  if (y > 242) {
+    doc.addPage();
+    y = 16;
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.5);
+  doc.setTextColor(92, 114, 128);
+  doc.text(`Payments and expenses: ${period.dayLabel}`, 12, y);
+  doc.text(`Commission and payroll: full months ${period.monthLabel} (all payroll run statuses)`, 12, y + 5);
+  if (period.mixed) doc.text("Net combines these different periods; it is not a day-only net.", 12, y + 10);
+  y += period.mixed ? 18 : 13;
+  y = pdfLedgerSection(doc, y, pageW, period.mixed ? "Net (mixed periods)" : "Net", [], "Net after reported amounts", money(net), { emphasize: true });
 
   pdfReportFooter(doc, companyName);
   pdfGeneratedStamp(doc, generatedBy);

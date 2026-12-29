@@ -266,7 +266,14 @@ export function useGeneratePayrollRun() {
       if (error) throw error;
       return data as string;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["payroll-runs"] }),
+    onSuccess: async () => {
+      // Also mark cached Report Builder periods stale after our own
+      // confirmed mutation, even if the realtime event is delayed.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["payroll-runs"] }),
+        qc.invalidateQueries({ queryKey: ["report-payroll"] }),
+      ]);
+    },
   });
 }
 
@@ -278,6 +285,13 @@ export function useSignOffPayrollRun() {
       const { error } = await sb.rpc("sign_off_payroll_run", { p_run_id: runId });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["payroll-runs"] }),
+    onSuccess: async () => {
+      // Also mark cached Report Builder periods stale after our own
+      // confirmed mutation, even if the realtime event is delayed.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["payroll-runs"] }),
+        qc.invalidateQueries({ queryKey: ["report-payroll"] }),
+      ]);
+    },
   });
 }

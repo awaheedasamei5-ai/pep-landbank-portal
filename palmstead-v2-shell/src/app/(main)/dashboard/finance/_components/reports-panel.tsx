@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -10,52 +10,23 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { today } from "@/lib/palmstead/format";
 import { useAuthStore } from "@/stores/auth/auth-store";
 import { useLogDownload } from "@/webnext/shared/hooks/useLogDownload";
 import { saveFreshReport } from "@/webnext/shared/lib/saveFreshSalesReport";
 
+import { presetRange, reportPeriodScope, validReportRange } from "./report-period-scope";
 import { useCommissionReportConfig } from "./use-finance-commission";
 import { financeReportKeys, type DateRange, useCommissionReport, useExpensesReport, usePaymentsReport, usePayrollReport } from "./use-finance-reports";
 import { buildCommissionReportRangePdf, buildExpensesReportPdf, buildPayrollReportPdf, buildPaymentsReportPdf, buildSummaryReportPdf } from "./reports-pdf";
 
 // Real cross-section Report Builder (Part B.10). Section picker + real
-// date-range filters, each report pulling real live data for exactly the
-// range picked -- no pre-aggregated or sample data. Built on the same
+// date-range filters, using exact transaction days or entire monthly
+// commission/payroll periods. No pre-aggregated or sample data. Built on the same
 // pdfReport.ts toolkit every other report PDF in this app already uses.
 type Section = "summary" | "payments" | "expenses" | "commission" | "payroll";
 
 function money(n: number): string {
   return `GHS ${n.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function startOfMonth(mk: string): string {
-  return `${mk}-01`;
-}
-
-function endOfMonth(mk: string): string {
-  const [y, m] = mk.split("-").map(Number);
-  const d = new Date(Date.UTC(y, m, 0));
-  return d.toISOString().slice(0, 10);
-}
-
-function presetRange(preset: string): DateRange {
-  const thisMonth = today().slice(0, 7);
-  const [y, m] = thisMonth.split("-").map(Number);
-  if (preset === "this-month") return { start: startOfMonth(thisMonth), end: endOfMonth(thisMonth) };
-  if (preset === "last-month") {
-    const lm = new Date(Date.UTC(y, m - 2, 1));
-    const lmKey = `${lm.getUTCFullYear()}-${String(lm.getUTCMonth() + 1).padStart(2, "0")}`;
-    return { start: startOfMonth(lmKey), end: endOfMonth(lmKey) };
-  }
-  if (preset === "this-quarter") {
-    const qStartMonth = Math.floor((m - 1) / 3) * 3 + 1;
-    const qStart = `${y}-${String(qStartMonth).padStart(2, "0")}`;
-    const qEndDate = new Date(Date.UTC(y, qStartMonth + 2, 0));
-    return { start: startOfMonth(qStart), end: qEndDate.toISOString().slice(0, 10) };
-  }
-  if (preset === "this-year") return { start: `${y}-01-01`, end: `${y}-12-31` };
-  return { start: startOfMonth(thisMonth), end: endOfMonth(thisMonth) };
 }
 
 export function ReportsPanel() {
@@ -66,12 +37,18 @@ export function ReportsPanel() {
   const reportConfig = configQ.data;
   const [section, setSection] = useState<Section>("summary");
   const [range, setRange] = useState<DateRange>(() => presetRange("this-month"));
+  const [quickRange, setQuickRange] = useState("");
   const [downloading, setDownloading] = useState(false);
+  // A synchronous fence covers rapid events before the disabled controls
+  // render. The exact selected days and section remain fixed for this export.
+  const exportLock = useRef(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const logDownload = useLogDownload();
   const activeSection: Section = isManager ? section : section === "expenses" ? "expenses" : "payments";
   const personalKey = isManager ? undefined : profile?.key;
-  const validRange = Boolean(range.start && range.end && range.start <= range.end);
+  const validRange = validReportRange(range);
+
+  const period = validRange ? reportPeriodScope(range) : null;
 
   const needsPayments = validRange && Boolean(isManager || personalKey) && (activeSection === "payments" || activeSection === "summary");
   const needsExpenses = validRange && Boolean(isManager || personalKey) && (activeSection === "expenses" || activeSection === "summary");
@@ -106,7 +83,8 @@ export function ReportsPanel() {
   }, [paymentsQ.data, expensesQ.data, commissionQ.data, payrollQ.data]);
 
   async function download() {
-    if (!profile || !reportConfig || !validRange || !exportReady || downloading) return;
+    if (!profile || !reportConfig || !validRange || !exportReady || exportLock.current) return;
+    exportLock.current = true;
     setDownloading(true);
     setDownloadError(null);
     try {
@@ -136,6 +114,7 @@ export function ReportsPanel() {
     } catch (error) {
       setDownloadError(error instanceof Error ? error.message : "Could not create the PDF.");
     } finally {
+      exportLock.current = false;
       setDownloading(false);
     }
   }
@@ -154,7 +133,7 @@ export function ReportsPanel() {
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1.5">
               <Label>Section</Label>
-              <Select value={activeSection} onValueChange={(v) => setSection(v as Section)}>
+              <Select value={activeSection} disabled={downloading} onValueChange={(v) => { if (!exportLock.current) setSection(v as Section); }}>
                 <SelectTrigger className="w-44">
                   <SelectValue />
                 </SelectTrigger>
@@ -169,7 +148,11 @@ export function ReportsPanel() {
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>Quick range</Label>
-              <Select onValueChange={(v) => setRange(presetRange(v))}>
+              <Select value={quickRange} disabled={downloading} onValueChange={(v) => {
+                if (exportLock.current) return;
+                setQuickRange(v);
+                setRange(presetRange(v));
+              }}>
                 <SelectTrigger className="w-40">
                   <SelectValue placeholder="Custom" />
                 </SelectTrigger>
@@ -183,17 +166,18 @@ export function ReportsPanel() {
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>From</Label>
-              <Input type="date" value={range.start} onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))} className="w-40" />
+              <Input type="date" value={range.start} disabled={downloading} onChange={(e) => { if (exportLock.current) return; setQuickRange(""); setRange((r) => ({ ...r, start: e.target.value })); }} className="w-40" />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>To</Label>
-              <Input type="date" value={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} className="w-40" />
+              <Input type="date" value={range.end} disabled={downloading} onChange={(e) => { if (exportLock.current) return; setQuickRange(""); setRange((r) => ({ ...r, end: e.target.value })); }} className="w-40" />
             </div>
             <Button onClick={download} disabled={downloading || !validRange || !exportReady}>
               <Download data-icon="inline-start" />
               {downloading ? "Preparing PDF…" : paused ? "Waiting for connection…" : waiting ? "Updating report…" : "Download PDF"}
             </Button>
           </div>
+          {downloading && <p role="status" className="text-xs text-muted-foreground">Report section and dates are locked while the PDF prepares.</p>}
           {!validRange && <p role="alert" className="text-sm text-destructive">Choose a valid date range with From on or before To.</p>}
           {(readFailed || configFailed) && (
             <div className="flex flex-wrap items-center gap-2">
@@ -217,30 +201,37 @@ export function ReportsPanel() {
           <CardHeader>
             <CardTitle className="text-base">Preview</CardTitle>
             <CardDescription>
-              {activeSection === "summary" ? "Financial summary" : activeSection[0].toUpperCase() + activeSection.slice(1)} · {range.start} to {range.end}
+              {activeSection === "summary" ? "Financial summary" : activeSection[0].toUpperCase() + activeSection.slice(1)} · {activeSection === "commission" || activeSection === "payroll" ? `Full months: ${period?.monthLabel}` : period?.dayLabel}
             </CardDescription>
           </CardHeader>
           <CardContent>
             {activeSection === "summary" && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                {[
-                  { label: "Collected", value: summary.collected },
-                  { label: "Expenses", value: -summary.expensesTotal },
-                  { label: "Commission", value: -summary.commissionTotal },
-                  { label: "Payroll", value: -summary.payrollTotal },
-                  { label: "Net", value: summary.net },
-                ].map((item) => (
-                  <div key={item.label} className="rounded-md border border-border p-3">
-                    <div className="text-xs text-muted-foreground">{item.label}</div>
-                    <div className="font-medium tabular-nums">{money(item.value)}</div>
-                  </div>
-                ))}
+              <div className="flex flex-col gap-3">
+                <div className="rounded-md border border-border p-3 text-xs text-muted-foreground">
+                  <p>Payments and expenses: {period?.dayLabel}</p>
+                  <p>Commission and payroll: full months {period?.monthLabel} (payroll includes all run statuses).</p>
+                  {period?.mixed && <p className="mt-1 font-medium text-foreground">Net combines these different periods; it is not a day-only net.</p>}
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  {[
+                    { label: "Collected", value: summary.collected },
+                    { label: "Expenses", value: -summary.expensesTotal },
+                    { label: "Commission", value: -summary.commissionTotal },
+                    { label: "Payroll", value: -summary.payrollTotal },
+                    { label: period?.mixed ? "Net (mixed periods)" : "Net", value: summary.net },
+                  ].map((item) => (
+                    <div key={item.label} className="rounded-md border border-border p-3">
+                      <div className="text-xs text-muted-foreground">{item.label}</div>
+                      <div className="font-medium tabular-nums">{money(item.value)}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             {activeSection === "payments" && <p className="text-sm text-muted-foreground">{(paymentsQ.data ?? []).length} payment(s) in range · {money((paymentsQ.data ?? []).filter((r) => r.status === "approved").reduce((s, r) => s + r.amount, 0))} approved</p>}
             {activeSection === "expenses" && <p className="text-sm text-muted-foreground">{(expensesQ.data ?? []).length} expense(s) in range · {money((expensesQ.data ?? []).filter((r) => r.status === "approved").reduce((s, r) => s + r.amount, 0))} approved</p>}
             {activeSection === "commission" && <p className="text-sm text-muted-foreground">{(commissionQ.data ?? []).length} agent-month row(s) · {money((commissionQ.data ?? []).reduce((s, r) => s + r.total, 0))} total</p>}
-            {activeSection === "payroll" && <p className="text-sm text-muted-foreground">{(payrollQ.data ?? []).length} payee-run row(s) · {money((payrollQ.data ?? []).reduce((s, r) => s + r.net, 0))} total net pay</p>}
+            {activeSection === "payroll" && <p className="text-sm text-muted-foreground">{(payrollQ.data ?? []).length} payee-run row(s) · {money((payrollQ.data ?? []).reduce((s, r) => s + r.net, 0))} total net pay (all run statuses)</p>}
           </CardContent>
         </Card>
       )}
