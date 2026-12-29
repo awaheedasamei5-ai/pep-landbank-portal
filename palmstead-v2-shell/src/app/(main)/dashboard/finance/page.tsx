@@ -7,13 +7,10 @@ import { BankReconciliationPanel } from "./_components/bank-reconciliation-panel
 import { CashCountsPanel } from "./_components/cash-counts-panel";
 import { CashVariancePanel } from "./_components/cash-variance-panel";
 import { BudgetsPanel } from "./_components/budgets-panel";
-import { CommissionPanel } from "./_components/commission-panel";
 import { ExpensesPanel } from "./_components/expenses-panel";
 import { MonthlyPlansPanel } from "./_components/monthly-plans-panel";
 import { OverviewPanel } from "./_components/overview-panel";
-import { PaymentsPanel } from "./_components/payments-panel";
-import { PayrollPanel } from "./_components/payroll-panel";
-import { ReportsPanel } from "./_components/reports-panel";
+import { DeferredCommissionPanel, DeferredPaymentsPanel, DeferredPayrollPanel, DeferredReportsPanel } from "./_components/deferred-export-panels";
 import { RequestsPanel } from "./_components/requests-panel";
 import { SettingsPanel } from "./_components/settings-panel";
 import { TransportPanel } from "./_components/transport-panel";
@@ -42,7 +39,7 @@ export default function Page() {
         </TabsContent>
 
         <TabsContent value="payments">
-          <PaymentsPanel />
+          <DeferredPaymentsPanel />
         </TabsContent>
 
         <TabsContent value="installments">
@@ -54,11 +51,11 @@ export default function Page() {
         </TabsContent>
 
         <TabsContent value="commission">
-          <CommissionPanel />
+          <DeferredCommissionPanel />
         </TabsContent>
 
         <TabsContent value="payroll">
-          <PayrollPanel />
+          <DeferredPayrollPanel />
         </TabsContent>
 
         <TabsContent value="transportation">
@@ -94,7 +91,7 @@ export default function Page() {
         </TabsContent>
 
         <TabsContent value="reports">
-          <ReportsPanel />
+          <DeferredReportsPanel />
         </TabsContent>
 
         <TabsContent value="settings">
