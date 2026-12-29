@@ -101,3 +101,83 @@ Measurements include HTTP body transfer, exclude offline PDF extraction; no
 CDN, real production function, authenticated staff, database or network capacity
 claim. Client-specific authorization, real app load, cold Vercel instances and
 sustained tests remain separate gates.
+
+## Actual authenticated-data reader code (fictional loopback only)
+
+Run using the pinned project dependencies and Node's TypeScript transform:
+
+    node --experimental-transform-types --test tests/load-client-readers.test.mjs
+    node --experimental-transform-types scripts/load-client-readers.mjs --users=1
+    node --experimental-transform-types scripts/load-client-readers.mjs --users=10
+    node --experimental-transform-types scripts/load-client-readers.mjs --users=50
+    node --experimental-transform-types scripts/load-client-readers.mjs --users=100
+
+This exercises the real Pipeline Activity and Client payment-history reader
+functions and the installed Supabase JS/PostgREST client concurrently over
+HTTP. The server is created in-process on an ephemeral 127.0.0.1 port; the
+fetch adapter rejects any other origin and non-GET method, and disallows
+redirects. No production credentials, browser sessions, supplied target URL,
+database, writes, or external providers. Synthetic job-specific IDs are used
+to check exact query scope, projected columns, ordering, exact count, a
+137-row cap, all returned row IDs/owners and approved payment totals down to
+pesewas. A final pending payment must not enter the approved total. Incomplete
+and foreign-row responses are deliberately rejected in isolated unit tests.
+
+This is a **closed-loop reader benchmark**, not a full authenticated UI,
+PostgreSQL/RLS test or a representative network/hosting simulation. Each
+journey concurrently fetches two histories. Nine out of ten journeys have
+37 activities and 6 payment rows; every tenth has 1,001 of each. Each job
+has a 15-second abort deadline, and the stage exits nonzero on a failed
+journey or query-contract violation. The fixed caps are 20/100/250/1,000 total
+journeys for 1/10/50/100 simultaneous virtual readers respectively.
+No stage supports 250/500/1,000 concurrent users. Results include p50/p95/p99
+of both readers together (including connection startup and parsing), p95 by
+history size, fixture body bytes, peak active journeys and fetches awaiting
+headers, and local event-loop delay. A thousand completed journeys at 100
+active slots is not a thousand concurrent users.
+
+Example run on the local cloud computer, December 29, 2026, rebuild
+0e0eab12acaa8d8948d1f4093fb18545f463f3ed:
+
+| Active slots | Completed journeys | HTTP requests | Errors | Journey p95 |
+|---:|---:|---:|---:|---:|
+| 1 | 20 | 68 | 0 | 32.47 ms |
+| 10 | 100 | 340 | 0 | 162.49 ms |
+| 50 | 250 | 850 | 0 | 998.10 ms |
+| 100 | 1,000 | 3,400 | 0 | 2,147.07 ms |
+
+All fixture query contracts and reconciliations passed; 100 slots returned
+about 77.2 MB of JSON response bodies, with local event-loop p95 52.85 ms.
+At 50 and 100 active slots, tail latency increased materially. This is a
+diagnostic signal about this shared-process generator/reader fixture, not
+a diagnosis of the hosted database. Do not increase concurrency on this
+basis or claim a 1,000-user production limit. Calibrate cold and warm
+connections and a paced/sustained workload; compare typical and large
+histories and an isolated representative PostgreSQL/data-policy environment
+before applying any hosted acceptance threshold. No production stress test.
+
+A separate fixed-arrival calibration is available:
+
+    node --experimental-transform-types scripts/load-client-readers.mjs --paced
+
+It offers 100 reader journeys/second for ten seconds with at most 100 active
+journeys. Late generator arrivals (one arrival interval or more) and
+capacity drops are counted separately, never queued or replayed. Completed
+journey latency does not hide offered-but-dropped arrivals: any missed
+journey makes the command exit nonzero. The first measured paced run offered
+1,000, started and completed 995, had five late generator arrivals, zero
+capacity drops, zero reader errors or query-scope violations, and 3,390 HTTP
+requests. Peak active journeys were four, not 100. Completed-journey p95 was
+17.03 ms (typical 6.04 ms; large 39.66 ms). That run **did not pass the full
+offered workload**, because five arrivals were missed by the generator. It
+indicates that cold concurrent bursts and paced reads behave very differently
+on this machine; it does not establish a production service-level target.
+A separate load generator and representative isolated backend are the next
+calibration gates.
+
+A repeat of the final closed-loop harness at 100 slots in an otherwise idle
+local run again completed 1,000/1,000 with 3,400 requests and no errors;
+journey p95 was 1,952.05 ms. Running the same stage while the unit suite was
+also running increased p95 to 3,143.20 ms. This sensitivity reinforces the
+need to keep load generator and system-under-test resources separate before
+grading production capacity.
