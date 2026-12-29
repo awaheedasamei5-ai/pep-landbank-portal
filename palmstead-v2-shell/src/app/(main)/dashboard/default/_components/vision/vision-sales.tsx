@@ -6,8 +6,8 @@ import { ArrowUpRight } from "lucide-react";
 import Link from "@/app/(main)/dashboard/_components/portal-route-link";
 import { requireSupabase } from "@/lib/supabase.client";
 import { DeferredRevenueChart } from "../orbyn/deferred-charts";
-import { readVisionPaymentRows } from "./vision-payment-pages";
-import { monthHomeDateScope, sumHomeDateScope, type HomeDateScope } from "./reference-period";
+import { selectVisionPaymentDays, selectVisionPaymentTrend, visionPaymentReadOptions } from "./vision-payment-read-model";
+import { monthHomeDateScope, type HomeDateScope } from "./reference-period";
 import styles from "./vision-home-layout.module.css";
 
 const month=new Intl.DateTimeFormat("en-GH",{month:"short",timeZone:"Africa/Accra"});
@@ -36,24 +36,10 @@ export function VisionSales({staffKey,manager,reporting,motionPaused,today}:{sta
     m.addEventListener("change",sync);
     return ()=>m.removeEventListener("change",sync);
   },[]);
-  const read=async(period:typeof current,signal:AbortSignal)=>{
-    const rows=await readVisionPaymentRows(requireSupabase(),{active:!!staffKey,role:manager?"manager":"agent",staffKey},period,signal);
-    const verified=sumHomeDateScope(period,rows);
-    if(!reporting)return verified.trend;
-    const byDay=new Map<string,typeof rows>();
-    for(const row of rows){
-      const day=byDay.get(row.payment_date)??[];
-      day.push(row);byDay.set(row.payment_date,day);
-    }
-    const days=Number(period.to.slice(8,10));
-    return Array.from({length:days},(_,i)=>{
-      const key=period.from.slice(0,8)+String(i+1).padStart(2,"0");
-      return {key,amount:sumHomeDateScope({from:key,to:key},byDay.get(key)??[]).total};
-    });
-  };
-  const base=["vision-home-sales",staffKey,manager,reporting?"selected-month":"rolling-year"] as const;
-  const trend=useQuery({queryKey:[...base,current.from,current.to],enabled:!!staffKey,retry:false,queryFn:({signal})=>read(current,signal)});
-  const compare=useQuery({queryKey:[...base,previous.from,previous.to],enabled:!!staffKey,retry:false,queryFn:({signal})=>read(previous,signal)});
+  const viewer={active:!!staffKey,role:manager?"manager" as const:"agent" as const,staffKey};
+  const select=reporting?selectVisionPaymentDays:selectVisionPaymentTrend;
+  const trend=useQuery({...visionPaymentReadOptions(viewer,current,requireSupabase),select});
+  const compare=useQuery({...visionPaymentReadOptions(viewer,previous,requireSupabase),select});
   const comparable=compare.isSuccess&&!compare.isPaused?compare.data:undefined;
   const points=trend.isSuccess&&!trend.isPaused?trend.data.map((entry,index)=>({
     period:reporting?entry.key.slice(8,10):month.format(new Date(entry.key+"-01T00:00:00Z")),revenue:entry.amount,prior:comparable?.[index]?.amount,

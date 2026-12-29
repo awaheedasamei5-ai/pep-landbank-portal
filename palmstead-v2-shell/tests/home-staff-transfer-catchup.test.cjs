@@ -15,6 +15,7 @@ function load(file,deps){
 }
 const previousHomeDateScope=()=>({from:'2026-11-01',to:'2026-11-18'});
 const readers=load('first-row-data.ts',{'./reference-period':{previousHomeDateScope,homeGhanaDay:()=> '2026-12-18'}});
+const payments=load('vision-payment-read-model.ts',{'./vision-payment-pages':{readVisionPaymentRows:()=>{throw Error('Cash reads must not run on lead count refresh');}}});
 const date='2026-12-18';
 const staff={active:true,role:'agent',staffKey:'agent-a'};
 const manager={active:true,role:'manager',staffKey:'manager-a'};
@@ -43,7 +44,7 @@ function fixture(){
     '@/lib/palmstead/use-manager-overview':{useOverviewLeads:()=>({})},
     '@/lib/supabase.client':{requireSupabase:()=>db},
     '@/lib/palmstead/home-drilldown':{homeMetricHref:()=>'/fixture'},
-    './first-row-data':readers,'./reference-period':{previousHomeDateScope},
+    './first-row-data':readers,'./vision-payment-read-model':payments,'./reference-period':{previousHomeDateScope},
     './vision-kpi-comparison':{formatVisionKpiComparison:()=>null,visionComparisonPeriodLabel:()=> 'prior'},
     './vision-fully-paid':{FullyPaidVerificationError:Error},
   });

@@ -9,7 +9,8 @@ import { useOverviewLeads } from "@/lib/palmstead/use-manager-overview";
 import { requireSupabase } from "@/lib/supabase.client";
 import { homeMetricHref } from "@/lib/palmstead/home-drilldown";
 import { bands, categories, displayMonth, parseManagementMeter, parseMeter, staffSatisfactionEnabled } from "@/webnext/features/sve-management/lib/meterSummary";
-import { readVisionLeadCount, readVisionReceived, visionMonthWindows } from "./first-row-data";
+import { readVisionLeadCount, visionMonthWindows } from "./first-row-data";
+import { selectVisionPaymentTotal, visionPaymentReadOptions } from "./vision-payment-read-model";
 import { previousHomeDateScope,type HomeDateScope } from "./reference-period";
 import { formatVisionKpiComparison, visionComparisonPeriodLabel } from "./vision-kpi-comparison";
 import { FullyPaidVerificationError, readVisionFullyPaid } from "./vision-fully-paid";
@@ -44,8 +45,7 @@ export function useVisionMetrics(viewer:Viewer, reporting:HomeDateScope|null, to
   const created=useQuery(leadCount(current));
   const priorCreated=useQuery(leadCount(previous));
   const staffTotal=useQuery(leadCount(null));
-  const periodReceived=(period:HomeDateScope)=>({queryKey:["vision-home-payments-received",viewer.role,viewer.staffKey,period.from,period.to] as const,
-    enabled:ready,retry:false,queryFn:({signal}:{signal:AbortSignal})=>readVisionReceived(requireSupabase(),viewer,period,signal)});
+  const periodReceived=(period:HomeDateScope)=>({...visionPaymentReadOptions(viewer,period,requireSupabase),select:selectVisionPaymentTotal});
   const received=useQuery(periodReceived(current));
   const priorReceived=useQuery(periodReceived(previous));
   const rollup=ready&&!summary.isError&&!summary.isPaused?summary.data:undefined;

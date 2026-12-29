@@ -10,6 +10,7 @@ import { computeGrandTotal, deriveStageFromPayment, STAGES } from "../features/p
 import { monthKey, shiftMonth, today } from "../shared/lib/format";
 import { friendlyErrorObj, friendlyFunctionsInvokeError } from "../shared/lib/friendlyError";
 import { readCompleteRows } from "../shared/lib/scopedEngagementRead";
+import { readLeadActivity } from "../features/pipeline/lib/readLeadActivity";
 import { isPaymentPlan } from "../types/domain";
 import type {
   AchievementDef,
@@ -2958,13 +2959,7 @@ function createLiveDataSource(): DataSource {
     },
     activityLog: {
       async listForLead(leadId) {
-        const { data, error } = await requireClient()
-          .from("activity_log")
-          .select("*")
-          .eq("lead_id", leadId)
-          .order("created_at", { ascending: false });
-        if (error) throw error;
-        return (data ?? []).map(mapActivityLogRow);
+        return readLeadActivity(requireClient(), leadId);
       },
       async log(agentKey, agentName, client, action, detail, leadId) {
         const { error } = await requireClient()

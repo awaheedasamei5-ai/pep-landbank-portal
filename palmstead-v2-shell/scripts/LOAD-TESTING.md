@@ -61,3 +61,43 @@ overall and per workload. Measurements are hardware/run-specific.
   regression in agreed latency, error or DB/resource measurements, roll back
   on regression. Production deployment verified with normal single-user
   smoke checks and passive telemetry only until an authorized canary plan.
+
+## Actual public Next routes — second local gate
+
+With pinned dependencies installed in a **clean checkout containing no .env files**
+and Poppler's `pdftotext` available:
+
+    node --test tests/load-public-routes.test.mjs
+    node scripts/load-public-routes.mjs --users=1
+    node scripts/load-public-routes.mjs --users=5
+    node scripts/load-public-routes.mjs --users=10
+
+This launches its own Next development request handler on an ephemeral loopback
+port, accepts no target argument, and passes a minimal fictional environment
+(no inherited API credentials; dummy Supabase points to loopback). Its public
+read-only workload is fixed: /api/health, both sample contract routes, invalid
+estate 404, and mixed-venue bursts. External production targets, arbitrary reads,
+logins, and mutations are not included. Responses check health exact JSON/no-store,
+404, PDF signature, content type/disposition, nosniff/noindex/cache policy,
+ten DRAFT-marked pages, expected survey plans and fictional estate references.
+Each distinct PDF hash is extracted and checked once. Exit nonzero on failed
+response or validation. First request timings include dev compilation; report
+warm groups separately. No customer records are read; no files are published.
+
+Measured once on local cloud computer, rebuild ce7601012; all 76 fixed-route
+requests across three separate process runs passed:
+
+| Concurrent clients | Health warm p95 | Royal Palm warm p95 | Nova Royale warm p95 | Mixed max |
+|---:|---:|---:|---:|---:|
+| 1 | 9 ms | 161.35 ms | 294.32 ms | 197.29 ms |
+| 5 | 31.74 ms | 292.56 ms | 292.38 ms | 383.73 ms |
+| 10 | 52.57 ms | 331.80 ms | 282.93 ms | 401.30 ms |
+
+Each same-estate warm group had one distinct PDF hash, consistent with same
+output under concurrent requests. This does not prove renderer invocation
+counts (singleflight unit tests separately verify deduplication). Small groups
+are smoke checks; nearest-rank p95 equals maximum for five/ten clients.
+Measurements include HTTP body transfer, exclude offline PDF extraction; no
+CDN, real production function, authenticated staff, database or network capacity
+claim. Client-specific authorization, real app load, cold Vercel instances and
+sustained tests remain separate gates.
