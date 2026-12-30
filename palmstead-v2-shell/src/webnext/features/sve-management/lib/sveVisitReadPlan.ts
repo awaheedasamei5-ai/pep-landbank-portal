@@ -5,9 +5,10 @@ export type SveExperienceView = 'feedback' | 'reports' | 'conversion';
 export function needsSveFeedbackRecords(
   view: SveExperienceView,
   hasAccess: boolean,
-  canViewReports: boolean,
+  canManageReports: boolean,
+  workOrEditor = false,
 ): boolean {
-  return hasAccess && (view === 'feedback' || (view === 'reports' && canViewReports));
+  return hasAccess && (view === 'feedback' || (view === 'reports' && canManageReports && workOrEditor));
 }
 
 export function sveFeedbackVisitsKey(profileKey: string | undefined, role: string | undefined, demoMode: boolean) {

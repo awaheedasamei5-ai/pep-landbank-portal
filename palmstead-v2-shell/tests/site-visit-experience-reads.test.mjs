@@ -4,11 +4,12 @@ import { QueryClient } from '@tanstack/react-query';
 
 import { joinSveFeedbackRecords, needsSveFeedbackRecords, readAllSveRows, readSveConversionVisits, sveConversionVisitsKey, sveFeedbackVisitsKey } from '../src/webnext/features/sve-management/lib/sveVisitReadPlan.ts';
 
-test('only the signed-in Feedback and authorized Day Reports views request feedback records', () => {
+test('only Feedback or authorized report preparation/editor requests feedback records', () => {
   for (const hasAccess of [false, true]) {
     for (const canViewReports of [false, true]) {
       assert.equal(needsSveFeedbackRecords('feedback', hasAccess, canViewReports), hasAccess);
-      assert.equal(needsSveFeedbackRecords('reports', hasAccess, canViewReports), hasAccess && canViewReports);
+      assert.equal(needsSveFeedbackRecords('reports', hasAccess, canViewReports), false);
+      assert.equal(needsSveFeedbackRecords('reports', hasAccess, canViewReports, true), hasAccess && canViewReports);
       assert.equal(needsSveFeedbackRecords('conversion', hasAccess, canViewReports), false);
     }
   }

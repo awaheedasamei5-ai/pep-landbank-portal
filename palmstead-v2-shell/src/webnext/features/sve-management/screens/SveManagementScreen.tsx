@@ -121,7 +121,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
   const canViewReports = demoMode || (!reportAccessUnavailable && reportAccess.data?.view === true);
   const canManageReports = demoMode || (canViewReports && reportAccess.data?.manage === true);
   useSveRealtime();
-  const feedbackRead = useSveVisits({ enabled: needsSveFeedbackRecords(view, hasAccess, canViewReports) });
+  const feedbackRead = useSveVisits({ enabled: needsSveFeedbackRecords(view, hasAccess, canManageReports) });
   // A failed refresh is not an empty list, and should not leave actions on an
   // unverified snapshot available after a lost connection or expired session.
   const { isLoading } = feedbackRead;
@@ -439,9 +439,7 @@ export function SveManagementScreen({ view = 'feedback' }: { view?: SveExperienc
         : reportAccess.isPending && !demoMode
           ? <p className={styles.emptyMsg} role="status">Checking report access…</p>
           : canViewReports
-            ? visitsUnavailable
-              ? <FeedbackReadRetry retry={() => void feedbackRead.refetch()} busy={feedbackRead.isFetching} />
-              : <DayReportsTab visits={visits ?? []} visitsLoading={isLoading} selectedDate={selectedReportDate} onSelectDate={selectReportDate} canManage={canManageReports} />
+            ? <DayReportsTab key={`${profile?.key}:${profile?.role}:${demoMode}`} selectedDate={selectedReportDate} onSelectDate={selectReportDate} canManage={canManageReports} />
             : <p className={styles.emptyMsg}>Day reports are restricted for this account. Ask Management for access if you need them.</p>)}
       {tab === 'conversion' && <ConversionTab />}
     </div>
@@ -596,14 +594,16 @@ function ConversionTab() {
   );
 }
 
-function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canManage }: {
-  visits: NonNullable<ReturnType<typeof useSveVisits>['data']>;
-  visitsLoading: boolean;
+function DayReportsTab({ selectedDate, onSelectDate, canManage }: {
   selectedDate: string | null;
   onSelectDate: (date: string | null) => void;
   canManage: boolean;
 }) {
-  const { data: dayReports, isLoading: reportsLoading, isError: reportsError, refetch: retryReports } = useSveDayReportsList();
+  const reportList = useSveDayReportsList();
+  const reportsError = reportList.isError || reportList.fetchStatus === 'paused';
+  const reportsLoading = reportList.isLoading;
+  const dayReports = reportsError ? undefined : reportList.data;
+  const retryReports = reportList.refetch;
   const download = useDownloadSveDayReportPdf();
   const resend = useResendPublishedSveDayReport();
   const [resendId, setResendId] = useState<string | null>(null);
@@ -611,10 +611,15 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
   const daysPeriod = usePeriodFilter();
   const sentPeriod = usePeriodFilter();
   const [listView, setListView] = useState<'work' | 'published'>('work');
+  const activeListView = canManage ? listView : 'published';
+  const feedbackRead = useSveVisits({ enabled: needsSveFeedbackRecords('reports', true, canManage, activeListView === 'work' || !!selectedDate) });
+  const visitsUnavailable = feedbackRead.isError || feedbackRead.fetchStatus === 'paused';
+  const visitsLoading = feedbackRead.isLoading;
+  const visits = visitsUnavailable ? undefined : feedbackRead.data;
 
   const allDays = useMemo(() => {
     const map = new Map<string, number>();
-    visits.forEach((v) => {
+    (visits ?? []).forEach((v) => {
       if (v.siteVisit.deletedAt) return;
       map.set(v.siteVisit.visitDate, (map.get(v.siteVisit.visitDate) ?? 0) + 1);
     });
@@ -626,9 +631,8 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
 
   const allSentReports = useMemo(() => (dayReports ?? []).filter((r) => r.status === 'sent'), [dayReports]);
   const sentReports = useMemo(() => allSentReports.filter((r) => inPeriodRange(r.visitDate, sentPeriod.range)), [allSentReports, sentPeriod.range]);
-  const activeListView = canManage ? listView : 'published';
-
   if (selectedDate && !canManage) return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to published reports</button><p className={styles.emptyMsg}>Management assigns day-report editing in Staff access.</p></div>;
+  if (selectedDate && visitsUnavailable) return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}>Back to day reports</button><FeedbackReadRetry retry={() => void feedbackRead.refetch()} busy={feedbackRead.isFetching} /></div>;
   if (selectedDate && visitsLoading) return (
     <div>
       <button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}>
@@ -637,21 +641,25 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
       <p role="status" className={styles.emptyMsg}>Loading visits for this day…</p>
     </div>
   );
-  if (selectedDate && !visits.some((visit) => !visit.siteVisit.deletedAt && visit.siteVisit.visitDate === selectedDate)) {
+  if (selectedDate && !visits?.some((visit) => !visit.siteVisit.deletedAt && visit.siteVisit.visitDate === selectedDate)) {
     return <div><button type="button" className={styles.copyBtn} onClick={() => onSelectDate(null)}><ArrowLeft className="size-4" aria-hidden="true" /> Back to day reports</button><p className={styles.emptyMsg}>No accessible visit is scheduled for this date.</p></div>;
   }
   if (selectedDate) return <DayReportEditor visitDate={selectedDate} onClose={() => onSelectDate(null)} />;
   if (reportsLoading) return <p role="status" className={styles.emptyMsg}>Loading day reports…</p>;
-  if (reportsError) return <div className={styles.reportError}><p role="alert">Day reports could not be loaded.</p><button type="button" className={styles.copyBtn} onClick={() => void retryReports()}>Retry</button></div>;
+  if (reportsError) return <div className={styles.reportError}><p role="alert">Day reports could not be loaded.</p><button type="button" className={styles.copyBtn} disabled={reportList.isFetching} onClick={() => void retryReports()}>{reportList.isFetching ? 'Retrying…' : 'Retry'}</button></div>;
 
   return (
     <>
       {canManage && <nav className={styles.reportLayers} aria-label="Day report sections">
-        <button type="button" aria-pressed={activeListView === 'work'} className={activeListView === 'work' ? styles.reportLayerOn : ''} onClick={() => setListView('work')}>To prepare <span>{allOpenDays.length}</span></button>
+        <button type="button" aria-pressed={activeListView === 'work'} className={activeListView === 'work' ? styles.reportLayerOn : ''} onClick={() => setListView('work')}>To prepare {visits && <span>{allOpenDays.length}</span>}</button>
         <button type="button" aria-pressed={activeListView === 'published'} className={activeListView === 'published' ? styles.reportLayerOn : ''} onClick={() => setListView('published')}>Published <span>{allSentReports.length}</span></button>
       </nav>}
 
-      {activeListView === 'work' && <section aria-label="Reports to prepare">
+      {activeListView === 'work' && (visitsUnavailable
+        ? <FeedbackReadRetry retry={() => void feedbackRead.refetch()} busy={feedbackRead.isFetching} />
+        : visitsLoading || !visits
+          ? <p className={styles.emptyMsg} role="status">Loading visits…</p>
+          : <section aria-label="Reports to prepare">
       <p className={styles.sub}>One day report covers every client booked on that date. Open a day to review feedback, record costs and prepare the report.</p>
       <PeriodFilterBar state={daysPeriod} resultCount={openDays.length} totalCount={allOpenDays.length} />
       <div className={styles.dayReportList}>{openDays.map(([date, count]) => {
@@ -679,7 +687,7 @@ function DayReportsTab({ visits, visitsLoading, selectedDate, onSelectDate, canM
       })}</div>
       {allDays.length === 0 && !visitsLoading && <p className={styles.emptyMsg}>No site visits logged yet.</p>}
       {allDays.length > 0 && openDays.length === 0 && <p className={styles.emptyMsg}>No reports to prepare for {daysPeriod.label}. Widen the filter or view Published.</p>}
-      </section>}
+      </section>)}
 
       {activeListView === 'published' && <section aria-label="Published reports">
       <p className={styles.sub}>{canManage ? 'Review or download a finished day report.' : 'Download published day reports. Management can assign report editing in Staff access.'}</p>

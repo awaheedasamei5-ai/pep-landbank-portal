@@ -8,6 +8,7 @@ import { getDataSource } from '../../../data/source';
 import { mapSiteVisitRow, mapSveSubmissionRow } from '../../../data/mappers';
 import { resolveSveReportLink } from '../../../data/sveReportClient';
 import { getSupabaseClient } from '../../../data/client';
+import { useAuthStore } from '@/stores/auth/auth-store';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { useStaffDirectory } from '../../memos/hooks/useMemos';
@@ -23,6 +24,7 @@ import type { ApprovedDayCost } from '../lib/visitCostStatus';
 import { allPages, readByIds } from '../../site-visits/lib/reportPaging';
 import { buildSvePerformanceRows, performanceLeadIds, reportChargeGroup, scopedPerformanceVisits, type PerformanceAllocation, type PerformanceIdentity, type PerformanceLead } from '../lib/svePerformanceCohorts';
 import type { SveReportAttendance, SveReportCostAllocation } from '../lib/sveReportPdf';
+import { downloadOriginalSveReport } from '../lib/downloadOriginalSveReport';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
 import { sveInviteEligibility } from '../lib/inviteEligibility';
@@ -275,7 +277,13 @@ export function useSaveSveDayReport() {
 
 export function useSveDayReportsList() {
   const demoMode = useSessionStore((s) => s.demoMode);
-  return useQuery({ queryKey: ['sveDayReports'], queryFn: () => getDataSource(demoMode).sve.listDayReports() });
+  const profile = useSessionStore((s) => s.profile);
+  return useQuery({
+    queryKey: ['sveDayReports', profile?.key, profile?.role, demoMode],
+    enabled: !!profile?.key,
+    retry: false,
+    queryFn: () => getDataSource(demoMode).sve.listDayReports(),
+  });
 }
 
 // Stage 1 of the two-stage AI pass, real user ask: "the ai analyzes all
@@ -467,20 +475,28 @@ export function useDownloadSveDayReportPdf() {
   const logDownload = useLogDownload();
   return useMutation({
     mutationFn: async (report: SveDayReport) => {
-      // List rows omit the joined authorization form and archive path.
-      const saved = await getDataSource(demoMode).sve.getOrCreateDayReport(report.visitDate);
-      const { buildSveDayReportPdf, sveDayReportFilename } = await import('../lib/sveReportPdf');
-      const filename = sveDayReportFilename(saved.visitDate);
-      if (saved.status === 'sent' && !demoMode) {
-        if (!saved.reportPdfPath) throw new Error('The published report has no archived PDF. Ask Management to review its record.');
+      if (report.status === 'sent' && !demoMode) {
         const client = getSupabaseClient();
-        if (!client) throw new Error('The published report is unavailable. Please sign in again.');
-        const { data, error } = await client.storage.from('sve-reports').download(saved.reportPdfPath);
-        if (error || !data) throw new Error('Could not retrieve the original published PDF. Please retry or ask Management for access.');
-        downloadBlob(data, filename);
-        logDownload(filename, 'pdf', arrayBufferToDataUri(await data.arrayBuffer(), 'application/pdf'));
+        if (!client || !profile?.key || profile.active !== true) throw new Error('The published report is unavailable. Please sign in again.');
+        const actorIsCurrent = () => {
+          const state = useAuthStore.getState();
+          return state.profile?.active === true &&
+            state.profile.key === profile.key && state.profile.role === profile.role;
+        };
+        const original = await downloadOriginalSveReport(client, report, actorIsCurrent);
+        const fileData = arrayBufferToDataUri(await original.blob.arrayBuffer(), 'application/pdf');
+        // Verify access and the exact archive again after the asynchronous
+        // download and byte conversion, before exposing or logging its contents.
+        await original.verify();
+        if (!actorIsCurrent()) throw new Error('Report access changed. Please reopen the report.');
+        downloadBlob(original.blob, original.filename);
+        logDownload(original.filename, 'pdf', fileData);
         return;
       }
+      const saved = await getDataSource(demoMode).sve.getOrCreateDayReport(report.visitDate);
+      if (!demoMode && (saved.id !== report.id || saved.status !== 'draft')) throw new Error('The report changed. Reopen it before downloading.');
+      const { buildSveDayReportPdf, sveDayReportFilename } = await import('../lib/sveReportPdf');
+      const filename = sveDayReportFilename(saved.visitDate);
       let logo: string | null = null;
       try {
         // Internal document -- see useSendSveDayReport's own comment.
