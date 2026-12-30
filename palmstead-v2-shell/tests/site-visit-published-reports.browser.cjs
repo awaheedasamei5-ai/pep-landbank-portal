@@ -13,7 +13,12 @@ const id = n => `b0000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const uid = id(1);
 const expiry = Math.floor(Date.now()/1000)+3600;
 const jwt = ['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({exp:expiry,sub:uid,role:'authenticated'})).toString('base64url'),'fixture'].join('.');
-const report = {id:id(99),visit_date:date,status:'sent',sent_at:date+'T12:00:00Z',entries:[{}],report_pdf_path:'fixture/original.pdf',weekly_visit_form_id:null};
+const reports = Array.from({length:1001},(_,n)=>{
+  const visit_date = new Date(Date.parse(date+'T00:00:00Z')-n*86400000).toISOString().slice(0,10);
+  return {id:id(99+n),visit_date,status:'sent',sent_at:visit_date+'T12:00:00Z',scheduled_client_count:n===1000?7:1,report_pdf_path:n===1000?'fixture/original.pdf':`fixture/${n}.pdf`};
+});
+const report=reports.at(-1);
+const draft={id:id(9999),visit_date:new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10),status:'draft',sent_at:null,scheduled_client_count:0,report_pdf_path:null};
 const doc = new jsPDF(); doc.text('Fictional archived original',15,15);
 const pdf = Buffer.from(doc.output('arraybuffer'));
 
@@ -25,7 +30,7 @@ const pdf = Buffer.from(doc.output('arraybuffer'));
       const session={access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_in:3600,expires_at:expiry,user:{id:uid,role:'authenticated',email:profile.email,app_metadata:{},user_metadata:{},aud:'authenticated',created_at:'2026-01-01'}};
       const ctx=await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:true});
       const calls=[],writes=[],logCalls=[];
-      let allow=mode!=='denied', listFail=mode==='viewer', exactMode='normal', revokeOnStorage=false;
+      let allow=mode!=='denied', listFail=mode==='viewer', exactMode='normal', revokeOnStorage=false, feedbackFail=true;
       const feedbackTables=['site_visits','site_visit_experience_invites','site_visit_experience_submissions'];
       try{
         await ctx.addInitScript(({session,profile})=>{
@@ -56,7 +61,29 @@ const pdf = Buffer.from(doc.output('arraybuffer'));
           if(req.method()!=='GET'){writes.push([req.method(),table]);return reply({message:'Fixture blocks writes'},405);}
           const pageRows=rows=>reply(rows,200,{'content-range':`${rows.length?'0-'+(rows.length-1):'*'}/${rows.length}`});
           if(table==='profiles')return req.headers().accept?.includes('vnd.pgrst.object')?reply(profile):pageRows([profile]);
-          if(feedbackTables.includes(table)){calls.push(['feedback',table]);return reply({message:'Fictional feedback archive outage'},503);}
+          if(feedbackTables.includes(table)){
+            calls.push(['feedback',table]);
+            if(feedbackFail)return reply({message:'Fictional feedback archive outage'},503);
+            if(table==='site_visits')return pageRows([
+              {id:id(7001),visit_date:report.visit_date,deleted_at:null,name:'Published fixture client'},
+              {id:id(7002),visit_date:draft.visit_date,deleted_at:null,name:'Draft fixture client'},
+              {id:id(7003),visit_date:new Date(Date.parse(draft.visit_date+'T00:00:00Z')+86400000).toISOString().slice(0,10),deleted_at:null,name:'New fixture client'},
+            ]);
+            return pageRows([]);
+          }
+          if(table==='sve_day_report_index'){
+            const q=url.searchParams;
+            const offset=Number(q.get('offset')||0),limit=Number(q.get('limit')||250);
+            calls.push(['list',offset,limit]);
+            assert.equal(q.get('select'),'id,visit_date,status,sent_at,report_pdf_path,scheduled_client_count');
+            assert.equal(q.get('order'),'visit_date.desc,id.asc');
+            assert.ok(req.headers().prefer?.includes('count=exact'));
+            assert.equal(q.get('status'),mode==='viewer'?'eq.sent':null);
+            if(listFail&&offset>0)return reply({message:'Fictional second-page outage'},503);
+            const visible=mode==='viewer'?reports:[draft,...reports];
+            const page=visible.slice(offset,offset+Math.min(137,limit));
+            return reply(page,200,{'content-range':`${page.length?offset+'-'+(offset+page.length-1):'*'}/${visible.length}`});
+          }
           if(table==='sve_day_reports'){
             const selected=url.searchParams.get('id');
             calls.push([selected?'exact':'list',url.searchParams.toString()]);
@@ -65,7 +92,7 @@ const pdf = Buffer.from(doc.output('arraybuffer'));
               assert.equal(url.searchParams.get('select'),'id,visit_date,report_pdf_path');
               return pageRows(exactMode==='missing'?[]:exactMode==='mismatch'?[{...report,id:id(100)}]:[report]);
             }
-            return listFail?reply({message:'Fictional report list unavailable'},503):pageRows([report]);
+            throw new Error('Unexpected full day-report read');
           }
           if(table==='weekly_visit_forms')calls.push(['form',url.searchParams.toString()]);
           return pageRows([]);
@@ -83,6 +110,8 @@ const pdf = Buffer.from(doc.output('arraybuffer'));
         }
         if(mode==='viewer'){
           await expect(page.getByText('Day reports could not be loaded.')).toBeVisible({timeout:30000});
+          await expect(page.getByRole('region',{name:'Published reports'})).toHaveCount(0);
+          assert.ok(calls.some(c=>c[0]==='list'&&c[1]===137));
           listFail=false;await page.getByRole('button',{name:'Retry',exact:true}).click();
           await expect(page.getByRole('region',{name:'Published reports'})).toBeVisible({timeout:30000});
           assert.equal(calls.some(c=>c[0]==='feedback'),false);
@@ -95,15 +124,34 @@ const pdf = Buffer.from(doc.output('arraybuffer'));
           await expect(page.getByText('Site visits and feedback could not be loaded.')).toBeVisible({timeout:30000});
           await page.getByRole('button',{name:/^Published/}).click();
           await expect(page.getByRole('region',{name:'Published reports'})).toBeVisible();
+          feedbackFail=false;
+          await page.getByRole('button',{name:/^To prepare/}).click();
+          const work=page.getByRole('region',{name:'Reports to prepare'});
+          await expect(work.or(page.getByRole('button',{name:'Retry',exact:true}))).toBeVisible({timeout:30000});
+          if(await page.getByRole('button',{name:'Retry',exact:true}).isVisible()) await page.getByRole('button',{name:'Retry',exact:true}).click();
+          await expect(work).toBeVisible({timeout:30000});
+          await work.getByRole('button',{name:'All time'}).click();
+          await expect(work.getByRole('button',{name:'Continue',exact:true})).toHaveCount(1);
+          await expect(work.getByRole('button',{name:'Build report',exact:true})).toHaveCount(1);
+          await expect(work.getByText('2 shown',{exact:true})).toBeVisible();
+          await page.getByRole('button',{name:/^Published/}).click();
+          await expect(page.getByRole('region',{name:'Published reports'})).toBeVisible();
+          console.log('manager work list preserves one draft and one new day, excludes the existing published day');
         }
         const priorFeedback=calls.filter(c=>c[0]==='feedback').length;
         const section=page.getByRole('region',{name:'Published reports'});
+        await expect(section.getByText(/of 1001 total/)).toBeVisible({timeout:30000});
+        assert.ok(calls.some(c=>c[0]==='list'&&c[1]===959),'Must fetch the final page beyond the API cap');
+        await section.getByRole('button',{name:'Day',exact:true}).click();
+        await section.locator('input[type=date]').fill(report.visit_date);
+        await expect(section.getByText('7 scheduled clients',{exact:false})).toBeVisible();
+        await expect(section.getByText('1 shown of 1001 total')).toBeVisible();
         const download=section.getByRole('button',{name:'Download',exact:true});
         await expect(download).toBeEnabled({timeout:30000});
         const original=page.waitForEvent('download');
         await download.click();
         const saved=await original;
-        assert.equal(saved.suggestedFilename(),`SVE_Report_${date}.pdf`);
+        assert.equal(saved.suggestedFilename(),`SVE_Report_${report.visit_date}.pdf`);
         assert.deepEqual(await readFile(await saved.path()),pdf);
         await expect(download).toBeEnabled();
         const priorStorage=calls.filter(c=>c[0]==='storage').length;
@@ -123,7 +171,7 @@ const pdf = Buffer.from(doc.output('arraybuffer'));
         if(mode==='viewer')assert.equal(calls.some(c=>c[0]==='feedback'),false);
         assert.deepEqual(writes,[]);
         assert.deepEqual(errors,[]);
-        console.log(mode,'original PDF byte match; missing, wrong ID, and revoked access blocked; feedback/form counts',calls.filter(c=>c[0]==='feedback').length,calls.filter(c=>c[0]==='form').length);
+        console.log(mode,'1001 visible summaries; oldest saved seven-client report and original PDF byte match; missing, wrong ID and revoked access blocked; feedback/form counts',calls.filter(c=>c[0]==='feedback').length,calls.filter(c=>c[0]==='form').length);
       }finally{await ctx.close();}
     }
   }finally{await browser.close();}

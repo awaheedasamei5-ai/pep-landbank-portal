@@ -24,6 +24,7 @@ import type { ApprovedDayCost } from '../lib/visitCostStatus';
 import { allPages, readByIds } from '../../site-visits/lib/reportPaging';
 import { buildSvePerformanceRows, performanceLeadIds, reportChargeGroup, scopedPerformanceVisits, type PerformanceAllocation, type PerformanceIdentity, type PerformanceLead } from '../lib/svePerformanceCohorts';
 import type { SveReportAttendance, SveReportCostAllocation } from '../lib/sveReportPdf';
+import { mapSveDayReportSummary, readSveDayReportSummaries } from '../lib/readSveDayReportSummaries';
 import { downloadOriginalSveReport } from '../lib/downloadOriginalSveReport';
 import { svePublishReadiness } from '../lib/svePublishReadiness';
 import { APP_ORIGIN } from '../../../shared/lib/appOrigin';
@@ -275,14 +276,20 @@ export function useSaveSveDayReport() {
   });
 }
 
-export function useSveDayReportsList() {
+export function useSveDayReportsList(canManage: boolean) {
   const demoMode = useSessionStore((s) => s.demoMode);
   const profile = useSessionStore((s) => s.profile);
   return useQuery({
-    queryKey: ['sveDayReports', profile?.key, profile?.role, demoMode],
+    queryKey: ['sveDayReports', 'summary', profile?.key, profile?.role, demoMode, canManage],
     enabled: !!profile?.key,
     retry: false,
-    queryFn: () => getDataSource(demoMode).sve.listDayReports(),
+    queryFn: async ({ signal }) => {
+      if (demoMode) return (await getDataSource(true).sve.listDayReports())
+        .filter(report => canManage || report.status === 'sent').map(mapSveDayReportSummary);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Day reports are unavailable.');
+      return readSveDayReportSummaries(client, canManage, signal);
+    },
   });
 }
 
@@ -474,7 +481,7 @@ export function useDownloadSveDayReportPdf() {
   const demoMode = useSessionStore((s) => s.demoMode);
   const logDownload = useLogDownload();
   return useMutation({
-    mutationFn: async (report: SveDayReport) => {
+    mutationFn: async (report: Pick<SveDayReport, 'id' | 'visitDate' | 'status' | 'reportPdfPath'>) => {
       if (report.status === 'sent' && !demoMode) {
         const client = getSupabaseClient();
         if (!client || !profile?.key || profile.active !== true) throw new Error('The published report is unavailable. Please sign in again.');

@@ -599,9 +599,9 @@ function DayReportsTab({ selectedDate, onSelectDate, canManage }: {
   onSelectDate: (date: string | null) => void;
   canManage: boolean;
 }) {
-  const reportList = useSveDayReportsList();
+  const reportList = useSveDayReportsList(canManage);
   const reportsError = reportList.isError || reportList.fetchStatus === 'paused';
-  const reportsLoading = reportList.isLoading;
+  const reportsLoading = reportList.isLoading || (!reportList.data && reportList.isPending && !reportsError);
   const dayReports = reportsError ? undefined : reportList.data;
   const retryReports = reportList.refetch;
   const download = useDownloadSveDayReportPdf();
@@ -626,8 +626,9 @@ function DayReportsTab({ selectedDate, onSelectDate, canManage }: {
     return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
   }, [visits]);
   const days = useMemo(() => allDays.filter(([date]) => inPeriodRange(date, daysPeriod.range)), [allDays, daysPeriod.range]);
-  const openDays = useMemo(() => days.filter(([date]) => dayReports?.find((report) => report.visitDate === date)?.status !== 'sent'), [days, dayReports]);
-  const allOpenDays = useMemo(() => allDays.filter(([date]) => dayReports?.find((report) => report.visitDate === date)?.status !== 'sent'), [allDays, dayReports]);
+  const reportByDate = useMemo(() => new Map((dayReports ?? []).map(report => [report.visitDate, report])), [dayReports]);
+  const openDays = useMemo(() => days.filter(([date]) => reportByDate.get(date)?.status !== 'sent'), [days, reportByDate]);
+  const allOpenDays = useMemo(() => allDays.filter(([date]) => reportByDate.get(date)?.status !== 'sent'), [allDays, reportByDate]);
 
   const allSentReports = useMemo(() => (dayReports ?? []).filter((r) => r.status === 'sent'), [dayReports]);
   const sentReports = useMemo(() => allSentReports.filter((r) => inPeriodRange(r.visitDate, sentPeriod.range)), [allSentReports, sentPeriod.range]);
@@ -663,7 +664,7 @@ function DayReportsTab({ selectedDate, onSelectDate, canManage }: {
       <p className={styles.sub}>One day report covers every client booked on that date. Open a day to review feedback, record costs and prepare the report.</p>
       <PeriodFilterBar state={daysPeriod} resultCount={openDays.length} totalCount={allOpenDays.length} />
       <div className={styles.dayReportList}>{openDays.map(([date, count]) => {
-        const existing = dayReports?.find((r) => r.visitDate === date);
+        const existing = reportByDate.get(date);
         return (
           <div key={date} className={styles.dayReportRow}>
               <div className={styles.rowMain}>
@@ -697,7 +698,7 @@ function DayReportsTab({ selectedDate, onSelectDate, canManage }: {
             <div className={styles.rowMain}>
               <div className={styles.name}>{fmtLongDate(r.visitDate)}</div>
               <div className={styles.meta}>
-                {r.entries.length} scheduled client{r.entries.length === 1 ? '' : 's'} · published {r.sentAt ? new Date(r.sentAt).toLocaleDateString('en-GB') : ''}
+                {r.scheduledClientCount} scheduled client{r.scheduledClientCount === 1 ? '' : 's'} · published {r.sentAt ? new Date(r.sentAt).toLocaleDateString('en-GB') : ''}
               </div>
             </div>
             <div className={styles.dayReportActions}>
