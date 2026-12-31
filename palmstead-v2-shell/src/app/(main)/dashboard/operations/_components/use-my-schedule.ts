@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { requireSupabase } from "@/lib/supabase.client";
 import { findScheduleConflicts } from "./schedule-conflicts";
 import { addScheduleDays } from "./schedule-time.ts";
+import { readUrgentSchedule, urgentTaskScope, urgentTaskState, type UrgentTaskSelection } from "./read-urgent-schedule";
 
 // Real day/week/month personal planner ("My Schedule"), ported from V1's
 // real schedule_items (kind='todo') logic -- apiLoadTodos/apiInsertTodo/
@@ -124,12 +125,38 @@ export function useMySchedule(staffKey: string | undefined, fromDate: string, to
 }
 
 // Retain the mutation invalidation prefix, but never share the calendar's full-row cache.
-export function useUrgentScheduleTasks(viewer: string | undefined, assignee: string | undefined, fromDate: string, toDate: string) {
+export function useUrgentScheduleTasks(viewer: string | undefined, role: string | undefined, assignee: string | undefined, fromDate: string, toDate: string) {
+  const scope = urgentTaskScope(viewer, role, assignee, true);
   return useQuery({
-    queryKey: ["myTodos", "urgency", viewer, assignee, fromDate, toDate],
-    queryFn: ({ signal }) => fetchTodos(assignee, fromDate, toDate, true, signal),
-    enabled: Boolean(viewer && assignee),
+    queryKey: ["myTodos", "urgency", scope, fromDate, toDate],
+    queryFn: ({ signal }) => readUrgentSchedule(requireSupabase(), assignee!, fromDate, toDate, signal),
+    enabled: Boolean(scope),
+    retry: false,
     refetchInterval: 15_000,
+  });
+}
+
+export function useUrgentTaskDetails(scope: string | null, assignee: string | undefined, selection: UrgentTaskSelection | null) {
+  const task = scope && selection?.scope === scope && assignee ? selection.task : null;
+  return useQuery({
+    queryKey: ["myTodos", "urgent-exact", scope, task],
+    enabled: Boolean(task),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }): Promise<{ state: "changed" | "unavailable" } | { state: "ready"; todo: Todo }> => {
+      if (!task || !assignee) return { state: "unavailable" };
+      signal.throwIfAborted();
+      const { data, error } = await requireSupabase().from("op_todos").select(TODO_COLUMNS)
+        .eq("assigned_to", assignee).eq("id", task.id).abortSignal(signal).maybeSingle();
+      signal.throwIfAborted();
+      if (error) throw error;
+      const row = data as Raw | null;
+      const state = urgentTaskState(task, assignee, row);
+      return state === "ready" && row ? { state, todo: mapTodo(row) } : { state: state === "changed" ? "changed" : "unavailable" };
+    },
   });
 }
 

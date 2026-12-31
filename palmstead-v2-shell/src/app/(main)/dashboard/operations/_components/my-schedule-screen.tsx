@@ -60,6 +60,7 @@ import {
   workspaceMonthRange,
 } from "./schedule-time.ts";
 import { getScheduleUrgency } from "./schedule-urgency";
+import { urgentTaskScope, type UrgentTask, type UrgentTaskSelection } from "./read-urgent-schedule";
 import { isVisibleScheduleMeeting, isVisibleScheduleTodo } from "./schedule-visibility";
 import { useScheduleLeave } from "./use-schedule-leave";
 import { needsApprovedLeaveCoverage } from "./schedule-leave-coverage";
@@ -75,6 +76,7 @@ import {
   useLinkedScheduleTask,
   useMySchedule,
   useUrgentScheduleTasks,
+  useUrgentTaskDetails,
   useRescheduleTodo,
   useUpdateTodo,
   useUpdateTodoStatus,
@@ -921,6 +923,7 @@ export function MyScheduleScreen() {
   const [showForm, setShowForm] = useState(false);
   const [showMeetingForm, setShowMeetingForm] = useState(false);
   const [selected, setSelected] = useState<Todo | null>(null);
+  const [selectedUrgent, setSelectedUrgent] = useState<UrgentTaskSelection | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [selectedMeeting, setSelectedMeeting] = useState<{ id: string; viewer: string } | null>(null);
   const [teamScheduleKey, setTeamScheduleKey] = useState("");
@@ -956,12 +959,26 @@ export function MyScheduleScreen() {
     range.to,
   );
   const today = workspaceDateOnly(now);
+  const urgentScope = urgentTaskScope(profile?.key, profile?.role, scheduleStaffKey, Boolean(profile?.active && canViewTodos && !todoAccess.isPaused));
   const triageTodos = useUrgentScheduleTasks(
-    canViewTodos ? profile?.key : undefined,
+    urgentScope ? profile?.key : undefined,
+    profile?.role,
     scheduleStaffKey,
     addScheduleDays(today, -90),
     addScheduleDays(today, 3),
   );
+  const urgentSelection = urgentScope && selectedUrgent?.scope === urgentScope ? selectedUrgent : null;
+  const urgentDetails = useUrgentTaskDetails(urgentScope, scheduleStaffKey, urgentSelection);
+  const urgentResult = urgentDetails.isSuccess && !urgentDetails.isFetching && !urgentDetails.isPaused ? urgentDetails.data : null;
+  useEffect(() => {
+    if (selectedUrgent && selectedUrgent.scope !== urgentScope) setSelectedUrgent(null);
+  }, [selectedUrgent, urgentScope]);
+  function openUrgentTask(task: UrgentTask) {
+    if (!urgentScope) return;
+    setSelected(null);
+    setReminderDialog(null);
+    setSelectedUrgent({ scope: urgentScope, task });
+  }
   const reminderTarget = useQuery({
     queryKey: ["operationsDeviceReminderTarget", profile?.key, deviceReminderRef],
     enabled: Boolean(profile?.active && canViewTodos && deviceReminderRef),
@@ -985,7 +1002,7 @@ export function MyScheduleScreen() {
   const linkedResult = linkedTodoQuery.isSuccess && !linkedTodoQuery.isFetching ? linkedTodoQuery.data : null;
   const verifiedReminder = linkedResult && reminderDialog?.id === linkedResult.id &&
     reminderDialog.staff === profile?.key && canViewTodos ? linkedResult : null;
-  const activeTask = selected ?? verifiedReminder;
+  const activeTask = urgentSelection ? (urgentResult?.state === "ready" ? urgentResult.todo : null) : selected ?? verifiedReminder;
   useEffect(() => {
     if (!linkedTodo || !canViewTodos || !profile?.key || linkedResult?.id !== linkedTodo.id ||
         openedLinkedTodo.current === linkedTodo.id) return;
@@ -1000,6 +1017,7 @@ export function MyScheduleScreen() {
     if (!result.isSuccess || !result.data || result.data.assignedTo !== staff ||
         useAuthStore.getState().profile?.key !== staff) return;
     setSelected(null);
+    setSelectedUrgent(null);
     setReminderDialog({ id: result.data.id, staff });
   }
   const meetingsQuery = useScheduleMeetings(canViewMeetings ? profile?.key : undefined, range.from, range.to);
@@ -1031,11 +1049,11 @@ export function MyScheduleScreen() {
   const urgency = useMemo(
     () =>
       getScheduleUrgency(
-        canViewTodos ? (triageTodos.data ?? []) : [],
+        urgentScope && triageTodos.isSuccess && !triageTodos.isPaused ? (triageTodos.data ?? []) : [],
         now,
         new Date(`${addScheduleDays(workspaceDateOnly(now), 3)}T23:59:59.999Z`),
       ),
-    [canViewTodos, triageTodos.data, now],
+    [urgentScope, triageTodos.isSuccess, triageTodos.isPaused, triageTodos.data, now],
   );
   const overdue = urgency.overdue;
   const dueToday = urgency.dueToday;
@@ -1147,7 +1165,7 @@ export function MyScheduleScreen() {
     };
     if (props.kind === "meeting" && props.meeting && meetingViewer)
       setSelectedMeeting({ id: props.meeting.id, viewer: meetingViewer });
-    else if (props.todo) setSelected(props.todo);
+    else if (props.todo) { setSelectedUrgent(null); setSelected(props.todo); }
   }
 
   const [quickAddDate, setQuickAddDate] = useState(today);
@@ -1232,10 +1250,10 @@ export function MyScheduleScreen() {
       {meetingAccess.data && canViewMeetings && !canManageMeetings && (
         <Alert><AlertTitle>Meetings are read-only</AlertTitle><AlertDescription>You can review and respond to invitations, but cannot schedule or edit meetings.</AlertDescription></Alert>
       )}
-      {canViewTodos && triageTodos.isLoading && (
+      {urgentScope && triageTodos.isLoading && (
         <p role="status" className="text-sm text-muted-foreground">Checking overdue and upcoming tasks…</p>
       )}
-      {canViewTodos && triageTodos.isError && (
+      {urgentScope && (triageTodos.isError || triageTodos.isPaused) && (
         <Alert variant="destructive">
           <AlertTriangle />
           <AlertTitle>Could not check overdue and upcoming tasks</AlertTitle>
@@ -1259,7 +1277,7 @@ export function MyScheduleScreen() {
                 variant="outline"
                 size="sm"
                 className="max-w-full"
-                onClick={() => setSelected(todo)}
+                onClick={() => openUrgentTask(todo)}
                 aria-label={`Open ${todo.title}, due ${todo.date}`}
               >
                 <span className="min-w-0 flex-1 truncate">{todo.title}</span>
@@ -1282,7 +1300,7 @@ export function MyScheduleScreen() {
           <AlertTitle>{title}</AlertTitle>
           <AlertDescription className="flex flex-wrap gap-2">
             {tasks.slice(0, 5).map((todo) => (
-              <Button key={todo.id} variant="outline" size="sm" className="max-w-full" onClick={() => setSelected(todo)}
+              <Button key={todo.id} variant="outline" size="sm" className="max-w-full" onClick={() => openUrgentTask(todo)}
                 aria-label={`Open ${todo.title}, due ${todo.date}`}>
                 <span className="min-w-0 flex-1 truncate">{todo.title}</span>
                 <span className="shrink-0 text-muted-foreground">
@@ -1513,8 +1531,33 @@ export function MyScheduleScreen() {
       {activeTask && canViewTodos && (
         <TodoDetailDialog key={activeTask.id} todo={activeTask} canManage={canManageTodos} onClose={() => {
           setSelected(null);
+          setSelectedUrgent(null);
           setReminderDialog(null);
         }} />
+      )}
+      {urgentSelection && !activeTask && (
+        <Dialog open onOpenChange={(open) => !open && setSelectedUrgent(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Task details</DialogTitle>
+              <DialogDescription>
+                {urgentDetails.isError || urgentDetails.isPaused
+                  ? "Could not verify this task. No changes are available until it loads."
+                  : urgentResult?.state === "changed"
+                    ? "This task has changed or closed. Close and check the current schedule."
+                    : urgentResult?.state === "unavailable"
+                      ? "This task is no longer available in the selected schedule."
+                      : "Checking the current task details…"}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              {(urgentDetails.isError || urgentDetails.isPaused) && (
+                <Button type="button" disabled={urgentDetails.isFetching} onClick={() => void urgentDetails.refetch()}>Retry task details</Button>
+              )}
+              <Button type="button" variant="outline" onClick={() => setSelectedUrgent(null)}>Close</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {selectedMeetingId && (verifiedMeeting ? (
         <ScheduleMeetingDetails
