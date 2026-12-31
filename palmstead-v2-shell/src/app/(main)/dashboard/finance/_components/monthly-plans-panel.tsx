@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, Info, Pause, PauseCircle, Play, PlayCircle, Plus, ShieldCheck } from "lucide-react";
@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -21,20 +22,17 @@ import { useAuthStore } from "@/stores/auth/auth-store";
 
 import { RecalcProposalsPanel } from "./recalc-proposals-panel";
 
-type ApprovedPaymentDate = { payment_date: string; status: string };
-type CandidateRaw = {
-  id: string;
-  name: string;
-  contact: string | null;
-  agent_key: string;
-  payment_plan: string | null;
-  grand_total: number | null;
-  net_total: number | null;
-  deposit_target: number | null;
-  amt_paid: number | null;
-  balance: number | null;
-  payments: ApprovedPaymentDate[] | null;
-};
+import {
+  CANDIDATE_FIELDS,
+  PLAN_MONTHS,
+  enrollmentBlock,
+  enrollmentReviewKey,
+  loadEnrollmentReview,
+  monthlyAmount,
+  type CandidateRaw,
+  type EnrollmentReview,
+} from "./monthly-plan-enrollment";
+
 type InstallmentRaw = {
   id: string;
   installment_no: number;
@@ -73,8 +71,6 @@ type ScheduleView = ScheduleRaw & {
   latestReminder: { status: string; created_at: string; provider_accepted_at: string | null } | null;
 };
 
-const PLAN_MONTHS: Record<string, number> = { "3 Months": 3, "6 Months": 6, "9 Months": 9, "12 Months": 12 };
-
 function ghs(value: number): string {
   return `GHS ${value.toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -98,23 +94,6 @@ function anchoredDueDate(firstPaymentDate: string, offset: number): string {
   return `${targetYear}-${String(normalizedMonth + 1).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
 }
 
-function firstApprovedDate(row: CandidateRaw): string | null {
-  return (
-    (row.payments ?? [])
-      .filter((payment) => payment.status === "approved")
-      .map((payment) => payment.payment_date)
-      .sort()[0] ?? null
-  );
-}
-
-function monthlyAmount(row: CandidateRaw): number {
-  const months = PLAN_MONTHS[row.payment_plan ?? ""] ?? 0;
-  if (!months || row.grand_total == null) return 0;
-  const fallbackDeposit = Math.round((row.net_total ?? row.grand_total) * 0.3);
-  const deposit = Math.min(row.grand_total, Math.max(0, row.deposit_target ?? fallbackDeposit));
-  return Math.round((row.grand_total - deposit) / months);
-}
-
 function friendlyError(error: unknown): string {
   return error instanceof Error ? error.message : "The schedule could not be saved. Try again.";
 }
@@ -136,17 +115,22 @@ function LatestReminder({ schedule }: { schedule: ScheduleView }) {
   return <span className="text-muted-foreground text-xs">{schedule.latestReminder.status.replaceAll("_", " ")}</span>;
 }
 
-function useMonthlySchedules() {
+function useMonthlySchedules(actorKey: string, focusScheduleId: string) {
   return useQuery({
-    queryKey: ["finance-monthly-schedules"],
-    queryFn: async (): Promise<ScheduleView[]> => {
-      const { data, error } = await requireSupabase()
+    queryKey: ["finance-monthly-schedules", actorKey, focusScheduleId],
+    enabled: Boolean(actorKey),
+    queryFn: async ({ signal }): Promise<ScheduleView[]> => {
+      let query = requireSupabase()
         .from("finance_monthly_payment_schedules")
         .select(
           "id,lead_id,plan_months,first_payment_date,sms_reminders_enabled,sms_consent_recorded_at,sms_consent_revoked_at,sms_consent_phone,status,created_at,leads(name,agent_key,contact),finance_monthly_payment_installments(id,installment_no,due_date,due_amount,paid_amount,status,reconciliation_hold,reconciliation_hold_reason),finance_monthly_payment_reminder_outbox(status,created_at,provider_accepted_at)",
-        )
+        );
+      if (focusScheduleId) query = query.eq("id", focusScheduleId);
+      const { data, error } = await query
         .order("created_at", { ascending: false })
-        .limit(300);
+        .order("id", { ascending: true })
+        .limit(focusScheduleId ? 1 : 300)
+        .abortSignal(signal);
       if (error) throw error;
       return ((data ?? []) as unknown as ScheduleRaw[]).map((row) => {
         const lead = Array.isArray(row.leads) ? row.leads[0] : row.leads;
@@ -170,45 +154,88 @@ function useMonthlySchedules() {
   });
 }
 
-function useMonthlyCandidates(enabled: boolean) {
+function useMonthlyCandidates(actorKey: string, enabled: boolean, search: string) {
   return useQuery({
-    queryKey: ["finance-monthly-plan-candidates"],
+    queryKey: ["finance-monthly-plan-candidates", actorKey, search],
     enabled,
-    queryFn: async (): Promise<CandidateRaw[]> => {
-      const { data, error } = await requireSupabase()
+    queryFn: async ({ signal }): Promise<CandidateRaw[]> => {
+      let query = requireSupabase()
         .from("leads")
-        .select(
-          "id,name,contact,agent_key,payment_plan,grand_total,net_total,deposit_target,amt_paid,balance,payments(payment_date,status)",
-        )
+        .select(CANDIDATE_FIELDS)
         .is("deleted_at", null)
-        .in("payment_plan", Object.keys(PLAN_MONTHS))
+        .in("payment_plan", Object.keys(PLAN_MONTHS));
+      if (search) query = query.ilike("name", `%${search.replace(/[%_*\\]/g, "\\$&")}%`);
+      const { data, error } = await query
         .order("name", { ascending: true })
-        .limit(500);
+        .order("id", { ascending: true })
+        .limit(500)
+        .abortSignal(signal);
       if (error) throw error;
-      return (data ?? []) as unknown as CandidateRaw[];
+      return (data ?? []) as CandidateRaw[];
     },
   });
 }
 
 export function MonthlyPlansPanel() {
   const profile = useAuthStore((state) => state.profile);
-  const manager = profile?.role === "manager";
+  const manager = profile?.role === "manager" && profile.active;
+  const actorKey = profile?.active ? profile.key : "";
   const queryClient = useQueryClient();
-  const schedules = useMonthlySchedules();
-  const candidates = useMonthlyCandidates(manager);
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState("");
-  const [contractVerified, setContractVerified] = useState(false);
-  const [smsConsent, setSmsConsent] = useState(false);
+  const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [focusScheduleId, setFocusScheduleId] = useState("");
+  const [contractReviewKey, setContractReviewKey] = useState("");
+  const [consentReviewKey, setConsentReviewKey] = useState("");
+  const submitLock = useRef<boolean>(false);
+  const schedules = useMonthlySchedules(actorKey, focusScheduleId);
+  const candidates = useMonthlyCandidates(actorKey, Boolean(manager && createOpen), search.trim());
+  const review = useQuery({
+    queryKey: ["finance-monthly-enrollment-review", actorKey, selectedLeadId],
+    enabled: Boolean(manager && createOpen && selectedLeadId),
+    queryFn: ({ signal }) => loadEnrollmentReview(selectedLeadId, signal),
+    staleTime: 0,
+    retry: false,
+  });
+  const currentReview =
+    manager && selectedLeadId && !review.isFetching && !review.error && review.data?.lead.id === selectedLeadId
+      ? review.data
+      : null;
+  const reviewKey = currentReview ? enrollmentReviewKey(actorKey, currentReview) : "";
+  const block = currentReview ? enrollmentBlock(currentReview) : null;
+  const contractVerified = Boolean(reviewKey && contractReviewKey === reviewKey);
+  const smsConsent = Boolean(reviewKey && consentReviewKey === reviewKey);
+  const resetReview = () => {
+    setContractReviewKey("");
+    setConsentReviewKey("");
+  };
   const [consentTarget, setConsentTarget] = useState<ScheduleView | null>(null);
   const [enableConsentConfirmed, setEnableConsentConfirmed] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const createSchedule = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (input: { review: EnrollmentReview; actorKey: string; consent: boolean }) => {
+      const assertActor = () => {
+        const active = useAuthStore.getState().profile;
+        if (!active?.active || active.role !== "manager" || active.key !== input.actorKey)
+          throw new Error("Your session or permission changed. Reopen the schedule.");
+      };
+      assertActor();
+      const fresh = await loadEnrollmentReview(input.review.lead.id);
+      assertActor();
+      if (
+        enrollmentBlock(fresh) ||
+        enrollmentReviewKey(input.actorKey, fresh) !== enrollmentReviewKey(input.actorKey, input.review)
+      ) {
+        queryClient.setQueryData(["finance-monthly-enrollment-review", input.actorKey, input.review.lead.id], fresh);
+        throw new Error(
+          "The client's schedule or payment details changed. Review the current information before saving.",
+        );
+      }
       const { data, error } = await requireSupabase().rpc("create_finance_monthly_payment_schedule", {
-        p_lead_id: selectedLeadId,
-        p_sms_consent: smsConsent,
+        p_lead_id: input.review.lead.id,
+        p_sms_consent: input.consent,
       });
       if (error) throw error;
       return data;
@@ -216,15 +243,25 @@ export function MonthlyPlansPanel() {
     onSuccess: async () => {
       setCreateOpen(false);
       setSelectedLeadId("");
-      setContractVerified(false);
-      setSmsConsent(false);
+      setSearch("");
+      setSearchInput("");
+      setFocusScheduleId("");
+      resetReview();
       setErrorText(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["finance-monthly-schedules"] }),
         queryClient.invalidateQueries({ queryKey: ["finance-monthly-plan-candidates"] }),
+        queryClient.invalidateQueries({ queryKey: ["finance-monthly-enrollment-review"] }),
       ]);
     },
-    onError: (error) => setErrorText(friendlyError(error)),
+    onError: (error) => {
+      resetReview();
+      setErrorText(friendlyError(error));
+      void queryClient.invalidateQueries({ queryKey: ["finance-monthly-enrollment-review", actorKey, selectedLeadId] });
+    },
+    onSettled: () => {
+      submitLock.current = false;
+    },
   });
 
   const updateReminder = useMutation({
@@ -244,7 +281,9 @@ export function MonthlyPlansPanel() {
     onError: (error) => setErrorText(friendlyError(error)),
   });
 
-  const [holdTarget, setHoldTarget] = useState<{ installmentId: string; hold: boolean; clientName: string } | null>(null);
+  const [holdTarget, setHoldTarget] = useState<{ installmentId: string; hold: boolean; clientName: string } | null>(
+    null,
+  );
   const [holdReason, setHoldReason] = useState("");
   const setHold = useMutation({
     mutationFn: async ({ installmentId, hold, reason }: { installmentId: string; hold: boolean; reason: string }) => {
@@ -264,20 +303,11 @@ export function MonthlyPlansPanel() {
     onError: (error) => setErrorText(friendlyError(error)),
   });
 
-  const eligible = useMemo(() => {
-    const existing = new Map((schedules.data ?? []).map((schedule) => [schedule.lead_id, schedule.status]));
-    return (candidates.data ?? []).filter((row) => {
-      const scheduleState = existing.get(row.id);
-      return (
-        (!scheduleState || scheduleState === "review_required") &&
-        Boolean(firstApprovedDate(row)) &&
-        Number(row.grand_total) > Number(row.amt_paid ?? 0) &&
-        monthlyAmount(row) > 0
-      );
-    });
-  }, [candidates.data, schedules.data]);
-  const selectedLead = eligible.find((lead) => lead.id === selectedLeadId) ?? null;
-  const anchor = selectedLead ? firstApprovedDate(selectedLead) : null;
+  const eligible = (candidates.data ?? []).filter(
+    (row) => Number(row.grand_total) > Number(row.amt_paid ?? 0) && monthlyAmount(row) > 0,
+  );
+  const selectedLead = currentReview?.lead ?? null;
+  const anchor = currentReview?.anchor ?? null;
   const planMonths = selectedLead ? PLAN_MONTHS[selectedLead.payment_plan ?? ""] : 0;
   const firstDue = anchor && planMonths ? anchoredDueDate(anchor, 1) : null;
   const monthlyDue = selectedLead ? monthlyAmount(selectedLead) : 0;
@@ -296,6 +326,14 @@ export function MonthlyPlansPanel() {
       <Card>
         <CardContent className="py-10 text-center text-destructive text-sm">
           Monthly schedules could not be loaded. {friendlyError(schedules.error)}
+          <Button variant="link" onClick={() => void schedules.refetch()}>
+            Retry
+          </Button>
+          {focusScheduleId && (
+            <Button variant="link" onClick={() => setFocusScheduleId("")}>
+              Back to recent schedules
+            </Button>
+          )}
         </CardContent>
       </Card>
     );
@@ -325,19 +363,27 @@ export function MonthlyPlansPanel() {
               <CalendarClock className="size-4" /> Monthly instalments
             </CardTitle>
             <CardDescription>
-              Contract-based schedules, upcoming due dates and consent-controlled reminders.
+              {focusScheduleId
+                ? "Selected existing schedule"
+                : "Latest 300 contract-based schedules, upcoming due dates and consent-controlled reminders."}
             </CardDescription>
           </div>
+          {focusScheduleId && (
+            <Button variant="outline" size="sm" onClick={() => setFocusScheduleId("")}>
+              Back to recent schedules
+            </Button>
+          )}
           {manager && (
             <Dialog
               open={createOpen}
               onOpenChange={(open) => {
+                if (submitLock.current) return;
                 setCreateOpen(open);
-                if (!open) {
-                  setErrorText(null);
-                  setContractVerified(false);
-                  setSmsConsent(false);
-                }
+                setSelectedLeadId("");
+                setSearch("");
+                setSearchInput("");
+                resetReview();
+                setErrorText(null);
               }}
             >
               <DialogTrigger asChild>
@@ -349,20 +395,51 @@ export function MonthlyPlansPanel() {
                 <DialogHeader>
                   <DialogTitle>Set up a monthly payment schedule</DialogTitle>
                 </DialogHeader>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="monthly-plan-search">Search client name</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="monthly-plan-search"
+                      value={searchInput}
+                      disabled={createSchedule.isPending}
+                      placeholder="Search beyond the initial list"
+                      onChange={(event) => setSearchInput(event.target.value)}
+                    />
+                    <Button
+                      variant="outline"
+                      disabled={createSchedule.isPending}
+                      onClick={() => {
+                        setSearch(searchInput.trim());
+                        setSelectedLeadId("");
+                        resetReview();
+                        setErrorText(null);
+                      }}
+                    >
+                      Search
+                    </Button>
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    Up to 500 matching clients. Each selected client's schedule and approved payments are checked before
+                    enrolment.
+                  </p>
+                </div>
                 {(() => {
                   if (candidates.isLoading) return <Skeleton className="h-10 w-full" />;
                   if (candidates.error) {
                     return (
                       <p className="text-destructive text-sm">
                         Client list could not be loaded. {friendlyError(candidates.error)}
+                        <Button variant="link" onClick={() => void candidates.refetch()}>
+                          Retry
+                        </Button>
                       </p>
                     );
                   }
                   if (eligible.length === 0) {
                     return (
                       <p className="rounded-md bg-muted p-3 text-muted-foreground text-sm">
-                        No unscheduled clients with a clear monthly plan, an approved first payment and an outstanding
-                        balance were found.
+                        No matching clients with a clear monthly plan and outstanding balance were found. Try another
+                        name.
                       </p>
                     );
                   }
@@ -372,8 +449,10 @@ export function MonthlyPlansPanel() {
                         <Label htmlFor="monthly-plan-client">Client</Label>
                         <Select
                           value={selectedLeadId}
+                          disabled={createSchedule.isPending}
                           onValueChange={(value) => {
                             setSelectedLeadId(value);
+                            resetReview();
                             setErrorText(null);
                           }}
                         >
@@ -389,8 +468,54 @@ export function MonthlyPlansPanel() {
                           </SelectContent>
                         </Select>
                       </div>
+                      {selectedLeadId && review.isFetching && (
+                        <p role="status" className="text-sm">
+                          Checking selected client…
+                        </p>
+                      )}
+                      {selectedLeadId && review.error && (
+                        <div role="alert" className="text-destructive text-sm">
+                          Could not verify this client's current schedule.{" "}
+                          <Button variant="link" onClick={() => void review.refetch()}>
+                            Retry
+                          </Button>
+                        </div>
+                      )}
+                      {block && (
+                        <div role="alert" className="text-destructive text-sm">
+                          {block}
+                          {currentReview?.schedule && (
+                            <Button
+                              variant="link"
+                              disabled={createSchedule.isPending}
+                              onClick={() => {
+                                const scheduleId = currentReview.schedule?.id;
+                                if (!scheduleId) return;
+                                setFocusScheduleId(scheduleId);
+                                setCreateOpen(false);
+                                setSelectedLeadId("");
+                                resetReview();
+                                setErrorText(null);
+                              }}
+                            >
+                              View existing schedule
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      {currentReview?.schedule?.status === "review_required" && !block && (
+                        <p className="text-amber-700 text-sm">
+                          Prior schedule needs Management review. Confirm the signed terms before replacing it.
+                        </p>
+                      )}
                       {selectedLead && anchor && firstDue && (
                         <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm sm:grid-cols-2">
+                          <div>
+                            <span className="text-muted-foreground">Client and mobile</span>
+                            <div className="font-medium">
+                              {selectedLead.name} · {selectedLead.contact || "Not recorded"}
+                            </div>
+                          </div>
                           <div>
                             <span className="text-muted-foreground">Plan</span>
                             <div className="font-medium">{selectedLead.payment_plan}</div>
@@ -428,7 +553,8 @@ export function MonthlyPlansPanel() {
                         <Checkbox
                           id="monthly-plan-contract-verified"
                           checked={contractVerified}
-                          onCheckedChange={(value) => setContractVerified(value === true)}
+                          disabled={!reviewKey || Boolean(block) || createSchedule.isPending}
+                          onCheckedChange={(value) => setContractReviewKey(value === true ? reviewKey : "")}
                           className="mt-0.5"
                         />
                         <Label htmlFor="monthly-plan-contract-verified" className="font-normal leading-5">
@@ -439,7 +565,8 @@ export function MonthlyPlansPanel() {
                         <Checkbox
                           id="monthly-plan-sms-consent"
                           checked={smsConsent}
-                          onCheckedChange={(value) => setSmsConsent(value === true)}
+                          disabled={!reviewKey || Boolean(block) || createSchedule.isPending}
+                          onCheckedChange={(value) => setConsentReviewKey(value === true ? reviewKey : "")}
                           className="mt-0.5"
                         />
                         <Label htmlFor="monthly-plan-sms-consent" className="font-normal leading-5">
@@ -456,9 +583,13 @@ export function MonthlyPlansPanel() {
                 })()}
                 <DialogFooter>
                   <SubmitButton
-                    onClick={() => createSchedule.mutate()}
+                    onClick={() => {
+                      if (submitLock.current || !currentReview || block || !contractVerified || !manager) return;
+                      submitLock.current = true;
+                      createSchedule.mutate({ review: currentReview, actorKey, consent: smsConsent });
+                    }}
                     loading={createSchedule.isPending}
-                    disabled={!selectedLead || !contractVerified || eligible.length === 0}
+                    disabled={!currentReview || Boolean(block) || !contractVerified || !manager}
                   >
                     Save schedule
                   </SubmitButton>
@@ -471,7 +602,9 @@ export function MonthlyPlansPanel() {
           {(schedules.data ?? []).length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
               <CalendarClock className="size-8 text-muted-foreground" />
-              <p className="font-medium">No monthly schedules yet</p>
+              <p className="font-medium">
+                {focusScheduleId ? "The selected schedule is no longer available." : "No monthly schedules yet"}
+              </p>
               <p className="max-w-md text-muted-foreground text-sm">
                 {manager
                   ? "Enroll a client after checking the signed payment terms. Legacy or unclear plan values are left for manual review."
@@ -689,8 +822,8 @@ export function MonthlyPlansPanel() {
           {holdTarget?.hold ? (
             <div className="flex flex-col gap-3">
               <p className="text-muted-foreground text-sm">
-                No due-soon, due-today or missed-payment SMS will be sent to {holdTarget.clientName} for this
-                instalment while it is under reconciliation. A reason is required.
+                No due-soon, due-today or missed-payment SMS will be sent to {holdTarget.clientName} for this instalment
+                while it is under reconciliation. A reason is required.
               </p>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="hold-reason">Reason</Label>
@@ -738,4 +871,3 @@ export function MonthlyPlansPanel() {
     </div>
   );
 }
-
