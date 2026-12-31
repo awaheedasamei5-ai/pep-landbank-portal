@@ -3,10 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateHomeLeadViews } from '../../dashboard/lib/invalidateHomeLeadViews';
 import { getDataSource } from '../../../data/source';
-import { readForLeadIds, sortedIds } from '../../../shared/lib/scopedEngagementRead';
+import { sortedIds } from '../../../shared/lib/scopedEngagementRead';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import type { Lead, LeadUpdate } from '../../../types/domain';
 
+import { readLeadAudit } from "../lib/readLeadAudit";
 import { createPipelineLeadIntent } from '../lib/pipelineLeadIntent';
 import { invalidateLeadRegisters } from '../lib/invalidateLeadRegisters';
 import { readWorkspaceLead, type LeadWorkspace, type PipelineViewer } from '../lib/pipelineWorkspace';
@@ -241,22 +242,13 @@ export function useAuditForLead(leadId: string, paymentIds: string[]) {
   const profile = useSessionStore((s) => s.profile);
   const ids = sortedIds(paymentIds);
   return useQuery({
-    queryKey: ['auditForLead', leadId, profile?.key, profile?.role, demoMode, ids.join(',')],
-    enabled: !!leadId && profile?.role === 'manager',
+    queryKey: ['auditForLead', leadId, profile?.key, profile?.role, profile?.active !== false, demoMode, ids],
+    enabled: !!leadId && !!profile?.key && profile.role === 'manager' && profile.active !== false,
     retry: false,
-    queryFn: async ({ signal }) => {
+    refetchOnMount: 'always',
+    queryFn: ({ signal }) => {
       const ds = getDataSource(demoMode);
-      const [leadEvents, paymentEvents] = await Promise.all([
-        ds.audit.list({ entityType: 'lead', entityIds: [leadId] }),
-        readForLeadIds(ids, (chunk) => {
-          signal.throwIfAborted();
-          return ds.audit.list({ entityType: 'payment', entityIds: chunk });
-        }),
-      ]);
-      signal.throwIfAborted();
-      // Preserve the existing latest-200 payment-event window without oversized URLs.
-      const latestPaymentEvents = paymentEvents.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id - b.id).slice(0, 200);
-      return [...leadEvents, ...latestPaymentEvents].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id - b.id);
+      return readLeadAudit(leadId, ids, (type, chunk, scopedSignal) => ds.audit.listRecentForEntities(type, chunk, scopedSignal), signal);
     },
   });
 }

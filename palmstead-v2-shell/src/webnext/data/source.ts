@@ -12,6 +12,7 @@ import { monthKey, shiftMonth, today } from "../shared/lib/format";
 import { friendlyErrorObj, friendlyFunctionsInvokeError } from "../shared/lib/friendlyError";
 import { readCompleteRows } from "../shared/lib/scopedEngagementRead";
 import { readLeadActivity } from "../features/pipeline/lib/readLeadActivity";
+import { readAuditWindow, type AuditEntity, type LeadAuditSummary } from "../features/pipeline/lib/readLeadAudit";
 import { isPaymentPlan } from "../types/domain";
 import type {
   AchievementDef,
@@ -1301,6 +1302,7 @@ export interface DataSource {
       entityType?: string;
       entityIds?: string[];
     }): Promise<AuditEvent[]>;
+    listRecentForEntities(entityType: AuditEntity, entityIds: string[], signal: AbortSignal): Promise<LeadAuditSummary[]>;
     log(
       eventType: string,
       severity: AuditEvent["severity"],
@@ -4407,6 +4409,9 @@ function createLiveDataSource(): DataSource {
       },
     },
     audit: {
+      async listRecentForEntities(entityType, entityIds, signal) {
+        return readAuditWindow(requireClient(), entityType, entityIds, signal);
+      },
       async list(filter) {
         let q = requireClient().from("audit_events").select("*").order("created_at", { ascending: false }).limit(200);
         if (filter?.category && filter.category !== "all") q = q.eq("category", filter.category);

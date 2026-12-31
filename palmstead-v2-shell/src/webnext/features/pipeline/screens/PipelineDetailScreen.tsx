@@ -1403,13 +1403,14 @@ function ExistingNoteLinker({ lead, ownKey }: { lead: Lead; ownKey: string | und
 export function AuditTrailSection({ leadId, paymentIds }: { leadId: string; paymentIds: string[] }) {
   const profile = useSessionStore((s) => s.profile);
   const audit = useAuditForLead(leadId, paymentIds);
-  const events = audit.isSuccess && !audit.isPaused ? audit.data : undefined;
+  const events = audit.isSuccess && !audit.isPaused && !audit.isFetching ? audit.data : undefined;
 
-  if (profile?.role !== 'manager') return null;
+  if (!profile?.key || profile.role !== 'manager' || profile.active === false) return null;
 
   return (
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>Audit trail</h2>
+      <p className={styles.emptyMsg}>Recent activity: up to 200 lead events and 200 linked payment events.</p>
       {audit.isError || audit.isPaused ? <p role="alert" className={styles.emptyMsg}>Could not load audit events. <button type="button" disabled={audit.isFetching} onClick={() => void audit.refetch()}>Retry audit</button></p>
         : !events ? <p role="status">Loading audit events…</p>
         : events.length === 0 && <p className={styles.emptyMsg}>No audit events for this lead yet.</p>}
