@@ -27,12 +27,9 @@ function todayIso(): string {
 function currentMonthKey(): string {
   return new Date().toISOString().slice(0, 7);
 }
-function currentYearKey(): string {
-  return String(new Date().getFullYear());
-}
 function monthRange(key: string): PeriodRange {
   const [y, m] = key.split('-').map(Number);
-  const lastDay = new Date(y, m, 0).getDate();
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return { from: `${key}-01`, to: `${key}-${pad(lastDay)}` };
 }
 function yearRange(key: string): PeriodRange {
@@ -40,12 +37,15 @@ function yearRange(key: string): PeriodRange {
 }
 
 export function usePeriodFilter(initialRange?: PeriodRange) {
+  // Seed every mode from one Ghana calendar day. Keep user-selected
+  // history and exact deep-link ranges intact when the clock advances.
+  const [initialDay] = useState(todayIso);
   const [mode, setMode] = useState<PeriodMode>(initialRange ? 'custom' : 'month');
-  const [monthKey, setMonthKey] = useState(currentMonthKey());
-  const [dayKey, setDayKey] = useState(todayIso());
-  const [yearKey, setYearKey] = useState(currentYearKey());
-  const [customFrom, setCustomFrom] = useState(initialRange?.from ?? currentMonthKey() + '-01');
-  const [customTo, setCustomTo] = useState(initialRange?.to ?? todayIso());
+  const [monthKey, setMonthKey] = useState(initialDay.slice(0, 7));
+  const [dayKey, setDayKey] = useState(initialDay);
+  const [yearKey, setYearKey] = useState(initialDay.slice(0, 4));
+  const [customFrom, setCustomFrom] = useState(initialRange?.from ?? initialDay.slice(0, 7) + '-01');
+  const [customTo, setCustomTo] = useState(initialRange?.to ?? initialDay);
 
   const range: PeriodRange | null =
     mode === 'all' ? null : mode === 'month' ? monthRange(monthKey) : mode === 'day' ? { from: dayKey, to: dayKey } : mode === 'year' ? yearRange(yearKey) : { from: customFrom, to: customTo };
@@ -54,9 +54,9 @@ export function usePeriodFilter(initialRange?: PeriodRange) {
     mode === 'all'
       ? 'All time'
       : mode === 'month'
-        ? new Date(`${monthKey}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+        ? new Date(`${monthKey}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Africa/Accra' })
         : mode === 'day'
-          ? new Date(`${dayKey}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+          ? new Date(`${dayKey}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Accra' })
           : mode === 'year'
             ? yearKey
             : `${customFrom} to ${customTo}`;

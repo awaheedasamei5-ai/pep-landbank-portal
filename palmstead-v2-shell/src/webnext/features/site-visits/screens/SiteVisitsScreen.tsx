@@ -26,6 +26,7 @@ import { canEditVisitSchedule, visitScheduleSnapshot, type VisitScheduleSnapshot
 import { leadDestination } from '../lib/leadDestination';
 import { readAttendedPipelineLeadOwners } from '../lib/readAttendedPipelineLeadOwners';
 import { homeUpcomingVisitsWindow, isUpcomingRegisterVisit } from "../lib/upcomingVisitWindow";
+import { useGhanaAttendanceDay } from '../../attendance/hooks/useGhanaAttendanceDay';
 import { visitRegisterReadiness, visitRegisterScope } from '../lib/visitRegisterReadiness';
 import styles from './SiteVisitsScreen.module.css';
 
@@ -92,7 +93,7 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   const canBookCompany = demoMode || isManager || companyBookingAccess.data?.view === true;
   const canCreateCompanyLead = demoMode || isManager || companyBookingAccess.data?.create === true;
   const [queueFilter, setQueueFilter] = useState<'all' | 'upcoming' | 'attendance' | 'rescheduled'>(fromHomeUpcoming ? 'upcoming' : 'all');
-  const today = new Date().toISOString().slice(0,10);
+  const today = useGhanaAttendanceDay();
   const homeUpcoming = fromHomeUpcoming && queueFilter === 'upcoming';
   const homeWindow = homeUpcoming ? {
     ...homeUpcomingVisitsWindow(today), staffKey: isManager ? null : (profile?.key ?? ""),
@@ -246,16 +247,16 @@ function ScopedSiteVisitsScreen({ pipelineRange, pipelineStaff, fromHomeUpcoming
   if (homeUpcoming) filtered.sort((a, b) => a.visitDate.localeCompare(b.visitDate)
     || (a.visitTime ?? "99:99").localeCompare(b.visitTime ?? "99:99") || a.id.localeCompare(b.id));
 
-  const thisMonthKey = new Date().toISOString().slice(0, 7);
+  const thisMonthKey = today.slice(0, 7);
   const kpis = useMemo(() => {
     const list = countable;
     return {
       total: list.length,
       thisMonth: list.filter((v) => v.visitDate.slice(0, 7) === thisMonthKey).length,
       attended: list.filter((v) => !v.deletedAt && v.attended === true).length,
-      unconfirmed: list.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < new Date().toISOString().slice(0, 10)).length,
+      unconfirmed: list.filter((v) => !v.deletedAt && v.attended === null && v.visitDate < today).length,
     };
-  }, [countable, thisMonthKey]);
+  }, [countable, thisMonthKey, today]);
   const mySpend = useMemo(() => {
     const owned = (visits ?? []).filter((visit) => belongsToPersonalVisitPool(visit, profile?.key) && !visit.deletedAt && visit.attended === true);
     const byId = new Map(owned.map((visit) => [visit.id, visit]));
