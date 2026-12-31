@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, Info, Pause, PauseCircle, Play, PlayCircle, Plus, ShieldCheck } from "lucide-react";
@@ -33,6 +33,15 @@ import {
   type EnrollmentReview,
 } from "./monthly-plan-enrollment";
 
+import {
+  MONTHLY_REGISTER_PAGE_SIZE,
+  completeMonthlyInstallments,
+  monthlyRegisterCursorFilter,
+  readMonthlyRegisterPage,
+  type RegisterCursor,
+  type RegisterPage,
+} from "./monthly-plan-register";
+
 type InstallmentRaw = {
   id: string;
   installment_no: number;
@@ -49,9 +58,8 @@ type ScheduleRaw = {
   plan_months: number;
   first_payment_date: string;
   sms_reminders_enabled: boolean;
-  sms_consent_recorded_at: string | null;
   sms_consent_revoked_at: string | null;
-  sms_consent_phone: string | null;
+  sms_consent_phone?: string | null;
   status: "active" | "paused" | "completed" | "review_required" | "superseded";
   created_at: string;
   leads:
@@ -59,16 +67,16 @@ type ScheduleRaw = {
     | { name: string; agent_key: string; contact: string | null }[]
     | null;
   finance_monthly_payment_installments: InstallmentRaw[] | null;
-  finance_monthly_payment_reminder_outbox:
-    | { status: string; created_at: string; provider_accepted_at: string | null }[]
-    | null;
+  finance_monthly_payment_reminder_outbox?: { status: string }[] | null;
 };
 type ScheduleView = ScheduleRaw & {
   clientName: string;
   agentKey: string;
   contact: string | null;
   next: InstallmentRaw | null;
-  latestReminder: { status: string; created_at: string; provider_accepted_at: string | null } | null;
+  latestReminder: { status: string } | null;
+  installmentsComplete: boolean;
+  reminderAvailable: boolean;
 };
 
 function ghs(value: number): string {
@@ -105,6 +113,7 @@ function LatestReminder({ schedule }: { schedule: ScheduleView }) {
   if (schedule.sms_reminders_enabled && (!validPhone || normalized !== schedule.sms_consent_phone)) {
     return <span className="text-destructive text-xs">Phone needs review</span>;
   }
+  if (!schedule.reminderAvailable) return <span className="text-destructive text-xs">Delivery status unavailable</span>;
   if (!schedule.latestReminder) return <span className="text-muted-foreground text-xs">None yet</span>;
   if (schedule.latestReminder.status === "accepted") {
     return <span className="text-emerald-700 text-xs dark:text-emerald-400">Accepted by provider</span>;
@@ -115,41 +124,78 @@ function LatestReminder({ schedule }: { schedule: ScheduleView }) {
   return <span className="text-muted-foreground text-xs">{schedule.latestReminder.status.replaceAll("_", " ")}</span>;
 }
 
-function useMonthlySchedules(actorKey: string, focusScheduleId: string) {
+function useMonthlySchedules(
+  actorKey: string,
+  manager: boolean,
+  focusScheduleId: string,
+  after: RegisterCursor | null,
+  status: string,
+) {
   return useQuery({
-    queryKey: ["finance-monthly-schedules", actorKey, focusScheduleId],
+    queryKey: ["finance-monthly-schedules", actorKey, manager, focusScheduleId, after, status],
     enabled: Boolean(actorKey),
-    queryFn: async ({ signal }): Promise<ScheduleView[]> => {
-      let query = requireSupabase()
-        .from("finance_monthly_payment_schedules")
-        .select(
-          "id,lead_id,plan_months,first_payment_date,sms_reminders_enabled,sms_consent_recorded_at,sms_consent_revoked_at,sms_consent_phone,status,created_at,leads(name,agent_key,contact),finance_monthly_payment_installments(id,installment_no,due_date,due_amount,paid_amount,status,reconciliation_hold,reconciliation_hold_reason),finance_monthly_payment_reminder_outbox(status,created_at,provider_accepted_at)",
-        );
-      if (focusScheduleId) query = query.eq("id", focusScheduleId);
-      const { data, error } = await query
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: true })
-        .limit(focusScheduleId ? 1 : 300)
-        .abortSignal(signal);
-      if (error) throw error;
-      return ((data ?? []) as unknown as ScheduleRaw[]).map((row) => {
-        const lead = Array.isArray(row.leads) ? row.leads[0] : row.leads;
-        const installments = row.finance_monthly_payment_installments ?? [];
-        const deliveries = row.finance_monthly_payment_reminder_outbox ?? [];
-        const next =
-          installments
-            .filter((item) => item.status === "scheduled" || item.status === "part_paid")
-            .sort((a, b) => a.due_date.localeCompare(b.due_date))[0] ?? null;
-        const latestReminder = deliveries.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
-        return {
-          ...row,
-          clientName: lead?.name ?? "Client",
-          agentKey: lead?.agent_key ?? "—",
-          contact: lead?.contact ?? null,
-          next,
-          latestReminder,
-        };
-      });
+    retry: false,
+    queryFn: async ({ signal }): Promise<RegisterPage<ScheduleView>> => {
+      const result = await readMonthlyRegisterPage<ScheduleRaw>(
+        async (cursor, limit) => {
+          const fields =
+            "id,lead_id,plan_months,first_payment_date,sms_reminders_enabled,sms_consent_revoked_at,status,created_at,finance_monthly_payment_installments(id,installment_no,due_date,due_amount,paid_amount,status,reconciliation_hold,reconciliation_hold_reason)" +
+            (manager ? ",sms_consent_phone,leads(name,agent_key,contact)" : ",leads(name,agent_key)");
+          let query = requireSupabase()
+            .from("finance_monthly_payment_schedules")
+            .select(fields + (manager ? ",finance_monthly_payment_reminder_outbox(status)" : ""), { count: "exact" })
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .order("installment_no", { ascending: true, referencedTable: "finance_monthly_payment_installments" })
+            .limit(12, { referencedTable: "finance_monthly_payment_installments" });
+          if (manager)
+            query = query
+              .order("created_at", { ascending: false, referencedTable: "finance_monthly_payment_reminder_outbox" })
+              .order("id", { ascending: true, referencedTable: "finance_monthly_payment_reminder_outbox" })
+              .limit(1, { referencedTable: "finance_monthly_payment_reminder_outbox" });
+          if (focusScheduleId) query = query.eq("id", focusScheduleId);
+          else if (status !== "all") query = query.eq("status", status);
+          if (cursor) query = query.or(monthlyRegisterCursorFilter(cursor));
+          const { data, error, count } = await query.limit(limit).abortSignal(signal);
+          return { data: data as unknown as ScheduleRaw[] | null, error, count };
+        },
+        focusScheduleId ? null : after,
+        signal,
+        focusScheduleId ? 1 : MONTHLY_REGISTER_PAGE_SIZE,
+      );
+      if (focusScheduleId && (result.olderCount > 0 || result.rows.some((row) => row.id !== focusScheduleId)))
+        throw new Error("The selected schedule could not be verified.");
+      return {
+        ...result,
+        rows: result.rows.map((row) => {
+          const lead = Array.isArray(row.leads) ? row.leads[0] : row.leads;
+          const installmentsComplete = completeMonthlyInstallments(
+            row.plan_months,
+            row.finance_monthly_payment_installments,
+          );
+          const next = installmentsComplete
+            ? ((row.finance_monthly_payment_installments ?? [])
+                .filter((item) => item.status === "scheduled" || item.status === "part_paid")
+                .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.installment_no - b.installment_no)[0] ?? null)
+            : null;
+          const deliveries = row.finance_monthly_payment_reminder_outbox;
+          const reminderAvailable =
+            manager &&
+            Array.isArray(deliveries) &&
+            deliveries.length <= 1 &&
+            deliveries.every((item) => typeof item?.status === "string" && item.status.length > 0);
+          return {
+            ...row,
+            clientName: lead?.name ?? "Client",
+            agentKey: lead?.agent_key ?? "—",
+            contact: lead?.contact ?? null,
+            next,
+            installmentsComplete,
+            reminderAvailable,
+            latestReminder: reminderAvailable ? (deliveries?.[0] ?? null) : null,
+          };
+        }),
+      };
     },
   });
 }
@@ -186,10 +232,34 @@ export function MonthlyPlansPanel() {
   const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [focusScheduleId, setFocusScheduleId] = useState("");
+  const [registerStatus, setRegisterStatus] = useState("all");
+  const [registerCursors, setRegisterCursors] = useState<Array<RegisterCursor | null>>([null]);
+  const identity = `${actorKey}:${Boolean(manager)}`;
+  const [registerOwner, setRegisterOwner] = useState(identity);
+  useEffect(() => {
+    if (registerOwner !== identity) {
+      setRegisterOwner(identity);
+      setRegisterCursors([null]);
+      setRegisterStatus("all");
+      setFocusScheduleId("");
+    }
+  }, [identity, registerOwner]);
   const [contractReviewKey, setContractReviewKey] = useState("");
   const [consentReviewKey, setConsentReviewKey] = useState("");
   const submitLock = useRef<boolean>(false);
-  const schedules = useMonthlySchedules(actorKey, focusScheduleId);
+  const schedules = useMonthlySchedules(
+    actorKey,
+    Boolean(manager),
+    registerOwner === identity ? focusScheduleId : "",
+    registerOwner === identity ? (registerCursors.at(-1) ?? null) : null,
+    registerOwner === identity ? registerStatus : "all",
+  );
+  const registerPage = schedules.data;
+  const resetRegister = () => {
+    setRegisterCursors([null]);
+    setRegisterStatus("all");
+    setFocusScheduleId("");
+  };
   const candidates = useMonthlyCandidates(actorKey, Boolean(manager && createOpen), search.trim());
   const review = useQuery({
     queryKey: ["finance-monthly-enrollment-review", actorKey, selectedLeadId],
@@ -245,7 +315,7 @@ export function MonthlyPlansPanel() {
       setSelectedLeadId("");
       setSearch("");
       setSearchInput("");
-      setFocusScheduleId("");
+      resetRegister();
       resetReview();
       setErrorText(null);
       await Promise.all([
@@ -329,11 +399,9 @@ export function MonthlyPlansPanel() {
           <Button variant="link" onClick={() => void schedules.refetch()}>
             Retry
           </Button>
-          {focusScheduleId && (
-            <Button variant="link" onClick={() => setFocusScheduleId("")}>
-              Back to recent schedules
-            </Button>
-          )}
+          <Button variant="link" onClick={resetRegister}>
+            Back to first page
+          </Button>
         </CardContent>
       </Card>
     );
@@ -365,12 +433,12 @@ export function MonthlyPlansPanel() {
             <CardDescription>
               {focusScheduleId
                 ? "Selected existing schedule"
-                : "Latest 300 contract-based schedules, upcoming due dates and consent-controlled reminders."}
+                : "Contract-based schedule history, upcoming due dates and consent-controlled reminders."}
             </CardDescription>
           </div>
           {focusScheduleId && (
             <Button variant="outline" size="sm" onClick={() => setFocusScheduleId("")}>
-              Back to recent schedules
+              Back to register
             </Button>
           )}
           {manager && (
@@ -598,12 +666,82 @@ export function MonthlyPlansPanel() {
             </Dialog>
           )}
         </CardHeader>
+        {!focusScheduleId && (
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+            <Select
+              value={registerStatus}
+              onValueChange={(value) => {
+                setRegisterStatus(value);
+                setRegisterCursors([null]);
+              }}
+            >
+              <SelectTrigger aria-label="Schedule status" className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All schedules</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="paused">Paused</SelectItem>
+                <SelectItem value="completed">Completed</SelectItem>
+                <SelectItem value="review_required">Needs review</SelectItem>
+                <SelectItem value="superseded">Replaced</SelectItem>
+              </SelectContent>
+            </Select>
+            <div role="status" className="text-muted-foreground text-xs">
+              Page {registerCursors.length} · {registerPage?.rows.length ?? 0} shown · {registerPage?.olderCount ?? 0}{" "}
+              older
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={schedules.isFetching || registerCursors.length === 1}
+              onClick={() => setRegisterCursors((c) => c.slice(0, -1))}
+            >
+              Previous
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={schedules.isFetching || !registerPage?.next}
+              onClick={() => {
+                const next = registerPage?.next;
+                if (next) setRegisterCursors((c) => (c.at(-1)?.id === next.id ? c : [...c, next]));
+              }}
+            >
+              Older
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={schedules.isFetching}
+              onClick={() => {
+                if (registerCursors.length === 1) void schedules.refetch();
+                else setRegisterCursors([null]);
+              }}
+            >
+              Refresh
+            </Button>
+          </div>
+        )}
+        {registerPage?.rows.some((row) => !row.installmentsComplete || (manager && !row.reminderAvailable)) && (
+          <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-3 text-muted-foreground text-xs">
+            Some schedule details are unavailable. No incomplete instalment total is shown.
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={schedules.isFetching}
+              onClick={() => void schedules.refetch()}
+            >
+              Retry details
+            </Button>
+          </div>
+        )}
         <CardContent className="p-0">
-          {(schedules.data ?? []).length === 0 ? (
+          {(registerPage?.rows ?? []).length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
               <CalendarClock className="size-8 text-muted-foreground" />
               <p className="font-medium">
-                {focusScheduleId ? "The selected schedule is no longer available." : "No monthly schedules yet"}
+                {focusScheduleId ? "The selected schedule is no longer available." : "No schedules in this selection"}
               </p>
               <p className="max-w-md text-muted-foreground text-sm">
                 {manager
@@ -627,7 +765,7 @@ export function MonthlyPlansPanel() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(schedules.data ?? []).map((row) => {
+                  {(registerPage?.rows ?? []).map((row) => {
                     const installments = row.finance_monthly_payment_installments ?? [];
                     const paidCount = installments.filter((item) => item.status === "paid").length;
                     const smsLabel = row.sms_reminders_enabled ? "On" : "Off";
@@ -640,57 +778,64 @@ export function MonthlyPlansPanel() {
                         <TableCell>{row.plan_months} months</TableCell>
                         <TableCell>{dateLabel(row.first_payment_date)}</TableCell>
                         <TableCell>
-                          {row.next ? (
-                            <>
-                              <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                                {dateLabel(row.next.due_date)}
-                                {row.next.due_date < new Date().toISOString().slice(0, 10) && (
-                                  <Badge variant="destructive">Overdue</Badge>
-                                )}
-                                {row.next.reconciliation_hold && (
-                                  <Badge variant="outline" className="gap-1 text-amber-700 dark:text-amber-400">
-                                    <PauseCircle className="size-3" /> On hold
-                                  </Badge>
-                                )}
-                              </div>
-                              <div className="text-muted-foreground text-xs">
-                                {ghs(Math.max(0, Number(row.next.due_amount) - Number(row.next.paid_amount)))} remaining
-                              </div>
-                              {row.next.reconciliation_hold && row.next.reconciliation_hold_reason && (
-                                <div className="mt-1 text-amber-700 text-xs dark:text-amber-400">
-                                  {row.next.reconciliation_hold_reason}
-                                </div>
-                              )}
-                              {manager && (
-                                <Button
-                                  variant="link"
-                                  size="sm"
-                                  className="mt-1 h-auto p-0 text-xs"
-                                  onClick={() => {
-                                    const installment = row.next;
-                                    if (!installment) return;
-                                    setHoldTarget({
-                                      installmentId: installment.id,
-                                      hold: !installment.reconciliation_hold,
-                                      clientName: row.clientName,
-                                    });
-                                    setHoldReason("");
-                                  }}
-                                >
-                                  {row.next.reconciliation_hold ? "Resume reminders" : "Hold reminders"}
-                                </Button>
-                              )}
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground">No remaining instalments</span>
+                          {!row.installmentsComplete && (
+                            <span className="text-destructive text-xs">Instalment details unavailable</span>
                           )}
+                          {row.installmentsComplete &&
+                            (row.next ? (
+                              <>
+                                <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                  {dateLabel(row.next.due_date)}
+                                  {row.next.due_date < new Date().toISOString().slice(0, 10) && (
+                                    <Badge variant="destructive">Overdue</Badge>
+                                  )}
+                                  {row.next.reconciliation_hold && (
+                                    <Badge variant="outline" className="gap-1 text-amber-700 dark:text-amber-400">
+                                      <PauseCircle className="size-3" /> On hold
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="text-muted-foreground text-xs">
+                                  {ghs(Math.max(0, Number(row.next.due_amount) - Number(row.next.paid_amount)))}{" "}
+                                  remaining
+                                </div>
+                                {row.next.reconciliation_hold && row.next.reconciliation_hold_reason && (
+                                  <div className="mt-1 text-amber-700 text-xs dark:text-amber-400">
+                                    {row.next.reconciliation_hold_reason}
+                                  </div>
+                                )}
+                                {manager && (
+                                  <Button
+                                    variant="link"
+                                    size="sm"
+                                    className="mt-1 h-auto p-0 text-xs"
+                                    onClick={() => {
+                                      const installment = row.next;
+                                      if (!installment) return;
+                                      setHoldTarget({
+                                        installmentId: installment.id,
+                                        hold: !installment.reconciliation_hold,
+                                        clientName: row.clientName,
+                                      });
+                                      setHoldReason("");
+                                    }}
+                                  >
+                                    {row.next.reconciliation_hold ? "Resume reminders" : "Hold reminders"}
+                                  </Button>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground">No remaining instalments</span>
+                            ))}
                         </TableCell>
                         <TableCell>
                           {row.status === "completed" && <Badge>Complete</Badge>}
                           {row.status === "superseded" && <Badge variant="outline">Replaced</Badge>}
                           {row.status !== "completed" && row.status !== "superseded" && (
                             <span>
-                              {paidCount} / {row.plan_months} paid
+                              {row.installmentsComplete
+                                ? `${paidCount} / ${row.plan_months} paid`
+                                : "Progress unavailable"}
                             </span>
                           )}
                           {row.status === "review_required" && (
