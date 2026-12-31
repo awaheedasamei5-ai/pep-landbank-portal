@@ -14,7 +14,8 @@ import { TeamTodayCard } from '../components/TeamTodayCard';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { loadAttendanceLeave } from '../lib/loadAttendanceLeave';
 import { detectAttendancePatterns } from '../lib/attendanceRosterLogic';
-import { accraDay, siteVisitLeaveKey } from '../lib/siteVisitAttendanceLeave';
+import { recentAttendanceWindow } from '../lib/readRecentAttendance';
+import { siteVisitLeaveKey } from '../lib/siteVisitAttendanceLeave';
 import { AttendanceSuggestions } from '../components/AttendanceSuggestions';
 
 // Attendance plan Part 4 -- "Management's real question is almost never
@@ -38,7 +39,7 @@ function ManagementBody() {
   const profile = useSessionStore((state) => state.profile);
   const timing = useAttendanceTimingPolicies(profile?.key);
   const demoMode = useSessionStore((state) => state.demoMode);
-  const from = accraDay(new Date(Date.parse(`${today}T00:00:00Z`) - 31 * 86_400_000));
+  const { from } = recentAttendanceWindow(today);
   const approvedLeave = useQuery({
     staleTime: 0,
     retry: false,
@@ -47,9 +48,9 @@ function ManagementBody() {
     refetchInterval: 30_000,
     queryFn: ({ signal }) => loadAttendanceLeave(from,today,null,signal),
   });
-  const validLeave = !demoMode && approvedLeave.isSuccess ? approvedLeave.data : [];
+  const validLeave = !demoMode && approvedLeave.isSuccess && !approvedLeave.isPaused ? approvedLeave.data : [];
   const excused = new Set(validLeave.map((day) => siteVisitLeaveKey(day.staff_key, day.leave_date)));
-  const suggestions = demoMode ? mgmt.suggestions : approvedLeave.isSuccess && !approvedLeave.isFetching
+  const suggestions = !mgmt.suggestionsReady ? null : demoMode ? mgmt.suggestions : approvedLeave.isSuccess && !approvedLeave.isFetching && !approvedLeave.isPaused
     ? detectAttendancePatterns(mgmt.recent30.filter((row) => !excused.has(siteVisitLeaveKey(row.staffKey,row.workDate))),mgmt.notes,mgmt.policy)
     : null;
   const signedIn = mgmt.today.filter((r) => r.signInAt).length;
@@ -92,7 +93,7 @@ function ManagementBody() {
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard label="Signed in today" value={mgmt.todayUnavailable || mgmt.isLoadingToday ? '—' : signedIn} />
         <StatCard label="Pending exceptions" value={mgmt.pendingExceptions.length} />
-        <StatCard label="Records (30 days)" value={mgmt.recent30.length} />
+        <StatCard label="Records (30 days)" value={mgmt.recentVerified ? mgmt.recent30.length : '—'} />
       </div>
 
       <div className="mb-6">
@@ -105,12 +106,21 @@ function ManagementBody() {
           retryLeave={() => void approvedLeave.refetch()} />
       </div>
 
+      {mgmt.recentUnavailable && <div className="mb-4 space-y-2">
+        <p role="alert" className="text-sm">Recent attendance history could not be verified.</p>
+        <Button variant="outline" size="sm" onClick={mgmt.retryRecent}>Retry records</Button>
+      </div>}
+
       {suggestions ? <AttendanceSuggestions
         suggestions={suggestions}
         onIssue={async (s, reason) => {
           await mgmt.issueNote(s.staffKey, s.staffName, s.kind, reason, s.workDate);
         }}
-      /> : <p className="text-sm text-muted-foreground">Attendance suggestions are hidden until approved leave is verified.</p>}
+      /> : <div className="space-y-2">
+        <p role="status" className="text-sm text-muted-foreground">Attendance suggestions are hidden until recent records, existing notes, policy and approved leave are verified.</p>
+        {(mgmt.suggestionsUnavailable || (!demoMode && (approvedLeave.isError || approvedLeave.isPaused))) &&
+          <Button variant="outline" size="sm" onClick={() => { mgmt.retrySuggestions(); if (!demoMode) void approvedLeave.refetch(); }}>Retry suggestions</Button>}
+      </div>}
     </div>
   );
 }

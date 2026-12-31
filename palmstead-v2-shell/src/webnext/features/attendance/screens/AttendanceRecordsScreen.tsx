@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader } from '@/components/page-header';
 import { useSessionStore } from '../../../auth/useSessionStore';
+import { useGhanaAttendanceDay } from '../hooks/useGhanaAttendanceDay';
 import { useAttendanceManagement } from '../hooks/useAttendanceManagement';
 import { useAttendanceTimingPolicies } from '../hooks/useAttendanceTimingPolicies';
 import { AttendanceRecordsTable } from '../components/AttendanceRecordsTable';
@@ -19,7 +20,8 @@ export function AttendanceRecordsScreen() {
 }
 
 function ManagementBody() {
-  const mgmt = useAttendanceManagement();
+  const today = useGhanaAttendanceDay();
+  const mgmt = useAttendanceManagement(undefined, today);
   const profile = useSessionStore((state) => state.profile);
   const timing = useAttendanceTimingPolicies(profile?.key);
 
@@ -34,7 +36,12 @@ function ManagementBody() {
       <PageHeader title="Attendance records" description="Search, filter, correct, or delete any record from the last 30 days." />
       <Card>
         <CardContent>
-          <AttendanceRecordsTable records={mgmt.recent30} timingHistory={timing.isSuccess && !timing.isPaused ? timing.data : undefined} onCorrect={mgmt.correctRecord} onRemove={mgmt.removeRecord} onResetAll={mgmt.resetAll} />
+          {mgmt.recentUnavailable ? <div className="space-y-3 py-4">
+            <p role="alert">Attendance history could not be verified. No partial records are shown.</p>
+            <Button variant="outline" onClick={mgmt.retryRecent}>Retry records</Button>
+          </div> : !mgmt.recentVerified ? <p role="status" className="py-4 text-muted-foreground">Loading attendance history…</p>
+            : <AttendanceRecordsTable records={mgmt.recent30} timingHistory={timing.isSuccess && !timing.isPaused ? timing.data : undefined} onCorrect={mgmt.correctRecord} onRemove={mgmt.removeRecord} onResetAll={mgmt.resetAll} />}
+
         </CardContent>
       </Card>
     </div>

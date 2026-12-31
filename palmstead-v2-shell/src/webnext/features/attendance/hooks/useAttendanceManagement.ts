@@ -4,6 +4,9 @@ import { useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
+import { getSupabaseClient } from '../../../data/client';
+import { mapAttendanceRow, mapAttendanceNoteRow } from '../../../data/mappers';
+import { recentAttendanceWindow, readRecentAttendance } from '../lib/readRecentAttendance';
 import { detectAttendancePatterns } from '../lib/attendanceRosterLogic';
 import type { AttendanceRecord, NewOfficeLocation } from '../../../types/domain';
 
@@ -13,7 +16,7 @@ import type { AttendanceRecord, NewOfficeLocation } from '../../../types/domain'
 // this for: who's in today, whose pattern needs a note, whose exception
 // request is waiting, and the policy/office-location settings that
 // decide what "late" and "at the office" even mean.
-export function useAttendanceManagement(teamWorkDate?: string) {
+export function useAttendanceManagement(teamWorkDate?: string, historyWorkDate = teamWorkDate) {
   const profile = useSessionStore((s) => s.profile);
   const demoMode = useSessionStore((s) => s.demoMode);
   const queryClient = useQueryClient();
@@ -35,12 +38,23 @@ export function useAttendanceManagement(teamWorkDate?: string) {
     refetchInterval: 30_000,
   });
 
-  const { data: recent30, isLoading: isLoadingRecent } = useQuery({
-    queryKey: ['attendanceListRange', 30],
-    queryFn: () => getDataSource(demoMode).attendance.listRange(30),
+  const historyEnabled = !!historyWorkDate && profile?.role === 'manager' && profile.active === true;
+  const recent = useQuery({
+    queryKey: ['attendanceListRange', managerKey, profile?.role, demoMode, historyWorkDate],
+    enabled: historyEnabled,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!historyWorkDate) throw new Error('Attendance history date is missing.');
+      if (demoMode) return getDataSource(true).attendance.listRange(30);
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Attendance history is unavailable.');
+      return (await readRecentAttendance(client, recentAttendanceWindow(historyWorkDate), 'records', signal)).map(mapAttendanceRow);
+    },
   });
+  const recentVerified = recent.isSuccess && !recent.isPaused;
+  const recent30 = recentVerified ? recent.data : [];
 
-  const { data: policy } = useQuery({
+  const policyRead = useQuery({
     queryKey: ['attendancePolicy'],
     queryFn: () => getDataSource(demoMode).attendancePolicy.current(),
   });
@@ -55,16 +69,31 @@ export function useAttendanceManagement(teamWorkDate?: string) {
     queryFn: () => getDataSource(demoMode).attendanceExceptions.list(),
   });
 
-  const { data: notes } = useQuery({
-    queryKey: ['attendanceNotes'],
-    queryFn: () => getDataSource(demoMode).attendanceNotes.list(),
+  const notesRead = useQuery({
+    queryKey: ['attendanceNotes', 'management-range', managerKey, profile?.role, demoMode, historyWorkDate],
+    enabled: historyEnabled && !!teamWorkDate,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!historyWorkDate) throw new Error('Attendance history date is missing.');
+      if (demoMode) return getDataSource(true).attendanceNotes.list();
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Attendance notes are unavailable.');
+      return (await readRecentAttendance(client, recentAttendanceWindow(historyWorkDate), 'notes', signal)).map(mapAttendanceNoteRow);
+    },
   });
+  const policy = policyRead.data;
+  const notes = notesRead.isSuccess && !notesRead.isPaused ? notesRead.data : [];
+  const suggestionsReady = recentVerified && !recent.isFetching && notesRead.isSuccess &&
+    !notesRead.isFetching && !notesRead.isPaused && policyRead.isSuccess &&
+    !policyRead.isFetching && !policyRead.isPaused && !!policy;
+  const suggestionsUnavailable = recent.isError || recent.isPaused || notesRead.isError ||
+    notesRead.isPaused || policyRead.isError || policyRead.isPaused || (policyRead.isSuccess && !policy);
 
   const pendingExceptions = useMemo(() => (exceptions ?? []).filter((e) => e.status === 'pending'), [exceptions]);
 
   const suggestions = useMemo(
-    () => detectAttendancePatterns(recent30 ?? [], notes ?? [], policy ?? null),
-    [recent30, notes, policy],
+    () => suggestionsReady ? detectAttendancePatterns(recent30, notes, policy ?? null) : [],
+    [suggestionsReady, recent30, notes, policy],
   );
 
   const decideException = useCallback(
@@ -145,8 +174,14 @@ export function useAttendanceManagement(teamWorkDate?: string) {
     isLoadingToday: teamToday.isPending && !teamToday.isPaused,
     todayUnavailable: teamToday.isError || teamToday.isPaused,
     retryToday: () => void teamToday.refetch(),
-    recent30: recent30 ?? [],
-    isLoadingRecent,
+    recent30,
+    recentVerified,
+    isLoadingRecent: recent.isPending && !recent.isPaused,
+    recentUnavailable: recent.isError || recent.isPaused,
+    retryRecent: () => void recent.refetch(),
+    suggestionsReady,
+    suggestionsUnavailable,
+    retrySuggestions: () => void Promise.all([recent.refetch(), notesRead.refetch(), policyRead.refetch()]),
     policy: policy ?? null,
     officeLocations: officeLocations ?? [],
     exceptions: exceptions ?? [],

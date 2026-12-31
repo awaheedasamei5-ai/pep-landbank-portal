@@ -20,6 +20,7 @@ const day1='2026-12-31',day2='2027-01-01';
 const fixture={id:'fictional',staffKey:'fixture',staffName:'Worked yesterday',workDate:day1,signInAt:day1+'T08:00:00Z',signOutAt:null};
 const absent={staff_key:'fixture',staff_name:'New day leave',leave_date:day2,kind:'regular'};
 const leave=load('lib/siteVisitAttendanceLeave.ts');
+const recent=load('lib/readRecentAttendance.ts');
 const geo=load('lib/attendanceGeo.ts');
 const timing=load('lib/attendanceTiming.ts',{'./attendanceGeo':geo});
 const flatten=v=>typeof v?.type==='function'?flatten(v.type(v)):
@@ -58,6 +59,7 @@ test('Management uses the same Ghana day for the team count and approved leave',
     '../lib/loadAttendanceLeave':{loadAttendanceLeave:async (...args)=>args},
     '../lib/attendanceRosterLogic':{detectAttendancePatterns:()=>[]},
     '../lib/siteVisitAttendanceLeave':leave,
+    '../lib/readRecentAttendance':recent,
     '@tanstack/react-query':{useQuery:options=>{
       queries.push(options);
       return {isSuccess:true,data:[absent]};
@@ -71,7 +73,7 @@ test('Management uses the same Ghana day for the team count and approved leave',
   assert.equal(current.records.length,0);
   assert.equal(current.approvedLeave[0].staff_name,'New day leave');
   assert.deepEqual(days,[day1,day2]);
-  assert.deepEqual(Array.from(queries[1].queryKey.slice(-2)),['2026-12-01',day2]);
+  assert.deepEqual(Array.from(queries[1].queryKey.slice(-2)),['2026-12-02',day2]);
 });
 
 test('Team Today query is dated, active-Management scoped, and passes that exact date to storage',async()=>{
