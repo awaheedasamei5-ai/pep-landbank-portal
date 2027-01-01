@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 import { useSessionStore } from "../../../auth/useSessionStore";
-import { clientKey } from "../../clients/lib/groupClients";
+import { directoryClientPath } from "../../clients/lib/groupClients";
 import type { PaymentReconciliationItem } from "../hooks/useDataCheck";
 
 const money = (value: number) =>
@@ -129,7 +129,7 @@ function ReconciliationRecord({ item }: { item: PaymentReconciliationItem }) {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">Review source before adjustment</Badge>
           {isManager && <Button asChild variant="outline" size="sm">
-            <Link href={`/dashboard/clients/${encodeURIComponent(clientKey(lead.name, lead.contact))}`}>
+            <Link href={directoryClientPath(lead.id)}>
               Client history <ArrowUpRight data-icon="inline-end" />
             </Link>
           </Button>}

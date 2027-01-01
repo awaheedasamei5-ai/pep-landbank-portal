@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -14,7 +14,7 @@ import { useScopedActivity, useScopedPayments } from '../../../shared/hooks/useS
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { getDataSource } from '../../../data/source';
 import { useClients } from '../hooks/useClients';
-import { clientKey } from '../lib/groupClients';
+import { directoryClientKey, directoryClientPath, directoryPersonKey } from '../lib/groupClients';
 import type { Client } from '../../../types/domain';
 import styles from './ClientDatabaseScreen.module.css';
 
@@ -72,7 +72,7 @@ export function ClientDatabaseScreen() {
   // ID." Real gap this closes -- search used to do a raw substring match on
   // the contact field as typed, so "059 987 6543" or "+233 59 987 6543"
   // wouldn't find a client filed as "0559876543". Digit-only comparison
-  // (same normalization clientKey's own grouping already uses) makes any
+  // for search makes different formatting match; grouping is stricter. This makes any
   // formatting of the same number match. "Client ID" -- there's no separate
   // customer_id table (see this screen's own module comment) -- resolves to
   // any of the client's real Lead IDs, the closest stable identity that
@@ -85,9 +85,17 @@ export function ClientDatabaseScreen() {
     return false;
   });
 
+  const leadById = useMemo(() => new Map((rawLeads ?? []).map(l => [l.id, l])), [rawLeads]);
+
+  function contactLabel(c: Client) {
+    if (directoryPersonKey(c.name, c.contact)) return c.contact;
+    const lead = leadById.get(c.leadIds[0]);
+    return `Contact unverified · ${lead?.clientNo ?? c.leadIds[0]}`;
+  }
+
   function openClient(c: Client) {
     setMenuOpenFor(null);
-    navigate(`/dashboard/clients/${encodeURIComponent(clientKey(c.name, c.contact))}`);
+    navigate(directoryClientPath(c.leadIds[0]));
   }
 
   function newDealFor(c: Client) {
@@ -159,14 +167,14 @@ export function ClientDatabaseScreen() {
             opens the Customer 360 detail as a full-screen route. */}
         <div className={styles.cardList}>
           {filtered.map((c) => {
-            const key = clientKey(c.name, c.contact);
+            const key = directoryClientKey(c);
             return (
               <div className={styles.card} key={key}>
                 <button type="button" className={styles.row} onClick={() => openClient(c)}>
                   <span className={styles.avatar}>{initials(c.name)}</span>
                   <div className={styles.rowMain}>
                     <div className={styles.name}>{c.name}</div>
-                    <div className={styles.meta}>{c.contact}</div>
+                    <div className={styles.meta}>{contactLabel(c)}</div>
                   </div>
                   <div className={styles.right}>
                     <div className={styles.value}>{ghs(c.totalValue)}</div>
@@ -197,7 +205,7 @@ export function ClientDatabaseScreen() {
             </thead>
             <tbody>
               {filtered.map((c) => {
-                const key = clientKey(c.name, c.contact);
+                const key = directoryClientKey(c);
                 return (
                   <Fragment key={key}>
                     <tr className={styles.tr} onClick={() => openClient(c)}>
@@ -207,7 +215,7 @@ export function ClientDatabaseScreen() {
                           <span>{c.name}</span>
                         </div>
                       </td>
-                      <td className={`${styles.td} ${styles.tdMono}`}>{c.contact}</td>
+                      <td className={`${styles.td} ${styles.tdMono}`}>{contactLabel(c)}</td>
                       <td className={`${styles.td} ${styles.tdRight}`}>{c.leadCount}</td>
                       <td className={`${styles.td} ${styles.tdMono} ${styles.tdRight}`}>{ghs(c.totalValue)}</td>
                       <td className={`${styles.td} ${styles.tdRight}`}>

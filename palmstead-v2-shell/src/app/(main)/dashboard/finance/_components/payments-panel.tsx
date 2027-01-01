@@ -1,9 +1,11 @@
 "use client";
 
+import { useGhanaAttendanceDay } from "@/webnext/features/attendance/hooks/useGhanaAttendanceDay";
+import { accraDay } from "@/webnext/features/attendance/lib/siteVisitAttendanceLeave";
 import { usePaymentCorrectionLinks } from "@/webnext/features/payments/hooks/usePaymentCorrectionLinks";
 import { describePaymentStatus } from "@/webnext/features/payments/lib/paymentStatus";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 
@@ -211,7 +213,10 @@ function LogPaymentDialog({
   const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadOption | null>(null);
   const [amount, setAmount] = useState("");
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" }));
+  const [paymentDate, setPaymentDate] = useState(() => accraDay(new Date()));
+  const [paymentDateChosen, setPaymentDateChosen] = useState(false);
+  const [dateReviewRequired, setDateReviewRequired] = useState(false);
+  const ghanaDay = useGhanaAttendanceDay();
   const [method, setMethod] = useState<string>("Cash");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
@@ -240,6 +245,17 @@ function LogPaymentDialog({
     canManage ? undefined : useAuthStore.getState().profile?.key,
   );
   const logPayment = useLogPayment(callerRole);
+  const submittedPayment = useRef<Parameters<typeof logPayment.mutateAsync>[0] | null>(null);
+  const openRef = useRef(false);
+
+  const beginCleanDialog = useCallback(() => {
+    if (openRef.current) return;
+    setPaymentDate(accraDay(new Date()));
+    setPaymentDateChosen(false);
+    setDateReviewRequired(false);
+    openRef.current = true;
+    setOpen(true);
+  }, []);
   const proofCheck = useMemo(() => proofText === null ? null : checkReceiptText(proofText, {
     clientPayment: true,
     amount: Number(amount), merchant: selectedLead?.name ?? "", reference, payerName,
@@ -273,9 +289,9 @@ function LogPaymentDialog({
     if (actionParam !== "log-payment") openedFromLink.current = false;
     else if (!recoveryBlocked && !openedFromLink.current) {
       openedFromLink.current = true;
-      setOpen(true);
+      beginCleanDialog();
     }
-  }, [actionParam, recoveryBlocked]);
+  }, [actionParam, recoveryBlocked, beginCleanDialog]);
 
   function reset(clearRequest = true) {
     if (clearRequest) paymentRequestId.current = null;
@@ -284,7 +300,11 @@ function LogPaymentDialog({
     setSearch("");
     setSelectedLead(null);
     setAmount("");
-    setPaymentDate(new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" }));
+    setPaymentDate(accraDay(new Date()));
+    setPaymentDateChosen(false);
+    setDateReviewRequired(false);
+    submittedPayment.current = null;
+    openRef.current = false;
     setMethod("Cash");
     setReference("");
     setNote("");
@@ -333,36 +353,57 @@ function LogPaymentDialog({
 
   async function submit(retrying = false) {
     if (scanning || loggingInFlight.current || (logIssue && !retrying)) return;
-    if (!selectedLead) { setError("Select the client whose payment is being logged."); return; }
-    if (!proofFile) { setError("Attach the client's bank or mobile-money receipt."); return; }
-    const parsed = Number(amount);
-    if (!Number.isFinite(parsed) || parsed <= 0 || !/^\d+(?:\.\d{1,2})?$/.test(amount.trim())) {
-      setError("Enter a positive amount in Ghana cedis, with at most two decimal places."); return;
-    }
-    if (!paymentDate || paymentDate > new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })) {
-      setError("Enter the actual payment date. It cannot be in the future."); return;
-    }
-    if (!canSubmitEvidence) {
-      setError(proofCheck?.negativeStatus
-        ? "This receipt says the transaction did not complete. Ask for a completed-payment receipt before logging it."
-        : proofDecision === "unrelated"
-        ? "This file does not show a matching completed payment and amount. Upload the correct receipt. Management can document an exception after checking the original."
-        : "Explain the unreadable or unmatched details so Management can review this payment, or upload a clearer receipt.");
-      return;
-    }
-    const requestId = paymentRequestId.current ?? recoveryRequestId ?? crypto.randomUUID();
-    if (!retrying && !onLogStarted(requestId)) return;
-    paymentRequestId.current = requestId;
-    setError("");
-    loggingInFlight.current = true;
-    try {
-      const saved = await logPayment.mutateAsync({
+    let input: Parameters<typeof logPayment.mutateAsync>[0];
+    if (retrying) {
+      const previous = submittedPayment.current;
+      if (!previous || previous.requestId !== logIssue?.requestId) {
+        setError("The original submission is unavailable. Check the latest payments before starting again.");
+        return;
+      }
+      // Never re-date or reconstruct an uncertain transaction. Reuse its
+      // exact original request, including the proof, if its response was lost.
+      input = previous;
+    } else {
+      if (!selectedLead) { setError("Select the client whose payment is being logged."); return; }
+      if (!proofFile) { setError("Attach the client's bank or mobile-money receipt."); return; }
+      const parsed = Number(amount);
+      if (!Number.isFinite(parsed) || parsed <= 0 || !/^\d+(?:\.\d{1,2})?$/.test(amount.trim())) {
+        setError("Enter a positive amount in Ghana cedis, with at most two decimal places."); return;
+      }
+      const today = accraDay(new Date());
+      if (!paymentDate || paymentDate > today) {
+        setError("Enter the actual payment date. It cannot be in the future."); return;
+      }
+      if (!paymentDateChosen && paymentDate !== today) {
+        setDateReviewRequired(true);
+        setError("Confirm the actual date on the payment proof before logging.");
+        return;
+      }
+      if (!canSubmitEvidence) {
+        setError(proofCheck?.negativeStatus
+          ? "This receipt says the transaction did not complete. Ask for a completed-payment receipt before logging it."
+          : proofDecision === "unrelated"
+          ? "This file does not show a matching completed payment and amount. Upload the correct receipt. Management can document an exception after checking the original."
+          : "Explain the unreadable or unmatched details so Management can review this payment, or upload a clearer receipt.");
+        return;
+      }
+      const requestId = paymentRequestId.current ?? recoveryRequestId ?? crypto.randomUUID();
+      if (!onLogStarted(requestId)) return;
+      paymentRequestId.current = requestId;
+      input = {
         lead: selectedLead, requestId, amount: parsed, paymentDate, paymentMethod: method,
         note: [note.trim(), payerName.trim() ? `Declared payer: ${payerName.trim()}` : "",
           `Receipt screening: ${proofDecision}`,
           manualReviewReady ? `Receipt review note: ${manualReviewReason.trim()}` : ""].filter(Boolean).join("\n"),
         referenceNumber: reference, proofFile,
-      });
+      };
+      submittedPayment.current = input;
+    }
+    const requestId = input.requestId;
+    setError("");
+    loggingInFlight.current = true;
+    try {
+      const saved = await logPayment.mutateAsync(input);
       if (saved.existing) {
         let payment: Payment;
         try { payment = await readSavedPaymentProofRecovery(saved.id); }
@@ -418,8 +459,11 @@ function LogPaymentDialog({
       onOpenChange={(next) => {
         if (!next && (loggingInFlight.current || checkingSavedRef.current)) return;
         if (!next && logIssue && !logIssue.paymentId) onCheckLatestPayments();
-        setOpen(next);
-        if (!next) reset(!logIssue?.requestId);
+        if (next) beginCleanDialog();
+        else {
+          setOpen(false);
+          reset(!logIssue?.requestId);
+        }
       }}
     >
       <DialogTrigger asChild>
@@ -432,7 +476,7 @@ function LogPaymentDialog({
         <DialogHeader>
           <DialogTitle>Log a payment</DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <fieldset disabled={logPayment.isPending || !!logIssue} className="flex min-w-0 flex-col gap-4 border-0 p-0">
           <div className="flex flex-col gap-1.5">
             {selectedLead ? <Label>Client / lead</Label> : <Label htmlFor="payment-client-search">Client / lead</Label>}
             {selectedLead ? (
@@ -540,8 +584,24 @@ function LogPaymentDialog({
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="payment-date">Date payment was made</Label>
             <Input id="payment-date" type="date" value={paymentDate}
-              max={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })}
-              onChange={(e) => setPaymentDate(e.target.value)} required />
+              max={ghanaDay}
+              onChange={(e) => {
+                setPaymentDate(e.target.value);
+                setPaymentDateChosen(true);
+                setDateReviewRequired(false);
+              }} required />
+            {!logIssue && (dateReviewRequired || (!paymentDateChosen && paymentDate && paymentDate < ghanaDay)) && (
+              <div className="space-y-2 rounded-md border border-amber-600/40 bg-amber-500/10 p-2 text-sm" role="alert">
+                <p>The Ghana date has changed. Check the transaction proof; keep this date only if it is the actual payment date.</p>
+                <Button type="button" variant="outline" size="sm"
+                  onClick={() => {
+                    if (!paymentDate || paymentDate > accraDay(new Date())) return;
+                    setPaymentDateChosen(true);
+                    setDateReviewRequired(false);
+                    setError("");
+                  }}>Confirm date shown</Button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -616,7 +676,7 @@ function LogPaymentDialog({
             <AlertTriangle className="size-3.5" />All entries stay pending until Management verifies the client proof and payment.
           </p>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        </div>
+        </fieldset>
         {logIssue && (
           <div role="alert" className="rounded-md border border-amber-600/40 bg-amber-500/10 p-3 text-sm">
             <p className="font-medium">{logIssue.paymentId ? "Payment saved; proof attachment not confirmed" : "Payment submission not confirmed"}</p>

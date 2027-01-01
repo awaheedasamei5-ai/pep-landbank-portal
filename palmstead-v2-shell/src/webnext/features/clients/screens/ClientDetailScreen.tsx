@@ -18,7 +18,7 @@ import { qtyOfType } from '../../pipeline/lib/pipelineLogic';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useClients } from '../hooks/useClients';
 import { useClientRelatedData } from '../hooks/useClientRelatedData';
-import { clientKey } from '../lib/groupClients';
+import { directoryClientPath, directoryPersonKey, matchesUnlinkedDirectoryRecord, resolveDirectoryClient } from '../lib/groupClients';
 import { readReceiptApprovalHistory } from '../../payments/lib/receiptApprovalSnapshot';
 import { buildClientDossierPdf } from '../lib/clientDossierPdf';
 import { readConversationAuthorNames, readLeadConversations } from '../../pipeline/lib/readLeadConversations';
@@ -154,7 +154,7 @@ export function ClientDetailScreen() {
   const profile = useSessionStore((s) => s.profile);
   const register = useClients();
   const { data: clients, leads } = register;
-  const client = (clients ?? []).find((c) => clientKey(c.name, c.contact) === key);
+  const { client, choices } = useMemo(() => resolveDirectoryClient(clients ?? [], key), [clients, key]);
   const { data: related, isLoading: relatedLoading, error: relatedError, isFetching: relatedFetching, refetch: retryRelated } = useClientRelatedData(client?.leadIds ?? []);
   const { data: config } = useConfig();
   const downloadReceipt = useDownloadReceipt();
@@ -187,8 +187,8 @@ export function ClientDetailScreen() {
     });
   }, [clientLeads, payments, related]);
   const siteVisits = useMemo(
-    () => (related?.siteVisits ?? []).filter((v) => (v.leadId ? leadIdSet.has(v.leadId) : client && clientKey(v.name, v.contact) === key)),
-    [related, leadIdSet, client, key]
+    () => (related?.siteVisits ?? []).filter((v) => (v.leadId ? leadIdSet.has(v.leadId) : matchesUnlinkedDirectoryRecord(client, v.name, v.contact))),
+    [related, leadIdSet, client]
   );
   const allocations = useMemo(() => (related?.allocations ?? []).filter((a) => leadIdSet.has(a.leadId)), [related, leadIdSet]);
   const contractRequests = useMemo(() => (related?.contractRequests ?? []).filter((r) => leadIdSet.has(r.leadId)), [related, leadIdSet]);
@@ -214,7 +214,7 @@ export function ClientDetailScreen() {
       return true;
     });
   }, [contracts, contractGenerations]);
-  const complaints = useMemo(() => (related?.complaints ?? []).filter((co) => client && clientKey(co.name ?? '', co.contact ?? '') === key), [related, client, key]);
+  const complaints = useMemo(() => (related?.complaints ?? []).filter((co) => (co.leadId ? leadIdSet.has(co.leadId) : matchesUnlinkedDirectoryRecord(client, co.name ?? '', co.contact ?? ''))), [related, client, leadIdSet]);
   const journey = useMemo<JourneyEvent[]>(() => {
     const events: JourneyEvent[] = [];
     for (const lead of clientLeads) events.push({ id: `lead-${lead.id}`, kind: 'contact', at: lead.date, title: 'Lead opened', detail: `${lead.plotType} · ${ghs(lead.grandTotal)}` });
@@ -338,6 +338,17 @@ export function ClientDetailScreen() {
           <div className={styles.wrap}>
             {register.isLoading ? <p className={styles.emptyMsg}>Loading client register…</p> : !clients ? (
               <div role="alert" className={styles.emptyMsg}>The client register could not be verified. <button type="button" className="underline" disabled={register.isFetching} onClick={() => void register.refetch()}>Retry register</button></div>
+            ) : choices.length ? (
+              <div role="alert" className={styles.emptyMsg}>
+                <p>This older link does not identify one client safely. Select the exact lead record.</p>
+                {choices.map((choice) => {
+                  const lead = leads?.find(l => l.id === choice.leadIds[0]);
+                  return <button className={styles.dossierBtn} key={choice.leadIds[0]} type="button"
+                    onClick={() => navigate(directoryClientPath(choice.leadIds[0]))}>
+                    {choice.name} · {lead?.clientNo ?? choice.leadIds[0]} · {choice.contact || 'Contact not recorded'}
+                  </button>;
+                })}
+              </div>
             ) : <p className={styles.emptyMsg}>Client not found.</p>}
           </div>
         ) : (
@@ -347,7 +358,8 @@ export function ClientDetailScreen() {
               <div>
                 <div className={styles.eyebrow}>Customer 360</div>
                 <div className={styles.name}>{client.name}</div>
-                <div className={styles.meta}>{client.contact}</div>
+                <div className={styles.meta}>{directoryPersonKey(client.name, client.contact) ? client.contact :
+                  `Contact unverified · Lead ${clientLeads[0]?.clientNo ?? client.leadIds[0]}`}</div>
               </div>
             </div>
             <button type="button" className={styles.dossierBtn} onClick={() => void downloadDossier()}
@@ -399,7 +411,7 @@ export function ClientDetailScreen() {
                       {qtyOfType(l.plotType, l.noPlots) > 1 ? ` ×${qtyOfType(l.plotType, l.noPlots)}` : ''}
                     </div>
                     <div className={styles.rowSub}>
-                      {l.date}
+                      {l.clientNo ?? l.id} · {l.date}
                       {/* Real gap caught live: this lead's own siteVisit
                           flag (set on the lead record itself, e.g. via
                           Pipeline Detail) is a different thing from a
