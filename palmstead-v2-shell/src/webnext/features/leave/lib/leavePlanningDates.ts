@@ -8,6 +8,16 @@ export function leavePlanningDay(now = new Date()): string {
   return parts.year + "-" + parts.month + "-" + parts.day;
 }
 
+// The route parameters are calendar components, not device-local instants.
+// Valid explicit planner choices remain independent of the default month/year.
+export function leaveRequestInitialPeriod(yearParam: string | null, monthParam: string | null, day = leavePlanningDay()) {
+  const year = yearParam && /^\d{4}$/.test(yearParam) && Number(yearParam) > 0
+    ? Number(yearParam) : Number(day.slice(0, 4));
+  const month = monthParam && /^\d{1,2}$/.test(monthParam) && Number(monthParam) < 12
+    ? Number(monthParam) : Number(day.slice(5, 7)) - 1;
+  return { year, month };
+}
+
 function utcDay(value: string): number | null {
   if (!ISO_DAY.test(value)) return null;
   const instant = Date.parse(value + "T00:00:00Z");

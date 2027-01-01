@@ -17,8 +17,8 @@ import { LeaveBalanceCard } from './LeaveBalanceCard';
 import { buildLeaveLetterText } from '../lib/leaveLetterPdf';
 import { leaveSelectionYear } from '../lib/leaveDates';
 import { companyClosuresForYear, leaveDatesConflictReason, leaveDaysConfirmedUsed, leaveDaysRemaining, leaveDaysReserved } from '../lib/leaveLogic';
-import { fmtLongDate, today } from '../../../shared/lib/format';
-import { leavePlanningDay, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
+import { fmtLongDate } from '../../../shared/lib/format';
+import { leavePlanningDay, leaveRequestInitialPeriod, scheduledLeaveSubmission } from '../lib/leavePlanningDates';
 
 // Extracted from LeaveScreen.tsx's real NewLeaveForm -- same logic, now its
 // own route (/dashboard/leave/requests/new), rebuilt on the shell's real
@@ -37,8 +37,25 @@ export function LeaveNewRequestForm() {
   const monthParam = searchParams.get('month');
   const yearParam = searchParams.get('year');
   const fromPlanner = searchParams.get('intent') === 'plan';
-  const [year, setYear] = useState(() => (yearParam && /^\d{4}$/.test(yearParam) && Number(yearParam) > 0 ? Number(yearParam) : new Date(today()).getFullYear()));
-  const [month, setMonth] = useState(() => (monthParam && Number.isInteger(Number(monthParam)) && Number(monthParam) >= 0 && Number(monthParam) < 12 ? Number(monthParam) : new Date(today()).getMonth()));
+  const [planningToday, setPlanningToday] = useState(() => leavePlanningDay());
+  const [period, setPeriod] = useState(() => leaveRequestInitialPeriod(yearParam, monthParam, planningToday));
+  const { year, month } = period;
+  const [calendarVersion, setCalendarVersion] = useState(0);
+  const [letterDay, setLetterDay] = useState(planningToday);
+  // Advance the Ghana-day reference while this tab stays open or returns
+  // from the background, without overwriting the deliberately viewed month,
+  // chosen dates or edited letter.
+  useEffect(() => {
+    const sync = () => setPlanningToday(leavePlanningDay());
+    const interval = window.setInterval(sync, 15_000);
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [letterText, setLetterText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -51,10 +68,16 @@ export function LeaveNewRequestForm() {
   const secureConflicts = new Set(selectedAvailability.data ?? []);
 
   function toggleDate(iso: string) {
+    // Check the fresh Ghana day even if a sleeping tab's timer has not run.
+    if (!selectedDates.includes(iso) && iso < leavePlanningDay()) {
+      setError('That date has passed in Ghana. Choose today or another future date.');
+      return;
+    }
     if (!selectedDates.includes(iso) && leaveSelectionYear([...selectedDates, iso]) === null) {
       setError('Choose dates from one calendar year. Clear your selected dates before planning another year.');
       return;
     }
+    setLetterDay(leavePlanningDay());
     setSelectedDates((prev) => (prev.includes(iso) ? prev.filter((d) => d !== iso) : [...prev, iso]));
     setError(null);
   }
@@ -69,19 +92,17 @@ export function LeaveNewRequestForm() {
       m = 0;
       y++;
     }
-    setMonth(m);
-    setYear(y);
+    setPeriod({ year: y, month: m });
   }
 
   const agentKey = profile?.key ?? '';
   const remaining = config ? leaveDaysRemaining(config, all, agentKey, selectionYear) : null;
   const reserved = config ? leaveDaysReserved(all, agentKey, selectionYear) : 0;
-  const confirmedUsed = leaveDaysConfirmedUsed(all, agentKey, selectionYear, today());
+  const confirmedUsed = leaveDaysConfirmedUsed(all, agentKey, selectionYear, planningToday);
   const sortedDates = selectedDates.slice().sort();
-  const planningToday = leavePlanningDay();
   const submission = fromPlanner ? scheduledLeaveSubmission(sortedDates, planningToday) : null;
   const generatedLetter = profile && sortedDates.length
-    ? buildLeaveLetterText(profile.name, sortedDates, selectionYear, config?.quoteCompanyName)
+    ? buildLeaveLetterText(profile.name, sortedDates, selectionYear, config?.quoteCompanyName, letterDay)
     : '';
 
   useEffect(() => {
@@ -92,6 +113,11 @@ export function LeaveNewRequestForm() {
     if (!config || !profile) return;
     if (!selectedDates.length) {
       setError('Pick at least one date first');
+      return;
+    }
+    if (sortedDates[0] < leavePlanningDay()) {
+      setPlanningToday(leavePlanningDay());
+      setError('A selected date has passed in Ghana. Remove past dates before saving or sending.');
       return;
     }
     if (leaveSelectionYear(selectedDates) === null) {
@@ -122,12 +148,22 @@ export function LeaveNewRequestForm() {
 
   return (
     <div className="grid gap-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <span>Ghana date: {fmtLongDate(planningToday)}</span>
+        {(year !== Number(planningToday.slice(0, 4)) || month !== Number(planningToday.slice(5, 7)) - 1) &&
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            const current = leavePlanningDay();
+            setPlanningToday(current);
+            setPeriod(leaveRequestInitialPeriod(null, null, current));
+            setCalendarVersion(v => v + 1);
+          }}>Go to current Ghana month</Button>}
+      </div>
       <p className="text-sm text-muted-foreground">Annual allowance for {selectionYear}. Submit separate requests for different calendar years.</p>
       {config && <LeaveBalanceCard total={config.leaveTotalDays} reserved={reserved} remaining={remaining ?? 0} confirmedUsed={confirmedUsed} />}
       <Card>
         <CardContent>
           {config ? (
-            <LeaveCalendar year={year} month={month} onNavMonth={navMonth} requests={all} agentKey={agentKey} config={config} selectedDates={selectedDates} onToggleDate={toggleDate} companyClosures={companyClosures} secureConflictDates={conflictDates} />
+            <LeaveCalendar key={calendarVersion} ghanaDay={planningToday} year={year} month={month} onNavMonth={navMonth} requests={all} agentKey={agentKey} config={config} selectedDates={selectedDates} onToggleDate={toggleDate} companyClosures={companyClosures} secureConflictDates={conflictDates} />
           ) : (
             <p className="text-sm text-muted-foreground">Loading…</p>
           )}

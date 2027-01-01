@@ -26,6 +26,7 @@ export function LeaveCalendar({
   companyClosures = [],
   secureConflictDates = [],
   isEmergency = false,
+  ghanaDay,
 }: {
   year: number;
   month: number;
@@ -38,6 +39,7 @@ export function LeaveCalendar({
   companyClosures?: LeaveHoliday[];
   secureConflictDates?: string[];
   isEmergency?: boolean;
+  ghanaDay?: string;
 }) {
   const [title, setTitle] = useState('');
   const [dayFeedback, setDayFeedback] = useState('');
@@ -47,7 +49,7 @@ export function LeaveCalendar({
   const holidays = ghanaHolidayMapForYear(year, config.eidWindows, companyClosuresForYear(companyClosures, year));
   const configuredClosures = new Map(companyClosures.map((holiday) => [holiday.holidayDate, holiday.name]));
   const observesEid = (config.eidObservingStaff || []).includes(agentKey);
-  const t = today();
+  const t = ghanaDay ?? today();
 
   function blockedReason(iso: string): string | null {
     if (iso < t) return 'Past date';
@@ -87,7 +89,10 @@ export function LeaveCalendar({
         onNext={() => { setDayFeedback(''); onNavMonth(1); }}
         initialDate={monthDate}
         events={events}
-        validRange={{ start: t }}
+        // Ordinary new requests may keep a chosen past month visible at
+        // rollover, but blockedReason still rejects every past-day click.
+        // Other callers retain their existing calendar navigation.
+        {...(ghanaDay ? { now: ghanaDay } : { validRange: { start: t } })}
         onDateClick={handleDateClick}
         datesSet={(info) => setTitle(info.view.title)}
       />

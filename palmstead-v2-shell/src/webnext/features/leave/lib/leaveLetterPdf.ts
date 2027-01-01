@@ -11,12 +11,12 @@ import type { LeaveRequest } from '../../../types/domain';
 // by the requester. Emergency leave appends one extra line after this
 // same generated body ("\n\n(Emergency leave — <reason>)"), the sole
 // deviation V1's real letter allows.
-export function buildLeaveLetterText(agentName: string, dates: string[], year: number, companyName: string | null | undefined): string {
+export function buildLeaveLetterText(agentName: string, dates: string[], year: number, companyName: string | null | undefined, letterDay = today()): string {
   const sorted = dates.slice().sort();
   const dateLines = sorted.map((d) => '- ' + fmtLongDate(d)).join('\n');
   const n = dates.length;
   return [
-    'Date: ' + fmtLongDate(today()),
+    'Date: ' + fmtLongDate(letterDay),
     '',
     'The Management',
     companyName || 'Trulander JSF Limited',
