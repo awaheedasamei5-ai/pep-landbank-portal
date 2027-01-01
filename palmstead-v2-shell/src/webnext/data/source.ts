@@ -1077,7 +1077,7 @@ export interface DataSource {
     // permission scope as remove() above (only ever offered in the UI
     // while status is 'planned'; a sent request is never silently
     // editable, it must go through decline/reschedule instead).
-    updatePlanned(id: string, patch: { dates: string[]; letterText: string | null }): Promise<LeaveRequest>;
+    updatePlanned(id: string, patch: { dates: string[]; letterText: string; expectedDates: string[]; agentKey: string }): Promise<LeaveRequest>;
     updateRescheduledByStaff(id: string, patch: { dates: string[] }): Promise<LeaveRequest>;
     // Real table `leave_request_logs` (migration leave_full_app_phase1_schema)
     // -- the full status-change history for one request, written
@@ -3819,6 +3819,8 @@ function createLiveDataSource(): DataSource {
           })
           .eq("id", id)
           .eq("status", "planned")
+          .eq("agent_key", patch.agentKey)
+          .eq("dates", JSON.stringify(patch.expectedDates))
           .select()
           .single();
         if (error) throw error;

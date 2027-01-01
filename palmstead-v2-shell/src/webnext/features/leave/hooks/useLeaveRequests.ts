@@ -3,9 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getDataSource } from '../../../data/source';
 import { useSessionStore } from '../../../auth/useSessionStore';
-import { useConfig } from '../../manager/hooks/useConfigSettings';
-import { buildLeaveLetterText } from '../lib/leaveLetterPdf';
-import { requireLeaveSelectionYear } from '../lib/leaveDates';
+import { useAuthStore } from "@/stores/auth/auth-store";
+import { samePlannedLeaveSnapshot, reviewedLetterMatchesDates, sameLeaveDates, type PlannedLeaveSnapshot } from '../lib/leavePlanEdit';
 import { fmtLongDate } from '../../../shared/lib/format';
 import type { LeaveRequest, NewLeaveRequest } from '../../../types/domain';
 
@@ -253,13 +252,17 @@ export function useLeaveRequestLogs(requestId: string | null) {
 // never a request already sent to Management.
 export function useUpdatePlannedLeave() {
   const demoMode = useSessionStore((s) => s.demoMode);
-  const profile = useSessionStore((s) => s.profile);
-  const { data: config } = useConfig();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, dates }: { id: string; dates: string[] }) => {
-      const letterText = profile ? buildLeaveLetterText(profile.name, dates.slice().sort(), requireLeaveSelectionYear(dates), config?.quoteCompanyName) : null;
-      return getDataSource(demoMode).leaveRequests.updatePlanned(id, { dates, letterText });
+    mutationFn: async ({ snapshot, dates, letterText }: { snapshot: PlannedLeaveSnapshot; dates: string[]; letterText: string }) => {
+      const ds = getDataSource(demoMode);
+      const latest = await ds.leaveRequests.get(snapshot.id);
+      if (useAuthStore.getState().profile?.key !== snapshot.agentKey || !samePlannedLeaveSnapshot(snapshot, latest)) {
+        throw new Error('The saved plan changed. Go back and reopen it before editing.');
+      }
+      if (sameLeaveDates(snapshot.dates, dates)) return latest!;
+      if (!reviewedLetterMatchesDates(letterText, snapshot.dates, dates)) throw new Error('Review the letter with the new dates before saving.');
+      return ds.leaveRequests.updatePlanned(snapshot.id, { dates, letterText, expectedDates: latest!.dates, agentKey: snapshot.agentKey });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leaveRequests'] }),
   });

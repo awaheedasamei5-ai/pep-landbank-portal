@@ -2,11 +2,12 @@
 
 import { leaveErrorMessage } from '../lib/leaveErrors';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader } from '@/components/page-header';
 import { SubmitButton } from '@/components/submit-button';
@@ -17,7 +18,10 @@ import { useLeaveConflictDates, useLeaveRequests, useSubmitRescheduledLeave, use
 import { LeaveCalendar } from '../components/LeaveCalendar';
 import { companyClosuresForYear, leaveDatesConflictReason } from '../lib/leaveLogic';
 import { leaveSelectionYear } from '../lib/leaveDates';
-import { today } from '../../../shared/lib/format';
+import { fmtLongDate } from '../../../shared/lib/format';
+import { leavePlanningDay, leaveRequestInitialPeriod } from '../lib/leavePlanningDates';
+import { buildLeaveLetterText } from '../lib/leaveLetterPdf';
+import { revisePlannedLeaveLetter, reviewedLetterMatchesDates, sameLeaveDates, samePlannedLeaveSnapshot, type PlannedLeaveSnapshot } from '../lib/leavePlanEdit';
 
 // Edit a still-'planned' draft's dates -- only ever reachable from the
 // detail page's own "Edit dates" link, which only shows while status is
@@ -39,8 +43,22 @@ export function LeaveRequestEditScreen() {
   const request = (requests ?? []).find((r) => r.id === requestId);
   const agentKey = profile?.key ?? '';
 
-  const [year, setYear] = useState(() => new Date(today()).getFullYear());
-  const [month, setMonth] = useState(() => new Date(today()).getMonth());
+  const [planningToday, setPlanningToday] = useState(leavePlanningDay);
+  const [year, setYear] = useState(() => leaveRequestInitialPeriod(null, null).year);
+  const [month, setMonth] = useState(() => leaveRequestInitialPeriod(null, null).month);
+  const [snapshot, setSnapshot] = useState<PlannedLeaveSnapshot | null>(null);
+  const [letterText, setLetterText] = useState('');
+  const [reviewed, setReviewed] = useState(false);
+  const [letterDates, setLetterDates] = useState<string[]>([]);
+  const letterId = useId();
+  const saveLock = useRef(false);
+  useEffect(() => {
+    const sync = () => setPlanningToday(leavePlanningDay());
+    const timer = window.setInterval(sync, 15000);
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', sync); document.removeEventListener('visibilitychange', sync); };
+  }, []);
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [initialized, setInitialized] = useState(false);
@@ -52,6 +70,11 @@ export function LeaveRequestEditScreen() {
   useEffect(() => {
     if (request && !initialized) {
       setSelectedDates(request.status === 'rescheduled' ? [] : request.dates);
+      if (request.status === 'planned') {
+        setSnapshot({ id: request.id, agentKey: request.agentKey, status: request.status, dates: [...request.dates], letterText: request.letterText });
+        setLetterText(request.letterText ?? '');
+        setLetterDates([...request.dates]);
+      }
       const first = request.status === 'rescheduled' ? undefined : request.dates[0];
       if (first) {
         setYear(Number(first.slice(0, 4)));
@@ -61,12 +84,27 @@ export function LeaveRequestEditScreen() {
     }
   }, [request, initialized]);
 
+  const unchanged = !!snapshot && sameLeaveDates(snapshot.dates, selectedDates);
+  const stale = !!snapshot && !samePlannedLeaveSnapshot(snapshot, request ?? null);
+  const changingPlan = request?.status === 'planned' && !!snapshot && !unchanged;
+  const busy = update.isPending || submitReschedule.isPending;
+
   function toggleDate(iso: string) {
+    if (busy || saveLock.current) return;
+    if (!selectedDates.includes(iso) && iso < leavePlanningDay()) { setError('That date has passed in Ghana.'); return; }
     if (!selectedDates.includes(iso) && leaveSelectionYear([...selectedDates, iso]) === null) {
       setError('Choose replacement dates from one calendar year. Clear your selection before choosing another year.');
       return;
     }
-    setSelectedDates((prev) => (prev.includes(iso) ? prev.filter((d) => d !== iso) : [...prev, iso]));
+    const next = selectedDates.includes(iso) ? selectedDates.filter(d => d !== iso) : [...selectedDates, iso];
+    if (snapshot && request?.status === 'planned') {
+      setReviewed(false);
+      if (next.length) {
+        setLetterText(letterText.trim() ? revisePlannedLeaveLetter(letterText, letterDates, next) : buildLeaveLetterText(profile?.name ?? request.agentName, next, leaveSelectionYear(next) ?? year, config?.quoteCompanyName, leavePlanningDay()));
+        setLetterDates(next);
+      }
+    }
+    setSelectedDates(next);
     setError(null);
   }
 
@@ -85,7 +123,13 @@ export function LeaveRequestEditScreen() {
   }
 
   function save() {
-    if (!config || !request) return;
+    if (!config || !request || saveLock.current || busy) return;
+    if (request.status === 'planned') {
+      if (!snapshot || stale) { setError('The saved plan changed. Go back and reopen it before editing.'); return; }
+      if (unchanged) { router.push(`/dashboard/leave/requests/${request.id}`); return; }
+      if (!reviewed || !reviewedLetterMatchesDates(letterText, snapshot.dates, selectedDates)) { setError('Review the updated letter and confirm the selected dates before saving.'); return; }
+      if (selectedDates.some(d => d < leavePlanningDay())) { setError('A selected date has passed in Ghana. Remove past dates before saving.'); return; }
+    }
     if (!holidaysVerified) {
       setError('The holiday calendar must be checked before saving dates.');
       return;
@@ -115,14 +159,15 @@ export function LeaveRequestEditScreen() {
       setError(`${conflict} Please adjust your selection.`);
       return;
     }
+    saveLock.current = true;
     const callbacks = {
       onSuccess: () => router.push(`/dashboard/leave/requests/${request.id}`),
-      onError: (error: unknown) => setError(leaveErrorMessage(error)),
+      onError: (error: unknown) => { saveLock.current = false; setError(leaveErrorMessage(error)); },
     };
     if (request.status === 'rescheduled') {
       submitReschedule.mutate({ id: request.id, dates: selectedDates }, callbacks);
     } else {
-      update.mutate({ id: request.id, dates: selectedDates.slice().sort() }, callbacks);
+      update.mutate({ snapshot: snapshot!, dates: selectedDates.slice().sort(), letterText }, callbacks);
     }
   }
 
@@ -174,6 +219,7 @@ export function LeaveRequestEditScreen() {
               companyClosures={companyClosures}
               secureConflictDates={conflictDates}
               isEmergency={request.isEmergency}
+              {...(request.status === 'planned' ? { ghanaDay: planningToday } : {})}
             />
           )}
           {!holidaysVerified && (
@@ -193,8 +239,20 @@ export function LeaveRequestEditScreen() {
             </div>
           )}
           {selectedAvailability.isPaused && !request.isEmergency && <p role="status" className="mt-2 text-sm text-muted-foreground">Reconnect to check your selected dates before sending.</p>}
+          {stale && <p role="alert" className="mt-2 text-sm text-destructive">The saved plan changed. Go back and reopen it before editing.</p>}
+          {changingPlan && selectedDates.length > 0 && (
+            <div className="mt-4 space-y-3 rounded-lg border p-3">
+              <p className="text-sm font-medium">Review your updated leave letter</p>
+              <p className="text-xs text-muted-foreground">Selected dates: {selectedDates.slice().sort().map(fmtLongDate).join(', ')}. Keep your handover details and update any custom date or day-count wording before saving.</p>
+              {snapshot.letterText && <details className="text-sm"><summary className="cursor-pointer font-medium">View original saved letter</summary><p className="mt-2 whitespace-pre-wrap break-words">{snapshot.letterText}</p></details>}
+              <label htmlFor={letterId} className="text-sm">Updated leave letter</label>
+              <Textarea id={letterId} rows={10} value={letterText} disabled={busy || stale} onChange={e => { setLetterText(e.target.value); setReviewed(false); setError(null); }} />
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={reviewed} disabled={busy || stale || !reviewedLetterMatchesDates(letterText, snapshot.dates, selectedDates)} onChange={e => setReviewed(e.target.checked)} className="mt-1" /> I have checked the dates, day count and letter wording.</label>
+            </div>
+          )}
+          {request.status === 'planned' && unchanged && <p className="mt-3 text-sm text-muted-foreground">No date changes. Your saved letter will remain untouched.</p>}
           {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-          <SubmitButton type="button" className="mt-4" disabled={!holidaysVerified || (!request.isEmergency && (!selectedAvailability.isSuccess || selectedAvailability.isPaused))} loading={update.isPending || submitReschedule.isPending} onClick={save}>
+          <SubmitButton type="button" className="mt-4" disabled={!initialized || stale || (!unchanged && (!holidaysVerified || (!request.isEmergency && (!selectedAvailability.isSuccess || selectedAvailability.isPaused)) || (changingPlan && (!reviewed || !reviewedLetterMatchesDates(letterText, snapshot.dates, selectedDates)))))} loading={busy} onClick={save}>
             {request.status === 'rescheduled' ? 'Send dates to Management' : 'Save changes'}
           </SubmitButton>
         </CardContent>
