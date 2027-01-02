@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canRetryRejectedVisitBooking, isCompanyVisitSlotConflict, isMatchingSavedVisit, recordedClientPool } from '../src/webnext/features/site-visits/lib/bookingOutcome.ts';
 
-const draft = { name: 'Fictional staff client', site: 'Fictional site', visitDate: '2026-12-10' };
+const draft = { name: 'Fictional staff client', contact: '0240000000', site: 'Fictional site', visitDate: '2026-12-10' };
 const saved = { ...draft, agentKey: 'fixture-owner', id: 'fictional-visit' };
 
 test('a genuine pending request can be saved without declaring booking confirmed', () => {
@@ -61,11 +61,29 @@ test('only the exact Company Lead slot conflict gets the booking-specific messag
 });
 
 test('new plot preferences confirm exactly without weakening legacy visit checks', () => {
-  const input = { name: 'Fictional Visitor', site: 'Nova Royal Enclave', visitDate: '2099-12-25', clientPool: 'unlinked', plot: '2 plots · 100 × 100 ft' };
+  const input = { name: 'Fictional Visitor', contact: '0240000000', site: 'Nova Royal Enclave', visitDate: '2099-12-25', clientPool: 'unlinked', plot: '2 plots · 100 × 100 ft' };
   const saved = { ...input, id: 'visit', agentKey: 'fictional' };
   assert.equal(isMatchingSavedVisit(saved, input, 'fictional', false), true);
   assert.equal(isMatchingSavedVisit({ ...saved, plot: '1 plot · 100 × 100 ft' }, input, 'fictional', false), false);
   assert.equal(isMatchingSavedVisit({ ...saved, plot: '2 plots · 70 × 70 ft' }, input, 'fictional', false), false);
   assert.equal(isMatchingSavedVisit({ ...saved, plot: null }, input, 'fictional', false), false);
   assert.equal(isMatchingSavedVisit(saved, { ...input, plot: 'Full Plot' }, 'fictional', false), true);
+});
+
+test('confirmation verifies reviewed contact, Ghana slot, transport and pickup', () => {
+  const input = { ...draft, name: ' Fictional staff client ', visitTime: 'Sunday 12:00pm', transport: 'Company Vehicle', pickup: 'Fictional pickup' };
+  const canonical = { ...input, id: 'visit', agentKey: 'fixture-owner', name: input.name.trim(), contact: '+233 24 000 0000', visitTime: '12:00:00', transport: 'company vehicle', pickup: ' Fictional pickup ' };
+  assert.equal(isMatchingSavedVisit(canonical, input, 'fixture-owner', false), true);
+  for (const changed of [
+    {contact: '+1 0240000000'}, {contact: '0240000001'}, {contact: null}, {contact: ''},
+    {visitTime: '09:00'}, {visitTime: '12:00:01'}, {visitTime: null}, {visitTime: 'unverified'},
+    {transport: 'Personal Vehicle'}, {transport: null}, {pickup: 'Different place'}, {pickup: null},
+    {visitDate: '2026-12-11'}
+  ]) assert.equal(isMatchingSavedVisit({...canonical, ...changed}, input, 'fixture-owner', false), false, JSON.stringify(changed));
+  for (const transport of [undefined, null, '']) for (const pickup of [undefined,null,' ']) {
+    assert.equal(isMatchingSavedVisit({...saved, transport, pickup}, draft, 'fixture-owner', false), true);
+  }
+  assert.equal(isMatchingSavedVisit({...saved, contact: '0000000000'}, {...draft, contact: '0000000000'}, 'fixture-owner', false), true);
+  assert.equal(isMatchingSavedVisit({...saved, contact: '0000000001'}, {...draft, contact: '0000000000'}, 'fixture-owner', false), false);
+  assert.equal(isMatchingSavedVisit({...saved, visitTime: 'not a time'}, {...draft, visitTime: 'not a time'}, 'fixture-owner', false), false);
 });

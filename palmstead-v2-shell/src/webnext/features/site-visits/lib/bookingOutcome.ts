@@ -1,4 +1,6 @@
 import { isCatalogVisitInterest } from './catalogVisitInterest.ts';
+import { directoryPersonKey } from '../../clients/lib/groupClients.ts';
+import { siteVisitClockValue } from './rescheduleVisit.ts';
 
 export function isCompanyVisitSlotConflict(error: unknown): boolean {
   const problem = error as { code?: unknown; message?: unknown; constraint?: unknown } | null;
@@ -23,8 +25,35 @@ export function recordedClientPool(ownerKey: string | null | undefined, selected
   return ownerKey ? ownerKey === 'company' ? 'company' : 'personal' : selected;
 }
 
-type BookingFacts = { name: string; site: string; visitDate: string; plot?: string | null; leadId?: string | null; clientPool?: BookingClientPool | 'unknown' };
+type BookingFacts = {
+  name: string; site: string; visitDate: string; contact: string;
+  visitTime?: string | null; transport?: string | null; pickup?: string | null;
+  plot?: string | null; leadId?: string | null; clientPool?: BookingClientPool | 'unknown';
+};
 type SavedBooking = BookingFacts & { id: string; agentKey: string };
+
+// The atomic create-with-lead RPC trims names/contacts and converts empty
+// optional fields to null. Compare the full reviewed phone, not a suffix;
+// only known equivalent Ghana/international formats may differ in spelling.
+function sameContact(saved: string, reviewed: string): boolean {
+  if (typeof saved !== 'string' || typeof reviewed !== 'string' || !saved.trim() || !reviewed.trim()) return false;
+  if (saved.trim() === reviewed.trim()) return true;
+  const a = directoryPersonKey('visit contact', saved);
+  return !!a && a === directoryPersonKey('visit contact', reviewed);
+}
+
+function sameOptionalText(saved: string | null | undefined, reviewed: string | null | undefined, caseInsensitive = false): boolean {
+  if (saved != null && typeof saved !== 'string' || reviewed != null && typeof reviewed !== 'string') return false;
+  const a = (saved ?? '').trim(), b = (reviewed ?? '').trim();
+  return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function sameVisitTime(saved: string | null | undefined, reviewed: string | null | undefined): boolean {
+  if (saved != null && typeof saved !== 'string' || reviewed != null && typeof reviewed !== 'string') return false;
+  if (!(saved ?? '').trim() && !(reviewed ?? '').trim()) return true;
+  const slot = siteVisitClockValue(saved ?? null);
+  return !!slot && slot === siteVisitClockValue(reviewed ?? null);
+}
 
 export function isMatchingSavedVisit(
   visit: SavedBooking | null | undefined,
@@ -33,7 +62,12 @@ export function isMatchingSavedVisit(
   requireLead: boolean,
 ): boolean {
   return !!visit?.id && !!agentKey && visit.agentKey === agentKey &&
-    visit.visitDate === input.visitDate && visit.name === input.name && visit.site === input.site &&
+    visit.visitDate === input.visitDate && typeof visit.name === 'string' &&
+    visit.name.trim() === input.name.trim() && visit.site === input.site &&
+    sameContact(visit.contact, input.contact) &&
+    sameVisitTime(visit.visitTime, input.visitTime) &&
+    sameOptionalText(visit.transport, input.transport, true) &&
+    sameOptionalText(visit.pickup, input.pickup) &&
     (!isCatalogVisitInterest(input.plot ?? null) || visit.plot === input.plot) &&
     (!input.clientPool || visit.clientPool === input.clientPool) &&
     (input.leadId ? visit.leadId === input.leadId : requireLead ? !!visit.leadId : !visit.leadId);

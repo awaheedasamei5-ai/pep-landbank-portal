@@ -21,7 +21,7 @@ test('booking persists the actual dimensions and physical quantity with no Full 
 });
 
 test('the booking check rejects a response that lost the chosen size or changed the quantity', () => {
-  const booking = { name: 'Fictional', site: 'Fixture', visitDate: '2026-12-27', plot: '3 plots · 100 × 100 ft' };
+  const booking = { name: 'Fictional', contact: '0240000000', site: 'Fixture', visitDate: '2026-12-27', plot: '3 plots · 100 × 100 ft' };
   const saved = { ...booking, agentKey: 'fixture', id: 'visit' };
   assert.equal(isMatchingSavedVisit(saved, booking, 'fixture', false), true);
   assert.equal(isMatchingSavedVisit({ ...saved, plot: '3 Plots (70x100)' }, booking, 'fixture', false), false);

@@ -12,7 +12,7 @@ import { isMatchingSavedVisit } from '../lib/bookingOutcome';
 import { useSessionStore } from '../../../auth/useSessionStore';
 import { useConfig } from '../../manager/hooks/useConfigSettings';
 import { VisitCancellationConflict } from '../lib/cancelVisit';
-import { VisitRescheduleConflict, type VisitScheduleSnapshot } from '../lib/rescheduleVisit';
+import { siteVisitClockValue, VisitRescheduleConflict, type VisitScheduleSnapshot } from '../lib/rescheduleVisit';
 import { bookingTransportMessage } from '../lib/bookingTransportMessage';
 import { fmtLongDate } from '../../site-visit-auth/lib/siteVisitAuthLogic';
 import { isoPlusDays, today } from '../../../shared/lib/format';
@@ -152,13 +152,13 @@ export function useCreateSiteVisit() {
         rec = await ds.siteVisits.create(agentKey, agentName, input);
       }
       if (!isMatchingSavedVisit(rec, input, agentKey, Boolean(input.newLead))) {
-        throw new Error('The response did not include the saved site visit.');
+        throw new Error('The saved visit did not match the reviewed booking. No confirmation was sent.');
       }
       if (input.contact) {
         ds.sms
           .send(
             input.contact,
-            bookingTransportMessage(rec, fmtLongDate(rec.visitDate), 'request'),
+            bookingTransportMessage({ ...rec, visitTime: siteVisitClockValue(rec.visitTime) || null }, fmtLongDate(rec.visitDate), 'request'),
             'site_visit_requested',
             agentKey || null
           )
@@ -184,6 +184,13 @@ export function useCreateSiteVisit() {
       return rec;
     },
     retry: false,
+    onError: (_error, input) => {
+      if (!input.newLead) return;
+      void invalidateHomeLeadViews(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['leads'] });
+      void queryClient.invalidateQueries({ queryKey: ['leadsAll'] });
+      void queryClient.invalidateQueries({ queryKey: ['companyLeads'] });
+    },
     onSuccess: (rec, input) => {
       if (input.newLead) void invalidateHomeLeadViews(queryClient);
       queryClient.invalidateQueries({ queryKey: ['siteVisits', agentKey] });
